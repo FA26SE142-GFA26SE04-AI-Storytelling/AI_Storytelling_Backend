@@ -199,6 +199,7 @@ public sealed record ListeningInteractionReviewDto
     public bool HasValidHotspot { get; init; }
     public IReadOnlyList<IReadOnlyList<int>>? AcceptedOrders { get; init; }
     public IReadOnlyList<RelationEdge>? Relations { get; init; }
+    public JsonElement? Layout { get; init; }
     public string? SourceQuote { get; init; }
     public string? CharacterName { get; init; }
     public string? HiddenWord { get; init; }
@@ -252,6 +253,7 @@ public sealed record UpdateListeningInteractionRequestDto
     public string? TargetLabel { get; init; }
     public IReadOnlyList<IReadOnlyList<int>>? AcceptedOrders { get; init; }
     public IReadOnlyList<RelationEdge>? Relations { get; init; }
+    public JsonElement? Layout { get; init; }
     public string? HiddenWord { get; init; }
     public string? Hint { get; init; }
     public string? Explanation { get; init; }
@@ -264,6 +266,7 @@ public sealed record UpdateListeningInteractionRequestDto
 
 public sealed record UpdateListeningOptionDto
 {
+    public int? CorrectOrder { get; init; }
     public int Id { get; init; }
     public string? ImageDescription { get; init; }
     public ListeningOptionRole? Role { get; init; }

@@ -10,6 +10,38 @@ namespace StoryPlatform.UnitTests.Features.ListeningInteractions;
 
 public sealed class ListeningInteractionPlannerTests
 {
+    [Fact]
+    public void Age10_UsesFiveDistinctZones_AndTracksLatest()
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Age10TestStory.Blocks);
+        Assert.Equal(10, plan.TargetAge);
+        Assert.Equal(new[] { T.LogicPuzzle, T.ConsequenceChain, T.CompareTable, T.ProblemPlan, T.ParallelTracks }, plan.Items.Select(x => x.Type));
+        Assert.Equal(5, plan.Items.SelectMany(x => x.Zones).SelectMany(x => x).Distinct().Count());
+        Assert.Equal("P5", Assert.Single(Assert.Single(plan.Items.Single(x => x.Type == T.ParallelTracks).Zones)));
+        Assert.All(plan.Items, item => Assert.False(ListeningInteractionRules.IsEndOfStory(item.Type, 10)));
+    }
+
+    [Fact]
+    public void Age10_OneJourneyHasFourActivities()
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Story(6));
+        Assert.Equal(4, plan.Items.Count);
+        Assert.DoesNotContain(plan.Items, item => item.Type == T.ParallelTracks);
+        Assert.False(ListeningInteractionPlanner.HasTwoJourneys(Story(6)));
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    [InlineData(3, 2)]
+    [InlineData(4, 3)]
+    public void Age10_ShortStoryKeepsPriority(int count, int expected)
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Story(count));
+        Assert.Equal(expected, plan.Items.Count);
+        Assert.Equal(new[] { T.LogicPuzzle, T.ConsequenceChain, T.CompareTable }.Take(expected), plan.Items.Select(x => x.Type));
+        Assert.Empty(ListeningInteractionPlanner.Create(11, Story(count)).Items);
+    }
     // blockCount đoạn, đoạn đầu có thoại khi withDialogue.
     private static IReadOnlyList<StoryTextBlock> Story(int blockCount, bool withDialogue = true) =>
         new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blockCount)
@@ -78,7 +110,7 @@ public sealed class ListeningInteractionPlannerTests
         Assert.Equal(6, ListeningInteractionPlanner.Create(6, Story(6)).TargetAge);
 
     [Theory]
-    [InlineData(10)]
+    [InlineData(11)]
     public void UnbuiltAge_HasEmptyPlan(int age) =>
         Assert.Empty(ListeningInteractionPlanner.Create(age, Story(6)).Items);
 

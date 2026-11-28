@@ -31,11 +31,155 @@ public sealed class ListeningHttpContractTests
         Assert.Equal(["CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf"],
             ListeningGenerationContract.AllowedTypes("9-10", 9).Order(StringComparer.Ordinal));
         Assert.Equal(5, ListeningGenerationContract.AllowedTypes("Age_9_10", 9).Count);
-        Assert.Empty(ListeningGenerationContract.AllowedTypes("9-10", 10));
+        Assert.Equal(5, ListeningGenerationContract.AllowedTypes("9-10", 10).Count);
         Assert.Empty(ListeningGenerationContract.AllowedTypes("6-8", 9));
         Assert.Contains("Checkpoint", ListeningGenerationContract.AllowedTypes("Age_6_8", 6));
         Assert.Contains("PictureSearch", ListeningGenerationContract.AllowedTypes("6-8", 7));
         Assert.Contains("ThoughtBubble", ListeningGenerationContract.AllowedTypes("6-8", 8));
+    }
+
+    [Fact]
+    public void Age10_catalog_and_prompt_ids_are_separate_from_other_ages()
+    {
+        string[] types = ["LogicPuzzle", "CompareTable", "ProblemPlan", "ConsequenceChain", "ParallelTracks"];
+        Assert.Equal(types.Order(), ListeningGenerationContract.AllowedTypes("9-10", 10).Order());
+        Assert.Equal(types.Order(), ListeningGenerationContract.AllowedTypes("Age_9_10", 10).Order());
+        Assert.Empty(ListeningGenerationContract.AllowedTypes("6-8", 10));
+        for (var i = 0; i < types.Length; i++)
+            Assert.Equal(35 + i, (int)ListeningGenerationContract.PromptTypeFor(types[i]));
+    }
+
+    private static string Age10Item(string type)
+    {
+        object item = type switch
+        {
+            "LogicPuzzle" => new LogicPuzzleItemDto("P1", "Who arrived first?",
+                [new("Mai came first.", "Mai came first."), new("Nam came next.", "Nam came next."), new("An came last.", "An came last.")],
+                [new("Mai", true), new("Nam", false), new("An", false)], [1, 2], "Mai came before Nam.", "Good thinking.", "Look at the facts."),
+            "CompareTable" => new CompareTableItemDto("P1", "What is shared?", [new("Mai", "Mai in the garden"), new("Nam", "Nam in the garden")],
+                Enumerable.Range(1, 6).Select(i => new CompareCardDto("Trait " + i, (i - 1) % 3 + 1, "Mai and Nam helped.", "The story shows it.")).ToArray(),
+                "Good thinking.", "Look at each character."),
+            "ProblemPlan" => new ProblemPlanItemDto("P1", "Help the flowers before sunset using one bucket.",
+                Enumerable.Range(1, 6).Select(i => new PlanCardDto("Action " + i, i <= 4, "This helps.", "It takes time.")).ToArray(),
+                [new[] { 1, 2, 3 }, new[] { 1, 2, 4 }], "Good planning.", "Check the goal."),
+            "ConsequenceChain" => new ConsequenceChainItemDto("P1", "Rain began.", "What happened next?",
+                Enumerable.Range(1, 5).Select(i => new ChainCardDto("Event " + i, i <= 3 ? "Rain filled the bucket." : "", i <= 3, i <= 3 ? i : null, "Because rain fell, the bucket filled.")).ToArray(),
+                "Good connections.", "Hear the story again."),
+            _ => new ParallelTracksItemDto("P1", "How did they meet?", [new("Mai", "Mai in the garden"), new("Nam", "Nam in the garden")],
+                Enumerable.Range(1, 6).Select(i => new TrackCardDto("Event " + i, "Mai and Nam helped.", "Think about the journey.")).ToArray(),
+                new([new(1, [new(1, "Mai came.", null), new(2, "", 1), new(3, "Mai helped.", null), new(4, "", 2), new(5, "Mai returned.", null)]),
+                    new(2, [new(1, "Nam came.", null), new(2, "", 3), new(3, "Nam helped.", null), new(4, "", 4), new(5, "Nam returned.", null)])],
+                    5, "Mai helped so Nam could return.", [new(1, 2)]), "Good connections.", "Look at each journey.")
+        };
+        return JsonSerializer.Serialize(item, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    }
+
+    [Theory]
+    [InlineData("LogicPuzzle")]
+    [InlineData("CompareTable")]
+    [InlineData("ProblemPlan")]
+    [InlineData("ConsequenceChain")]
+    [InlineData("ParallelTracks")]
+    public async Task Age10_contract_roundtrips_each_type(string type)
+    {
+        var model = new Model("{\"items\":[" + Age10Item(type) + "]}");
+        using var server = Server(model);
+        var response = await Client(server).GenerateListeningInteractionAsync(
+            Request(type, "9-10") with { TargetAge = 10, AllowedBlockIds = [["P1"]] });
+        Assert.Equal(1, model.Calls);
+        Assert.Equal(1, type switch
+        {
+            "LogicPuzzle" => response.LogicPuzzles.Count,
+            "CompareTable" => response.CompareTables.Count,
+            "ProblemPlan" => response.ProblemPlans.Count,
+            "ConsequenceChain" => response.ConsequenceChains.Count,
+            _ => response.ParallelTracks.Count
+        });
+        Assert.Contains(type, model.Prompt, StringComparison.OrdinalIgnoreCase);
+        if (type == "ConsequenceChain") Assert.Null(response.ConsequenceChains[0].Cards[^1].Order);
+        if (type == "ParallelTracks") Assert.Null(response.ParallelTracks[0].Layout.Tracks[0].Events[0].CardIndex);
+    }
+
+    [Theory]
+    [InlineData("LogicPuzzle", "9-10", 9)]
+    [InlineData("CompareTable", "6-8", 10)]
+    [InlineData("ProblemPlan", "9-10", null)]
+    [InlineData("ConsequenceChain", "9-10", 8)]
+    [InlineData("ParallelTracks", "6-8", 6)]
+    [InlineData("WhatIf", "9-10", 10)]
+    public async Task Age10_types_require_their_own_age_and_band(string type, string band, int? age)
+    {
+        var model = new Model("{\"items\":[]}");
+        using var server = Server(model);
+        await Assert.ThrowsAsync<AIServiceRequestException>(() => Client(server).GenerateListeningInteractionAsync(
+            Request(type, band) with { TargetAge = age, AllowedBlockIds = [["P1"]] }));
+        Assert.Equal(0, model.Calls);
+    }
+
+    [Theory]
+    [InlineData("LogicPuzzle", "usedFacts", "[0,2]")]
+    [InlineData("CompareTable", "cards", "[]")]
+    [InlineData("ProblemPlan", "acceptedOrders", "[[1,2,7]]")]
+    [InlineData("ConsequenceChain", "cards", "[]")]
+    [InlineData("ParallelTracks", "layout", "{}")]
+    public async Task Age10_invalid_schema_is_rejected(string type, string field, string replacement)
+    {
+        var item = System.Text.Json.Nodes.JsonNode.Parse(Age10Item(type))!.AsObject();
+        item[field] = System.Text.Json.Nodes.JsonNode.Parse(replacement);
+        var model = new Model("{\"items\":[" + item.ToJsonString() + "]}");
+        using var server = Server(model);
+        await Assert.ThrowsAsync<AIServiceRequestException>(() => Client(server).GenerateListeningInteractionAsync(
+            Request(type, "9-10") with { TargetAge = 10, AllowedBlockIds = [["P1"]] }));
+        Assert.Equal(1, model.Calls);
+    }
+
+    [Theory]
+    [InlineData("LogicPuzzle")]
+    [InlineData("CompareTable")]
+    [InlineData("ProblemPlan")]
+    [InlineData("ConsequenceChain")]
+    [InlineData("ParallelTracks")]
+    public async Task Age10_unknown_nested_fields_are_rejected(string type)
+    {
+        var item = System.Text.Json.Nodes.JsonNode.Parse(Age10Item(type))!.AsObject();
+        var array = item[type == "LogicPuzzle" ? "facts" : "cards"]!.AsArray();
+        array[0]!["unexpected"] = true;
+        var model = new Model("{\"items\":[" + item.ToJsonString() + "]}");
+        using var server = Server(model);
+        await Assert.ThrowsAsync<AIServiceRequestException>(() => Client(server).GenerateListeningInteractionAsync(
+            Request(type, "9-10") with { TargetAge = 10, AllowedBlockIds = [["P1"]] }));
+    }
+
+    [Theory]
+    [InlineData("ConsequenceChain", 0)]
+    [InlineData("ConsequenceChain", 4)]
+    [InlineData("ParallelTracks", 0)]
+    [InlineData("ParallelTracks", 8)]
+    public async Task Age10_nullable_indices_keep_their_integer_bounds(string type, int invalidIndex)
+    {
+        var item = System.Text.Json.Nodes.JsonNode.Parse(Age10Item(type))!.AsObject();
+        if (type == "ConsequenceChain") item["cards"]![4]!["order"] = invalidIndex;
+        else item["layout"]!["tracks"]![0]!["events"]![0]!["cardIndex"] = invalidIndex;
+        var model = new Model("{\"items\":[" + item.ToJsonString() + "]}");
+        using var server = Server(model);
+        await Assert.ThrowsAsync<AIServiceRequestException>(() => Client(server).GenerateListeningInteractionAsync(
+            Request(type, "9-10") with { TargetAge = 10, AllowedBlockIds = [["P1"]] }));
+        Assert.Equal(1, model.Calls);
+    }
+
+    [Theory]
+    [InlineData("facts", true)]
+    [InlineData("facts", false)]
+    [InlineData("answers", true)]
+    [InlineData("answers", false)]
+    public async Task Age10_fact_and_answer_text_must_be_nonblank_strings(string field, bool useNull)
+    {
+        var item = System.Text.Json.Nodes.JsonNode.Parse(Age10Item("LogicPuzzle"))!.AsObject();
+        item[field]![0]!["text"] = useNull ? null : System.Text.Json.Nodes.JsonValue.Create("   ");
+        var model = new Model("{\"items\":[" + item.ToJsonString() + "]}");
+        using var server = Server(model);
+        await Assert.ThrowsAsync<AIServiceRequestException>(() => Client(server).GenerateListeningInteractionAsync(
+            Request("LogicPuzzle", "9-10") with { TargetAge = 10, AllowedBlockIds = [["P1"]] }));
     }
 
     private static string Age9Item(string type) => type switch

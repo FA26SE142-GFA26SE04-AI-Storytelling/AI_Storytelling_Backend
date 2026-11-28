@@ -50,5 +50,10 @@ public enum PromptType
     ListeningFindWrongDetail = 31,
     ListeningRelationshipMap = 32,
     ListeningStoryEditor = 33,
-    ListeningWhatIf = 34
+    ListeningWhatIf = 34,
+    ListeningLogicPuzzle = 35,
+    ListeningCompareTable = 36,
+    ListeningProblemPlan = 37,
+    ListeningConsequenceChain = 38,
+    ListeningParallelTracks = 39
 }

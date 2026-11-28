@@ -298,7 +298,7 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
-    public async Task Readiness_Age9RequiresItsOwnSet_AndIgnoresLegacyRows()
+    public async Task Readiness_Ages9And10RequireTheirOwnSets_AndIgnoreLegacyRows()
     {
         var uow = Seed();
         Assert.True((await Create(uow).RunPackageAsync()).Success);
@@ -307,7 +307,7 @@ public sealed partial class MediaGenerationServiceTests
         uow.Seed(new ListeningInteraction { Id = 99, StoryVersionId = 10, Type = ListeningInteractionType.Checkpoint, Prompt = "Legacy" });
         var result = await new MediaReadinessService(uow).CheckAsync(10, null);
         Assert.False(result.IsReady);
-        Assert.Equal(["age:9:listening-set"], result.MissingListeningMedia);
+        Assert.Equal(["age:9:listening-set", "age:10:listening-set"], result.MissingListeningMedia);
     }
 
     [Fact]
@@ -365,6 +365,21 @@ public sealed partial class MediaGenerationServiceTests
 
         Assert.False(await service.BackfillListeningInstructionAudioAsync());
         Assert.Single(tts.Inputs);
+    }
+
+    [Fact]
+    public async Task BackfillInstruction_CharacterLetterWithoutInstructionAudio_IsRecreatedWithoutTheFullName()
+    {
+        var uow = Seed();
+        SeedOldOrdering(uow, 74, type: ListeningInteractionType.CharacterLetter);
+        uow.Items<ListeningInteraction>().Single().CharacterName = "Na";
+        var tts = new RecordingTtsProvider();
+
+        Assert.True(await Create(uow, tts: tts).BackfillListeningInstructionAudioAsync());
+
+        Assert.Equal(["Em hãy nhìn tranh rồi chọn chữ còn thiếu trong tên bạn nhé!"], tts.Inputs);
+        Assert.DoesNotContain("Na", tts.Inputs.Single());
+        Assert.Equal(MediaStatus.Ready, Assert.Single(InstructionAudio(uow)).Status);
     }
 
     [Fact]

@@ -51,3 +51,15 @@ VALUES
      '{"topic":"Ba bạn chăm vườn","genre":"Tình bạn","characterMode":"specified","characters":["Mai","Nam","An"],"settingMode":"specified","setting":"Khu vườn","lesson":"Cùng nhau chăm sóc và giúp đỡ bạn bè","vocabularyLevel":"level_4","language":"vi","targetLength":700}'::jsonb,
      'InputAccepted', 1, 3, md5('seed-request-902'), 'Allow', false, 'seed-v1', NOW() - INTERVAL '1 day', NOW() - INTERVAL '1 day', false)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Ngữ cảnh tuổi 10, chủ hồ sơ là parent_demo2.
+INSERT INTO story_generation_requests (
+    "Id", "StoryId", "SubmittedByUserId", "IdempotencyKey", "InputFingerprint", "ContextFingerprint",
+    "ContextSnapshotJson", "AcceptedInputJson", "Status", "AttemptCount", "MaxAttempts", "ConcurrencyToken",
+    "GuardrailDecision", "CanRetry", "GuardrailCheckVersion", "GuardrailCheckedAt", "CreatedAt", "IsDeleted")
+VALUES
+    (903, 903, 3, 'seed-ai-story-903', encode(sha256('seed-input-903'::bytea), 'hex'), encode(sha256('seed-context-903'::bytea), 'hex'),
+     '{"childProfileId":4,"ageBand":"9-10","readingLevel":4,"vocabularyLevel":"level_4","language":"vi","maximumLength":1500,"requiredApprovalMode":"always_manual","interests":[],"allowedCategoryCodes":[],"restrictedCategoryCodes":[],"blockedCategoryCodes":[],"parentalGateEnabled":true,"consentPolicyVersion":1,"consentRecordedAt":"2026-11-01T00:00:00Z"}'::jsonb,
+     '{"topic":"Lan và Minh đưa giỏ qua suối","genre":"Tình bạn","characterMode":"specified","characters":["Lan","Minh"],"settingMode":"specified","setting":"Khu vườn","lesson":"Chờ người lớn và cùng nhau giải quyết khó khăn","vocabularyLevel":"level_4","language":"vi","targetLength":700}'::jsonb,
+     'InputAccepted', 1, 3, md5('seed-request-903'), 'Allow', false, 'seed-v1', NOW() - INTERVAL '1 day', NOW() - INTERVAL '1 day', false)
+ON CONFLICT ("Id") DO NOTHING;

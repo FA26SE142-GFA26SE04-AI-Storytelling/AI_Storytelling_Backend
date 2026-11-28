@@ -27,6 +27,20 @@ public class SubmitListeningAttemptRequestDto
 /// <summary>Phản hồi cho trẻ. Không có chữ "sai", không có EXP.</summary>
 public class ListeningAttemptResultDto
 {
+    public List<int>? UsedFactOptionIds { get; set; }
+    public List<CardResultDto>? CardResults { get; set; }
+    public bool? Valid { get; set; }
+    public List<int>? InfeasibleOptionIds { get; set; }
+    public int? FirstDivergence { get; set; }
+    public List<PlanStepResultDto>? PlanSteps { get; set; }
+    public List<int>? ModelPlanOptionIds { get; set; }
+    public List<SlotResultDto>? LinkResults { get; set; }
+    public List<SlotResultDto>? SlotResults { get; set; }
+    public List<PlacementDto>? ModelPlacements { get; set; }
+    public string? CrossExplanation { get; set; }
+    public string? CrossExplanationAudioUrl { get; set; }
+    public List<ReadingCrossLinkDto>? CrossLinks { get; set; }
+    public List<EditorExplanationDto>? DistractorExplanations { get; set; }
     public string? Positive { get; set; }
     public string? Limitation { get; set; }
     public string? PositiveAudioUrl { get; set; }
@@ -82,7 +96,13 @@ public class ListeningAttemptResultDto
     public List<int>? CorrectOrderOptionIds { get; set; }
 }
 
-public sealed record PlacementDto(int EdgeIndex, int CardOptionId);
+public sealed record PlacementDto(int EdgeIndex, int CardOptionId)
+{
+    public string? SlotKey { get; init; }
+}
+public sealed record CardResultDto(int CardOptionId, bool Matched, string? Feedback, string? FeedbackAudioUrl, int? CorrectColumn);
+public sealed record SlotResultDto(string SlotKey, int CardOptionId, bool Matched, string? Feedback, string? FeedbackAudioUrl);
+public sealed record PlanStepResultDto(int OptionId, string Positive, string Limitation, string? PositiveAudioUrl, string? LimitationAudioUrl);
 public sealed record EdgeResultDto(int EdgeIndex, bool Matched, string? Explanation,
     string? ExplanationAudioUrl, int? AcceptedCardOptionId);
 public sealed record EditorExplanationDto(int OptionId, string Text, string? AudioUrl);

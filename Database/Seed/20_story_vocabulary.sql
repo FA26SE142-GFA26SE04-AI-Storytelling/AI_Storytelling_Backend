@@ -38,3 +38,15 @@ VALUES
     (913, 902, 'che nắng', 'Giúp tránh ánh nắng chiếu trực tiếp', NOW() - INTERVAL '1 day', false),
     (914, 902, 'khô ráo', 'Không bị ướt', NOW() - INTERVAL '1 day', false)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO story_vocabulary (
+    "Id", "StoryVersionId", "Term", "Definition", "CreatedAt", "IsDeleted"
+)
+VALUES
+    (915, 903, 'bến', 'Nơi dừng lại cạnh dòng nước', NOW() - INTERVAL '1 day', false),
+    (916, 903, 'giỏ tre', 'Đồ đựng đan từ tre', NOW() - INTERVAL '1 day', false),
+    (917, 903, 'cuộn dây', 'Dây được quấn gọn lại', NOW() - INTERVAL '1 day', false),
+    (918, 903, 'chắc chắn', 'Vững, khó bị đứt hoặc gãy', NOW() - INTERVAL '1 day', false),
+    (919, 903, 'giữ giỏ khô', 'Làm cho giỏ không bị ướt', NOW() - INTERVAL '1 day', false)
+ON CONFLICT ("Id") DO NOTHING;

@@ -1,3 +1,4 @@
+using StoryPlatform.Contracts.AI.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Domain.Enums;
@@ -15,10 +16,13 @@ public static class ListeningInteractionPlanner
             7 => CreateAge7(blocks) with { TargetAge = 7 },
             8 => CreateAge8(blocks) with { TargetAge = 8 },
             9 => CreateAge9(blocks) with { TargetAge = 9 },
+            10 => CreateAge10(blocks) with { TargetAge = 10 },
             _ => ListeningInteractionPlan.Empty with { TargetAge = targetAge }
         };
         if (!ListeningAgeSets.HasOwnSet(targetAge) || plan.Items.Sum(x => x.Count) >= 5) return plan;
         var reasons = new List<string>();
+        if (targetAge == 10 && !HasTwoJourneys(blocks))
+            reasons.Add("Truyện chưa có hai nhân vật cùng xuất hiện trong ít nhất 3 đoạn nên chưa có tương tác ghép tuyến truyện.");
         if (blocks.Count < 6)
             reasons.Add($"Truyện có {blocks.Count} đoạn nên chỉ đủ chỗ cho {Math.Max(0, blocks.Count - 1)} tương tác. Cần ít nhất 6 đoạn để đủ 5.");
         if (targetAge is 6 or 8 && FindDialogueBlockIds(blocks).Count == 0)
@@ -29,7 +33,9 @@ public static class ListeningInteractionPlanner
     }
 
     // Dấu hiệu tên viết hoa trong văn bản tiếng Việt; bỏ các từ mở câu thông dụng.
-    private static bool HasNamedCharacter(IReadOnlyList<StoryTextBlock> blocks)
+    private static bool HasNamedCharacter(IReadOnlyList<StoryTextBlock> blocks) => CharacterNames(blocks).Any();
+
+    private static IEnumerable<string> CharacterNames(IReadOnlyList<StoryTextBlock> blocks)
     {
         string[] sentenceWords = ["Một", "Ngày", "Hôm", "Sáng", "Chiều", "Tối", "Sau", "Khi", "Rồi", "Và", "Nhưng",
             "Cuối", "Trong", "Ngoài", "Bỗng", "Đó", "Đoạn", "Ai", "Con", "Các", "Có", "Không", "Cả", "Mọi", "Chúng", "Nó",
@@ -37,7 +43,26 @@ public static class ListeningInteractionPlanner
             "The", "An", "It", "They", "He", "She", "We", "Then", "Once", "One", "In", "At", "On", "There", "But", "That", "This"];
         return blocks.SelectMany(b => System.Text.RegularExpressions.Regex.Matches(b.Text, @"\b\p{Lu}\p{Ll}+\b")
                 .Select(m => m.Value))
-            .Any(word => !sentenceWords.Contains(word, StringComparer.Ordinal));
+            .Where(word => !sentenceWords.Contains(word, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal);
+    }
+
+    public static bool HasTwoJourneys(IReadOnlyList<StoryTextBlock> blocks)
+    {
+        var names = CharacterNames(blocks).ToArray();
+        return names.Any(a => names.Any(b => a != b && blocks.Count(block =>
+            LearningArtifactGrounding.ContainsTerm(block.Text, a) && LearningArtifactGrounding.ContainsTerm(block.Text, b)) >= 3));
+    }
+
+    private static ListeningInteractionPlan CreateAge10(IReadOnlyList<StoryTextBlock> blocks)
+    {
+        var slots = Math.Max(0, blocks.Count - 1);
+        if (slots == 0) return ListeningInteractionPlan.Empty;
+        ListeningInteractionType[] priority = [ListeningInteractionType.LogicPuzzle, ListeningInteractionType.ConsequenceChain,
+            ListeningInteractionType.CompareTable, ListeningInteractionType.ProblemPlan, ListeningInteractionType.ParallelTracks];
+        var items = priority.Where(type => type != ListeningInteractionType.ParallelTracks || HasTwoJourneys(blocks))
+            .Take(slots).Select(type => new ListeningPlanItem(type, 1)).ToArray();
+        var dialogue = FindDialogueBlockIds(blocks);
+        return new(slots, AssignZones(items, blocks, dialogue, 10), dialogue);
     }
 
     private static ListeningInteractionPlan CreateAge6(IReadOnlyList<StoryTextBlock> blocks)
@@ -138,6 +163,17 @@ public static class ListeningInteractionPlanner
         IReadOnlyList<string> TakeLatest() => Claim(free[^1]);
 
         var assigned = new Dictionary<ListeningInteractionType, IReadOnlyList<IReadOnlyList<string>>>();
+        foreach (var item in items.Where(x => x.Type == ListeningInteractionType.ParallelTracks))
+            assigned[item.Type] = [TakeLatest()];
+        foreach (var item in items.Where(x => x.Type == ListeningInteractionType.ConsequenceChain))
+            assigned[item.Type] = [TakeLatest()];
+        foreach (var item in items.Where(x => x.Type == ListeningInteractionType.LogicPuzzle))
+            assigned[item.Type] = [TakeFitting(b => System.Text.RegularExpressions.Regex.Matches(b.Text,
+                @"(?i)trước|sau|đầu tiên|tiếp theo|cuối cùng|sáng|trưa|chiều|\d+ giờ").Count >= 3)];
+        foreach (var item in items.Where(x => x.Type == ListeningInteractionType.CompareTable))
+            assigned[item.Type] = [TakeFitting(b => CharacterNames(blocks.Where(block => block.EndOffset <= b.EndOffset).ToArray()).Take(2).Count() >= 2)];
+        foreach (var item in items.Where(x => x.Type == ListeningInteractionType.ProblemPlan))
+            assigned[item.Type] = [TakeFitting(b => System.Text.RegularExpressions.Regex.IsMatch(b.Text, @"(?i)cần|phải|khó|chỉ|không thể|mục tiêu"))];
         foreach (var item in items.Where(x => x.Type == ListeningInteractionType.RolePlay))
             assigned[item.Type] = [TakeFitting(b => dialogue.Contains(b.BlockId))];
         foreach (var item in items.Where(x => x.Type == ListeningInteractionType.WhoSaidIt))

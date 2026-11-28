@@ -20,6 +20,9 @@ ON CONFLICT ("Id") DO NOTHING;
 -- Bé Bình là hồ sơ tuổi 9 dùng thử bộ nghe của truyện 902; giữ tuổi đã nhập nếu khác.
 UPDATE child_profiles SET "Age" = 9 WHERE "Id" = 2 AND "Age" IS NULL;
 
+-- Bé Đạt (chủ hồ sơ parent_demo2) dùng bộ tuổi 10 của truyện 903.
+UPDATE child_profiles SET "Age" = 10 WHERE "Id" = 4 AND "Age" IS NULL;
+
 -- Bé chỉ nhận tương tác nghe theo tuổi thật trong hồ sơ (không đoán từ nhóm tuổi): hồ sơ mẫu chưa có tuổi
 -- được đặt tuổi nhỏ nhất của nhóm; giữ tuổi đã nhập nếu có.
 UPDATE child_profiles SET "Age" = CASE "AgeBand" WHEN 'Age_6_8' THEN 6 ELSE 9 END

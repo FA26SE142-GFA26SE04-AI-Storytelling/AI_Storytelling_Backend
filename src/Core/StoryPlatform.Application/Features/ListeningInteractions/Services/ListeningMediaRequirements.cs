@@ -10,6 +10,14 @@ public static class ListeningMediaRequirements
         IReadOnlyList<ListeningInteractionOption> options, IReadOnlyList<MediaAsset> assets)
     {
         var missing = new List<string>();
+        var ownAge10 = options.Where(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted).ToArray();
+        if (interaction.Type == ListeningInteractionType.ParallelTracks &&
+            ParallelTracksDefinition.TryParse(interaction.LayoutJson)?.IsValid(ownAge10.Count(x => x.Role == ListeningOptionRole.Node),
+                ownAge10.Count(x => x.Role == ListeningOptionRole.Card)) != true)
+            missing.Add($"{interaction.Id}:i:layout");
+        if (interaction.Type == ListeningInteractionType.LogicPuzzle &&
+            PuzzleLayout.TryParse(interaction.LayoutJson)?.IsValid(ownAge10.Count(x => x.Role == ListeningOptionRole.Fact)) != true)
+            missing.Add($"{interaction.Id}:i:layout");
         foreach (var part in ListeningAudioParts.For(interaction, options).Where(x => x.Required))
             if (FindAudio(assets, interaction.Id, part.OptionId, part.PartKey) is null)
                 missing.Add($"{interaction.Id}:{(part.OptionId is int optionId ? $"o{optionId}" : "i")}:{part.PartKey}");
@@ -43,6 +51,7 @@ public static class ListeningMediaRequirements
         interaction.Type is ListeningInteractionType.PicturePrediction or ListeningInteractionType.WhoSaidIt
             or ListeningInteractionType.FollowAction
             or ListeningInteractionType.RelationshipMap
+            or ListeningInteractionType.CompareTable or ListeningInteractionType.ParallelTracks
             or ListeningInteractionType.CharacterLetter ||
         interaction is { Type: ListeningInteractionType.Checkpoint, Kind: CheckpointKind.Literal };
 
@@ -50,7 +59,7 @@ public static class ListeningMediaRequirements
         IReadOnlyList<ListeningInteractionOption> options) => options
         .Where(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted && HasOptionImages(interaction) &&
             (interaction.Type != ListeningInteractionType.CharacterLetter || x.IsMatch) &&
-            (interaction.Type != ListeningInteractionType.RelationshipMap || x.Role == ListeningOptionRole.Node))
+            (interaction.Type is not (ListeningInteractionType.RelationshipMap or ListeningInteractionType.CompareTable or ListeningInteractionType.ParallelTracks) || x.Role == ListeningOptionRole.Node))
         .OrderBy(x => x.SortOrder);
 
     public static MediaAsset? FindAudio(IReadOnlyList<MediaAsset> assets, int interactionId, int? optionId, string partKey) =>

@@ -32,6 +32,9 @@ public static partial class ListeningInteractionRules
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
+            if (item.Type is >= ListeningInteractionType.LogicPuzzle and <= ListeningInteractionType.ParallelTracks &&
+                (context.TargetAge != 10 || context.AgeBand != AgeBand.Age_9_10))
+                errors.Add(new("SCHEMA_INVALID", i, "targetAge"));
             if (item.Type != context.Type) errors.Add(new("SCHEMA_INVALID", i, "type"));
             ValidateFields(item, i, errors);
             ValidateAnchor(item, i, context, seenAnchors, errors);
@@ -55,6 +58,11 @@ public static partial class ListeningInteractionRules
                 case ListeningInteractionType.RelationshipMap: ValidateRelationshipMap(item, i, context, errors); break;
                 case ListeningInteractionType.StoryEditor: ValidateStoryEditor(item, i, context, errors); break;
                 case ListeningInteractionType.WhatIf: ValidateWhatIf(item, i, context, errors); break;
+                case ListeningInteractionType.LogicPuzzle: ValidateLogicPuzzle(item, i, context, errors); break;
+                case ListeningInteractionType.CompareTable: ValidateCompareTable(item, i, context, errors); break;
+                case ListeningInteractionType.ProblemPlan: ValidateProblemPlan(item, i, context, errors); break;
+                case ListeningInteractionType.ConsequenceChain: ValidateConsequenceChain(item, i, context, errors); break;
+                case ListeningInteractionType.ParallelTracks: ValidateParallelTracks(item, i, context, errors); break;
                 case ListeningInteractionType.PicturePrediction when context.TargetAge == 6: ValidatePictureAge6(item, i, errors); break;
                 case ListeningInteractionType.CharacterLetter: ValidateCharacterLetter(item, i, context, errors); break;
                 case ListeningInteractionType.WhoSaidIt: ValidateWhoSaidIt(item, i, context, errors); break;
@@ -255,6 +263,13 @@ public static partial class ListeningInteractionRules
     // Các trường chữ của tương tác và option, kèm tên field JSON.
     private static IEnumerable<(string Field, string? Value)> TextFields(ListeningInteractionDraft item)
     {
+        if (item.Type == ListeningInteractionType.ParallelTracks && ParallelTracksDefinition.TryParse(item.LayoutJson) is { } layout)
+        {
+            yield return ("layout.crossExplanation", layout.CrossExplanation);
+            foreach (var track in layout.Tracks ?? [])
+                foreach (var entry in track?.Events ?? [])
+                    yield return ("layout.events.sourceQuote", entry?.SourceQuote);
+        }
         yield return ("question", item.Prompt);
         yield return ("targetLabel", item.TargetLabel);
         yield return ("characterName", item.CharacterName);
@@ -290,6 +305,11 @@ public static partial class ListeningInteractionRules
                 yield return ("matchFeedback", item.MatchFeedback);
                 yield return ("suggestFeedback", item.NoMatchFeedback);
                 break;
+            case ListeningInteractionType.LogicPuzzle:
+            case ListeningInteractionType.CompareTable:
+            case ListeningInteractionType.ProblemPlan:
+            case ListeningInteractionType.ConsequenceChain:
+            case ListeningInteractionType.ParallelTracks:
             case ListeningInteractionType.WhoSaidIt:
             case ListeningInteractionType.EventOrdering:
             case ListeningInteractionType.PictureSearch:
@@ -334,17 +354,18 @@ public static partial class ListeningInteractionRules
             if (present) errors.Add(new("SCHEMA_INVALID", index, field));
         }
         Forbid(item.Kind is not null && t != ListeningInteractionType.Checkpoint, "kind");
-        Forbid(item.Prompt is not null && t is not (ListeningInteractionType.Checkpoint or ListeningInteractionType.PicturePrediction or ListeningInteractionType.PictureSearch or ListeningInteractionType.FollowAction or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.SceneTitle or ListeningInteractionType.ThoughtBubble or ListeningInteractionType.CharacterTrial or ListeningInteractionType.FindWrongDetail or ListeningInteractionType.WhatIf), "question");
+        Forbid(item.Prompt is not null && t is not (ListeningInteractionType.Checkpoint or ListeningInteractionType.PicturePrediction or ListeningInteractionType.PictureSearch or ListeningInteractionType.FollowAction or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.SceneTitle or ListeningInteractionType.ThoughtBubble or ListeningInteractionType.CharacterTrial or ListeningInteractionType.FindWrongDetail or ListeningInteractionType.WhatIf or ListeningInteractionType.LogicPuzzle or ListeningInteractionType.CompareTable or ListeningInteractionType.ProblemPlan or ListeningInteractionType.ConsequenceChain or ListeningInteractionType.ParallelTracks), "question");
         Forbid(item.TargetLabel is not null && t != ListeningInteractionType.PictureSearch, "targetLabel");
-        Forbid(item.AcceptedOrdersJson is not null && t != ListeningInteractionType.SentenceBuilder, "acceptedOrders");
+        Forbid(item.AcceptedOrdersJson is not null && t is not (ListeningInteractionType.SentenceBuilder or ListeningInteractionType.ProblemPlan), "acceptedOrders");
+        Forbid(item.LayoutJson is not null && t is not (ListeningInteractionType.LogicPuzzle or ListeningInteractionType.ParallelTracks), "layout");
         Forbid(item.RelationsJson is not null && t != ListeningInteractionType.RelationshipMap, "relations");
         Forbid(item.SourceQuote is not null && t is ListeningInteractionType.EventOrdering or ListeningInteractionType.CharacterLetter or ListeningInteractionType.TrueFalse or ListeningInteractionType.FollowAction or ListeningInteractionType.AlternateReading or ListeningInteractionType.CauseEffect or ListeningInteractionType.SceneTitle, "sourceQuote");
         Forbid(item.CharacterName is not null && t is not (ListeningInteractionType.RolePlay or ListeningInteractionType.CharacterLetter or ListeningInteractionType.FollowAction or ListeningInteractionType.ThoughtBubble), "characterName");
         Forbid(item.BlankIndex is not null && t != ListeningInteractionType.CharacterLetter, "blankIndex");
         Forbid(item.HiddenWord is not null && t is not (ListeningInteractionType.FillBlank or ListeningInteractionType.FindWrongDetail), "hiddenWord");
-        Forbid(item.Hint is not null && t != ListeningInteractionType.FillBlank, "hint");
+        Forbid(item.Hint is not null && t is not (ListeningInteractionType.FillBlank or ListeningInteractionType.LogicPuzzle), "hint");
         Forbid(item.RevealOffset is not null && t != ListeningInteractionType.PicturePrediction, "revealBlockId");
-        Forbid(item.Explanation is not null && t is not (ListeningInteractionType.Checkpoint or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.SceneTitle or ListeningInteractionType.FindWrongDetail), "explanation");
+        Forbid(item.Explanation is not null && t is not (ListeningInteractionType.Checkpoint or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.SceneTitle or ListeningInteractionType.FindWrongDetail or ListeningInteractionType.LogicPuzzle), "explanation");
         Forbid(item.MatchFeedback is not null && t is ListeningInteractionType.Checkpoint or ListeningInteractionType.PicturePrediction, "matchFeedback");
         Forbid(item.NoMatchFeedback is not null && t is ListeningInteractionType.RolePlay or ListeningInteractionType.PicturePrediction or ListeningInteractionType.ReadAloud or ListeningInteractionType.CharacterLetter or ListeningInteractionType.AlternateReading or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.CauseEffect or ListeningInteractionType.SceneTitle or ListeningInteractionType.ThoughtBubble, "noMatchFeedback");
         Forbid(item.WaitFeedback is not null && t != ListeningInteractionType.PicturePrediction, "waitFeedback");
@@ -356,15 +377,15 @@ public static partial class ListeningInteractionRules
             var o = item.Options[j];
             Forbid(o.Feedback is not null && t is ListeningInteractionType.FillBlank or ListeningInteractionType.EventOrdering or ListeningInteractionType.CharacterLetter or ListeningInteractionType.WhoSaidIt or ListeningInteractionType.TrueFalse or ListeningInteractionType.FollowAction or ListeningInteractionType.SentenceBuilder or ListeningInteractionType.AlternateReading or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.CauseEffect or ListeningInteractionType.ThoughtBubble, OptionField(item, j, "feedback"));
             Forbid(o.IsMatch && t is ListeningInteractionType.FillBlank or ListeningInteractionType.EventOrdering or ListeningInteractionType.AlternateReading or ListeningInteractionType.CauseEffect, OptionField(item, j, "isMatch"));
-            Forbid(o.CorrectOrder is not null && t is not (ListeningInteractionType.EventOrdering or ListeningInteractionType.SentenceBuilder or ListeningInteractionType.AlternateReading or ListeningInteractionType.CauseEffect or ListeningInteractionType.StoryEditor), OptionField(item, j, "order"));
-            Forbid(o.Role != ListeningOptionRole.None && t is not (ListeningInteractionType.FollowAction or ListeningInteractionType.CauseEffect or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.RelationshipMap), OptionField(item, j, "role"));
+            Forbid(o.CorrectOrder is not null && t is not (ListeningInteractionType.EventOrdering or ListeningInteractionType.SentenceBuilder or ListeningInteractionType.AlternateReading or ListeningInteractionType.CauseEffect or ListeningInteractionType.StoryEditor or ListeningInteractionType.CompareTable or ListeningInteractionType.ConsequenceChain), OptionField(item, j, "order"));
+            Forbid(o.Role != ListeningOptionRole.None && t is not (ListeningInteractionType.FollowAction or ListeningInteractionType.CauseEffect or ListeningInteractionType.InferenceQuestion or ListeningInteractionType.RelationshipMap or ListeningInteractionType.LogicPuzzle or ListeningInteractionType.CompareTable or ListeningInteractionType.ProblemPlan or ListeningInteractionType.ConsequenceChain or ListeningInteractionType.ParallelTracks), OptionField(item, j, "role"));
             Forbid(o.Speaker is not null && t != ListeningInteractionType.AlternateReading, OptionField(item, j, "speaker"));
             Forbid(o.Emotion is not null && t != ListeningInteractionType.ThoughtBubble, OptionField(item, j, "emotion"));
-            Forbid(o.SourceQuote is not null && t is not (ListeningInteractionType.EventOrdering or ListeningInteractionType.CauseEffect), OptionField(item, j, "sourceQuote"));
-            var optionHasPicture = t is ListeningInteractionType.PicturePrediction or ListeningInteractionType.WhoSaidIt or ListeningInteractionType.CharacterLetter or ListeningInteractionType.FollowAction or ListeningInteractionType.TrueFalse or ListeningInteractionType.RelationshipMap ||
+            Forbid(o.SourceQuote is not null && t is not (ListeningInteractionType.EventOrdering or ListeningInteractionType.CauseEffect or ListeningInteractionType.LogicPuzzle or ListeningInteractionType.CompareTable or ListeningInteractionType.ConsequenceChain or ListeningInteractionType.ParallelTracks), OptionField(item, j, "sourceQuote"));
+            var optionHasPicture = t is ListeningInteractionType.PicturePrediction or ListeningInteractionType.WhoSaidIt or ListeningInteractionType.CharacterLetter or ListeningInteractionType.FollowAction or ListeningInteractionType.TrueFalse or ListeningInteractionType.RelationshipMap or ListeningInteractionType.CompareTable or ListeningInteractionType.ParallelTracks ||
                 t == ListeningInteractionType.Checkpoint && item.Kind == CheckpointKind.Literal;
             Forbid(o.ImageDescription is not null && !optionHasPicture, OptionField(item, j, "imageDescription"));
-            Forbid(o.Counterpoint is not null && t != ListeningInteractionType.CharacterTrial, OptionField(item, j, "counterpoint"));
+            Forbid(o.Counterpoint is not null && t is not (ListeningInteractionType.CharacterTrial or ListeningInteractionType.ProblemPlan), OptionField(item, j, "counterpoint"));
             Forbid(string.IsNullOrWhiteSpace(o.Text), OptionField(item, j, "text"));
         }
     }

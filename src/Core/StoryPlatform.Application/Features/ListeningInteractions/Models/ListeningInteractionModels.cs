@@ -61,6 +61,7 @@ public sealed record ListeningInteractionDraft
     public string? TargetLabel { get; init; }
     public string? AcceptedOrdersJson { get; init; }
     public string? RelationsJson { get; init; }
+    public string? LayoutJson { get; init; }
     public int? SourceStart { get; init; }
     public int? SourceEnd { get; init; }
     /// <summary>ReadAloud: block containing the passage, used to resolve its offsets.</summary>

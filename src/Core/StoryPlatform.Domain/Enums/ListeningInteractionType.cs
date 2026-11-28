@@ -24,5 +24,10 @@ public enum ListeningInteractionType
     FindWrongDetail = 19,
     RelationshipMap = 20,
     StoryEditor = 21,
-    WhatIf = 22
+    WhatIf = 22,
+    LogicPuzzle = 23,
+    CompareTable = 24,
+    ProblemPlan = 25,
+    ConsequenceChain = 26,
+    ParallelTracks = 27
 }

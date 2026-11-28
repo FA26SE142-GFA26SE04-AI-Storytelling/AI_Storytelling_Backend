@@ -7,5 +7,6 @@ public enum ListeningOptionRole
     Target = 2,
     Clue = 3,
     Node = 4,
-    Card = 5
+    Card = 5,
+    Fact = 6
 }

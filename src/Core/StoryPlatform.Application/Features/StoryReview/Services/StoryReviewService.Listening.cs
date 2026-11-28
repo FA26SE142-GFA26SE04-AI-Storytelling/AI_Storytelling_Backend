@@ -191,7 +191,7 @@ public sealed partial class StoryReviewService
         if (story.Source != StorySource.Ai || story.OutputMode != StoryOutputMode.Learning ||
             !ListeningInteractionGenerator.HasPlan(version.Content, ListeningInteractionGenerator.ToAgeBand(story.AgeBand)))
             return new(false, null, null, null);
-        var ages = ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand));
+        var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge);
         var scopes = new List<ListeningScope>();
         var items = new List<ListeningSavedItem>();
         var issues = new List<ListeningIssue>();
@@ -205,10 +205,24 @@ public sealed partial class StoryReviewService
             items.AddRange(inspection.Items.Where(x => x.Interaction.TargetAge == age));
             issues.AddRange(inspection.Issues);
         }
-        // Keep tagged future-age content visible to reviewers without making unbuilt ages a publication requirement.
+        // Supplemental built sets still pass all validation before the reviewer can confirm them.
         var extraRows = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
             x => x.StoryVersionId == version.Id && x.ParentStoryPackageId == null && x.TargetAge != null && !x.IsDeleted, cancellationToken: ct);
-        var extra = extraRows.Where(x => x.TargetAge.HasValue && !ages.Contains(x.TargetAge.Value)).ToArray();
+        var supplementalAges = extraRows.Select(x => x.TargetAge!.Value).Distinct()
+            .Where(age => !ages.Contains(age) && ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(age))
+            .Order().ToArray();
+        foreach (var age in supplementalAges)
+        {
+            ListeningScope scope;
+            try { scope = await _listening.LoadScopeAsync(story, version, ct, age); }
+            catch (ConflictException ex) { return new(true, null, null, ex.Message); }
+            scopes.Add(scope);
+            var inspection = await _listening.InspectAsync(scope, ct);
+            items.AddRange(inspection.Items.Where(x => x.Interaction.TargetAge == age));
+            issues.AddRange(inspection.Issues);
+        }
+        // Unbuilt future-age content remains visible without becoming a publication requirement.
+        var extra = extraRows.Where(x => x.TargetAge.HasValue && !ages.Contains(x.TargetAge.Value) && !supplementalAges.Contains(x.TargetAge.Value)).ToArray();
         if (extra.Length > 0)
         {
             var extraIds = extra.Select(x => x.Id).ToList();
@@ -229,6 +243,9 @@ public sealed partial class StoryReviewService
         StoryId = storyId,
         VersionId = versionId,
         Required = state.Required,
+        ShortfallReason = state.Scopes.Any(s => s.Plan.ShortfallReason is not null)
+            ? string.Join(" ", state.Scopes.Where(s => s.Plan.ShortfallReason is not null)
+                .Select(s => $"Tuổi {s.TargetAge}: {s.Plan.ShortfallReason}")) : null,
         Reviewed = _reviewCompletionStore?.IsListeningReviewed(storyId, versionId) ?? false,
         Plan = state.Scopes.SelectMany(s => s.Plan.Items.Select(p => new ListeningPlanItemDto { TargetAge = s.TargetAge, Type = p.Type.ToString(), Count = p.Count, Zones = p.Zones })).ToList(),
         Items = state.Inspection?.Items.OrderBy(x => x.Interaction.TargetAge).Select(ToListeningItemDto).ToList() ?? [],
@@ -295,8 +312,8 @@ public sealed partial class StoryReviewService
     {
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
         if (story.Source != StorySource.Ai) throw new ConflictException("LISTENING_NOT_SUPPORTED");
-        var ages = ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand));
-        if (ages.Count == 0 || targetAge.HasValue && !ages.Contains(targetAge.Value)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge);
+        if (ages.Count == 0 || targetAge.HasValue && !ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(targetAge.Value)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, targetAge ?? ages[0]);
         IReadOnlyList<ListeningInteractionDraft> drafts;
         try

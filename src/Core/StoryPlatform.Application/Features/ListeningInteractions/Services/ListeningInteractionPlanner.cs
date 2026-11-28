@@ -7,14 +7,38 @@ namespace StoryPlatform.Application.Features.ListeningInteractions.Services;
 /// <summary>Plans independent listening interaction sets for each exact age.</summary>
 public static class ListeningInteractionPlanner
 {
-    public static ListeningInteractionPlan Create(int targetAge, IReadOnlyList<StoryTextBlock> blocks) => targetAge switch
+    public static ListeningInteractionPlan Create(int targetAge, IReadOnlyList<StoryTextBlock> blocks)
     {
-        6 => CreateAge6(blocks) with { TargetAge = 6 },
-        7 => CreateAge7(blocks) with { TargetAge = 7 },
-        8 => CreateAge8(blocks) with { TargetAge = 8 },
-        9 => CreateAge9(blocks) with { TargetAge = 9 },
-        _ => ListeningInteractionPlan.Empty with { TargetAge = targetAge }
-    };
+        var plan = targetAge switch
+        {
+            6 => CreateAge6(blocks) with { TargetAge = 6 },
+            7 => CreateAge7(blocks) with { TargetAge = 7 },
+            8 => CreateAge8(blocks) with { TargetAge = 8 },
+            9 => CreateAge9(blocks) with { TargetAge = 9 },
+            _ => ListeningInteractionPlan.Empty with { TargetAge = targetAge }
+        };
+        if (!ListeningAgeSets.HasOwnSet(targetAge) || plan.Items.Sum(x => x.Count) >= 5) return plan;
+        var reasons = new List<string>();
+        if (blocks.Count < 6)
+            reasons.Add($"Truyện có {blocks.Count} đoạn nên chỉ đủ chỗ cho {Math.Max(0, blocks.Count - 1)} tương tác. Cần ít nhất 6 đoạn để đủ 5.");
+        if (targetAge is 6 or 8 && FindDialogueBlockIds(blocks).Count == 0)
+            reasons.Add("Truyện thiếu lời thoại để tạo tương tác cần hội thoại.");
+        if (!HasNamedCharacter(blocks) && targetAge is 6 or 7 or 8 or 9)
+            reasons.Add("Truyện thiếu nhân vật có tên để tạo tương tác về nhân vật.");
+        return plan with { ShortfallReason = string.Join(" ", reasons) };
+    }
+
+    // Dấu hiệu tên viết hoa trong văn bản tiếng Việt; bỏ các từ mở câu thông dụng.
+    private static bool HasNamedCharacter(IReadOnlyList<StoryTextBlock> blocks)
+    {
+        string[] sentenceWords = ["Một", "Ngày", "Hôm", "Sáng", "Chiều", "Tối", "Sau", "Khi", "Rồi", "Và", "Nhưng",
+            "Cuối", "Trong", "Ngoài", "Bỗng", "Đó", "Đoạn", "Ai", "Con", "Các", "Có", "Không", "Cả", "Mọi", "Chúng", "Nó",
+            "Bên", "Dưới", "Trên", "Chú", "Bạn", "Cậu", "Cô", "Bác", "Đến", "Bé", "Thế", "Từ", "Mỗi", "Vì", "Vừa", "Thật", "Cùng", "Tất", "Những",
+            "The", "An", "It", "They", "He", "She", "We", "Then", "Once", "One", "In", "At", "On", "There", "But", "That", "This"];
+        return blocks.SelectMany(b => System.Text.RegularExpressions.Regex.Matches(b.Text, @"\b\p{Lu}\p{Ll}+\b")
+                .Select(m => m.Value))
+            .Any(word => !sentenceWords.Contains(word, StringComparer.Ordinal));
+    }
 
     private static ListeningInteractionPlan CreateAge6(IReadOnlyList<StoryTextBlock> blocks)
     {
@@ -23,10 +47,11 @@ public static class ListeningInteractionPlanner
         var dialogue = FindDialogueBlockIds(blocks);
         var hasDialogue = dialogue.Count > 0;
         var order = new List<ListeningInteractionType> { ListeningInteractionType.Checkpoint };
-        if (hasDialogue) order.Add(ListeningInteractionType.RolePlay);
-        order.Add(ListeningInteractionType.CharacterLetter);
+        var hasCharacter = HasNamedCharacter(blocks);
+        if (hasDialogue && hasCharacter) order.Add(ListeningInteractionType.RolePlay);
+        if (hasCharacter) order.Add(ListeningInteractionType.CharacterLetter);
         order.Add(ListeningInteractionType.PicturePrediction);
-        if (hasDialogue) order.Add(ListeningInteractionType.WhoSaidIt);
+        if (hasDialogue && hasCharacter) order.Add(ListeningInteractionType.WhoSaidIt);
         var chosen = order.Take(slots).ToList();
         var literals = 1 + (!hasDialogue && slots > chosen.Count ? 1 : 0);
         var items = chosen.Select(type => type == ListeningInteractionType.Checkpoint
@@ -41,7 +66,8 @@ public static class ListeningInteractionPlanner
         if (slots == 0) return ListeningInteractionPlan.Empty;
         ListeningInteractionType[] priority = [ListeningInteractionType.PictureSearch, ListeningInteractionType.TrueFalse,
             ListeningInteractionType.SentenceBuilder, ListeningInteractionType.FollowAction, ListeningInteractionType.EventOrdering];
-        var items = priority.Take(slots).Select(type => new ListeningPlanItem(type, 1)).ToArray();
+        var items = priority.Where(type => type != ListeningInteractionType.FollowAction || HasNamedCharacter(blocks))
+            .Take(slots).Select(type => new ListeningPlanItem(type, 1)).ToArray();
         var dialogue = FindDialogueBlockIds(blocks);
         return new(slots, AssignZones(items, blocks, dialogue, 7), dialogue);
     }
@@ -56,15 +82,16 @@ public static class ListeningInteractionPlanner
         if (dialogue.Count > 0) order.Add(new(ListeningInteractionType.AlternateReading, 1));
         order.Add(new(ListeningInteractionType.InferenceQuestion, dialogue.Count > 0 ? 1 : Math.Min(2, slots)));
         order.Add(new(ListeningInteractionType.SceneTitle, 1));
-        order.Add(new(ListeningInteractionType.ThoughtBubble, 1));
+        if (HasNamedCharacter(blocks)) order.Add(new(ListeningInteractionType.ThoughtBubble, 1));
         order.Add(new(ListeningInteractionType.CauseEffect, 1));
         var items = new List<ListeningPlanItem>();
         var used = 0;
         foreach (var item in order)
         {
-            if (used + item.Count > slots) break;
-            items.Add(item);
-            used += item.Count;
+            if (used == slots) break;
+            var chosen = item with { Count = Math.Min(item.Count, slots - used) };
+            items.Add(chosen);
+            used += chosen.Count;
         }
         return new(slots, AssignZones(items, blocks, dialogue, 8), dialogue);
     }
@@ -76,7 +103,9 @@ public static class ListeningInteractionPlanner
         ListeningInteractionType[] priority = [ListeningInteractionType.FindWrongDetail,
             ListeningInteractionType.RelationshipMap, ListeningInteractionType.StoryEditor,
             ListeningInteractionType.CharacterTrial, ListeningInteractionType.WhatIf];
-        var items = priority.Take(slots).Select(type => new ListeningPlanItem(type, 1)).ToArray();
+        var items = priority.Where(type => HasNamedCharacter(blocks) ||
+                type is not (ListeningInteractionType.RelationshipMap or ListeningInteractionType.CharacterTrial))
+            .Take(slots).Select(type => new ListeningPlanItem(type, 1)).ToArray();
         var dialogue = FindDialogueBlockIds(blocks);
         return new(slots, AssignZones(items, blocks, dialogue, 9), dialogue);
     }

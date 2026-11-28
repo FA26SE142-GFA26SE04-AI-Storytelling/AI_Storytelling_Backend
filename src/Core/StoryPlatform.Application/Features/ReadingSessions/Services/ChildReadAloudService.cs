@@ -65,7 +65,7 @@ public class ChildReadAloudService : IChildReadAloudService
         var manifest = package is null ? null : JsonSerializer.Deserialize<ParentPackageManifest>(package.ManifestJson, ParentPackageContext.Json);
         var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);
         if (profile is null || profile.IsDeleted) throw new NotFoundException("Hồ sơ trẻ", childProfileId);
-        var childAge = ListeningAgeSets.AgeFor(profile.Age, profile.AgeBand);
+        var childAge = ListeningAgeSets.AgeFor(profile.Age);
         var interaction = await _unitOfWork.Repository<ListeningInteraction>().GetByIdAsync(interactionId, ct);
         if (interaction == null || interaction.IsDeleted || interaction.TargetAge != childAge
             || interaction.Type is not (ListeningInteractionType.ReadAloud or ListeningInteractionType.RolePlay or

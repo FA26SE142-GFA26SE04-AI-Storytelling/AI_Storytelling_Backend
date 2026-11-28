@@ -21,6 +21,7 @@ public static partial class UserFacingMessages
 
     private static readonly Dictionary<string, string> Codes = new(StringComparer.Ordinal)
     {
+        ["CHILD_AGE_REQUIRED"] = "Bé chưa có tuổi cụ thể. Vào Hồ sơ bé để chọn tuổi trước khi tạo truyện tương tác.",
         // Chung
         ["PAGINATION_INVALID"] = "Trang dữ liệu yêu cầu không hợp lệ.",
         ["INVALID_PAGE"] = "Trang dữ liệu yêu cầu không hợp lệ.",

@@ -5272,6 +5272,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
+                    b.Property<int?>("ListeningTargetAge")
+                        .HasColumnType("integer");
+
                     b.Property<string>("MoralLesson")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");

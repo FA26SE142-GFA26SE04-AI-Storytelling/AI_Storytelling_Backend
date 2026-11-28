@@ -247,6 +247,18 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task Readiness_TargetAgeDoesNotRequireOtherAgeSets()
+    {
+        var uow = Seed();
+        SeedCheckpoint(uow);
+        Assert.True((await Create(uow).RunPackageAsync()).Success);
+        ConfigureAge6Readiness(uow);
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        uow.Items<ListeningInteraction>().Single(x => x.Id == 70).TargetAge = 6;
+        Assert.Empty((await new MediaReadinessService(uow).CheckAsync(10, null)).MissingListeningMedia);
+    }
+
+    [Fact]
     public async Task Readiness_RequiresBoundSceneAndPassedPicturePredictionImages()
     {
         var uow = Seed();

@@ -27,7 +27,7 @@ public sealed class ChildFreeAnswerService(IUnitOfWork unitOfWork, IMediaStorage
         var interaction = await unitOfWork.Repository<ListeningInteraction>().GetByIdAsync(interactionId, ct);
         if (profile is null || interaction is null || interaction.IsDeleted || interaction.StorySceneId is null ||
             interaction.StoryVersionId != session.StoryVersionId || interaction.ParentStoryPackageId != session.ParentStoryPackageId ||
-            interaction.TargetAge != ListeningAgeSets.AgeFor(profile.Age, profile.AgeBand) ||
+            interaction.TargetAge != ListeningAgeSets.AgeFor(profile.Age) ||
             interaction.Type is not (ListeningInteractionType.CharacterTrial or ListeningInteractionType.WhatIf))
             throw new NotFoundException("Tương tác", interactionId);
         var package = await ParentStoryPackageReader.ForSessionAsync(unitOfWork, session, ct);

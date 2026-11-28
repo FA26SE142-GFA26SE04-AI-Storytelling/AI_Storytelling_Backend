@@ -302,8 +302,11 @@ public sealed class LearningArtifactService : ILearningArtifactService
     {
         // Gói sắp đổi: bỏ xác nhận cũ ngay từ đầu, kể cả khi giữa chừng có loại hỏng.
         _reviewCompletionStore?.ClearListeningReviewed(story.Id, version.Id);
-        var ages = ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand));
-        if (targetAge is { } requested && !ages.Contains(requested)) throw new ConflictException("LISTENING_TARGET_AGE_INVALID");
+        var band = ListeningInteractionGenerator.ToAgeBand(story.AgeBand);
+        if (targetAge is { } requested && !ListeningAgeSets.TargetAgesFor(band).Contains(requested))
+            throw new ConflictException("LISTENING_TARGET_AGE_INVALID");
+        var ages = targetAge is int ageRequested ? new[] { ageRequested }
+            : ListeningAgeSets.RequiredAgesFor(band, story.ListeningTargetAge);
         var count = 0;
         foreach (var age in ages.Where(a => targetAge is null || a == targetAge))
         {

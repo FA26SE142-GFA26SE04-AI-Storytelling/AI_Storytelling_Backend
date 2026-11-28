@@ -164,6 +164,7 @@ public sealed record ValidationCheckDto
 
 public sealed record ListeningReviewDto
 {
+    public string? ShortfallReason { get; init; }
     public int StoryId { get; init; }
     public int VersionId { get; init; }
     /// <summary>false = truyện không có tương tác (1 đoạn, ReadingMediaOnly hoặc không do AI sinh).</summary>

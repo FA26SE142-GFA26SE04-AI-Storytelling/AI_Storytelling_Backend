@@ -393,6 +393,7 @@ public sealed class Phase1To4SequentialWorkflowTests
             OwnerUserId = 1,
             Nickname = "Mây",
             AgeBand = AgeBand.Age_6_8,
+            Age = 6,
             Language = "vi",
             Status = ChildProfileStatus.Active
         });

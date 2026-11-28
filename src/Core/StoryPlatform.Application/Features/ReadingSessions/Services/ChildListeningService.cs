@@ -818,7 +818,7 @@ public class ChildListeningService : IChildListeningService
         var parentPackage = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
         var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);
         if (profile is null || profile.IsDeleted) throw new NotFoundException("Hồ sơ trẻ", childProfileId);
-        var childAge = ListeningAgeSets.AgeFor(profile.Age, profile.AgeBand);
+        var childAge = ListeningAgeSets.AgeFor(profile.Age);
         var versionId = session.StoryVersionId ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
         var interaction = await _unitOfWork.Repository<ListeningInteraction>().FirstOrDefaultAsync(
             value => value.Id == interactionId && value.StoryVersionId == versionId && value.ParentStoryPackageId == session.ParentStoryPackageId && !value.IsDeleted, cancellationToken: ct);

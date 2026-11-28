@@ -9,6 +9,20 @@ namespace StoryPlatform.UnitTests.Features.ListeningInteractions;
 
 public sealed class ListeningInteractionModelTests
 {
+    [Fact]
+    public void StoryListeningAge_IsNullableWithoutAnIndex_AndMigrationOnlyAddsTheColumn()
+    {
+        using var db = MetadataOnly();
+        var entity = db.Model.FindEntityType(typeof(Story))!;
+        Assert.True(entity.FindProperty(nameof(Story.ListeningTargetAge))!.IsNullable);
+        Assert.DoesNotContain(entity.GetIndexes(), index => index.Properties.Any(p => p.Name == nameof(Story.ListeningTargetAge)));
+        var migration = new StoryPlatform.Infrastructure.Migrations.AddStoryListeningTargetAge();
+        var column = Assert.IsType<Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation>(Assert.Single(migration.UpOperations));
+        Assert.Equal("stories", column.Table);
+        Assert.Equal("ListeningTargetAge", column.Name);
+        Assert.True(column.IsNullable);
+        Assert.Null(column.DefaultValue);
+    }
     private static ApplicationDbContext MetadataOnly() => new(new DbContextOptionsBuilder<ApplicationDbContext>()
         .UseNpgsql("Host=localhost;Database=metadata_only;Username=unused;Password=unused").Options);
 

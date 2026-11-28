@@ -253,7 +253,7 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 state.Completed = state.Completed.Append("learning").ToArray();
             }, state, ct);
         }
-        foreach (var targetAge in c.Listening ? ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand)) : [])
+        foreach (var targetAge in c.Listening && ListeningAgeSets.HasOwnSet(audience.ChildAge) ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), audience.ChildAge) : [])
         {
             var scope = ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id };
             if (scope.Plan.Items.Count == 0) throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
@@ -273,7 +273,7 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 }, state, ct);
             }
         }
-        foreach (var targetAge in c.Listening ? ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand)) : [])
+        foreach (var targetAge in c.Listening && ListeningAgeSets.HasOwnSet(audience.ChildAge) ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), audience.ChildAge) : [])
             if (!(await listening.InspectAsync(ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id }, ct)).Valid)
                 throw new ConflictException("LISTENING_PACKAGE_INVALID");
         await Finish(job, token, p, async (_, package) =>

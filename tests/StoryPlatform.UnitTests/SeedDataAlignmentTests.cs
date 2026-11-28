@@ -25,18 +25,19 @@ public sealed class SeedDataAlignmentTests
     [InlineData(7)]
     [InlineData(8)]
     [InlineData(9)]
+    [InlineData(10)]
     public void ListeningSeed_PassesTheRulesOfItsAge(int age)
     {
         var inserts = ReadInserts();
         var content = ListeningTestStory.Content;
-        if (age == 9)
+        if (age is 9 or 10)
         {
-            var raw = Rows(inserts, "story_versions").Single(row => row["Id"] == "902")["Content"];
+            var raw = Rows(inserts, "story_versions").Single(row => row["Id"] == (age == 10 ? "903" : "902"))["Content"];
             Assert.StartsWith("E'", raw);
             content = raw[2..^1].Replace("\\n", "\n", StringComparison.Ordinal).Replace("''", "'", StringComparison.Ordinal);
         }
         var blocks = new StoryBlockParser().Parse(content);
-        Assert.Equal(age == 9 ? [98, 201, 341, 442, 529, 611] : [44, 148, 197, 231, 256, 296],
+        Assert.Equal(age == 9 ? [98, 201, 341, 442, 529, 611] : age == 10 ? [187, 331, 468, 606, 730, 801] : [44, 148, 197, 231, 256, 296],
             blocks.Select(b => b.EndOffset));
         var optionRows = Rows(inserts, "listening_interaction_options");
         string? Text(Dictionary<string, string> row, string column) => row.TryGetValue(column, out var raw) ? StringLiteral(raw) : null;
@@ -68,13 +69,13 @@ public sealed class SeedDataAlignmentTests
                 Kind = Text(row, "Kind") is { } kind ? Enum.Parse<CheckpointKind>(kind) : null,
                 Prompt = Text(row, "Prompt"), SourceQuote = Text(row, "SourceQuote"), CharacterName = Text(row, "CharacterName"),
                 Explanation = Text(row, "Explanation"), HiddenWord = Text(row, "HiddenWord"),
-                RelationsJson = Text(row, "RelationsJson"),
+                RelationsJson = Text(row, "RelationsJson"), LayoutJson = Text(row, "LayoutJson"),
                 BlankIndex = Number(row, "BlankIndex"), TargetLabel = Text(row, "TargetLabel"),
                 AcceptedOrdersJson = Text(row, "AcceptedOrdersJson"), MatchFeedback = Text(row, "MatchFeedback"),
                 NoMatchFeedback = Text(row, "NoMatchFeedback"), WaitFeedback = Text(row, "WaitFeedback"), Options = options
             };
             var mapped = ListeningInteractionMapper.Resolve([draft], content, blocks);
-            var context = ListeningTestStory.Context(type, 1, age == 9 ? AgeBand.Age_9_10 : AgeBand.Age_6_8)
+            var context = ListeningTestStory.Context(type, 1, age >= 9 ? AgeBand.Age_9_10 : AgeBand.Age_6_8)
                 with { TargetAge = age, Content = content, Blocks = blocks, GroundingSource = content, Zones = [] };
             var errors = mapped.Errors.Concat(ListeningInteractionRules.Validate(mapped.Items, context)).Select(e => $"{e.Code}@{e.Field}").ToArray();
             Assert.True(errors.Length == 0, $"seed interaction {id} ({type}, age {age}) violates: {string.Join(", ", errors)}");

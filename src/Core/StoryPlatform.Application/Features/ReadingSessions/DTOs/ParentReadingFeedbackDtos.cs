@@ -30,13 +30,19 @@ public sealed record ParentListeningLineDto(
 
 public sealed record ParentListeningChoiceDto(int? SelectedOptionId, string? AnswerText, bool? IsMatch, DateTime AnsweredAt)
 {
+    public IReadOnlyList<ParentListeningPlacementDto> Placements { get; init; } = [];
     public bool? Truth { get; init; }
     public int? ActionTargetOptionId { get; init; }
     public IReadOnlyList<int>? OrderedOptionIds { get; init; }
 }
 
 public sealed record ParentListeningTapDto(double X, double Y, bool? IsMatch, DateTime AnsweredAt);
-public sealed record ParentListeningPlacementDto(int EdgeIndex, int CardOptionId, string? CardText, bool? Matched);
+public sealed record ParentListeningPlacementDto(int EdgeIndex, int CardOptionId, string? CardText, bool? Matched)
+{
+    public string? SlotKey { get; init; }
+    public string? Positive { get; init; }
+    public string? Limitation { get; init; }
+}
 
 public class ParentReadingFeedbackQueryDto
 {

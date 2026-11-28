@@ -117,3 +117,15 @@ VALUES
     (939, 900, 'CauseEffect', 8, 231, NULL, NULL, NULL, NULL,
         NULL, NULL, 'Con nối giỏi quá!', NOW() - INTERVAL '1 day', false)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO listening_interactions (
+    "Id", "StoryVersionId", "Type", "TargetAge", "AnchorOffset", "Prompt", "SourceQuote", "SourceStart", "SourceEnd", "Explanation", "LayoutJson", "AcceptedOrdersJson", "MatchFeedback", "NoMatchFeedback", "CreatedAt", "IsDeleted"
+)
+VALUES
+    (945, 903, 'LogicPuzzle', 10, 187, 'Ai đến bến trước Minh?', NULL, NULL, NULL, 'Lan đến trước, sau Lan mới tới Minh nên Lan đến đầu tiên.', '{"usedFacts": [1, 2]}', NULL, 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false),
+    (946, 903, 'CompareTable', 10, 468, 'Lan và Minh có đặc điểm nào?', NULL, NULL, NULL, NULL, NULL, NULL, 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false),
+    (947, 903, 'ProblemPlan', 10, 331, 'Lan cần đưa giỏ qua suối và giữ giỏ khô. Chỉ có ba tấm ván và một cuộn dây. Con giúp Lan lập kế hoạch nhé.', NULL, NULL, NULL, NULL, NULL, '[[1,2,3,4],[1,3,2,4]]', 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false),
+    (948, 903, 'ConsequenceChain', 10, 606, 'Sau khi Minh kéo dây, chuyện gì nối tiếp?', 'Lan đặt tấm ván xuống nước.', 468, 495, NULL, NULL, NULL, 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false),
+    (949, 903, 'ParallelTracks', 10, 730, 'Lan và Minh đã cùng đưa giỏ về nhà thế nào?', NULL, NULL, NULL, NULL, '{"tracks": [{"nodeIndex": 1, "events": [{"position": 1, "sourceQuote": "Lan mặc áo đỏ.", "cardIndex": null}, {"position": 2, "sourceQuote": "", "cardIndex": 1}, {"position": 3, "sourceQuote": "Lan nhờ bác thợ kiểm tra dây.", "cardIndex": null}, {"position": 4, "sourceQuote": "", "cardIndex": 2}, {"position": 5, "sourceQuote": "Lan cảm ơn bác thợ.", "cardIndex": null}]}, {"nodeIndex": 2, "events": [{"position": 1, "sourceQuote": "Minh mặc áo xanh.", "cardIndex": null}, {"position": 2, "sourceQuote": "", "cardIndex": 3}, {"position": 3, "sourceQuote": "Minh nhờ bác thợ kiểm tra ván.", "cardIndex": null}, {"position": 4, "sourceQuote": "", "cardIndex": 4}, {"position": 5, "sourceQuote": "Minh cất dây gọn gàng.", "cardIndex": null}]}], "meetingCardIndex": 5, "crossExplanation": "Vì Lan kéo giỏ nên Minh đỡ được giỏ, hai bạn cùng mang về nhà.", "crossLinks": [{"fromRow": 1, "toRow": 2}]}', NULL, 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false)
+ON CONFLICT ("Id") DO NOTHING;

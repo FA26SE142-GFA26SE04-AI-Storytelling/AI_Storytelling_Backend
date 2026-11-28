@@ -41,3 +41,13 @@ INSERT INTO quiz_items ("Id", "StoryVersionId", "Type", "Question", "Choices", "
 VALUES
     (101, 1, 'TrueFalse', 'Chú Thỏ sống trong khu rừng.', '["Dung","Sai"]', 'Dung', NOW(), false)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO quiz_items (
+    "Id", "StoryVersionId", "Type", "Question", "Choices", "CorrectAnswer", "CreatedAt", "IsDeleted"
+)
+VALUES
+    (913, 903, 'MultipleChoice', 'Ai đến bến trước Minh?', '["Lan","Minh","Bác thợ"]', 'Lan', NOW() - INTERVAL '1 day', false),
+    (914, 903, 'TrueFalse', 'Lan và Minh đều đội mũ.', '["Đúng","Sai"]', 'Đúng', NOW() - INTERVAL '1 day', false),
+    (915, 903, 'ShortAnswer', 'Hai bạn nhờ ai kiểm tra dây và ván?', NULL, 'Bác thợ', NOW() - INTERVAL '1 day', false)
+ON CONFLICT ("Id") DO NOTHING;

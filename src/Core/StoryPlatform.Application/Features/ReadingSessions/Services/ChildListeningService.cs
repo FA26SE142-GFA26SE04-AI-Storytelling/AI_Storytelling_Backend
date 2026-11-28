@@ -11,7 +11,7 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.ReadingSessions.Services;
 
 /// <summary>Trẻ trả lời tương tác lúc nghe (spec 8.3). Không chấm điểm, không đụng EXP, badge, quiz.</summary>
-public class ChildListeningService : IChildListeningService
+public partial class ChildListeningService : IChildListeningService
 {
     public const string AnswerInvalidCode = "LISTENING_ANSWER_INVALID";
     public const string SessionClosedCode = "LISTENING_SESSION_CLOSED";
@@ -83,6 +83,7 @@ public class ChildListeningService : IChildListeningService
         SubmitListeningAttemptRequestDto request, CancellationToken ct)
     {
         var interaction = context.Interaction;
+        if (ChildListeningContent.IsAge10Type(interaction.Type)) return await AnswerAge10Async(context, request, ct);
         // Loại khác Sắp xếp: mỗi phiên ghi một lần, gửi lại thì trả kết quả cũ (audio vẫn ký như lần đầu).
         var finished = interaction.Type == ListeningInteractionType.TrueFalse
             ? TrueFalseComplete(context)
@@ -321,6 +322,22 @@ public class ChildListeningService : IChildListeningService
         if (result.EdgeResults is not null)
             result.EdgeResults = (await Task.WhenAll(result.EdgeResults.Select(async edge =>
                 edge with { ExplanationAudioUrl = await _mediaUrls.SignAsync(edge.ExplanationAudioUrl, ct) }))).ToList();
+        result.CrossExplanationAudioUrl = await _mediaUrls.SignAsync(result.CrossExplanationAudioUrl, ct);
+        if (result.CardResults is not null)
+            result.CardResults = (await Task.WhenAll(result.CardResults.Select(async card =>
+                card with { FeedbackAudioUrl = await _mediaUrls.SignAsync(card.FeedbackAudioUrl, ct) }))).ToList();
+        if (result.LinkResults is not null)
+            result.LinkResults = (await Task.WhenAll(result.LinkResults.Select(async slot =>
+                slot with { FeedbackAudioUrl = await _mediaUrls.SignAsync(slot.FeedbackAudioUrl, ct) }))).ToList();
+        if (result.SlotResults is not null)
+            result.SlotResults = (await Task.WhenAll(result.SlotResults.Select(async slot =>
+                slot with { FeedbackAudioUrl = await _mediaUrls.SignAsync(slot.FeedbackAudioUrl, ct) }))).ToList();
+        if (result.PlanSteps is not null)
+            result.PlanSteps = (await Task.WhenAll(result.PlanSteps.Select(async step => step with
+            { PositiveAudioUrl = await _mediaUrls.SignAsync(step.PositiveAudioUrl, ct), LimitationAudioUrl = await _mediaUrls.SignAsync(step.LimitationAudioUrl, ct) }))).ToList();
+        if (result.DistractorExplanations is not null)
+            result.DistractorExplanations = (await Task.WhenAll(result.DistractorExplanations.Select(async item =>
+                item with { AudioUrl = await _mediaUrls.SignAsync(item.AudioUrl, ct) }))).ToList();
     }
 
     private static bool IsAge8Type(ListeningInteractionType type) =>
@@ -818,7 +835,7 @@ public class ChildListeningService : IChildListeningService
         var parentPackage = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
         var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);
         if (profile is null || profile.IsDeleted) throw new NotFoundException("Hồ sơ trẻ", childProfileId);
-        var childAge = ListeningAgeSets.AgeFor(profile.Age, profile.AgeBand);
+        var childAge = ListeningAgeSets.AgeFor(profile.Age);
         var versionId = session.StoryVersionId ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
         var interaction = await _unitOfWork.Repository<ListeningInteraction>().FirstOrDefaultAsync(
             value => value.Id == interactionId && value.StoryVersionId == versionId && value.ParentStoryPackageId == session.ParentStoryPackageId && !value.IsDeleted, cancellationToken: ct);
@@ -829,6 +846,8 @@ public class ChildListeningService : IChildListeningService
         var options = (await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(
                 value => value.ListeningInteractionId == interactionId && !value.IsDeleted, cancellationToken: ct))
             .OrderBy(value => value.SortOrder).ToList();
+        if (ChildListeningContent.IsAge10Type(interaction.Type) && !ChildListeningContent.IsValidAge10(interaction, options))
+            throw new NotFoundException("Tương tác", interactionId);
         var assets = await _unitOfWork.Repository<MediaAsset>().FindAsync(
             value => value.StoryVersionId == versionId &&
                 (value.ListeningInteractionId == interactionId || value.Type == MediaType.Illustration) && !value.IsDeleted,

@@ -23,6 +23,11 @@ public sealed class ActivityBasedEventApiTests(ApiFactory factory) : IClassFixtu
         var creator = await factory.AddUserAsync(UserRole.ContentCreator);
         var parent = await factory.AddUserAsync(UserRole.User);
         var child = await ApiSeed.ChildAsync(factory, parent.Id);
+        await factory.WithDbAsync(async db =>
+        {
+            (await db.ChildProfiles.FindAsync(child.Id))!.Age = 7;
+            await db.SaveChangesAsync();
+        });
 
         var modClient = factory.ClientFor(moderator);
         var adminClient = factory.ClientFor(admin);

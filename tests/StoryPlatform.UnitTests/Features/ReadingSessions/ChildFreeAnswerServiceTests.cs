@@ -75,6 +75,15 @@ public sealed class ChildFreeAnswerServiceTests
     }
 
     [Fact]
+    public async Task ChildWithoutExactAge_IsNotGuessedFromAgeBand_AndCannotSaveAudio()
+    {
+        _h.Children.Single(x => x.Id == ReadingHarness.Child).Age = null;
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.SaveAsync(ReadingHarness.Child, _session.Id, 91, Audio()));
+        _storage.Verify(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task SessionOfAnotherChild_OrAnEndedSession_CannotSaveAudio()
     {
         var other = _h.AddSession(childId: ReadingHarness.OtherChild);

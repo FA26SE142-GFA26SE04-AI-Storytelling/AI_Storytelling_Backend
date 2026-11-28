@@ -78,6 +78,11 @@ public static class ChildMediaUrlSigning
             .Concat(interactions.SelectMany(interaction => interaction.AudioUrls.Values))
             .Concat(interactions.SelectMany(interaction => interaction.LetterOptions ?? []).Select(option => option.SoundAudioUrl))
             .Concat(interactions.SelectMany(interaction => interaction.Speakers ?? []).SelectMany(speaker => new[] { speaker.ImageUrl, speaker.NameAudioUrl }))
+            .Concat(interactions.SelectMany(interaction => interaction.Facts ?? []).Select(fact => fact.AudioUrl))
+            .Concat(interactions.SelectMany(interaction => interaction.Subjects ?? []).SelectMany(subject => new[] { subject.ImageUrl, subject.AudioUrl }))
+            .Concat(interactions.SelectMany(interaction => (interaction.CompareCards ?? []).Concat(interaction.PlanCards ?? []).Concat(interaction.ChainCards ?? []))
+                .SelectMany(card => new[] { card.AudioUrl, card.ImageUrl, card.FeedbackAudioUrl }))
+            .Concat(interactions.SelectMany(interaction => interaction.Tracks ?? []).SelectMany(track => track.Events).Select(entry => entry.AudioUrl))
             .Concat(interactions.SelectMany(interaction => interaction.Options)
                 .SelectMany(option => new[] { option.ImageUrl, option.AudioUrl, option.FeedbackAudioUrl }))
             .Concat(new[] { content.ReadAloudPractice?.AudioUrl, content.ReadAloudPractice?.PraiseAudioUrl });
@@ -92,6 +97,15 @@ public static class ChildMediaUrlSigning
         foreach (var word in content.Vocabulary) word.AudioUrl = url(word.AudioUrl);
         foreach (var interaction in interactions)
         {
+            interaction.Facts = interaction.Facts?.Select(fact => fact with { AudioUrl = url(fact.AudioUrl) }).ToArray();
+            interaction.Subjects = interaction.Subjects?.Select(subject => subject with { ImageUrl = url(subject.ImageUrl), AudioUrl = url(subject.AudioUrl) }).ToArray();
+            interaction.Tracks = interaction.Tracks?.Select(track => track with { Events = track.Events.Select(entry => entry with { AudioUrl = url(entry.AudioUrl) }).ToArray() }).ToArray();
+            foreach (var card in (interaction.CompareCards ?? []).Concat(interaction.PlanCards ?? []).Concat(interaction.ChainCards ?? []))
+            {
+                card.AudioUrl = url(card.AudioUrl);
+                card.ImageUrl = url(card.ImageUrl);
+                card.FeedbackAudioUrl = url(card.FeedbackAudioUrl);
+            }
             interaction.ModelAudioUrl = url(interaction.ModelAudioUrl);
             interaction.CharacterImageUrl = url(interaction.CharacterImageUrl);
             interaction.SearchImageUrl = url(interaction.SearchImageUrl);

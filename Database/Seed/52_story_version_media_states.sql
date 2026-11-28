@@ -39,3 +39,11 @@ VALUES
     (25, 0, NULL, NULL, NULL),
     (26, 0, NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO story_version_media_states (
+    "StoryVersionId", "MediaPackageRevision", "ConfirmedMediaPackageRevision", "MediaConfirmedByUserId", "MediaConfirmedAt"
+)
+VALUES
+    (903, 0, NULL, NULL, NULL)
+ON CONFLICT ("StoryVersionId") DO NOTHING;

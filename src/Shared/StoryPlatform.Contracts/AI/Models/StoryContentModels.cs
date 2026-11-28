@@ -296,3 +296,27 @@ public sealed record StoryEditorItemDto(string AfterBlockId, string Passage,
 public sealed record WhatIfOutcomeDto(string Text, string Because);
 public sealed record WhatIfItemDto(string AfterBlockId, string DecisionQuote, string Question,
     IReadOnlyList<WhatIfOutcomeDto> Outcomes, string MatchFeedback);
+
+
+public sealed record PuzzleFactDto(string Text, string SourceQuote);
+public sealed record PuzzleAnswerDto(string Text, bool IsMatch);
+public sealed record LogicPuzzleItemDto(string AfterBlockId, string Question, IReadOnlyList<PuzzleFactDto> Facts,
+    IReadOnlyList<PuzzleAnswerDto> Answers, IReadOnlyList<int> UsedFacts, string Explanation,
+    string MatchFeedback, string RetryFeedback);
+public sealed record CompareCardDto(string Text, int Column, string SourceQuote, string Feedback);
+public sealed record CompareTableItemDto(string AfterBlockId, string Question, IReadOnlyList<RelationCharacterDto> Subjects,
+    IReadOnlyList<CompareCardDto> Cards, string MatchFeedback, string RetryFeedback);
+public sealed record PlanCardDto(string Text, bool IsFeasible, string Positive, string Limitation);
+public sealed record ProblemPlanItemDto(string AfterBlockId, string Problem, IReadOnlyList<PlanCardDto> Cards,
+    IReadOnlyList<IReadOnlyList<int>> AcceptedOrders, string MatchFeedback, string RetryFeedback);
+public sealed record ChainCardDto(string Text, string SourceQuote, bool IsMatch, int? Order, string Feedback);
+public sealed record ConsequenceChainItemDto(string AfterBlockId, string StartQuote, string Question,
+    IReadOnlyList<ChainCardDto> Cards, string MatchFeedback, string RetryFeedback);
+public sealed record TrackCardDto(string Text, string SourceQuote, string Feedback);
+public sealed record ParallelTrackEventDto(int Position, string SourceQuote, int? CardIndex);
+public sealed record ParallelTrackDto(int NodeIndex, IReadOnlyList<ParallelTrackEventDto> Events);
+public sealed record TrackCrossLinkDto(int FromRow, int ToRow);
+public sealed record ParallelTracksLayoutDto(IReadOnlyList<ParallelTrackDto> Tracks, int MeetingCardIndex,
+    string CrossExplanation, IReadOnlyList<TrackCrossLinkDto> CrossLinks);
+public sealed record ParallelTracksItemDto(string AfterBlockId, string Question, IReadOnlyList<RelationCharacterDto> Subjects,
+    IReadOnlyList<TrackCardDto> Cards, ParallelTracksLayoutDto Layout, string MatchFeedback, string RetryFeedback);

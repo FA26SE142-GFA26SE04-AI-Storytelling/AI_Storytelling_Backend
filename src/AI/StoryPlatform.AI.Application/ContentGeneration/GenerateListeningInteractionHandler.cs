@@ -40,6 +40,8 @@ public sealed class GenerateListeningInteractionHandler(StoryContentGenerationEx
             throw new ArgumentException("This interaction requires targetAge 8.");
         if (request.InteractionType is "CharacterTrial" or "FindWrongDetail" or "RelationshipMap" or "StoryEditor" or "WhatIf" && request.TargetAge != 9)
             throw new ArgumentException("This interaction requires targetAge 9.");
+        if (request.InteractionType is "LogicPuzzle" or "CompareTable" or "ProblemPlan" or "ConsequenceChain" or "ParallelTracks" && request.TargetAge != 10)
+            throw new ArgumentException("This interaction requires targetAge 10.");
         var blockIds = request.Blocks.Select(b => b.BlockId).ToHashSet(StringComparer.Ordinal);
         if (request.OccupiedBlockIds.Any(id => !blockIds.Contains(id)) ||
             request.AllowedBlockIds.SelectMany(x => x).Any(id => !blockIds.Contains(id) || id == request.LastBlockId) ||
@@ -93,6 +95,12 @@ public sealed class GenerateListeningInteractionHandler(StoryContentGenerationEx
             "RelationshipMap" => response with { RelationshipMaps = items.Deserialize<RelationshipMapItemDto[]>(JsonDefaults.Options)! },
             "StoryEditor" => response with { StoryEditors = items.Deserialize<StoryEditorItemDto[]>(JsonDefaults.Options)! },
             "WhatIf" => response with { WhatIfs = items.Deserialize<WhatIfItemDto[]>(JsonDefaults.Options)! },
+            "LogicPuzzle" => response with { LogicPuzzles = items.Deserialize<LogicPuzzleItemDto[]>(JsonDefaults.Options)! },
+            "CompareTable" => response with { CompareTables = items.Deserialize<CompareTableItemDto[]>(JsonDefaults.Options)! },
+            "ProblemPlan" => response with { ProblemPlans = items.Deserialize<ProblemPlanItemDto[]>(JsonDefaults.Options)! },
+            "ConsequenceChain" => response with { ConsequenceChains = items.Deserialize<ConsequenceChainItemDto[]>(JsonDefaults.Options)! },
+            "ParallelTracks" => response with { ParallelTracks = items.Deserialize<ParallelTracksItemDto[]>(JsonDefaults.Options)! },
+
             "ReadAloud" => response with { ReadAloudPassages = items.Deserialize<ReadAloudItemDto[]>(JsonDefaults.Options)! },
             _ => throw new ArgumentException("Unsupported listening interaction type.")
         };
@@ -104,7 +112,7 @@ public sealed class GenerateListeningInteractionHandler(StoryContentGenerationEx
         var older = ageBand is "9-10" or "Age_9_10";
         if ((!younger && !older) || string.IsNullOrWhiteSpace(language) || language.Length > 16 ||
             (type == "RolePlay" && !younger) || (type == "FillBlank" && !older) ||
-            (type is "CharacterTrial" or "FindWrongDetail" or "RelationshipMap" or "StoryEditor" or "WhatIf" && !older) ||
+            (type is "CharacterTrial" or "FindWrongDetail" or "RelationshipMap" or "StoryEditor" or "WhatIf" or "LogicPuzzle" or "CompareTable" or "ProblemPlan" or "ConsequenceChain" or "ParallelTracks" && !older) ||
             (type is "CharacterLetter" or "WhoSaidIt" or "Checkpoint:Age6" or "PicturePrediction:Age6" or
                 "PictureSearch" or "TrueFalse" or "FollowAction" or "SentenceBuilder" or "EventOrdering:Age7" or
                 "AlternateReading" or "InferenceQuestion" or "CauseEffect" or "SceneTitle" or "ThoughtBubble" && !younger))
@@ -121,7 +129,9 @@ public static class ListeningGenerationContract
             [("6-8", 7)] = new HashSet<string>(StringComparer.Ordinal) { "PictureSearch", "TrueFalse", "FollowAction", "SentenceBuilder", "EventOrdering" },
             [("6-8", 8)] = new HashSet<string>(StringComparer.Ordinal) { "AlternateReading", "InferenceQuestion", "CauseEffect", "SceneTitle", "ThoughtBubble" },
             [("9-10", 9)] = new HashSet<string>(StringComparer.Ordinal)
-                { "CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf" }
+                { "CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf" },
+            [("9-10", 10)] = new HashSet<string>(StringComparer.Ordinal)
+                { "LogicPuzzle", "CompareTable", "ProblemPlan", "ConsequenceChain", "ParallelTracks" }
         };
 
     public static IReadOnlySet<string> AllowedTypes(string ageBand, int age)
@@ -154,6 +164,12 @@ public static class ListeningGenerationContract
         "RelationshipMap" => PromptType.ListeningRelationshipMap,
         "StoryEditor" => PromptType.ListeningStoryEditor,
         "WhatIf" => PromptType.ListeningWhatIf,
+        "LogicPuzzle" => PromptType.ListeningLogicPuzzle,
+        "CompareTable" => PromptType.ListeningCompareTable,
+        "ProblemPlan" => PromptType.ListeningProblemPlan,
+        "ConsequenceChain" => PromptType.ListeningConsequenceChain,
+        "ParallelTracks" => PromptType.ListeningParallelTracks,
+
         _ => throw new ArgumentException("Unsupported listening interaction type.")
     };
 
@@ -175,6 +191,11 @@ public static class ListeningGenerationContract
             "CauseEffect" => "Pick exactly three cause-and-effect pairs from the story already heard. Each pair has an effect (what happened) and a cause (why), each text at most 10 whitespace-separated units with a sourceQuote copied verbatim from the story. The cause text must read naturally after 'Vì' and the effect after 'nên'. The three pairs must be about different events; effect and cause of a pair use different quotes. matchFeedback praises the child's connections without grading words.",
             "SceneTitle" => "Write exactly three short titles (at most 8 whitespace-separated units) for the paragraph just heard: one isCorrect title covers the whole paragraph, the other two each mention only one true detail of it. Every title has feedback: for the correct one say why it covers the whole scene, for the others say that title tells only about one detail. explanation is one or two friendly sentences saying why the correct title fits the whole scene. matchFeedback praises the child without grading words.",
             "ThoughtBubble" => "Pick one character named in the story and one moment already heard. characterName exactly as in the story; question is 'X đang nghĩ gì?' naming the character; sourceQuote is a verbatim sentence of that moment. Write exactly three first-person thoughts (at most 12 whitespace-separated units), one isCorrect that truly fits the moment, each with a different emotion chosen only from: vui, buồn, sợ, ngạc nhiên, giận, lo lắng, tự hào, háo hức. matchFeedback praises the child without grading words.",
+            "LogicPuzzle" => "Create a logic puzzle with a question ending ?. Give three or four distinct facts, at most 12 words each, each with a sourceQuote copied verbatim from the story before the anchor. Give three or four distinct answers, at most 6 words, exactly one isMatch. usedFacts lists at least two distinct ONE-based indices of the facts used in a step-by-step explanation. The facts together must uniquely support the matching answer. Include friendly matchFeedback and retryFeedback; never reveal the answer in the retry hint.",
+            "CompareTable" => "Compare exactly two named characters or situations already heard; subjects have name and child-safe imageDescription with no writing. Give six to eight distinct grounded cards, at most 10 words each, column 1 means subject A only, column 2 shared, column 3 subject B only. Every column has at least one card. Each card has verbatim sourceQuote before the anchor and feedback explaining the evidence; exclusive cards cite their subject by name. Include question, matchFeedback and retryFeedback.",
+            "ProblemPlan" => "Describe the story problem, goal and constraints in problem, at most 50 words, using only events heard. Give exactly six distinct action cards, at most 10 words each; four or five isFeasible and one or two infeasible. Every card has positive and limitation, both meaningful and neutral. acceptedOrders contains one to three plausible plans of three or four distinct ONE-based card indices, using feasible cards only. Different plans may be equally reasonable; do not grade the child's ideas harshly. Include encouraging matchFeedback and retryFeedback without revealing the model plan.",
+            "ConsequenceChain" => "Choose a startQuote copied verbatim from events already heard and a short question. Give five or six distinct cards: exactly three isMatch cards with order 1,2,3, and two or three distractors with order null. Each matching card has a verbatim sourceQuote occurring after the previous event and before the anchor. Every matching feedback begins with 'Vì' and contains 'nên', explaining the causal link to the preceding event. Distractor feedback explains why it does not belong. Include matchFeedback and retryFeedback without revealing the chain.",
+            "ParallelTracks" => "Use exactly two named subjects already heard, each with child-safe imageDescription without writing. Give six or seven distinct cards: five matching cards for four row blanks and the meeting slot, plus one or two distractors. Each card has text, sourceQuote from the story and a short feedback hint that never names another card. layout has exactly two tracks. Each track has nodeIndex 1 or 2 and five or six events: three or four fixed events with verbatim sourceQuote containing that subject's name and cardIndex null; exactly two blanks have sourceQuote empty and cardIndex referring to a ONE-based card index. Events have unique consecutive ONE-based position. Each target card index is used exactly once across four blanks and meetingCardIndex. Include a grounded crossExplanation beginning with 'Vì' and containing 'nên', and crossLinks with distinct fromRow/toRow 1 or 2. Include question, matchFeedback and retryFeedback. This activity is only for stories with two distinct journeys; do not invent a second journey.",
             "CharacterTrial" => "Choose a character decision already heard. situation is one or two grounded sentences, decisionQuote verbatim. Provide three or four distinct reasons; each has positive and limitation, both child-safe and neutral. Do not grade a verdict or reason.",
             "FindWrongDetail" => "Copy originalQuote as two to four consecutive sentences already heard. Retold must differ by exactly ONE detail: replacing wrongDetail once with the correct choice text must reproduce originalQuote exactly. Give three distinct choices, exactly one isCorrect, an explanation and encouraging matchFeedback.",
             "RelationshipMap" => "Use three or four characters named before afterBlockId and four or five unique cards only from: giúp đỡ, cản trở, bảo vệ, tin tưởng, hiểu lầm. Give exactly three directed relations by zero-based character indices, accepted card indices, verbatim evidence containing both names, and an explanation. Use hiểu lầm only when evidence explicitly says nhầm, hiểu lầm or tưởng.",
@@ -208,6 +229,8 @@ public static class ListeningGenerationContract
         _ = PromptTypeFor(type);
         JsonObject S(bool required = true) => new() { ["type"] = "string", ["minLength"] = required ? 1 : 0 };
         JsonObject B() => new() { ["type"] = "boolean" };
+        JsonObject I(int min, int max) => new() { ["type"] = "integer", ["minimum"] = min, ["maximum"] = max };
+        JsonObject N(int min, int max) => new() { ["anyOf"] = new JsonArray(I(min, max), new JsonObject { ["type"] = "null" }) };
         JsonObject A(JsonNode item, int min, int max) => new() { ["type"] = "array", ["minItems"] = min, ["maxItems"] = max, ["items"] = item };
         JsonObject O(params (string Key, JsonNode Schema)[] fields)
         {
@@ -253,6 +276,28 @@ public static class ListeningGenerationContract
                 ("bubbles", A(O(("text", S()), ("isCorrect", B()), ("emotion", new JsonObject { ["type"] = "string",
                     ["enum"] = new JsonArray(ListeningAgeCatalog.ThoughtEmotions.Select(e => (JsonNode)JsonValue.Create(e)!).ToArray()) })), 3, 3)),
                 ("matchFeedback", S())),
+            "LogicPuzzle" => O(("afterBlockId", S()), ("question", S()),
+                ("facts", A(O(("text", S()), ("sourceQuote", S())), 3, 4)),
+                ("answers", A(O(("text", S()), ("isMatch", B())), 3, 4)),
+                ("usedFacts", A(I(1, 4), 2, 4)), ("explanation", S()), ("matchFeedback", S()), ("retryFeedback", S())),
+            "CompareTable" => O(("afterBlockId", S()), ("question", S()),
+                ("subjects", A(O(("name", S()), ("imageDescription", S())), 2, 2)),
+                ("cards", A(O(("text", S()), ("column", I(1, 3)), ("sourceQuote", S()), ("feedback", S())), 6, 8)),
+                ("matchFeedback", S()), ("retryFeedback", S())),
+            "ProblemPlan" => O(("afterBlockId", S()), ("problem", S()),
+                ("cards", A(O(("text", S()), ("isFeasible", B()), ("positive", S()), ("limitation", S())), 6, 6)),
+                ("acceptedOrders", A(A(I(1, 6), 3, 4), 1, 3)), ("matchFeedback", S()), ("retryFeedback", S())),
+            "ConsequenceChain" => O(("afterBlockId", S()), ("startQuote", S()), ("question", S()),
+                ("cards", A(O(("text", S()), ("sourceQuote", S(false)), ("isMatch", B()), ("order", N(1, 3)), ("feedback", S())), 5, 6)),
+                ("matchFeedback", S()), ("retryFeedback", S())),
+            "ParallelTracks" => O(("afterBlockId", S()), ("question", S()),
+                ("subjects", A(O(("name", S()), ("imageDescription", S())), 2, 2)),
+                ("cards", A(O(("text", S()), ("sourceQuote", S()), ("feedback", S())), 6, 7)),
+                ("layout", O(("tracks", A(O(("nodeIndex", I(1, 2)),
+                    ("events", A(O(("position", I(1, 6)), ("sourceQuote", S(false)), ("cardIndex", N(1, 7))), 5, 6))), 2, 2)),
+                    ("meetingCardIndex", I(1, 7)), ("crossExplanation", S()),
+                    ("crossLinks", A(O(("fromRow", I(1, 2)), ("toRow", I(1, 2))), 1, 2)))),
+                ("matchFeedback", S()), ("retryFeedback", S())),
             "CharacterTrial" => O(("afterBlockId", S()), ("situation", S()), ("decisionQuote", S()),
                 ("reasons", A(O(("text", S()), ("positive", S()), ("limitation", S())), 3, 4)), ("matchFeedback", S())),
             "FindWrongDetail" => O(("afterBlockId", S()), ("originalQuote", S()), ("retold", S()),
@@ -290,6 +335,16 @@ public static class ListeningGenerationContract
     internal static void Validate(JsonElement value, JsonElement schema)
     {
         void Invalid() => throw new JsonException("LISTENING_SCHEMA_INVALID");
+        if (schema.TryGetProperty("anyOf", out var variants))
+        {
+            foreach (var variant in variants.EnumerateArray())
+            {
+                try { Validate(value, variant); return; }
+                catch (JsonException) { }
+            }
+            Invalid();
+            return;
+        }
         switch (schema.GetProperty("type").GetString())
         {
             case "object":
@@ -315,6 +370,7 @@ public static class ListeningGenerationContract
                      string.IsNullOrWhiteSpace(value.GetString()))) { Invalid(); return; }
                 if (schema.TryGetProperty("enum", out var choices) && !choices.EnumerateArray().Any(c => c.GetString() == value.GetString())) Invalid();
                 break;
+            case "null": if (value.ValueKind != JsonValueKind.Null) Invalid(); break;
             case "boolean": if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) Invalid(); break;
             case "integer": if (value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out var number) || number < schema.GetProperty("minimum").GetInt32() || number > schema.GetProperty("maximum").GetInt32()) Invalid(); break;
         }

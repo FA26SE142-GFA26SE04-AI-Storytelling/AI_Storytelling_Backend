@@ -26,6 +26,12 @@ public sealed class PromptTemplateProvider : IPromptTemplateProvider
             [PromptType.ListeningRelationshipMap] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("RelationshipMap"),
             [PromptType.ListeningStoryEditor] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("StoryEditor"),
             [PromptType.ListeningWhatIf] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("WhatIf"),
+            [PromptType.ListeningLogicPuzzle] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("LogicPuzzle"),
+            [PromptType.ListeningCompareTable] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("CompareTable"),
+            [PromptType.ListeningProblemPlan] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("ProblemPlan"),
+            [PromptType.ListeningConsequenceChain] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("ConsequenceChain"),
+            [PromptType.ListeningParallelTracks] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("ParallelTracks"),
+
             [PromptType.ListeningCharacterLetter] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("CharacterLetter"),
             [PromptType.ListeningWhoSaidIt] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("WhoSaidIt"),
             [PromptType.ListeningCheckpointLiteral] = StoryPlatform.AI.Application.ContentGeneration.ListeningGenerationContract.Template("Checkpoint:Age6"),

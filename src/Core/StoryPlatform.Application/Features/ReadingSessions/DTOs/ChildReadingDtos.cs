@@ -81,6 +81,16 @@ public class ReadingSceneDto
 /// <summary>Tương tác lúc nghe cho trẻ. Không có đáp án: không IsMatch, CorrectOrder, HiddenWord, Explanation.</summary>
 public class ReadingInteractionDto
 {
+    public IReadOnlyList<ReadingFactDto>? Facts { get; set; }
+    public IReadOnlyList<ReadingMapNodeDto>? Subjects { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? CompareCards { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? PlanCards { get; set; }
+    public int? PlanSlots { get; set; }
+    public IReadOnlyList<int>? AllowedPlanLengths { get; set; }
+    public string? ChainStart { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? ChainCards { get; set; }
+    public IReadOnlyList<ReadingTrackDto>? Tracks { get; set; }
+    public string? MeetingSlot { get; set; }
     public string? Situation { get; set; }
     public IReadOnlyList<ReadingVerdictDto>? Verdicts { get; set; }
     public IReadOnlyList<ReadingInteractionOptionDto>? Reasons { get; set; }
@@ -164,6 +174,10 @@ public class ReadingInteractionDto
 }
 
 public sealed record ReadingVerdictDto(string Code, string Label);
+public sealed record ReadingFactDto(int Id, string Text, string? AudioUrl, string? WordTimings);
+public sealed record ReadingTrackDto(int Row, int SubjectOptionId, IReadOnlyList<ReadingTrackEventDto> Events);
+public sealed record ReadingTrackEventDto(int Position, string? SlotKey, string? Text, string? AudioUrl, string? WordTimings);
+public sealed record ReadingCrossLinkDto(int FromRow, int ToRow);
 public sealed record ReadingRetoldSentenceDto(int Index, string Text);
 public sealed record ReadingMapNodeDto(int Id, string Name, string? ImageUrl, string? AudioUrl);
 public sealed record ReadingMapEdgeDto(int Index, int FromNodeId, int ToNodeId);

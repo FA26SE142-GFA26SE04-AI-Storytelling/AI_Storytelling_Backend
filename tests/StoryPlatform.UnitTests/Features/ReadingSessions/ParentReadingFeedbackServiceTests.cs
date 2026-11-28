@@ -11,6 +11,40 @@ namespace StoryPlatform.UnitTests.Features.ReadingSessions;
 
 public class ParentReadingFeedbackServiceTests
 {
+    [Theory]
+    [InlineData(ListeningInteractionType.CompareTable)]
+    [InlineData(ListeningInteractionType.ProblemPlan)]
+    [InlineData(ListeningInteractionType.ConsequenceChain)]
+    [InlineData(ListeningInteractionType.ParallelTracks)]
+    public async Task ListAsync_Age10ShowsTheChosenPlacementsAndComponentMatching(ListeningInteractionType type)
+    {
+        var session = Done(DateTime.UtcNow);
+        var (interaction, options) = StoryPlatform.UnitTests.Features.ListeningInteractions.Age10TestStory.Entities(type);
+        interaction.StoryVersionId = ReadingHarness.Version;
+        _h.ListeningInteractions.Add(interaction); _h.ListeningOptions.AddRange(options);
+        var cards = options.Where(o => o.Role == ListeningOptionRole.Card).OrderBy(o => o.SortOrder).ToArray();
+        var placements = new List<PlacementDto>();
+        if (type == ListeningInteractionType.CompareTable)
+            placements.AddRange(cards.Select(c => new PlacementDto(0, c.Id) { SlotKey = $"column:{c.CorrectOrder}" }));
+        else if (type == ListeningInteractionType.ParallelTracks)
+            placements.AddRange(StoryPlatform.Application.Features.ListeningInteractions.Services.ParallelTracksDefinition.TryParse(interaction.LayoutJson)!
+                .CorrectCards.Select(p => new PlacementDto(0, cards[p.Value - 1].Id) { SlotKey = p.Key }));
+        else
+            placements.AddRange(cards.Take(type == ListeningInteractionType.ProblemPlan ? 4 : 3).Select((c, i) =>
+                new PlacementDto(0, c.Id) { SlotKey = $"slot:{i + 1}" }));
+        _h.ListeningAttempts.Add(new ListeningInteractionAttempt { Id = 100, ReadingSessionId = session.Id,
+            ListeningInteractionId = interaction.Id, IsMatch = true, AttemptedAt = DateTime.UtcNow,
+            AnswerText = System.Text.Json.JsonSerializer.Serialize(placements),
+            OrderedOptionIdsJson = System.Text.Json.JsonSerializer.Serialize(placements.Select(p => p.CardOptionId)) });
+
+        var feedback = Assert.Single(Assert.Single((await List()).Items).ListeningInteractions);
+        Assert.Equal(10, feedback.TargetAge);
+        Assert.Equal(placements.Count, feedback.Placements.Count);
+        Assert.All(feedback.Placements, p => { Assert.NotNull(p.SlotKey); Assert.NotNull(p.CardText); Assert.True(p.Matched); });
+        Assert.Equal(placements.Count, Assert.Single(feedback.Choices).Placements.Count);
+        if (type == ListeningInteractionType.ProblemPlan)
+            Assert.All(feedback.Placements, p => { Assert.NotNull(p.Positive); Assert.NotNull(p.Limitation); });
+    }
     [Fact]
     public async Task ListAsync_Age9ShowsVerdictFreeAnswerRelationsAndKeptSentences()
     {

@@ -187,7 +187,8 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
                     HasFreeVoice = recording is { TotalCount: 0 } && interaction.Type is
                         ListeningInteractionType.CharacterTrial or ListeningInteractionType.WhatIf,
                     Placements = interaction.Type == ListeningInteractionType.RelationshipMap
-                        ? ParentPlacements(interaction, choices.LastOrDefault(), options) : [],
+                        ? ParentPlacements(interaction, choices.LastOrDefault(), options)
+                        : ChildListeningContent.IsAge10Type(interaction.Type) ? ParentAge10Placements(interaction, choices.LastOrDefault(), options) : [],
                     KeptSentences = interaction.Type == ListeningInteractionType.StoryEditor
                         ? (ReadJson<int[]>(choices.LastOrDefault()?.OrderedOptionIdsJson) ?? [])
                             .Where(options.ContainsKey).Select(id => options[id].Text).ToArray() : [],
@@ -195,10 +196,12 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
                         x.SelectedOptionId is int optionId && options.TryGetValue(optionId, out var option) ? option.Text : x.AnswerText,
                         x.IsMatch, x.AttemptedAt)
                     {
+                        Placements = ChildListeningContent.IsAge10Type(interaction.Type) ? ParentAge10Placements(interaction, x, options) : [],
                         Truth = interaction.Type == ListeningInteractionType.TrueFalse && bool.TryParse(x.AnswerText, out var truth) ? truth : null,
                         ActionTargetOptionId = interaction.Type is ListeningInteractionType.FollowAction or ListeningInteractionType.CauseEffect
                             ? ReadJson<Dictionary<string, int>>(x.AnswerText)?.GetValueOrDefault("target") : null,
-                        OrderedOptionIds = interaction.Type is ListeningInteractionType.EventOrdering or ListeningInteractionType.SentenceBuilder
+                        OrderedOptionIds = interaction.Type is ListeningInteractionType.EventOrdering or ListeningInteractionType.SentenceBuilder or
+                            ListeningInteractionType.ProblemPlan or ListeningInteractionType.ConsequenceChain
                             ? ReadJson<int[]>(x.OrderedOptionIdsJson) : null
                     }).ToArray(),
                     Taps = interaction.Type == ListeningInteractionType.PictureSearch
@@ -254,6 +257,44 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
                     options.TryGetValue(value.CardOptionId, out var card) ? card.Text : null,
                     cardIndex >= 0 && map.Edges[value.EdgeIndex].Accepted.Contains(cardIndex));
             }).ToArray();
+    }
+
+    private static IReadOnlyList<ParentListeningPlacementDto> ParentAge10Placements(ListeningInteraction interaction,
+        ListeningInteractionAttempt? attempt, IReadOnlyDictionary<int, ListeningInteractionOption> options)
+    {
+        if (attempt is null || interaction.Type == ListeningInteractionType.LogicPuzzle) return [];
+        var placements = ReadJson<List<PlacementDto>>(attempt.AnswerText);
+        if (placements is null || placements.Any(p => p is null || string.IsNullOrWhiteSpace(p.SlotKey))) return [];
+        var cards = options.Values.Where(o => o.ListeningInteractionId == interaction.Id && o.Role == ListeningOptionRole.Card)
+            .OrderBy(o => o.SortOrder).ToArray();
+        int Position(string key) => int.TryParse(key.AsSpan(key.LastIndexOf(':') + 1), out var value) ? value : 0;
+        var chosen = placements.OrderBy(p => Position(p.SlotKey!)).Select(p => Array.FindIndex(cards, c => c.Id == p.CardOptionId) + 1).ToArray();
+        var orders = SentenceOrders.Parse(interaction.AcceptedOrdersJson);
+        var planGrade = interaction.Type == ListeningInteractionType.ProblemPlan && orders is not null
+            ? PlanGrader.Grade(orders, cards.Select((c, i) => (c, i)).Where(x => x.c.IsMatch).Select(x => x.i + 1).ToHashSet(), chosen) : null;
+        var tracks = ParallelTracksDefinition.TryParse(interaction.LayoutJson);
+        return placements.Where(p => cards.Any(c => c.Id == p.CardOptionId)).Select(p =>
+        {
+            var cardIndex = Array.FindIndex(cards, c => c.Id == p.CardOptionId);
+            var card = cards[cardIndex];
+            var position = Position(p.SlotKey!);
+            bool? matched = interaction.Type switch
+            {
+                ListeningInteractionType.CompareTable => card.CorrectOrder == position,
+                ListeningInteractionType.ConsequenceChain => card.IsMatch && card.CorrectOrder == position,
+                ListeningInteractionType.ProblemPlan => card.IsMatch && planGrade is not null &&
+                    (planGrade.FirstDivergence is null || position - 1 < planGrade.FirstDivergence.Value),
+                ListeningInteractionType.ParallelTracks => tracks?.IsValid(2, cards.Length) == true &&
+                    tracks.CorrectCards.TryGetValue(p.SlotKey!, out var expected) && expected == cardIndex + 1,
+                _ => null
+            };
+            return new ParentListeningPlacementDto(p.EdgeIndex, card.Id, card.Text, matched)
+            {
+                SlotKey = p.SlotKey,
+                Positive = interaction.Type == ListeningInteractionType.ProblemPlan ? card.Feedback : null,
+                Limitation = interaction.Type == ListeningInteractionType.ProblemPlan ? card.Counterpoint : null
+            };
+        }).ToArray();
     }
 
     private static T? ReadJson<T>(string? json) where T : class

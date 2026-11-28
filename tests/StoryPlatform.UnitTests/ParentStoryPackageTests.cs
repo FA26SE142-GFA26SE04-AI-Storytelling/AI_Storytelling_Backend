@@ -25,6 +25,48 @@ namespace StoryPlatform.UnitTests;
 
 public sealed partial class ParentStoryPackageTests
 {
+    [Theory]
+    [InlineData(8)]
+    [InlineData(null)]
+    public async Task ListeningPackage_UsesExactChildAge_OrSkipsWithoutAge(int? age)
+    {
+        var f = new Fixture();
+        f.Store.Items<ChildProfile>()[0].Age = age;
+        f.Store.Items<ChildProfile>()[0].Language = "vi";
+        f.Store.Items<LearningProfile>().Single(x => x.ChildProfileId == 3).ReadingLevel = 2;
+        var calls = new List<int>();
+        f.Ai.Setup(x => x.GetListeningPromptSnapshotAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string type, string band, string language, CancellationToken _) =>
+                new ListeningPromptSnapshotDto("Listening" + type, "fixture-v1", "Generate {{context}}"));
+        f.Ai.Setup(x => x.GenerateListeningInteractionAsync(It.IsAny<GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GenerateListeningInteractionRequest request, CancellationToken _) =>
+            {
+                calls.Add(request.TargetAge ?? 0);
+                return Features.ListeningInteractions.ListeningTestStory.Age8AiResponse(
+                    Enum.Parse<ListeningInteractionType>(request.InteractionType));
+            });
+        await f.Initialize(Features.ListeningInteractions.ListeningTestStory.Content, "vi");
+        var packages = await f.Packages.CreateAsync(1, f.StoryId, f.Create("listening-age", 3) with
+        { Recipients = [new ParentPackageRecipient(3, new() { Listening = true, Vocabulary = false, Quiz = false })] }, default);
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+        var checkedPackage = await f.Packages.GetAsync(1, f.StoryId, packages[0].PackageId, default);
+        Assert.Equal("Review", checkedPackage.Status);
+        await f.Packages.GenerateAsync(1, f.StoryId, checkedPackage.PackageId,
+            new() { OperationId = "generate-listening-age", PackageToken = checkedPackage.PackageToken }, default);
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+        if (age.HasValue)
+        {
+            Assert.Equal(5, calls.Count);
+            Assert.All(calls, value => Assert.Equal(age.Value, value));
+            Assert.All(f.Store.Items<ListeningInteraction>(), item => Assert.Equal(age.Value, item.TargetAge));
+        }
+        else
+        {
+            Assert.Empty(calls);
+            Assert.Empty(f.Store.Items<ListeningInteraction>());
+        }
+        Assert.Null((await f.Packages.GetAsync(1, f.StoryId, packages[0].PackageId, default)).LastErrorCode);
+    }
     private const string Body = "Tom has a red ball. He can run and play. He sees a small dog. The dog sits by a tree.\n\nTom gives the dog a drink. The dog is glad. Tom waves and goes home. He tells his mum about his day.";
     private sealed class Fixture
     {
@@ -56,9 +98,9 @@ public sealed partial class ParentStoryPackageTests
             Worker = new(Store.Uow.Object, guard, Ai.Object, Batches.Object,
                 new ListeningInteractionGenerator(Store.Uow.Object, Ai.Object), NullLogger<ParentStoryPackageProcessor>.Instance, Moderation.Object, new StorySegmentService());
         }
-        public async Task Initialize(string? content = null)
+        public async Task Initialize(string? content = null, string language = "en")
         {
-            var draft = await Store.Service.CreateParentDraftAsync(1, new() { OperationId = "create", Title = "Tom and the dog", Language = "en" }, default);
+            var draft = await Store.Service.CreateParentDraftAsync(1, new() { OperationId = "create", Title = "Tom and the dog", Language = language }, default);
             Assert.Null(draft.ChildProfileId);
             Assert.False(draft.CanUseAiAssistance);
             StoryId = draft.Story.StoryId;

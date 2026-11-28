@@ -127,3 +127,43 @@ VALUES
     (960, 939, 5, 'Thỏ bị lạc đường', NULL, false, 'Target', 2, 'Thỏ con đi lạc vào rừng.', 0, 24, NULL, NULL, NOW() - INTERVAL '1 day', false),
     (961, 939, 6, 'Bác Gấu dẫn đường', NULL, false, 'Target', 3, 'Hóa ra đó là bác Gấu đến giúp Thỏ', 148, 181, NULL, NULL, NOW() - INTERVAL '1 day', false)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO listening_interaction_options (
+    "Id", "ListeningInteractionId", "SortOrder", "Text", "Feedback", "Counterpoint", "IsMatch", "Role", "CorrectOrder", "SourceQuote", "SourceStart", "SourceEnd", "ImageDescription", "CreatedAt", "IsDeleted"
+)
+VALUES
+    (984, 945, 1, 'Lan đến trước Minh', NULL, NULL, false, 'Fact', NULL, 'Sáng sớm, Lan đến bến trước Minh.', 0, 33, NULL, NOW() - INTERVAL '1 day', false),
+    (985, 945, 2, 'Minh đến sau Lan', NULL, NULL, false, 'Fact', NULL, 'Sau Lan, Minh mang giỏ tre tới bến.', 34, 69, NULL, NOW() - INTERVAL '1 day', false),
+    (986, 945, 3, 'Hai bạn đếm ba tấm ván', NULL, NULL, false, 'Fact', NULL, 'Cuối cùng, Lan và Minh đếm ba tấm ván.', 70, 108, NULL, NOW() - INTERVAL '1 day', false),
+    (987, 945, 4, 'Lan', NULL, NULL, true, 'None', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (988, 945, 5, 'Minh', NULL, NULL, false, 'None', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (989, 945, 6, 'Bác thợ', NULL, NULL, false, 'None', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (990, 946, 1, 'Lan', NULL, NULL, false, 'Node', NULL, NULL, NULL, NULL, 'Bạn Lan mặc áo đỏ.', NOW() - INTERVAL '1 day', false),
+    (991, 946, 2, 'Minh', NULL, NULL, false, 'Node', NULL, NULL, NULL, NULL, 'Bạn Minh mặc áo xanh.', NOW() - INTERVAL '1 day', false),
+    (992, 949, 1, 'Lan', NULL, NULL, false, 'Node', NULL, NULL, NULL, NULL, 'Bạn Lan mặc áo đỏ.', NOW() - INTERVAL '1 day', false),
+    (993, 949, 2, 'Minh', NULL, NULL, false, 'Node', NULL, NULL, NULL, NULL, 'Bạn Minh mặc áo xanh.', NOW() - INTERVAL '1 day', false),
+    (994, 946, 3, 'Mặc áo đỏ', 'Lan mặc áo đỏ.', NULL, false, 'Card', 1, 'Lan mặc áo đỏ.', 109, 123, NULL, NOW() - INTERVAL '1 day', false),
+    (995, 946, 4, 'Lấy dây', 'Lan lấy dây trong giỏ.', NULL, false, 'Card', 1, 'Lan lấy dây trong giỏ.', 331, 353, NULL, NOW() - INTERVAL '1 day', false),
+    (996, 946, 5, 'Đội mũ', 'Lan và Minh đều đội mũ, đều thích giúp bạn.', NULL, false, 'Card', 2, 'Lan và Minh đều đội mũ, đều thích giúp bạn.', 142, 185, NULL, NOW() - INTERVAL '1 day', false),
+    (997, 946, 6, 'Thích giúp bạn', 'Lan và Minh đều đội mũ, đều thích giúp bạn.', NULL, false, 'Card', 2, 'Lan và Minh đều đội mũ, đều thích giúp bạn.', 142, 185, NULL, NOW() - INTERVAL '1 day', false),
+    (998, 946, 7, 'Mặc áo xanh', 'Minh mặc áo xanh.', NULL, false, 'Card', 3, 'Minh mặc áo xanh.', 124, 141, NULL, NOW() - INTERVAL '1 day', false),
+    (999, 946, 8, 'Mang ván', 'Minh mang ván tới bờ.', NULL, false, 'Card', 3, 'Minh mang ván tới bờ.', 354, 375, NULL, NOW() - INTERVAL '1 day', false),
+    (1000, 947, 1, 'Gọi người lớn', 'Có người lớn hướng dẫn.', 'Cần chờ người lớn tới.', true, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1001, 947, 2, 'Kiểm tra dây', 'Biết dây chắc chắn.', 'Cần người lớn hỗ trợ.', true, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1002, 947, 3, 'Kiểm tra ván', 'Biết ván chắc chắn.', 'Cần làm cẩn thận.', true, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1003, 947, 4, 'Đặt giỏ lên ván', 'Giỏ được giữ khô.', 'Cần ván đã được kiểm tra.', true, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1004, 947, 5, 'Nhảy xuống suối', 'Có thể tới gần giỏ.', 'Nước sâu có thể nguy hiểm.', false, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1005, 947, 6, 'Ném giỏ xuống nước', 'Giỏ tới gần bờ bên kia.', 'Giỏ sẽ ướt.', false, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1006, 948, 1, 'Minh kéo dây', 'Vì Lan đặt ván nên Minh kéo dây giữ ván.', NULL, true, 'Card', 1, 'Minh kéo dây giữ ván.', 496, 517, NULL, NOW() - INTERVAL '1 day', false),
+    (1007, 948, 2, 'Ván đứng yên', 'Vì Minh giữ dây nên ván đứng yên.', NULL, true, 'Card', 2, 'Nhờ dây giữ, tấm ván đứng yên.', 518, 548, NULL, NOW() - INTERVAL '1 day', false),
+    (1008, 948, 3, 'Giỏ lên ván vững', 'Vì ván đứng yên nên Lan đặt giỏ lên ván vững.', NULL, true, 'Card', 3, 'Lan đặt giỏ lên ván vững.', 549, 574, NULL, NOW() - INTERVAL '1 day', false),
+    (1009, 948, 4, 'Minh đội mũ', 'Đội mũ là đặc điểm đã kể, không nối tiếp việc đặt ván.', NULL, false, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1010, 948, 5, 'Lan mặc áo đỏ', 'Màu áo không thuộc chuỗi giữ giỏ khô.', NULL, false, 'Card', NULL, NULL, NULL, NULL, NULL, NOW() - INTERVAL '1 day', false),
+    (1011, 949, 3, 'Lan lấy dây', 'Lan chuẩn bị dây.', NULL, false, 'Card', NULL, 'Lan lấy dây trong giỏ.', 331, 353, NULL, NOW() - INTERVAL '1 day', false),
+    (1012, 949, 4, 'Lan kéo giỏ', 'Lan kéo giỏ để Minh đỡ.', NULL, false, 'Card', NULL, 'Lan kéo giỏ về bờ.', 606, 624, NULL, NOW() - INTERVAL '1 day', false),
+    (1013, 949, 5, 'Minh mang ván', 'Minh chuẩn bị ván.', NULL, false, 'Card', NULL, 'Minh mang ván tới bờ.', 354, 375, NULL, NOW() - INTERVAL '1 day', false),
+    (1014, 949, 6, 'Minh đỡ giỏ', 'Minh đỡ giỏ sau khi Lan kéo.', NULL, false, 'Card', NULL, 'Minh đỡ giỏ bằng hai tay.', 625, 650, NULL, NOW() - INTERVAL '1 day', false),
+    (1015, 949, 7, 'Cùng mang giỏ', 'Hai hành trình gặp nhau khi cùng mang giỏ.', NULL, false, 'Card', NULL, 'Lan và Minh cùng mang giỏ tới nhà.', 651, 685, NULL, NOW() - INTERVAL '1 day', false),
+    (1016, 949, 8, 'Đếm tấm ván', 'Đếm ván là việc đã kể ở đầu truyện.', NULL, false, 'Card', NULL, 'Cuối cùng, Lan và Minh đếm ba tấm ván.', 70, 108, NULL, NOW() - INTERVAL '1 day', false)
+ON CONFLICT ("Id") DO NOTHING;

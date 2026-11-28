@@ -2778,6 +2778,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<string>("LayoutJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("MatchFeedback")
                         .HasColumnType("text");
 
@@ -5271,6 +5274,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
+
+                    b.Property<int?>("ListeningTargetAge")
+                        .HasColumnType("integer");
 
                     b.Property<string>("MoralLesson")
                         .HasMaxLength(500)

@@ -12,7 +12,7 @@ using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ParentAuthoring;
 
-public sealed record ParentPackageAudience(AIStoryInputContextSnapshot Profile, bool ConsentValid, string Fingerprint, bool AllowInteractiveStories = true);
+public sealed record ParentPackageAudience(AIStoryInputContextSnapshot Profile, bool ConsentValid, string Fingerprint, bool AllowInteractiveStories = true, int? ChildAge = null);
 
 public static class ParentPackageContext
 {
@@ -50,8 +50,8 @@ public static class ParentPackageContext
             { LearningProfile = generationProfile ?? (learningOptions ?? new LearningBatchOptions())
                 .Profile(child.AgeBand == AgeBand.Age_9_10 ? "9-10" : "6-8", readingLevel: learning?.ReadingLevel ?? 2) };
         var consent = policy.ConsentRecorded && policy.ConsentRecordedAt.HasValue && !ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion);
-        return new(profile, consent, Hash(new { profile, consent, child.OwnerUserId, child.Status, policy.AllowInteractiveStories,
-            policy.ParentalGateEnabled, policy.ConsentedByUserId, rules = rules.OrderBy(x => x.ContentCategoryId).Select(x => new { x.ContentCategoryId, x.Rule }) }), policy.AllowInteractiveStories);
+        return new(profile, consent, Hash(new { profile, consent, child.OwnerUserId, child.Status, child.Age, policy.AllowInteractiveStories,
+            policy.ParentalGateEnabled, policy.ConsentedByUserId, rules = rules.OrderBy(x => x.ContentCategoryId).Select(x => new { x.ContentCategoryId, x.Rule }) }), policy.AllowInteractiveStories, child.Age);
     }
 
     public static async Task<(Story Story, StoryVersion Version, ParentPackageAudience Audience)> ValidateAsync(

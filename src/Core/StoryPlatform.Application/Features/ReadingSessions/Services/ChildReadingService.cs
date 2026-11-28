@@ -333,7 +333,7 @@ public class ChildReadingService : IChildReadingService
                 attempt => attempt.ReadingSessionId == sessionId && !attempt.IsDeleted, cancellationToken: ct);
         var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);
         if (profile is null || profile.IsDeleted) throw new NotFoundException("Hồ sơ trẻ", childProfileId);
-        var childAge = ListeningAgeSets.AgeFor(profile.Age, profile.AgeBand);
+        var childAge = ListeningAgeSets.AgeFor(profile.Age);
         var listening = ChildListeningContent.Build(sessionId, childAge, scenes, segments, interactions, options, assets, attempts, beats);
         var progress = await _unitOfWork.Repository<ReadingProgress>().FirstOrDefaultAsync(
             row => row.ChildProfileId == childProfileId && row.StoryId == session.StoryId, cancellationToken: ct);

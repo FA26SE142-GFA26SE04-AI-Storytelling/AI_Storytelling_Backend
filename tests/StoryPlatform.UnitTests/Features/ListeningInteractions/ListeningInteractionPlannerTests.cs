@@ -10,10 +10,76 @@ namespace StoryPlatform.UnitTests.Features.ListeningInteractions;
 
 public sealed class ListeningInteractionPlannerTests
 {
+    [Fact]
+    public void Age10_UsesFiveDistinctZones_AndTracksLatest()
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Age10TestStory.Blocks);
+        Assert.Equal(10, plan.TargetAge);
+        Assert.Equal(new[] { T.LogicPuzzle, T.ConsequenceChain, T.CompareTable, T.ProblemPlan, T.ParallelTracks }, plan.Items.Select(x => x.Type));
+        Assert.Equal(5, plan.Items.SelectMany(x => x.Zones).SelectMany(x => x).Distinct().Count());
+        Assert.Equal("P5", Assert.Single(Assert.Single(plan.Items.Single(x => x.Type == T.ParallelTracks).Zones)));
+        Assert.All(plan.Items, item => Assert.False(ListeningInteractionRules.IsEndOfStory(item.Type, 10)));
+    }
+
+    [Fact]
+    public void Age10_OneJourneyHasFourActivities()
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Story(6));
+        Assert.Equal(4, plan.Items.Count);
+        Assert.DoesNotContain(plan.Items, item => item.Type == T.ParallelTracks);
+        Assert.False(ListeningInteractionPlanner.HasTwoJourneys(Story(6)));
+    }
+
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(2, 1)]
+    [InlineData(3, 2)]
+    [InlineData(4, 3)]
+    public void Age10_ShortStoryKeepsPriority(int count, int expected)
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Story(count));
+        Assert.Equal(expected, plan.Items.Count);
+        Assert.Equal(new[] { T.LogicPuzzle, T.ConsequenceChain, T.CompareTable }.Take(expected), plan.Items.Select(x => x.Type));
+        Assert.Empty(ListeningInteractionPlanner.Create(11, Story(count)).Items);
+    }
     // blockCount đoạn, đoạn đầu có thoại khi withDialogue.
     private static IReadOnlyList<StoryTextBlock> Story(int blockCount, bool withDialogue = true) =>
         new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blockCount)
-            .Select(i => i == 1 && withDialogue ? "Thỏ hỏi: \"Ai đó?\"" : $"Đoạn số {i} kể chuyện.")));
+            .Select(i => i == 1 ? (withDialogue ? "Thỏ hỏi: \"Ai đó?\"" : "Thỏ đi dạo trong rừng.") : $"Đoạn số {i} kể chuyện.")));
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void ShortStories_KeepPriorityAndDistinctZones_WithAnExplanation(int age)
+    {
+        foreach (var count in new[] { 3, 4, 6 })
+        foreach (var dialogue in new[] { false, true })
+        {
+            var plan = ListeningInteractionPlanner.Create(age, Story(count, dialogue));
+            Assert.InRange(plan.Items.Sum(x => x.Count), 1, Math.Min(5, count - 1));
+            var zones = plan.Items.SelectMany(x => x.Zones).ToArray();
+            Assert.Equal(plan.Items.Sum(x => x.Count), zones.Length);
+            Assert.All(zones, zone => Assert.NotEmpty(zone));
+            Assert.Equal(zones.Sum(x => x.Count), zones.SelectMany(x => x).Distinct().Count());
+            Assert.Equal(plan.Items.Sum(x => x.Count) < 5, plan.ShortfallReason is not null);
+        }
+    }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    [InlineData(9)]
+    public void WithoutNamedCharacters_OmitsCharacterActivitiesBeforeFillingSlots(int age)
+    {
+        var blocks = new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Repeat("Một con vật đi qua khu rừng.", 4)));
+        var plan = ListeningInteractionPlanner.Create(age, blocks);
+        Assert.DoesNotContain(plan.Items, x => x.Type is T.CharacterLetter or T.RolePlay or T.WhoSaidIt
+            or T.FollowAction or T.ThoughtBubble or T.RelationshipMap or T.CharacterTrial);
+        Assert.Contains("thiếu nhân vật", plan.ShortfallReason);
+    }
 
     private static string DescribeAge6(int blocks, bool dialogue = true) =>
         string.Join(",", ListeningInteractionPlanner.Create(6, Story(blocks, dialogue)).Items
@@ -44,7 +110,7 @@ public sealed class ListeningInteractionPlannerTests
         Assert.Equal(6, ListeningInteractionPlanner.Create(6, Story(6)).TargetAge);
 
     [Theory]
-    [InlineData(10)]
+    [InlineData(11)]
     public void UnbuiltAge_HasEmptyPlan(int age) =>
         Assert.Empty(ListeningInteractionPlanner.Create(age, Story(6)).Items);
 

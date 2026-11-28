@@ -70,6 +70,14 @@ public static class ListeningInteractionMapper
                     if (span is null) errors.Add(new("QUOTE_NOT_FOUND", i, field));
                     else item = item with { SourceStart = span.Value.Start, SourceEnd = span.Value.End };
                     break;
+                case ListeningInteractionType.LogicPuzzle:
+                case ListeningInteractionType.CompareTable:
+                case ListeningInteractionType.ConsequenceChain:
+                case ListeningInteractionType.ParallelTracks:
+                    if (!string.IsNullOrWhiteSpace(item.SourceQuote)) item = LocateBeforeAnchor(item, i, content, anchor.EndOffset, errors);
+                    item = item with { Options = item.Options.Select((option, j) => string.IsNullOrWhiteSpace(option.SourceQuote)
+                        ? option : LocateCard(option, i, j, content, anchor.EndOffset, errors)).ToArray() };
+                    break;
                 case ListeningInteractionType.CauseEffect:
                     item = item with { Options = item.Options.Select((option, j) => LocateCard(option, i, j, content, anchor.EndOffset, errors)).ToArray() };
                     break;
@@ -104,6 +112,7 @@ public static class ListeningInteractionMapper
             TargetLabel = draft.TargetLabel,
             AcceptedOrdersJson = draft.AcceptedOrdersJson,
             RelationsJson = draft.RelationsJson,
+            LayoutJson = draft.LayoutJson,
             SourceQuote = draft.SourceQuote,
             SourceStart = draft.SourceStart,
             SourceEnd = draft.SourceEnd,
@@ -148,6 +157,7 @@ public static class ListeningInteractionMapper
         TargetLabel = interaction.TargetLabel,
         AcceptedOrdersJson = interaction.AcceptedOrdersJson,
         RelationsJson = interaction.RelationsJson,
+            LayoutJson = interaction.LayoutJson,
         SourceQuote = interaction.SourceQuote,
         SourceStart = interaction.SourceStart,
         SourceEnd = interaction.SourceEnd,

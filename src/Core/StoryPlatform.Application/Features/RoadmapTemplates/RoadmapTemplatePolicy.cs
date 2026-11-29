@@ -8,6 +8,9 @@ public static class RoadmapTemplatePolicy
 {
     public const int MaxNameLength = 200;
     public const int MaxDescriptionLength = 2000;
+    public const int MaxOutcomeGoalLength = 500;
+    /// <summary>Dưới số truyện này mỗi kỹ năng chỉ cảnh báo "Dữ liệu đánh giá ít" (tối thiểu 5 lượt).</summary>
+    public const int MinStoriesPerSkillForEvidence = 5;
     public const int MinReadingLevel = 1;
     public const int MaxReadingLevel = 10;
     public const int MinDays = 1;

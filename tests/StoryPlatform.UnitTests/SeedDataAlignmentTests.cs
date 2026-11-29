@@ -19,6 +19,43 @@ namespace StoryPlatform.UnitTests;
 
 public sealed class SeedDataAlignmentTests
 {
+    // Kỹ năng seed của bộ mẫu phải có trong danh mục, đúng tuổi + lĩnh vực của bộ; tương tác trọng tâm thuộc kỹ năng của bộ.
+    [Fact]
+    public void RoadmapSkillSeed_UsesCatalogSkillsOfEachRoadmapsAgeAndDomain_AndFocusBelongsToThoseSkills()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var seed = Path.Combine(root!.FullName, "Database", "Seed");
+
+        var roadmaps = Regex.Matches(File.ReadAllText(Path.Combine(seed, "40_reading_roadmaps.sql")),
+                @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+, \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
+            .ToDictionary(m => int.Parse(m.Groups[1].Value),
+                m => (Age: int.Parse(m.Groups[2].Value), Domain: Enum.Parse<SkillDomain>(m.Groups[3].Value)));
+        Assert.Equal(7, roadmaps.Count);
+
+        var skillRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "99_reading_roadmap_skills.sql")),
+            @"\(\d+, (\d+), '(\w+)'").Select(m => (Roadmap: int.Parse(m.Groups[1].Value), Code: m.Groups[2].Value)).ToList();
+        Assert.Equal(9, skillRows.Count);
+        foreach (var (roadmapId, code) in skillRows)
+        {
+            var skill = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.Find(code);
+            Assert.NotNull(skill);
+            Assert.Equal(roadmaps[roadmapId], (skill!.Age, skill.Domain));
+        }
+
+        var itemRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "41_reading_roadmap_items.sql")),
+            @"\(\d+, (\d+), \d+, \d+, \d+, NOW\(\) - INTERVAL '[^']*', false, (NULL|'\w+'), (NULL|'(\w+)')\)");
+        Assert.Equal(11, itemRows.Count);
+        foreach (System.Text.RegularExpressions.Match row in itemRows.Where(m => m.Groups[4].Success))
+        {
+            var allowed = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.TypesFor(
+                skillRows.Where(s => s.Roadmap == int.Parse(row.Groups[1].Value)).Select(s => s.Code));
+            Assert.Contains(Enum.Parse<ListeningInteractionType>(row.Groups[4].Value), allowed);
+        }
+    }
+
     // Seed của truyện 900 phải qua đúng luật mà bộ sinh dùng (cùng văn bản truyện với ListeningTestStory).
     [Theory]
     [InlineData(6)]

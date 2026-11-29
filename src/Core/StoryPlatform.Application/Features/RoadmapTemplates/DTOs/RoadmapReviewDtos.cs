@@ -30,6 +30,10 @@ public class RoadmapReviewInfoDto
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; }
+    public int? TargetAge { get; set; }
+    public RoadmapDomainDto? Domain { get; set; }
+    public string? OutcomeGoal { get; set; }
+    public List<RoadmapSkillDto> Skills { get; set; } = new();
     public int CreatedByUserId { get; set; }
     public string? CreatedByName { get; set; }
     public DateTime? SubmittedAt { get; set; }

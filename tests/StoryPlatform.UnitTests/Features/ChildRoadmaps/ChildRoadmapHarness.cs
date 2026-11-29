@@ -33,6 +33,7 @@ public sealed class ChildRoadmapHarness
     public readonly List<ReadingSession> Sessions = new();
     public readonly List<ReadingRoadmap> Roadmaps = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
+    public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
     public readonly List<ContentCategory> Categories = new();
     public readonly List<StoryWish> Wishes = new();
     public readonly List<StoryWishSuggestion> WishSuggestions = new();
@@ -50,6 +51,7 @@ public sealed class ChildRoadmapHarness
         Back(Sessions);
         Back(Roadmaps);
         Back(RoadmapItems);
+        Back(RoadmapSkills);
         Back(Categories);
         Back(Wishes);
         Back(WishSuggestions);

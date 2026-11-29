@@ -8,6 +8,10 @@ public class RoadmapLibraryQueryDto
     public string? AgeBand { get; set; }
     public int? ReadingLevel { get; set; }
     public int? ContentCategoryId { get; set; }
+    /// <summary>Tuổi đích 6–10 của lộ trình theo kỹ năng.</summary>
+    public int? TargetAge { get; set; }
+    public string? Domain { get; set; }
+    public string? SkillCode { get; set; }
     public int PageIndex { get; set; } = 1;
     public int PageSize { get; set; } = 20;
 }
@@ -22,6 +26,12 @@ public class RoadmapLibraryItemDto
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; }
+    public int? TargetAge { get; set; }
+    public RoadmapDomainDto? Domain { get; set; }
+    public List<RoadmapSkillDto> Skills { get; set; } = new();
+    public string? OutcomeGoal { get; set; }
+    /// <summary>Tổng số ngày của cả lộ trình (Days của từng truyện, mặc định DefaultDaysPerStory).</summary>
+    public int TotalDays { get; set; }
     public int StoryCount { get; set; }
     public bool NeedsUpdate { get; set; }
     public DateTime? PublishedAt { get; set; }
@@ -36,6 +46,8 @@ public class RoadmapLibraryStoryDto
     public string AgeBand { get; set; } = string.Empty;
     public int? ReadingLevel { get; set; }
     public bool IsAvailable { get; set; }
+    public string? Phase { get; set; }
+    public string? FocusInteractionType { get; set; }
 }
 
 public class RoadmapLibraryDetailDto : RoadmapLibraryItemDto

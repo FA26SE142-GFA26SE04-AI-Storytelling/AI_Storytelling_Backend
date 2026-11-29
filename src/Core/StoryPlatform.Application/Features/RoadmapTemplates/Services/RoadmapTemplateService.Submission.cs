@@ -17,7 +17,7 @@ public partial class RoadmapTemplateService
                 item => item.ReadingRoadmapId == roadmap.Id, cancellationToken: cancellationToken))
             .OrderBy(item => item.Position).ToList();
         var failing = (await _checker.EvaluateAsync(roadmap, items, cancellationToken))
-            .Where(check => !check.Passed).ToList();
+            .Where(check => !check.Passed && !check.IsWarning).ToList();
         if (failing.Count > 0)
         {
             throw new BadRequestException(

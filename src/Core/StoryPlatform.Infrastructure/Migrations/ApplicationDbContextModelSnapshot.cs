@@ -4530,6 +4530,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<string>("Domain")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -4540,6 +4544,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<string>("OutcomeGoal")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<DateTime?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
@@ -4563,6 +4571,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("SubmittedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("TargetAge")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4579,10 +4590,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.HasIndex("MainCategoryId");
 
                     b.HasIndex("PublishedByUserId");
-
-                    b.HasIndex("AgeBand", "MainCategoryId")
-                        .IsUnique()
-                        .HasFilter("\"Status\" = 'Published' AND NOT \"IsDeleted\"");
 
                     b.ToTable("reading_roadmaps", (string)null);
                 });
@@ -4601,8 +4608,16 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("Days")
                         .HasColumnType("integer");
 
+                    b.Property<string>("FocusInteractionType")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("Phase")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
 
                     b.Property<int>("Position")
                         .HasColumnType("integer");
@@ -4627,6 +4642,39 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("reading_roadmap_items", (string)null);
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapSkill", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("ReadingRoadmapId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SkillCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReadingRoadmapId", "SkillCode")
+                        .IsUnique();
+
+                    b.ToTable("reading_roadmap_skills", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingSchedule", b =>
@@ -8489,6 +8537,17 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("Story");
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapSkill", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.ReadingRoadmap", "ReadingRoadmap")
+                        .WithMany("Skills")
+                        .HasForeignKey("ReadingRoadmapId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ReadingRoadmap");
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingSchedule", b =>
                 {
                     b.HasOne("StoryPlatform.Domain.Entities.ChildProfile", "ChildProfile")
@@ -9403,6 +9462,8 @@ namespace StoryPlatform.Infrastructure.Migrations
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmap", b =>
                 {
                     b.Navigation("Items");
+
+                    b.Navigation("Skills");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.Role", b =>

@@ -9,6 +9,34 @@ namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
 
 public partial class RoadmapTemplateService
 {
+    private sealed record ParsedItemInput(
+        int StoryId, bool Valid, RoadmapPhase? Phase, ListeningInteractionType? Focus);
+
+    /// <summary>Phase / focus được phép bỏ trống (bản nháp); có giá trị thì phải đúng tên enum.</summary>
+    private static ParsedItemInput ParseItemInput(RoadmapItemInputDto input)
+    {
+        RoadmapPhase? phase = null;
+        ListeningInteractionType? focus = null;
+        var valid = true;
+        if (!string.IsNullOrWhiteSpace(input.Phase))
+        {
+            if (Enum.TryParse<RoadmapPhase>(input.Phase.Trim(), true, out var parsedPhase)
+                && Enum.IsDefined(parsedPhase) && !int.TryParse(input.Phase, out _))
+                phase = parsedPhase;
+            else valid = false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(input.FocusInteractionType))
+        {
+            if (Enum.TryParse<ListeningInteractionType>(input.FocusInteractionType.Trim(), true, out var parsedFocus)
+                && Enum.IsDefined(parsedFocus) && !int.TryParse(input.FocusInteractionType, out _))
+                focus = parsedFocus;
+            else valid = false;
+        }
+
+        return new ParsedItemInput(input.StoryId, valid, phase, focus);
+    }
+
     public async Task<PagedResult<CandidateStoryDto>> ListCandidatesAsync(
         int actorUserId, CandidateQueryDto query, CancellationToken cancellationToken = default)
     {
@@ -16,6 +44,39 @@ public partial class RoadmapTemplateService
         var ageBand = RoadmapAge.Parse(query.AgeBand);
         var pageIndex = Math.Max(query.PageIndex, 1);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
+
+        if (query.TargetAge is int requestedAge)
+        {
+            if (requestedAge < RoadmapSkillCatalog.MinAge || requestedAge > RoadmapSkillCatalog.MaxAge)
+            {
+                throw new BadRequestException("Tuổi phải từ 6 đến 10.");
+            }
+
+            ageBand = RoadmapSkillCatalog.BandFor(requestedAge);
+        }
+
+        ListeningInteractionType? wantedType = null;
+        if (!string.IsNullOrWhiteSpace(query.InteractionType))
+        {
+            if (query.TargetAge is null)
+            {
+                throw new BadRequestException("Phải chọn tuổi mục tiêu để lọc theo loại tương tác.");
+            }
+
+            if (!Enum.TryParse<ListeningInteractionType>(query.InteractionType.Trim(), true, out var parsedType)
+                || !Enum.IsDefined(parsedType) || int.TryParse(query.InteractionType, out _))
+            {
+                throw new BadRequestException("Loại tương tác không hợp lệ.");
+            }
+
+            wantedType = parsedType;
+        }
+
+        var filterByType = wantedType.HasValue;
+        var typeStoryIds = filterByType
+            ? await RoadmapInteractionReadiness.StoryIdsWithTypeAsync(
+                _unitOfWork, query.TargetAge!.Value, wantedType!.Value, cancellationToken)
+            : new List<int>();
 
         var filterByCategory = query.ContentCategoryId.HasValue;
         var categoryStoryIds = new List<int>();
@@ -42,7 +103,8 @@ public partial class RoadmapTemplateService
             && (!filterByAge || story.AgeBand == ageText)
             && (!filterMin || story.ReadingLevel >= levelMin)
             && (!filterMax || story.ReadingLevel <= levelMax)
-            && (!filterByCategory || categoryStoryIds.Contains(story.Id));
+            && (!filterByCategory || categoryStoryIds.Contains(story.Id))
+            && (!filterByType || typeStoryIds.Contains(story.Id));
 
         var (stories, total) = await _unitOfWork.Repository<Story>().GetPagedAsync(
             pageIndex, pageSize, filter,
@@ -66,6 +128,10 @@ public partial class RoadmapTemplateService
                 Group = category.Group.ToString()
             });
 
+        var ready = query.TargetAge is int readyAge
+            ? await RoadmapInteractionReadiness.LoadAsync(_unitOfWork, storyIds, readyAge, cancellationToken)
+            : null;
+
         var items = stories.Select(story => new CandidateStoryDto
         {
             StoryId = story.Id,
@@ -73,6 +139,9 @@ public partial class RoadmapTemplateService
             AgeBand = story.AgeBand,
             ReadingLevel = story.ReadingLevel,
             PublishedAt = story.PublishedAt,
+            ReadyInteractionTypes = ready == null
+                ? new List<string>()
+                : ready[story.Id].Select(type => type.ToString()).Order().ToList(),
             Labels = links.Where(link => link.StoryId == story.Id)
                 .Select(link => labelById.GetValueOrDefault(link.ContentCategoryId))
                 .Where(label => label != null).Select(label => label!)
@@ -110,6 +179,24 @@ public partial class RoadmapTemplateService
                 + $"{RoadmapTemplatePolicy.MaxDays}: {string.Join(", ", badDays)}.");
         }
 
+        var parsed = inputs.Select(input => ParseItemInput(input)).ToList();
+        var invalid = parsed.Where(item => !item.Valid).Select(item => item.StoryId).OrderBy(id => id).ToList();
+        if (invalid.Count > 0)
+        {
+            throw new BadRequestException(
+                $"Giai đoạn hoặc tương tác trọng tâm không hợp lệ: {string.Join(", ", invalid)}.");
+        }
+
+        var allowedTypes = RoadmapSkillCatalog.TypesFor(await LoadSkillCodesAsync(roadmap.Id, cancellationToken));
+        var outsideSkills = parsed
+            .Where(item => item.Focus is { } focus && !allowedTypes.Contains(focus))
+            .Select(item => item.StoryId).OrderBy(id => id).ToList();
+        if (outsideSkills.Count > 0)
+        {
+            throw new BadRequestException(
+                $"Tương tác trọng tâm không thuộc kỹ năng của bộ: {string.Join(", ", outsideSkills)}.");
+        }
+
         var storyIds = inputs.Select(input => input.StoryId).ToList();
         var stories = await _unitOfWork.Repository<Story>().FindAsync(
             story => storyIds.Contains(story.Id), cancellationToken: cancellationToken);
@@ -143,7 +230,9 @@ public partial class RoadmapTemplateService
                         ReadingRoadmapId = roadmap.Id,
                         StoryId = input.StoryId,
                         Position = index + 1,
-                        Days = input.Days
+                        Days = input.Days,
+                        Phase = parsed[index].Phase,
+                        FocusInteractionType = parsed[index].Focus
                     }),
                     cancellationToken);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -155,7 +244,12 @@ public partial class RoadmapTemplateService
                 {
                     storyIds = existing.OrderBy(item => item.Position).Select(item => item.StoryId)
                 },
-                afterState: new { storyIds },
+                afterState: new
+                {
+                    storyIds,
+                    phases = parsed.Select(item => item.Phase?.ToString()),
+                    focus = parsed.Select(item => item.Focus?.ToString())
+                },
                 cancellationToken: cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }

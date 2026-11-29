@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 
@@ -6,11 +7,60 @@ public class SaveRoadmapRequestDto
 {
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public string AgeBand { get; set; } = string.Empty;
+    /// <summary>Tùy chọn; nếu gửi phải khớp nhóm tuổi của TargetAge.</summary>
+    public string? AgeBand { get; set; }
     public int MainCategoryId { get; set; }
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; } = 1;
+    public int? TargetAge { get; set; }
+    public string? Domain { get; set; }
+    public List<string> SkillCodes { get; set; } = new();
+    public string? OutcomeGoal { get; set; }
+}
+
+public class RoadmapSkillDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string ScoringMode { get; set; } = string.Empty;
+    public List<string> InteractionTypes { get; set; } = new();
+}
+
+public class RoadmapDomainDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public List<RoadmapSkillDto> Skills { get; set; } = new();
+}
+
+public class RoadmapSkillCatalogDto
+{
+    public int Age { get; set; }
+    public List<RoadmapDomainDto> Domains { get; set; } = new();
+}
+
+public static class RoadmapSkillDtos
+{
+    public static RoadmapSkillDto From(RoadmapSkill skill) => new()
+    {
+        Code = skill.Code,
+        Name = skill.Name,
+        ScoringMode = skill.Mode.ToString(),
+        InteractionTypes = skill.InteractionTypes.Select(type => type.ToString()).ToList()
+    };
+
+    public static RoadmapDomainDto Domain(SkillDomain domain) =>
+        new() { Code = domain.ToString(), Name = RoadmapSkillCatalog.DomainName(domain) };
+
+    public static RoadmapDomainDto? DomainOrNull(SkillDomain? domain) => domain is { } value ? Domain(value) : null;
+
+    /// <summary>Kỹ năng theo thứ tự danh mục; mã không còn trong danh mục bị bỏ.</summary>
+    public static List<RoadmapSkillDto> ForCodes(IEnumerable<string> codes)
+    {
+        var set = codes.ToHashSet();
+        return RoadmapSkillCatalog.All.Where(skill => set.Contains(skill.Code)).Select(From).ToList();
+    }
 }
 
 public class RoadmapCategoryDto
@@ -31,6 +81,10 @@ public class RoadmapStoryDto
     public string AgeBand { get; set; } = string.Empty;
     public int? ReadingLevel { get; set; }
     public bool IsEligible { get; set; }
+    public string? Phase { get; set; }
+    public string? FocusInteractionType { get; set; }
+    /// <summary>Truyện có tương tác trọng tâm dùng được cho tuổi đích của bộ.</summary>
+    public bool FocusReady { get; set; }
 }
 
 public class RoadmapCheckDto
@@ -39,6 +93,8 @@ public class RoadmapCheckDto
     public bool Passed { get; set; }
     public string Message { get; set; } = string.Empty;
     public int? RelatedRoadmapId { get; set; }
+    /// <summary>Chỉ cảnh báo: không chặn gửi duyệt.</summary>
+    public bool IsWarning { get; set; }
 }
 
 public class RoadmapDetailDto
@@ -51,6 +107,10 @@ public class RoadmapDetailDto
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; }
+    public int? TargetAge { get; set; }
+    public RoadmapDomainDto? Domain { get; set; }
+    public string? OutcomeGoal { get; set; }
+    public List<RoadmapSkillDto> Skills { get; set; } = new();
     public string Status { get; set; } = string.Empty;
     public int CreatedByUserId { get; set; }
     public string? CreatedByName { get; set; }
@@ -69,6 +129,10 @@ public class RoadmapDetailDto
 public class CandidateQueryDto
 {
     public string? AgeBand { get; set; }
+    /// <summary>Có thì lọc theo nhóm tuổi của tuổi này và trả ReadyInteractionTypes.</summary>
+    public int? TargetAge { get; set; }
+    /// <summary>Cần TargetAge: chỉ trả truyện có loại tương tác này dùng được.</summary>
+    public string? InteractionType { get; set; }
     public int? ReadingLevelMin { get; set; }
     public int? ReadingLevelMax { get; set; }
     public int? ContentCategoryId { get; set; }
@@ -84,12 +148,16 @@ public class CandidateStoryDto
     public int? ReadingLevel { get; set; }
     public List<RoadmapCategoryDto> Labels { get; set; } = new();
     public DateTime? PublishedAt { get; set; }
+    public List<string> ReadyInteractionTypes { get; set; } = new();
 }
 
 public class RoadmapItemInputDto
 {
     public int StoryId { get; set; }
     public int? Days { get; set; }
+    /// <summary>Familiarize, Practice hoặc Apply.</summary>
+    public string? Phase { get; set; }
+    public string? FocusInteractionType { get; set; }
 }
 
 public class SetRoadmapItemsRequestDto
@@ -129,6 +197,9 @@ public class RoadmapListItemDto
     public string Name { get; set; } = string.Empty;
     public string AgeBand { get; set; } = string.Empty;
     public RoadmapCategoryDto? MainCategory { get; set; }
+    public int? TargetAge { get; set; }
+    public RoadmapDomainDto? Domain { get; set; }
+    public List<RoadmapSkillDto> Skills { get; set; } = new();
     public int StoryCount { get; set; }
     public string Status { get; set; } = string.Empty;
     public int CreatedByUserId { get; set; }

@@ -21,6 +21,8 @@ public class ReadingRoadmapConfiguration : IEntityTypeConfiguration<ReadingRoadm
             .HasSentinel(RoadmapTemplateStatus.Draft);
         builder.Property(x => x.ArchivedReason).HasConversion<string>().HasMaxLength(30);
         builder.Property(x => x.ArchiveNote).HasMaxLength(500);
+        builder.Property(x => x.Domain).HasConversion<string>().HasMaxLength(30);
+        builder.Property(x => x.OutcomeGoal).HasMaxLength(500);
 
         builder.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => x.MainCategoryId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
@@ -30,10 +32,8 @@ public class ReadingRoadmapConfiguration : IEntityTypeConfiguration<ReadingRoadm
 
         builder.HasMany(x => x.Items).WithOne(x => x.ReadingRoadmap)
             .HasForeignKey(x => x.ReadingRoadmapId).OnDelete(DeleteBehavior.Restrict);
-
-        builder.HasIndex(x => new { x.AgeBand, x.MainCategoryId })
-            .IsUnique()
-            .HasFilter("\"Status\" = 'Published' AND NOT \"IsDeleted\"");
+        builder.HasMany(x => x.Skills).WithOne(x => x.ReadingRoadmap)
+            .HasForeignKey(x => x.ReadingRoadmapId).OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(x => x.ClonedFromId)
             .IsUnique()

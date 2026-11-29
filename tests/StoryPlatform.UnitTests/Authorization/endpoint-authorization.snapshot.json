@@ -1743,6 +1743,10 @@
     "Administrator",
     "Moderator"
   ],
+  "RoadmapTemplateController.GetSkills#GET skills": [
+    "Administrator",
+    "Moderator"
+  ],
   "RoadmapTemplateController.List#GET ": [
     "Administrator",
     "Moderator"

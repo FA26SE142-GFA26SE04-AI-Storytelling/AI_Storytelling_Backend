@@ -180,6 +180,12 @@ public partial class RoadmapLibraryService
             plan.Warnings.Add("reading_level_outside_range");
         }
 
+        var childProfile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childId, cancellationToken);
+        if (context.Roadmap.TargetAge is int targetAge && childProfile?.Age is int childAge && childAge != targetAge)
+        {
+            plan.Warnings.Add("target_age_mismatch");
+        }
+
         if (plan.Steps.All(step => step.Action == "Skip"))
         {
             plan.Outcome = "Skipped";

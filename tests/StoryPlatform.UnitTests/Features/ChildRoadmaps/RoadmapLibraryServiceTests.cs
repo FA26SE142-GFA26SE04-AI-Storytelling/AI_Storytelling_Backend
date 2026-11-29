@@ -88,6 +88,98 @@ public class RoadmapLibraryServiceTests
         Assert.True(row.NeedsUpdate);
     }
 
+    private ReadingRoadmap SkillTemplate(int id, int age, SkillDomain domain, string[] skills, int categoryId = 5)
+    {
+        var roadmap = Published(id, categoryId);
+        roadmap.TargetAge = age;
+        roadmap.Domain = domain;
+        roadmap.OutcomeGoal = $"Mục tiêu bộ {id}";
+        foreach (var code in skills)
+        {
+            _h.RoadmapSkills.Add(new ReadingRoadmapSkill
+                { Id = _h.RoadmapSkills.Count + 1, ReadingRoadmapId = id, SkillCode = code });
+        }
+
+        return roadmap;
+    }
+
+    [Fact]
+    public async Task List_FiltersByTargetAgeDomainAndSkill_AndReturnsSkillFields()
+    {
+        SkillTemplate(1, 8, SkillDomain.Thinking, ["Inference"]);
+        SkillTemplate(2, 8, SkillDomain.Language, ["OralReading"], 6);
+        SkillTemplate(3, 7, SkillDomain.Thinking, ["Sequencing"], 6);
+        Published(4, 7);
+
+        var byAge = await _sut.ListAsync(Owner, new RoadmapLibraryQueryDto { TargetAge = 8 });
+        Assert.Equal([1, 2], byAge.Items.Select(item => item.Id).Order());
+
+        var byDomain = await _sut.ListAsync(Owner,
+            new RoadmapLibraryQueryDto { TargetAge = 8, Domain = "language" });
+        Assert.Equal([2], byDomain.Items.Select(item => item.Id));
+
+        var bySkill = await _sut.ListAsync(Owner, new RoadmapLibraryQueryDto { SkillCode = "Inference" });
+        var row = Assert.Single(bySkill.Items);
+        Assert.Equal(1, row.Id);
+        Assert.Equal(8, row.TargetAge);
+        Assert.Equal("Thinking", row.Domain!.Code);
+        Assert.Equal("Mục tiêu bộ 1", row.OutcomeGoal);
+        Assert.Equal(["Inference"], row.Skills.Select(skill => skill.Code));
+        Assert.Equal(6, row.TotalDays);
+
+        var legacy = (await _sut.ListAsync(Owner, new RoadmapLibraryQueryDto()))
+            .Items.Single(item => item.Id == 4);
+        Assert.Null(legacy.TargetAge);
+        Assert.Null(legacy.Domain);
+        Assert.Empty(legacy.Skills);
+    }
+
+    [Theory]
+    [InlineData(5, null, null, "Tuổi phải từ 6 đến 10.")]
+    [InlineData(11, null, null, "Tuổi phải từ 6 đến 10.")]
+    [InlineData(null, "TD", null, "Lĩnh vực không hợp lệ.")]
+    [InlineData(null, null, "Nope", "Kỹ năng không hợp lệ.")]
+    public async Task List_InvalidSkillFilters_Return400(int? age, string? domain, string? skill, string message)
+    {
+        Published();
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.ListAsync(Owner,
+            new RoadmapLibraryQueryDto { TargetAge = age, Domain = domain, SkillCode = skill }));
+
+        Assert.Equal(message, ex.Message);
+    }
+
+    [Fact]
+    public async Task Get_ReturnsPhaseAndFocusPerStory()
+    {
+        SkillTemplate(1, 8, SkillDomain.Thinking, ["Inference"]);
+        var item = _h.RoadmapItems.First(row => row.ReadingRoadmapId == 1);
+        item.Phase = RoadmapPhase.Practice;
+        item.FocusInteractionType = ListeningInteractionType.InferenceQuestion;
+
+        var detail = await _sut.GetAsync(Owner, 1);
+
+        Assert.Equal("Practice", detail.Stories[0].Phase);
+        Assert.Equal("InferenceQuestion", detail.Stories[0].FocusInteractionType);
+        Assert.Null(detail.Stories[1].Phase);
+        Assert.Equal(["Inference"], detail.Skills.Select(skill => skill.Code));
+    }
+
+    [Theory]
+    [InlineData(6, true)]
+    [InlineData(8, false)]
+    public async Task Preview_ChildAgeDifferentFromTarget_WarnsButStillCopies(int childAge, bool warns)
+    {
+        SkillTemplate(1, 8, SkillDomain.Thinking, ["Inference"]);
+        _h.Children.Single(child => child.Id == Child).Age = childAge;
+
+        var plan = await _sut.PreviewAsync(Owner, 1, Copy(new[] { Child }));
+
+        var result = Assert.Single(plan.Children);
+        Assert.Equal("Copy", result.Outcome);
+        Assert.Equal(warns, result.Warnings.Contains("target_age_mismatch"));
+    }
+
     [Fact]
     public async Task List_ValidatesAgeAndRequiresActiveParent()
     {

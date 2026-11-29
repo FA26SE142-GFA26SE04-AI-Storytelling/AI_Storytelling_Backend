@@ -76,19 +76,21 @@ public partial class RoadmapReviewService : IRoadmapReviewService
                 ReadingLevelMin = roadmap.ReadingLevelMin,
                 ReadingLevelMax = roadmap.ReadingLevelMax,
                 DefaultDaysPerStory = roadmap.DefaultDaysPerStory,
+                TargetAge = roadmap.TargetAge,
+                Domain = RoadmapSkillDtos.DomainOrNull(roadmap.Domain),
+                OutcomeGoal = roadmap.OutcomeGoal,
+                Skills = RoadmapSkillDtos.ForCodes((await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+                        skill => skill.ReadingRoadmapId == roadmap.Id && !skill.IsDeleted,
+                        cancellationToken: cancellationToken))
+                    .Select(skill => skill.SkillCode)),
                 CreatedByUserId = roadmap.CreatedByUserId,
                 CreatedByName = creator == null ? null : DisplayName(creator),
                 SubmittedAt = roadmap.SubmittedAt,
                 ClonedFromId = roadmap.ClonedFromId
             },
-            Stories = await RoadmapStoryLoader.LoadAsync(_unitOfWork, context.Items, cancellationToken),
-            Checks = checks.Select(check => new RoadmapCheckDto
-            {
-                Code = check.Code,
-                Passed = check.Passed,
-                Message = check.Message,
-                RelatedRoadmapId = check.RelatedRoadmapId
-            }).ToList(),
+            Stories = await RoadmapStoryLoader.LoadAsync(
+                _unitOfWork, context.Items, roadmap.TargetAge, cancellationToken),
+            Checks = checks.Select(RoadmapCheckMapping.ToDto).ToList(),
             Checklist = checklist,
             Blockers = blockers,
             CanApprove = blockers.Count == 0,

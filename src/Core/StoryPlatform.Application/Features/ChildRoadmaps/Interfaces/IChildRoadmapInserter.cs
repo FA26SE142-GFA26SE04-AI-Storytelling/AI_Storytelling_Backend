@@ -2,7 +2,8 @@ using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 
-public sealed record NewRoadmapStep(int StoryId, int? ExpectedDays, string? Note);
+public sealed record NewRoadmapStep(int StoryId, int? ExpectedDays, string? Note,
+    RoadmapPhase? Phase = null, ListeningInteractionType? Focus = null);
 
 public sealed record InsertRequest(
     int ChildProfileId,
@@ -12,7 +13,8 @@ public sealed record InsertRequest(
     ChildRoadmapItemSource Source,
     int? SourceReadingRoadmapId,
     bool MoveExisting,
-    int? StageNumber = null);
+    int? StageNumber = null,
+    int? EnrollmentId = null);
 
 public sealed record InsertedStep(int StoryId, int ItemId, bool Created, bool Moved);
 

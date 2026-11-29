@@ -38,6 +38,8 @@ public partial class ChildRoadmapService
                 await _advancer.AdvanceAsync(childProfileId, cancellationToken);
             }
 
+            await ChildRoadmapEnrollments.RecomputeAsync(_unitOfWork, childProfileId, cancellationToken);
+
             await _auditLogWriter.LogAsync(
                 actorUserId, "ChildRoadmapStoryRemoved", nameof(ChildRoadmapItem), item.Id,
                 beforeState: new { status = before.ToString() },
@@ -137,6 +139,7 @@ public partial class ChildRoadmapService
             }
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await ChildRoadmapEnrollments.RecomputeAsync(_unitOfWork, childProfileId, cancellationToken);
             await _auditLogWriter.LogAsync(
                 actorUserId, "ChildRoadmapCleared", nameof(ChildProfile), childProfileId,
                 beforeState: new { removed = active.Select(item => item.Id).ToList() },

@@ -1,4 +1,5 @@
 using Moq;
+using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Services;
 using StoryPlatform.Application.Features.ChildRoadmaps;
@@ -11,6 +12,108 @@ namespace StoryPlatform.UnitTests.Features.ChildRoadmaps;
 
 public class RoadmapLibraryServiceTests
 {
+    private void SetTemplatePhases(int roadmapId)
+    {
+        var rows = _h.RoadmapItems.Where(item => item.ReadingRoadmapId == roadmapId).OrderBy(item => item.Position).ToList();
+        rows[0].Phase = RoadmapPhase.Familiarize;
+        rows[0].FocusInteractionType = ListeningInteractionType.EventOrdering;
+        rows[1].Phase = RoadmapPhase.Practice;
+        rows[1].FocusInteractionType = ListeningInteractionType.TrueFalse;
+    }
+
+    [Fact]
+    public async Task Copy_CreatesAnEnrollment_TagsTheCopiedStepsAndStartsIt()
+    {
+        Published(1, 5, 10, 11);
+        SetTemplatePhases(1);
+
+        var result = await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }));
+
+        var child = Assert.Single(result.Children);
+        var enrollment = Assert.Single(_h.Enrollments);
+        Assert.Equal("Copied", child.Outcome);
+        Assert.Equal(enrollment.Id, child.EnrollmentId);
+        Assert.Equal((Child, 1, Owner), (enrollment.ChildProfileId, enrollment.ReadingRoadmapId, enrollment.EnrolledByUserId));
+        Assert.Equal(ChildRoadmapEnrollmentStatus.InProgress, enrollment.Status);
+        Assert.NotNull(enrollment.StartedAt);
+        var steps = _h.Items.Where(item => item.ChildProfileId == Child).OrderBy(item => item.StoryId).ToList();
+        Assert.All(steps, item => Assert.Equal(enrollment.Id, item.EnrollmentId));
+        Assert.Equal([RoadmapPhase.Familiarize, RoadmapPhase.Practice], steps.Select(item => item.Phase!.Value));
+        Assert.Equal([ListeningInteractionType.EventOrdering, ListeningInteractionType.TrueFalse],
+            steps.Select(item => item.FocusInteractionType!.Value));
+    }
+
+    [Fact]
+    public async Task Copy_WhileTheChildIsAlreadyReadingAnotherStory_LeavesTheEnrollmentNotStarted()
+    {
+        _h.AddItem(1, Child, 12, ChildRoadmapItemStatus.Open);
+        Published(1, 5, 10, 11);
+
+        await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }));
+
+        Assert.Equal(ChildRoadmapEnrollmentStatus.NotStarted, Assert.Single(_h.Enrollments).Status);
+        Assert.Null(_h.Enrollments[0].StartedAt);
+    }
+
+    [Fact]
+    public async Task Copy_SameTemplateWhileEnrollmentIsActive_IsSkippedAsAlreadyEnrolled_AlsoInPreview()
+    {
+        Published(1, 5, 10, 11);
+        _h.AddEnrollment(1, Child, 1, ChildRoadmapEnrollmentStatus.InProgress);
+
+        var preview = (await _sut.PreviewAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+        var copy = (await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+
+        Assert.All(new[] { preview, copy }, child =>
+        {
+            Assert.Equal("Skipped", child.Outcome);
+            Assert.Equal(ChildRoadmapSkipCodes.AlreadyEnrolled, child.SkipCode);
+            Assert.Equal("Bé đang học lộ trình này rồi.", child.Message);
+        });
+        Assert.Single(_h.Enrollments);
+        Assert.Empty(_h.Items);
+    }
+
+    [Theory]
+    [InlineData(ChildRoadmapEnrollmentStatus.Completed)]
+    [InlineData(ChildRoadmapEnrollmentStatus.Cancelled)]
+    public async Task Copy_AgainAfterTheEnrollmentIsFinished_IsAllowed(ChildRoadmapEnrollmentStatus finished)
+    {
+        Published(1, 5, 10, 11);
+        _h.AddEnrollment(1, Child, 1, finished);
+
+        var child = (await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+
+        Assert.Equal("Copied", child.Outcome);
+        Assert.Equal(2, _h.Enrollments.Count);
+        Assert.Equal(2, child.EnrollmentId);
+    }
+
+    [Fact]
+    public async Task Copy_WhenNothingIsActuallyInserted_CancelsTheNewEnrollmentAndReportsSkipped()
+    {
+        Published(1, 5, 10, 11);
+        var inserter = new Mock<IChildRoadmapInserter>();
+        inserter.Setup(i => i.InsertAsync(It.IsAny<InsertRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new InsertedStep(10, 0, false, false), new InsertedStep(11, 0, false, false)]);
+        var eligibility = new ChildRoadmapEligibility(_h.UnitOfWork.Object);
+        var sut = new RoadmapLibraryService(
+            _h.UnitOfWork.Object,
+            new ChildProfileAccessGuard(_h.UnitOfWork.Object),
+            eligibility,
+            inserter.Object,
+            new ChildRoadmapAdvancer(_h.UnitOfWork.Object, eligibility),
+            new ChildRoadmapNotifier(_h.UnitOfWork.Object, _h.Notifications.Object),
+            _h.Audit.Object);
+
+        var child = (await sut.CopyAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+
+        Assert.Equal("Skipped", child.Outcome);
+        Assert.Equal(RoadmapLibrarySkipCodes.NoValidStory, child.SkipCode);
+        var enrollment = Assert.Single(_h.Enrollments);
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Cancelled, enrollment.Status);
+        Assert.Null(enrollment.CancelledByUserId);
+    }
     private readonly ChildRoadmapHarness _h = new();
     private readonly RoadmapLibraryService _sut;
 

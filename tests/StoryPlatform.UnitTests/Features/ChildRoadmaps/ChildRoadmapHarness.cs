@@ -25,6 +25,7 @@ public sealed class ChildRoadmapHarness
     public readonly List<ChildProfile> Children = new();
     public readonly List<Story> Stories = new();
     public readonly List<ChildRoadmapItem> Items = new();
+    public readonly List<ChildRoadmapEnrollment> Enrollments = new();
     public readonly List<SafetyPolicy> Policies = new();
     public readonly List<SafetyPolicyCategory> PolicyCategories = new();
     public readonly List<StoryCategory> StoryCategories = new();
@@ -43,6 +44,7 @@ public sealed class ChildRoadmapHarness
         Back(Children);
         Back(Stories);
         Back(Items);
+        Back(Enrollments);
         Back(Policies);
         Back(PolicyCategories);
         Back(StoryCategories);
@@ -69,6 +71,19 @@ public sealed class ChildRoadmapHarness
         {
             AddStory(id);
         }
+    }
+
+    public ChildRoadmapEnrollment AddEnrollment(
+        int id, int childId, int roadmapId,
+        ChildRoadmapEnrollmentStatus status = ChildRoadmapEnrollmentStatus.NotStarted, DateTime? startedAt = null)
+    {
+        var enrollment = new ChildRoadmapEnrollment
+        {
+            Id = id, ChildProfileId = childId, ReadingRoadmapId = roadmapId, Status = status,
+            EnrolledByUserId = ParentId, EnrolledAt = DateTime.UtcNow.AddDays(-1), StartedAt = startedAt
+        };
+        Enrollments.Add(enrollment);
+        return enrollment;
     }
 
     public ChildProfile AddChild(int id, ChildProfileStatus status)

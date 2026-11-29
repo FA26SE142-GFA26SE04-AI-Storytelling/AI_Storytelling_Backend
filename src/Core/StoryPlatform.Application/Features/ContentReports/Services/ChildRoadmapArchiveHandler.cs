@@ -102,6 +102,7 @@ public class ChildRoadmapArchiveHandler : IStoryArchiveHandler
             }
 
             await RoadmapStages.RenumberWaitingAsync(_unitOfWork, childProfileId, cancellationToken);
+            await ChildRoadmapEnrollments.RecomputeAsync(_unitOfWork, childProfileId, cancellationToken);
         }
     }
 }

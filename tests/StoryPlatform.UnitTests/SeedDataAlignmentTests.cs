@@ -19,6 +19,26 @@ namespace StoryPlatform.UnitTests;
 
 public sealed class SeedDataAlignmentTests
 {
+    [Fact]
+    public void ChildRoadmapEnrollmentSeed_MatchesTheStatusOfItsCopiedSteps_AndTheRunnerAcceptsThreeDigitOrders()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var database = Path.Combine(root!.FullName, "Database");
+
+        var runner = File.ReadAllText(Path.Combine(database, "Seed-Database.ps1"));
+        Assert.Contains(@"(?<order>\d{2,3})", runner);
+
+        var sql = File.ReadAllText(Path.Combine(database, "Seed", "100_child_roadmap_enrollments.sql"));
+        Assert.Contains("INSERT INTO child_roadmap_enrollments", sql);
+        // Bé An (1) có bước chờ chép từ bộ 5 trong khi đang đọc truyện khác: NotStarted. Bé Chi (3) có bước mở chép từ bộ 5: InProgress.
+        Assert.Matches(@"\(1, 1, 5, 'NotStarted'", sql);
+        Assert.Matches(@"\(2, 3, 5, 'InProgress'", sql);
+        Assert.Contains(@"UPDATE child_roadmap_items SET ""EnrollmentId"" = 1 WHERE ""Id"" = 4", sql);
+        Assert.Contains(@"UPDATE child_roadmap_items SET ""EnrollmentId"" = 2 WHERE ""Id"" = 5", sql);
+    }
     // Kỹ năng seed của bộ mẫu phải có trong danh mục, đúng tuổi + lĩnh vực của bộ; tương tác trọng tâm thuộc kỹ năng của bộ.
     [Fact]
     public void RoadmapSkillSeed_UsesCatalogSkillsOfEachRoadmapsAgeAndDomain_AndFocusBelongsToThoseSkills()
@@ -223,11 +243,12 @@ public sealed class SeedDataAlignmentTests
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln"))) root = root.Parent;
         Assert.NotNull(root);
-        var files = Directory.GetFiles(Path.Combine(root.FullName, "Database", "Seed"), "*.sql").OrderBy(x => x).ToArray();
+        var files = Directory.GetFiles(Path.Combine(root.FullName, "Database", "Seed"), "*.sql")
+            .OrderBy(x => int.Parse(Path.GetFileName(x).Split('_')[0])).ToArray();
         for (var index = 0; index < files.Length; index++)
         {
             var name = Path.GetFileName(files[index]);
-            var match = Regex.Match(name, @"^(?<order>\d{2})_(?<table>[a-z][a-z0-9_]*)\.sql$");
+            var match = Regex.Match(name, @"^(?<order>\d{2,3})_(?<table>[a-z][a-z0-9_]*)\.sql$");
             Assert.True(match.Success, name);
             Assert.Equal(index + 1, int.Parse(match.Groups["order"].Value));
             // Same pattern as Seed-Database.ps1:Get-SeedTableName, including quoted identifiers.

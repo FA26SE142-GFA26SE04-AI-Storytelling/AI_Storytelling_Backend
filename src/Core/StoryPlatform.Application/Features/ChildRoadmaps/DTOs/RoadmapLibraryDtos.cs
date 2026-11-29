@@ -78,6 +78,7 @@ public class RoadmapStepPlanDto
 
 public class RoadmapChildPlanDto
 {
+    public int? EnrollmentId { get; set; }
     public int ChildProfileId { get; set; }
     public string Outcome { get; set; } = string.Empty;
     public string? SkipCode { get; set; }

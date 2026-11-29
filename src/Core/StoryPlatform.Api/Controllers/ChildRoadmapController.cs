@@ -13,10 +13,36 @@ namespace StoryPlatform.Api.Controllers;
 public class ChildRoadmapController : BaseApiController
 {
     private readonly IChildRoadmapService _roadmapService;
+    private readonly IChildRoadmapEnrollmentService _enrollmentService;
 
-    public ChildRoadmapController(IChildRoadmapService roadmapService)
+    public ChildRoadmapController(IChildRoadmapService roadmapService, IChildRoadmapEnrollmentService enrollmentService)
     {
         _roadmapService = roadmapService;
+        _enrollmentService = enrollmentService;
+    }
+
+    [HttpGet("{childProfileId:int}/enrollments")]
+    public async Task<ActionResult<ApiResponse<List<ChildRoadmapEnrollmentDto>>>> ListEnrollments(
+        int childProfileId, [FromQuery] string? status, CancellationToken cancellationToken)
+    {
+        var result = await _enrollmentService.ListAsync(GetCurrentUserId(), childProfileId, status, cancellationToken);
+        return HandleResult(result, "Lấy danh sách lộ trình của con thành công.");
+    }
+
+    [HttpGet("{childProfileId:int}/enrollments/{enrollmentId:int}")]
+    public async Task<ActionResult<ApiResponse<ChildRoadmapEnrollmentDetailDto>>> GetEnrollment(
+        int childProfileId, int enrollmentId, CancellationToken cancellationToken)
+    {
+        var result = await _enrollmentService.GetAsync(GetCurrentUserId(), childProfileId, enrollmentId, cancellationToken);
+        return HandleResult(result, "Lấy chi tiết lộ trình của con thành công.");
+    }
+
+    [HttpPost("{childProfileId:int}/enrollments/{enrollmentId:int}/cancel")]
+    public async Task<ActionResult<ApiResponse<ChildRoadmapEnrollmentDetailDto>>> CancelEnrollment(
+        int childProfileId, int enrollmentId, CancellationToken cancellationToken)
+    {
+        var result = await _enrollmentService.CancelAsync(GetCurrentUserId(), childProfileId, enrollmentId, cancellationToken);
+        return HandleResult(result, "Đã hủy lộ trình của con.");
     }
 
     [HttpPost("stories")]

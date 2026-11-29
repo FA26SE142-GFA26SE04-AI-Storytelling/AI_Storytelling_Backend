@@ -415,6 +415,15 @@
   "ChildRoadmapController.AddStory#POST stories": [
     "User"
   ],
+  "ChildRoadmapController.CancelEnrollment#POST {childProfileId:int}/enrollments/{enrollmentId:int}/cancel": [
+    "User"
+  ],
+  "ChildRoadmapController.GetEnrollment#GET {childProfileId:int}/enrollments/{enrollmentId:int}": [
+    "User"
+  ],
+  "ChildRoadmapController.ListEnrollments#GET {childProfileId:int}/enrollments": [
+    "User"
+  ],
   "ChildRoadmapController.Clear#DELETE {childProfileId:int}/items": [
     "User"
   ],

@@ -35,6 +35,17 @@ public class ChildRoadmapArchiveHandlerTests
     private ChildRoadmapItem Item(int id) => _h.Items.Single(item => item.Id == id);
 
     [Fact]
+    public async Task HandleAsync_ArchivingTheOnlyStoryOfAnEnrollment_CancelsItWithoutTheAdvancer()
+    {
+        _h.AddEnrollment(1, Child, 1);
+        _h.AddItem(1, Child, ArchivedStory, ChildRoadmapItemStatus.Waiting).EnrollmentId = 1;
+
+        await _sut.HandleAsync(Context());
+
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Cancelled, Assert.Single(_h.Enrollments).Status);
+    }
+
+    [Fact]
     public async Task HandleAsync_OpenStep_IsSkippedAsStoryUnavailableAndTheNextStepIsRequested()
     {
         _h.AddItem(1, Child, ArchivedStory, ChildRoadmapItemStatus.Open);

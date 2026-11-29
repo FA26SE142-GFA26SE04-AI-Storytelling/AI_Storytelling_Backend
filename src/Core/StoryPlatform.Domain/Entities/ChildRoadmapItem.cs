@@ -29,6 +29,16 @@ public class ChildRoadmapItem : BaseEntity
     public int? SourceReadingRoadmapId { get; set; }
     public virtual ReadingRoadmap? SourceReadingRoadmap { get; set; }
 
+    /// <summary>Đăng ký lộ trình mẫu mà dòng này thuộc về; null với truyện thêm tay, điều ước hoặc bộ chép trước khi có đăng ký.</summary>
+    public int? EnrollmentId { get; set; }
+    public virtual ChildRoadmapEnrollment? Enrollment { get; set; }
+
+    /// <summary>Giai đoạn Làm quen / Rèn luyện / Vận dụng chép từ bộ mẫu lúc chép.</summary>
+    public RoadmapPhase? Phase { get; set; }
+
+    /// <summary>Tương tác trọng tâm chép từ bộ mẫu lúc chép.</summary>
+    public ListeningInteractionType? FocusInteractionType { get; set; }
+
     public int AddedByUserId { get; set; }
     public virtual UserAccount? AddedByUser { get; set; }
 

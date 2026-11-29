@@ -111,7 +111,10 @@ public class ChildRoadmapInserter : IChildRoadmapInserter
                 SourceReadingRoadmapId = request.SourceReadingRoadmapId,
                 AddedByUserId = request.ActorUserId,
                 Note = string.IsNullOrEmpty(note) ? null : note,
-                ExpectedDays = step.ExpectedDays
+                ExpectedDays = step.ExpectedDays,
+                EnrollmentId = request.EnrollmentId,
+                Phase = step.Phase,
+                FocusInteractionType = step.Focus
             };
             fresh.Add(row);
             seenFresh[step.StoryId] = row;

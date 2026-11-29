@@ -31,12 +31,20 @@ public sealed class PlanBenefitServiceTests
     }
 
     [Fact]
-    public async Task GetForUser_Free_RuleReads() =>
-        Assert.Equal("Reads", (await _service.GetForUserAsync(10)).LibraryLimitRule);
+    public async Task GetForUser_Free_RuleOpens() =>
+        Assert.Equal("Opens", (await _service.GetForUserAsync(10)).LibraryLimitRule);
 
     [Fact]
-    public async Task GetForUser_Creator_RuleReads() =>
-        Assert.Equal("Reads", (await _service.GetForUserAsync(20)).LibraryLimitRule);
+    public async Task GetForUser_Creator_RuleOpens() =>
+        Assert.Equal("Opens", (await _service.GetForUserAsync(20)).LibraryLimitRule);
+
+    [Fact]
+    public async Task GetForUser_CycleFromOpensTransaction_RuleOpens()
+    {
+        GivenReadingCycle(Now.AddDays(-1), Now.AddDays(29), 60);
+        _uow.Items<PaymentTransaction>().Single().LibraryLimitRule = LibraryLimitRule.Opens;
+        Assert.Equal("Opens", (await _service.GetForUserAsync(10)).LibraryLimitRule);
+    }
 
     public PlanBenefitServiceTests()
     {

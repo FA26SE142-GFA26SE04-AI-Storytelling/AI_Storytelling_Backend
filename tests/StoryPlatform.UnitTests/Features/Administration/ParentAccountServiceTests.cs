@@ -207,6 +207,33 @@ public class ParentAccountServiceTests
     }
 
     [Fact]
+    public async Task Get_OpensRuleCountsSessionsAndMapsCycles()
+    {
+        Account();
+        var current = Cycle(ParentId, SubscriptionStatus.Active, -3, 60);
+        current.Payment!.LibraryLimitRule = LibraryLimitRule.Opens;
+        var upcoming = Cycle(ParentId, SubscriptionStatus.Scheduled, 27, 60);
+        upcoming.Payment!.LibraryLimitRule = LibraryLimitRule.Opens;
+        Cycle(ParentId, SubscriptionStatus.Expired, -33, 24);
+        _benefits.Setup(service => service.GetForUserAsync(ParentId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PlanBenefitsDto
+            {
+                LibraryLimitRule = PlanBenefitsDto.OpensRule, WeeklyNewLibraryStories = 60,
+                NewLibraryStoriesPeriod = PlanBenefitsDto.CyclePeriod,
+                NewLibraryStoriesPeriodStart = current.StartAt, NewLibraryStoriesResetsAt = current.EndAt
+            });
+        _usage.Setup(service => service.CountLibraryOpensInPeriodAsync(
+            ParentId, current.StartAt, current.EndAt, It.IsAny<CancellationToken>())).ReturnsAsync(8);
+
+        var detail = await _sut.GetAsync(AdminId, ParentId);
+
+        Assert.Equal(("Opens", 8), (detail.LibraryStories.Rule, detail.LibraryStories.Used));
+        Assert.Equal("Opens", detail.CurrentCycle!.LibraryLimitRule);
+        Assert.Equal("Opens", Assert.Single(detail.UpcomingCycles).LibraryLimitRule);
+        Assert.Equal("NewStories", Assert.Single(detail.CycleHistory).LibraryLimitRule);
+    }
+
+    [Fact]
     public async Task Get_ReturnsCyclesLibraryAndChildCounts()
     {
         Account();

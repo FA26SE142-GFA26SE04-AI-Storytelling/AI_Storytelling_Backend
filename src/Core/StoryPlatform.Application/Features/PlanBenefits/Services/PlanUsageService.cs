@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
@@ -22,6 +23,40 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
     public async Task<int> CountNewLibraryStoriesInPeriodAsync(
         int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default) =>
         (await ListNewLibraryStoryIdsInPeriodAsync(ownerUserId, periodStart, periodEnd, cancellationToken)).Count;
+
+    public async Task<int> CountLibraryOpensInPeriodAsync(
+        int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)
+    {
+        var sessions = await LibrarySessionsAsync(ownerUserId, null, periodStart, periodEnd, cancellationToken);
+        return (await ExcludeWaivedSessionsAsync(sessions, cancellationToken)).Count;
+    }
+
+    public async Task<bool> HasOpenLibrarySessionAsync(
+        int childProfileId, int storyId, int storyVersionId, DateTime utcNow, CancellationToken ct = default) =>
+        await unitOfWork.Repository<ReadingSession>().FirstOrDefaultAsync(
+            OpenSessionFilter(childProfileId, storyId, storyVersionId, familyConfirmationId: null, VietnamTime.StartOfDayUtc(utcNow)),
+            cancellationToken: ct) != null;
+
+    internal static Expression<Func<ReadingSession, bool>> OpenSessionFilter(
+        int childProfileId, int storyId, int storyVersionId, int? familyConfirmationId, DateTime startedOnOrAfterUtc) =>
+        MatchingOpenSessions(childProfileId, storyId, storyVersionId, familyConfirmationId, startedOnOrAfterUtc, stale: false);
+
+    internal static Expression<Func<ReadingSession, bool>> StaleOpenSessionFilter(
+        int childProfileId, int storyId, int storyVersionId, int? familyConfirmationId, DateTime startOfTodayUtc) =>
+        MatchingOpenSessions(childProfileId, storyId, storyVersionId, familyConfirmationId, startOfTodayUtc, stale: true);
+
+    private static Expression<Func<ReadingSession, bool>> MatchingOpenSessions(
+        int childProfileId, int storyId, int storyVersionId, int? familyConfirmationId, DateTime dayStart, bool stale) =>
+        session => session.ChildProfileId == childProfileId
+                   && session.StoryId == storyId
+                   && session.StoryVersionId == storyVersionId
+                   && session.FamilyConfirmationId == familyConfirmationId
+                   && !session.IsDeleted
+                   && session.ForceExitRequestedAt == null
+                   && (stale ? session.StartedAt < dayStart : session.StartedAt >= dayStart)
+                   && (session.Status == SessionStatus.Started
+                       || session.Status == SessionStatus.Reading
+                       || session.Status == SessionStatus.Activity);
 
     public async Task<int> CountLibraryReadsInPeriodAsync(
         int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)

@@ -12,6 +12,12 @@ public interface IPlanUsageService
     /// <summary>Đếm truyện thư viện mở lần đầu từ đầu kỳ đến trước mốc kết thúc kỳ.</summary>
     Task<int> CountNewLibraryStoriesInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
 
+    /// <summary>Đếm từng phiên đọc thư viện bắt đầu trong kỳ, trừ phiên qua gói gia đình hoặc được miễn.</summary>
+    Task<int> CountLibraryOpensInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
+
+    /// <summary>Kiểm tra phiên thư viện có thể tiếp tục của trẻ và phiên bản truyện đã chọn.</summary>
+    Task<bool> HasOpenLibrarySessionAsync(int childProfileId, int storyId, int storyVersionId, DateTime utcNow, CancellationToken ct = default);
+
     Task<int> CountLibraryReadsInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
 
     Task<bool> HasCountedLibraryReadTodayAsync(int ownerUserId, int storyId, DateTime utcNow, CancellationToken cancellationToken = default);

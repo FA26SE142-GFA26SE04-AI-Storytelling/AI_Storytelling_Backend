@@ -87,11 +87,15 @@ public class ParentAccountService(
             "Plan", cancellationToken);
 
         var benefits = await planBenefitService.GetForUserAsync(parent.Id, cancellationToken);
-        var used = benefits.LibraryLimitRule == PlanBenefitsDto.ReadsRule
-            ? await planUsageService.CountLibraryReadsInPeriodAsync(
+        var used = benefits.LibraryLimitRule switch
+        {
+            PlanBenefitsDto.OpensRule => await planUsageService.CountLibraryOpensInPeriodAsync(
+                parent.Id, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken),
+            PlanBenefitsDto.ReadsRule => await planUsageService.CountLibraryReadsInPeriodAsync(
+                parent.Id, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken),
+            _ => await planUsageService.CountNewLibraryStoriesInPeriodAsync(
                 parent.Id, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken)
-            : await planUsageService.CountNewLibraryStoriesInPeriodAsync(
-                parent.Id, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken);
+        };
         var quota = await tokenQuotaService.GetQuotaForUserAsync(parent.Id, cancellationToken);
         var (reason, lockedAt) = await GetLatestLockAsync(parent, cancellationToken);
 
@@ -294,7 +298,7 @@ public class ParentAccountService(
     private static ParentCycleDto MapCycle(UserSubscription cycle) =>
         new(cycle.Id, cycle.Plan?.Name, cycle.Plan?.PlanType.ToString(), cycle.Status.ToString(),
             cycle.StartAt, cycle.EndAt, cycle.PaymentId, cycle.Payment?.NewLibraryStoriesLimit,
-            cycle.Payment?.LibraryLimitRule == LibraryLimitRule.Reads ? PlanBenefitsDto.ReadsRule : PlanBenefitsDto.NewStoriesRule);
+            PlanBenefitsDto.GetLibraryLimitRuleName(cycle.Payment?.LibraryLimitRule));
 
     private async Task<(string? Reason, DateTime? LockedAt)> GetLatestLockAsync(
         UserAccount parent, CancellationToken cancellationToken)

@@ -260,6 +260,32 @@ public class TokenQuotaServiceTests
     }
 
     [Fact]
+    public async Task GetMyQuota_OpensRule_UsedCountsSessions()
+    {
+        SeedChild();
+        var now = DateTime.UtcNow;
+        var cycle = SeedSubscription(PlanType.Reading, "Gói Đọc", SubscriptionStatus.Active,
+            now.AddDays(-4), now.AddDays(26));
+        _store.Seed(new PaymentTransaction
+        {
+            Id = cycle.PaymentId, PlanId = cycle.PlanId, PayerUserId = OwnerId,
+            NewLibraryStoriesLimit = 60, LibraryLimitRule = LibraryLimitRule.Opens
+        });
+        _store.Seed(new Story { Id = 70, Scope = StoryScope.Creator, IsPublished = true, Status = StoryStatus.Ready });
+        _store.Seed(new ReadingSession { Id = 1, ChildProfileId = ChildId, StoryId = 70, StartedAt = now.AddDays(-1) });
+        _store.Seed(new ReadingSession { Id = 2, ChildProfileId = ChildId, StoryId = 70, StartedAt = now.AddDays(-1) });
+        var settings = new PlanSettingsProvider(_store);
+        var sut = new TokenQuotaService(_store, planSettings: settings,
+            planBenefits: new PlanBenefitService(_store, settings, new ManualTimeProvider(now)),
+            planUsage: new PlanUsageService(_store));
+
+        var quota = await sut.GetMyQuotaAsync(OwnerId);
+
+        Assert.Equal("Opens", quota.Benefits!.LibraryLimitRule);
+        Assert.Equal(2, quota.NewLibraryStoriesUsed);
+    }
+
+    [Fact]
     public async Task GetMyQuota_ReadingCycle_ReturnsUsedInCycleAndBenefitsWindow()
     {
         SeedChild();

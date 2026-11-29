@@ -163,7 +163,7 @@ public class PaymentService : IPaymentService
                 ? plan.WeeklyNewLibraryStories
                 : null,
             LibraryLimitRule = plan.PlanType is PlanType.Reading or PlanType.Creative
-                ? LibraryLimitRule.Reads
+                ? LibraryLimitRule.Opens
                 : LibraryLimitRule.NewStories,
             Status = PaymentStatus.Pending,
             QrCodeUrl = qrCodeUrl,

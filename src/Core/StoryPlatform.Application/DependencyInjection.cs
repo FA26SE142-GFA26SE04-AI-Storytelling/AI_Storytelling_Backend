@@ -162,6 +162,7 @@ public static class DependencyInjection
         services.AddScoped<IChildRoadmapNotifier, ChildRoadmapNotifier>();
         services.AddScoped<IChildRoadmapProgressRecorder, ChildRoadmapProgressRecorder>();
         services.AddScoped<IChildRoadmapService, ChildRoadmapService>();
+        services.AddScoped<IChildRoadmapEnrollmentService, ChildRoadmapEnrollmentService>();
         services.AddScoped<IMyRoadmapService, MyRoadmapService>();
         services.AddScoped<IChildStoryBrowseService, ChildStoryBrowseService>();
         services.AddScoped<IChildMediaUrlSigner, ChildMediaUrlSigner>();

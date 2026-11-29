@@ -15,6 +15,10 @@ public interface IRoadmapTemplateService
     Task<RoadmapDetailDto> GetAsync(
         int actorUserId, int roadmapId, CancellationToken cancellationToken = default);
 
+    /// <summary>Lĩnh vực và kỹ năng của một tuổi (6–10) cho màn soạn lộ trình.</summary>
+    Task<RoadmapSkillCatalogDto> GetSkillsAsync(
+        int actorUserId, int age, CancellationToken cancellationToken = default);
+
     Task<RoadmapCloneResultDto> CloneAsync(
         int actorUserId, int roadmapId, CancellationToken cancellationToken = default);
 

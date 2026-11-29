@@ -1,4 +1,5 @@
 using Moq;
+using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Services;
 using StoryPlatform.Application.Features.ChildRoadmaps;
@@ -11,6 +12,108 @@ namespace StoryPlatform.UnitTests.Features.ChildRoadmaps;
 
 public class RoadmapLibraryServiceTests
 {
+    private void SetTemplatePhases(int roadmapId)
+    {
+        var rows = _h.RoadmapItems.Where(item => item.ReadingRoadmapId == roadmapId).OrderBy(item => item.Position).ToList();
+        rows[0].Phase = RoadmapPhase.Familiarize;
+        rows[0].FocusInteractionType = ListeningInteractionType.EventOrdering;
+        rows[1].Phase = RoadmapPhase.Practice;
+        rows[1].FocusInteractionType = ListeningInteractionType.TrueFalse;
+    }
+
+    [Fact]
+    public async Task Copy_CreatesAnEnrollment_TagsTheCopiedStepsAndStartsIt()
+    {
+        Published(1, 5, 10, 11);
+        SetTemplatePhases(1);
+
+        var result = await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }));
+
+        var child = Assert.Single(result.Children);
+        var enrollment = Assert.Single(_h.Enrollments);
+        Assert.Equal("Copied", child.Outcome);
+        Assert.Equal(enrollment.Id, child.EnrollmentId);
+        Assert.Equal((Child, 1, Owner), (enrollment.ChildProfileId, enrollment.ReadingRoadmapId, enrollment.EnrolledByUserId));
+        Assert.Equal(ChildRoadmapEnrollmentStatus.InProgress, enrollment.Status);
+        Assert.NotNull(enrollment.StartedAt);
+        var steps = _h.Items.Where(item => item.ChildProfileId == Child).OrderBy(item => item.StoryId).ToList();
+        Assert.All(steps, item => Assert.Equal(enrollment.Id, item.EnrollmentId));
+        Assert.Equal([RoadmapPhase.Familiarize, RoadmapPhase.Practice], steps.Select(item => item.Phase!.Value));
+        Assert.Equal([ListeningInteractionType.EventOrdering, ListeningInteractionType.TrueFalse],
+            steps.Select(item => item.FocusInteractionType!.Value));
+    }
+
+    [Fact]
+    public async Task Copy_WhileTheChildIsAlreadyReadingAnotherStory_LeavesTheEnrollmentNotStarted()
+    {
+        _h.AddItem(1, Child, 12, ChildRoadmapItemStatus.Open);
+        Published(1, 5, 10, 11);
+
+        await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }));
+
+        Assert.Equal(ChildRoadmapEnrollmentStatus.NotStarted, Assert.Single(_h.Enrollments).Status);
+        Assert.Null(_h.Enrollments[0].StartedAt);
+    }
+
+    [Fact]
+    public async Task Copy_SameTemplateWhileEnrollmentIsActive_IsSkippedAsAlreadyEnrolled_AlsoInPreview()
+    {
+        Published(1, 5, 10, 11);
+        _h.AddEnrollment(1, Child, 1, ChildRoadmapEnrollmentStatus.InProgress);
+
+        var preview = (await _sut.PreviewAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+        var copy = (await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+
+        Assert.All(new[] { preview, copy }, child =>
+        {
+            Assert.Equal("Skipped", child.Outcome);
+            Assert.Equal(ChildRoadmapSkipCodes.AlreadyEnrolled, child.SkipCode);
+            Assert.Equal("Bé đang học lộ trình này rồi.", child.Message);
+        });
+        Assert.Single(_h.Enrollments);
+        Assert.Empty(_h.Items);
+    }
+
+    [Theory]
+    [InlineData(ChildRoadmapEnrollmentStatus.Completed)]
+    [InlineData(ChildRoadmapEnrollmentStatus.Cancelled)]
+    public async Task Copy_AgainAfterTheEnrollmentIsFinished_IsAllowed(ChildRoadmapEnrollmentStatus finished)
+    {
+        Published(1, 5, 10, 11);
+        _h.AddEnrollment(1, Child, 1, finished);
+
+        var child = (await _sut.CopyAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+
+        Assert.Equal("Copied", child.Outcome);
+        Assert.Equal(2, _h.Enrollments.Count);
+        Assert.Equal(2, child.EnrollmentId);
+    }
+
+    [Fact]
+    public async Task Copy_WhenNothingIsActuallyInserted_CancelsTheNewEnrollmentAndReportsSkipped()
+    {
+        Published(1, 5, 10, 11);
+        var inserter = new Mock<IChildRoadmapInserter>();
+        inserter.Setup(i => i.InsertAsync(It.IsAny<InsertRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new InsertedStep(10, 0, false, false), new InsertedStep(11, 0, false, false)]);
+        var eligibility = new ChildRoadmapEligibility(_h.UnitOfWork.Object);
+        var sut = new RoadmapLibraryService(
+            _h.UnitOfWork.Object,
+            new ChildProfileAccessGuard(_h.UnitOfWork.Object),
+            eligibility,
+            inserter.Object,
+            new ChildRoadmapAdvancer(_h.UnitOfWork.Object, eligibility),
+            new ChildRoadmapNotifier(_h.UnitOfWork.Object, _h.Notifications.Object),
+            _h.Audit.Object);
+
+        var child = (await sut.CopyAsync(Owner, 1, Copy(new[] { Child }))).Children.Single();
+
+        Assert.Equal("Skipped", child.Outcome);
+        Assert.Equal(RoadmapLibrarySkipCodes.NoValidStory, child.SkipCode);
+        var enrollment = Assert.Single(_h.Enrollments);
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Cancelled, enrollment.Status);
+        Assert.Null(enrollment.CancelledByUserId);
+    }
     private readonly ChildRoadmapHarness _h = new();
     private readonly RoadmapLibraryService _sut;
 
@@ -86,6 +189,98 @@ public class RoadmapLibraryServiceTests
         Assert.Equal("LifeValue", row.MainCategory!.Group);
         Assert.Equal(3, row.StoryCount);
         Assert.True(row.NeedsUpdate);
+    }
+
+    private ReadingRoadmap SkillTemplate(int id, int age, SkillDomain domain, string[] skills, int categoryId = 5)
+    {
+        var roadmap = Published(id, categoryId);
+        roadmap.TargetAge = age;
+        roadmap.Domain = domain;
+        roadmap.OutcomeGoal = $"Mục tiêu bộ {id}";
+        foreach (var code in skills)
+        {
+            _h.RoadmapSkills.Add(new ReadingRoadmapSkill
+                { Id = _h.RoadmapSkills.Count + 1, ReadingRoadmapId = id, SkillCode = code });
+        }
+
+        return roadmap;
+    }
+
+    [Fact]
+    public async Task List_FiltersByTargetAgeDomainAndSkill_AndReturnsSkillFields()
+    {
+        SkillTemplate(1, 8, SkillDomain.Thinking, ["Inference"]);
+        SkillTemplate(2, 8, SkillDomain.Language, ["OralReading"], 6);
+        SkillTemplate(3, 7, SkillDomain.Thinking, ["Sequencing"], 6);
+        Published(4, 7);
+
+        var byAge = await _sut.ListAsync(Owner, new RoadmapLibraryQueryDto { TargetAge = 8 });
+        Assert.Equal([1, 2], byAge.Items.Select(item => item.Id).Order());
+
+        var byDomain = await _sut.ListAsync(Owner,
+            new RoadmapLibraryQueryDto { TargetAge = 8, Domain = "language" });
+        Assert.Equal([2], byDomain.Items.Select(item => item.Id));
+
+        var bySkill = await _sut.ListAsync(Owner, new RoadmapLibraryQueryDto { SkillCode = "Inference" });
+        var row = Assert.Single(bySkill.Items);
+        Assert.Equal(1, row.Id);
+        Assert.Equal(8, row.TargetAge);
+        Assert.Equal("Thinking", row.Domain!.Code);
+        Assert.Equal("Mục tiêu bộ 1", row.OutcomeGoal);
+        Assert.Equal(["Inference"], row.Skills.Select(skill => skill.Code));
+        Assert.Equal(6, row.TotalDays);
+
+        var legacy = (await _sut.ListAsync(Owner, new RoadmapLibraryQueryDto()))
+            .Items.Single(item => item.Id == 4);
+        Assert.Null(legacy.TargetAge);
+        Assert.Null(legacy.Domain);
+        Assert.Empty(legacy.Skills);
+    }
+
+    [Theory]
+    [InlineData(5, null, null, "Tuổi phải từ 6 đến 10.")]
+    [InlineData(11, null, null, "Tuổi phải từ 6 đến 10.")]
+    [InlineData(null, "TD", null, "Lĩnh vực không hợp lệ.")]
+    [InlineData(null, null, "Nope", "Kỹ năng không hợp lệ.")]
+    public async Task List_InvalidSkillFilters_Return400(int? age, string? domain, string? skill, string message)
+    {
+        Published();
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.ListAsync(Owner,
+            new RoadmapLibraryQueryDto { TargetAge = age, Domain = domain, SkillCode = skill }));
+
+        Assert.Equal(message, ex.Message);
+    }
+
+    [Fact]
+    public async Task Get_ReturnsPhaseAndFocusPerStory()
+    {
+        SkillTemplate(1, 8, SkillDomain.Thinking, ["Inference"]);
+        var item = _h.RoadmapItems.First(row => row.ReadingRoadmapId == 1);
+        item.Phase = RoadmapPhase.Practice;
+        item.FocusInteractionType = ListeningInteractionType.InferenceQuestion;
+
+        var detail = await _sut.GetAsync(Owner, 1);
+
+        Assert.Equal("Practice", detail.Stories[0].Phase);
+        Assert.Equal("InferenceQuestion", detail.Stories[0].FocusInteractionType);
+        Assert.Null(detail.Stories[1].Phase);
+        Assert.Equal(["Inference"], detail.Skills.Select(skill => skill.Code));
+    }
+
+    [Theory]
+    [InlineData(6, true)]
+    [InlineData(8, false)]
+    public async Task Preview_ChildAgeDifferentFromTarget_WarnsButStillCopies(int childAge, bool warns)
+    {
+        SkillTemplate(1, 8, SkillDomain.Thinking, ["Inference"]);
+        _h.Children.Single(child => child.Id == Child).Age = childAge;
+
+        var plan = await _sut.PreviewAsync(Owner, 1, Copy(new[] { Child }));
+
+        var result = Assert.Single(plan.Children);
+        Assert.Equal("Copy", result.Outcome);
+        Assert.Equal(warns, result.Warnings.Contains("target_age_mismatch"));
     }
 
     [Fact]

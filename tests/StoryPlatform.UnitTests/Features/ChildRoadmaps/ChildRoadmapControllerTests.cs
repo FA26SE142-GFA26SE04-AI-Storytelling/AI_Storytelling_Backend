@@ -8,7 +8,7 @@ namespace StoryPlatform.UnitTests.Features.ChildRoadmaps;
 public class ChildRoadmapControllerTests
 {
     [Fact]
-    public void Controller_IsRestrictedToParentsWithTheFiveActions()
+    public void Controller_IsRestrictedToParentsWithTheEightActions()
     {
         var type = typeof(ChildRoadmapController);
         var authorize = type.GetCustomAttribute<AuthorizeAttribute>();
@@ -17,6 +17,6 @@ public class ChildRoadmapControllerTests
 
         Assert.NotNull(authorize);
         Assert.Equal("User", authorize!.GrantedRoles());
-        Assert.Equal(new[] { "AddStory", "Clear", "Get", "Remove", "Reorder" }, methods);
+        Assert.Equal(new[] { "AddStory", "CancelEnrollment", "Clear", "Get", "GetEnrollment", "ListEnrollments", "Remove", "Reorder" }, methods);
     }
 }

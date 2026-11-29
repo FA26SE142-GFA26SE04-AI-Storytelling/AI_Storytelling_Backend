@@ -11,6 +11,8 @@ public class ReadingRoadmapItemConfiguration : IEntityTypeConfiguration<ReadingR
         builder.ToTable("reading_roadmap_items");
 
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.Phase).HasConversion<string>().HasMaxLength(30);
+        builder.Property(x => x.FocusInteractionType).HasConversion<string>().HasMaxLength(40);
 
         builder.HasOne(x => x.Story).WithMany().HasForeignKey(x => x.StoryId).OnDelete(DeleteBehavior.Restrict);
 

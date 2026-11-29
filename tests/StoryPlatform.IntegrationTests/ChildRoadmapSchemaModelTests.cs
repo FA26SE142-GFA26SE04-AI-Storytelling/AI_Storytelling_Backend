@@ -85,6 +85,43 @@ public sealed class ChildRoadmapSchemaModelTests
         Assert.Equal(DeleteBehavior.Restrict, key.DeleteBehavior);
     }
 
+    [Fact]
+    public void ChildRoadmapEnrollment_maps_to_its_table_with_one_open_enrollment_per_child_and_roadmap()
+    {
+        Assert.Equal(
+            new[] { "NotStarted", "InProgress", "Completed", "Cancelled" },
+            Enum.GetNames<ChildRoadmapEnrollmentStatus>());
+
+        using var context = CreateModelOnlyContext();
+        var entity = context.Model.FindEntityType(typeof(ChildRoadmapEnrollment))!;
+
+        Assert.Equal("child_roadmap_enrollments", entity.GetTableName());
+        Assert.Equal(30, entity.FindProperty(nameof(ChildRoadmapEnrollment.Status))!.GetMaxLength());
+        Assert.Equal(ChildRoadmapEnrollmentStatus.NotStarted,
+            entity.FindProperty(nameof(ChildRoadmapEnrollment.Status))!.GetDefaultValue());
+        Assert.All(entity.GetForeignKeys(), key => Assert.Equal(DeleteBehavior.Restrict, key.DeleteBehavior));
+
+        var unique = entity.GetIndexes().Single(index =>
+            index.IsUnique
+            && index.Properties.Select(p => p.Name).SequenceEqual(
+                new[] { nameof(ChildRoadmapEnrollment.ChildProfileId), nameof(ChildRoadmapEnrollment.ReadingRoadmapId) }));
+        Assert.Contains("'NotStarted'", unique.GetFilter());
+        Assert.Contains("'InProgress'", unique.GetFilter());
+    }
+
+    [Fact]
+    public void ChildRoadmapItem_links_to_an_enrollment_and_keeps_phase_and_focus_as_strings()
+    {
+        using var context = CreateModelOnlyContext();
+        var entity = context.Model.FindEntityType(typeof(ChildRoadmapItem))!;
+
+        Assert.True(entity.FindProperty(nameof(ChildRoadmapItem.EnrollmentId))!.IsNullable);
+        Assert.Equal(30, entity.FindProperty(nameof(ChildRoadmapItem.Phase))!.GetMaxLength());
+        Assert.Equal(40, entity.FindProperty(nameof(ChildRoadmapItem.FocusInteractionType))!.GetMaxLength());
+        Assert.Contains(entity.GetForeignKeys(), key => key.PrincipalEntityType.ClrType == typeof(ChildRoadmapEnrollment)
+                                                         && key.DeleteBehavior == DeleteBehavior.Restrict);
+    }
+
     private static ApplicationDbContext CreateModelOnlyContext() =>
         new(new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseNpgsql("Host=localhost;Database=model_only;Username=model_only;Password=model_only")

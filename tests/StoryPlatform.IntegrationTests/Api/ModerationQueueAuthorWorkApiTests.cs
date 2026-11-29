@@ -339,7 +339,9 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
                 Url = "https://cdn.test/accept-fillblank-text.mp3"
             });
 
-            foreach (var (id, title) in new[] { (946, "Truyện mẫu 1"), (947, "Truyện mẫu 2") })
+            // Lộ trình theo kỹ năng cần đủ ba giai đoạn: mỗi truyện có tương tác trọng tâm (EventOrdering, tuổi 7)
+            // đã gắn cảnh để qua kiểm focus_ready khi gửi duyệt.
+            foreach (var (id, title) in new[] { (946, "Truyện mẫu 1"), (947, "Truyện mẫu 2"), (950, "Truyện mẫu 3") })
             {
                 db.Stories.Add(new Story
                 {
@@ -360,6 +362,36 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
                     StoryId = id,
                     ContentCategoryId = 906,
                     Source = TagSource.Creator
+                });
+                var roadmapVersion = new StoryVersion
+                {
+                    Id = id * 10 + 1,
+                    StoryId = id,
+                    VersionNo = 1,
+                    IsCurrent = true,
+                    Title = title,
+                    Content = "Đoạn mở đầu trời mưa.",
+                    SafetyScore = 100m
+                };
+                roadmapVersion.AuthoringMetadata.StoryId = id;
+                db.StoryVersions.Add(roadmapVersion);
+                db.StoryScenes.Add(new StoryScene
+                {
+                    Id = id * 10 + 2,
+                    StoryVersionId = roadmapVersion.Id,
+                    SceneIndex = 0,
+                    TextRangeStart = 0,
+                    TextRangeEnd = 20,
+                    SceneText = "Đoạn mở đầu trời mưa."
+                });
+                db.ListeningInteractions.Add(new ListeningInteraction
+                {
+                    Id = id * 10 + 3,
+                    StoryVersionId = roadmapVersion.Id,
+                    StorySceneId = id * 10 + 2,
+                    Type = ListeningInteractionType.EventOrdering,
+                    TargetAge = 7,
+                    AnchorOffset = 20
                 });
             }
 
@@ -447,7 +479,10 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
             mainCategoryId = 906,
             readingLevelMin = 1,
             readingLevelMax = 3,
-            defaultDaysPerStory = 5
+            defaultDaysPerStory = 5,
+            targetAge = 7,
+            domain = "Thinking",
+            skillCodes = new[] { "Sequencing" }
         });
         var createRoadmapBody = await createRoadmap.Content.ReadAsStringAsync();
         Assert.True(createRoadmap.StatusCode == HttpStatusCode.OK, createRoadmapBody);
@@ -457,8 +492,9 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         {
             items = new[]
             {
-                new { storyId = 946, days = 4 },
-                new { storyId = 947, days = 5 }
+                new { storyId = 946, days = 4, phase = "Familiarize", focusInteractionType = "EventOrdering" },
+                new { storyId = 947, days = 5, phase = "Practice", focusInteractionType = "EventOrdering" },
+                new { storyId = 950, days = 5, phase = "Apply", focusInteractionType = "EventOrdering" }
             }
         });
         Assert.Equal(HttpStatusCode.OK, setItems.StatusCode);

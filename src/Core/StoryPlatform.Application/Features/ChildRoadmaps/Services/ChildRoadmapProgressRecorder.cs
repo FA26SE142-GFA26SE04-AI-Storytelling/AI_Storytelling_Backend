@@ -107,6 +107,8 @@ public class ChildRoadmapProgressRecorder : IChildRoadmapProgressRecorder
                 await RoadmapStages.RenumberWaitingAsync(_unitOfWork, childId, cancellationToken);
             }
 
+            await ChildRoadmapEnrollments.RecomputeAsync(_unitOfWork, childId, cancellationToken);
+
             await _auditLogWriter.LogAsync(
                 null, "ChildRoadmapStepCompleted", nameof(ChildRoadmapItem), step.Id,
                 beforeState: new { status = wasOpen ? "Open" : "Waiting" },

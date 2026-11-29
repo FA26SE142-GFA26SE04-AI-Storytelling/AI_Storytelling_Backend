@@ -89,6 +89,10 @@ public partial class RoadmapTemplateService
                 _unitOfWork, roadmapItems, cancellationToken)
             : new Dictionary<int, List<int>>();
 
+        var skillRows = await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+            skill => roadmapIds.Contains(skill.ReadingRoadmapId) && !skill.IsDeleted,
+            cancellationToken: cancellationToken);
+
         var items = roadmaps.Select(roadmap =>
         {
             var category = categories.FirstOrDefault(candidate => candidate.Id == roadmap.MainCategoryId);
@@ -107,6 +111,10 @@ public partial class RoadmapTemplateService
                         DisplayName = category.DisplayName,
                         Group = category.Group.ToString()
                     },
+                TargetAge = roadmap.TargetAge,
+                Domain = RoadmapSkillDtos.DomainOrNull(roadmap.Domain),
+                Skills = RoadmapSkillDtos.ForCodes(skillRows
+                    .Where(skill => skill.ReadingRoadmapId == roadmap.Id).Select(skill => skill.SkillCode)),
                 StoryCount = roadmapItems.Count(item => item.ReadingRoadmapId == roadmap.Id),
                 Status = roadmap.Status.ToString(),
                 CreatedByUserId = roadmap.CreatedByUserId,

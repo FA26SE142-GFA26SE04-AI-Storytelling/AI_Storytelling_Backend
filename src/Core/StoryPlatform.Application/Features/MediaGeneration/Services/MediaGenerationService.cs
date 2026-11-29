@@ -684,23 +684,27 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             x => x.ParentStoryPackageId == null && x.IsCurrent && x.StorySceneId == scene.Id && x.Type == MediaType.Illustration,
             cancellationToken: cancellationToken);
         IReadOnlyList<IllustrationBeatSelection> selections = [];
-        if (legacyAsset is null && !quick)
+        var hasInteractions = await _unitOfWork.Repository<ListeningInteraction>().ExistsAsync(
+            x => x.StoryVersionId == versionId && !x.IsDeleted && x.ParentStoryPackageId == null,
+            cancellationToken);
+        var maxBeats = hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
+        if (legacyAsset is null && !quick && maxBeats > 1)
         {
             await UpdateStageAsync(jobId, token, JobStage.MediaSegmenting, cancellationToken);
             var projectedContext = _contextProjector.Project(mediaContext.ContextJson);
             try
             {
                 selections = await _beatPlanner.PlanAsync(new IllustrationBeatPlanRequest(
-                    scene.SceneText, scene.VisualDescription, projectedContext), cancellationToken);
+                    scene.SceneText, scene.VisualDescription, projectedContext, maxBeats), cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (MediaProviderContextException) { throw; }
             catch (MediaProviderPrivacyException) { throw; }
             catch { /* Planner unavailable: use one whole-scene beat below. */ }
         }
-        if (!AreValidBeats(scene, selections))
+        if (selections.Count > maxBeats || !AreValidBeats(scene, selections))
         {
-            if (!quick)
+            if (!quick && maxBeats > 1)
                 _logger.LogWarning("Illustration beat plan fallback StoryVersion={VersionId} Scene={SceneId}",
                     versionId, scene.Id);
             selections = [new IllustrationBeatSelection(1, 0, scene.SceneText.Length,

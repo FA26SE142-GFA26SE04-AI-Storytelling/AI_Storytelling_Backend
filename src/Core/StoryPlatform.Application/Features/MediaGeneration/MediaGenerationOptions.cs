@@ -23,6 +23,7 @@ public sealed class MediaGenerationOptions
     };
     public MediaBranchOptions Audio { get; set; } = new();
     public int MaxConcurrentImagesPerStory { get; set; } = 2;
+    public int IllustrationsPerSceneWithInteractions { get; set; } = 1;
     public bool ParallelImageEvaluation { get; set; } = true;
 
     public CircuitBreakerConfig CircuitBreaker { get; set; } = new();

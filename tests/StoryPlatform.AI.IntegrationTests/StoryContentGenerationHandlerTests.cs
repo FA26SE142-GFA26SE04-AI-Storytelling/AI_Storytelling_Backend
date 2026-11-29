@@ -15,6 +15,35 @@ namespace StoryPlatform.AI.IntegrationTests;
 public sealed class StoryContentGenerationHandlerTests
 {
     [Theory]
+    [InlineData(0, 0)]
+    [InlineData(6, 8)]
+    public async Task ParagraphInstructionsAreOptInAndSharedByGenerationAndRefinement(int minimum, int maximum)
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"Start","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        var constraints = new GenerationConstraintsDto { MinimumParagraphs = minimum, MaximumParagraphs = maximum };
+        var generated = await new GenerateStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(
+            ValidRequest() with { Constraints = constraints });
+        var first = llm.LastPrompt;
+        await new RefineStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(new()
+        {
+            RequestId = "paragraphs", Story = generated.Story, AgeBand = "6-8", Language = "vi",
+            TargetLength = 900, Constraints = constraints, Reasons = ["Readability"]
+        });
+        foreach (var prompt in new[] { first, llm.LastPrompt })
+        {
+            if (minimum > 0)
+            {
+                Assert.Contains("Write between 6 and 8 paragraphs", prompt);
+                Assert.Contains("Separate paragraphs with a blank line", prompt);
+                Assert.Contains("Do not use headings to reach the count", prompt);
+            }
+            else Assert.DoesNotContain("Write between", prompt);
+        }
+    }
+
+    [Theory]
     [InlineData("none", 100)]
     [InlineData("low", 90)]
     [InlineData("moderate", 70)]

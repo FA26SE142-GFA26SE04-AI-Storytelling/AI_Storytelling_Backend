@@ -23,6 +23,57 @@ namespace StoryPlatform.UnitTests;
 
 public sealed class ContentGenerationServiceTests
 {
+    [Theory]
+    [InlineData(StoryOutputMode.Learning, 4, 4, 6)]
+    [InlineData(StoryOutputMode.ReadingMediaOnly, 4, 4, 4)]
+    [InlineData(StoryOutputMode.Learning, 3, 1, 3)]
+    public async Task ParagraphSplittingAppliesOnlyToLearningWithoutAnotherAiCall(
+        StoryOutputMode mode, int paragraphs, int sentences, int expected)
+    {
+        var store = Seed();
+        store.Items<Story>().Single().OutputMode = mode;
+        var text = string.Join("\n\n", Enumerable.Repeat(
+            string.Join(' ', Enumerable.Repeat("Lan chia sẻ sách.", sentences)), paragraphs));
+        var ai = new FakeAIClient(storyText: text);
+        await Service(store, ai).ProcessNextAsync();
+        var saved = store.Items<StoryVersion>().Single(x => x.Id != 1).Content!;
+        Assert.Equal(expected, new StoryPlatform.Application.Features.MediaGeneration.Services.StoryBlockParser().Parse(saved).Count);
+        Assert.Equal(string.Concat(text.Where(c => !char.IsWhiteSpace(c))), string.Concat(saved.Where(c => !char.IsWhiteSpace(c))));
+        Assert.Single(ai.Calls, x => x == "content");
+        Assert.DoesNotContain("refine", ai.Calls);
+        Assert.Equal(mode == StoryOutputMode.Learning ? 6 : 0, ai.LastContentRequest!.Constraints.MinimumParagraphs);
+        Assert.Equal(mode == StoryOutputMode.Learning ? 8 : 0, ai.LastContentRequest.Constraints.MaximumParagraphs);
+    }
+
+    [Fact]
+    public async Task RefinementAlsoSplitsBeforeQualityEvaluationAndSaving()
+    {
+        var store = Seed();
+        var ai = new ParagraphRefinementAI();
+        var quality = new FailOnceQualityEvaluator();
+        var service = new ContentGenerationService(store, ai, quality, new FakeFailureFinalizer(store),
+            new RecordingHandoffService(store), new ContentGenerationOptions { MaxContentRefinementAttempts = 1 });
+        await service.ProcessNextAsync();
+        Assert.Equal(new[] { 6, 6 }, quality.ParagraphCounts);
+        Assert.Equal(6, ai.LastRefinement!.Constraints.MinimumParagraphs);
+        Assert.Single(ai.Calls, x => x == "refine");
+        Assert.Equal(6, new StoryPlatform.Application.Features.MediaGeneration.Services.StoryBlockParser()
+            .Parse(store.Items<StoryVersion>().Single(x => x.IsCurrent).Content!).Count);
+    }
+
+    private sealed class ParagraphRefinementAI() : FakeAIClient(storyText: Text)
+    {
+        private static readonly string Text = string.Join("\n\n", Enumerable.Repeat(
+            "Lan đi chơi. Minh đi cùng. Hai bạn thấy hoa. Họ cùng tưới cây.", 4));
+
+        public override async Task<RefineStoryContentResponse> RefineStoryContentAsync(
+            RefineStoryContentRequest request, CancellationToken cancellationToken = default)
+        {
+            var response = await base.RefineStoryContentAsync(request, cancellationToken);
+            return response with { Story = request.Story with { StorySections = [new(1, "", Text)] } };
+        }
+    }
+
     private static FakeUnitOfWork RepairSource()
     {
         var store = Seed();
@@ -478,7 +529,16 @@ public sealed class ContentGenerationServiceTests
     public async Task Quiz_hands_off_to_first_listening_type_and_story_waits_for_review_after_the_last()
     {
         var store = Seed();
-        var ai = new FakeAIClient(storyText: "Lan và Minh cùng chia sẻ một quyển sách. Hai bạn rất vui.\n\nHai bạn đọc sách dưới gốc cây.")
+        // Start at quiz handoff with an existing stable version; saved stories are not re-split.
+        var version = store.Items<StoryVersion>().Single();
+        version.Content = "Lan và Minh cùng chia sẻ một quyển sách. Hai bạn rất vui.\n\nHai bạn đọc sách dưới gốc cây.";
+        version.Lesson = "Biết chia sẻ";
+        store.Seed(new StoryVocabulary { Id = 1, StoryVersionId = version.Id, Term = "chia sẻ", Definition = "Cùng dùng với người khác" });
+        var quizJob = store.Items<StoryGenerationJob>().Single();
+        quizJob.Operation = GenerationJobOperation.GenerateQuiz;
+        quizJob.Stage = JobStage.ContentArtifactPending;
+        quizJob.StoryVersionId = version.Id;
+        var ai = new FakeAIClient()
         {
             Listening = request => request.TargetAge == 8 ? new GenerateListeningInteractionResponse
             {
@@ -513,7 +573,7 @@ public sealed class ContentGenerationServiceTests
         var service = Service(store, ai);
         var story = store.Items<Story>().Single();
 
-        for (var i = 0; i < 3; i++) Assert.True(await service.ProcessNextAsync()); // content, vocabulary, quiz
+        Assert.True(await service.ProcessNextAsync()); // quiz
         var next = PendingJob(store);
         Assert.Equal(GenerationJobOperation.GenerateListeningInteraction, next.Operation);
         Assert.Equal(ListeningInteractionType.Checkpoint, next.ListeningInteractionType);
@@ -523,8 +583,10 @@ public sealed class ContentGenerationServiceTests
         Assert.True(await service.ProcessNextAsync());
         Assert.True(await service.ProcessNextAsync());
         Assert.False(await service.ProcessNextAsync());
+        Assert.All(store.Items<StoryGenerationJob>(), job => Assert.True(job.Status != GenerationJobStatus.Failed,
+            $"{job.Operation}/{job.ListeningInteractionType}: {job.ErrorCode}"));
         Assert.Equal(StoryStatus.ContentReview, story.Status);
-        Assert.Equal(new[] { "content", "safety", "vocabulary", "quiz", "listening:Checkpoint", "listening:PictureSearch", "listening:InferenceQuestion" }, ai.Calls);
+        Assert.Equal(new[] { "quiz", "listening:Checkpoint", "listening:PictureSearch", "listening:InferenceQuestion" }, ai.Calls);
         Assert.Equal(3, store.Items<ListeningInteraction>().Count);
         Assert.Equal(8, store.Items<ListeningInteractionOption>().Count);   // 2 thẻ điểm dừng + 3 đáp án + 3 manh mối
     }
@@ -1258,10 +1320,13 @@ public sealed class ContentGenerationServiceTests
     private sealed class FailOnceQualityEvaluator : IContentQualityEvaluator
     {
         private int _calls;
+        public List<int> ParagraphCounts { get; } = [];
         public ContentQualityResult Evaluate(StoryContentDto story, StoryOutlineDto approvedOutline,
             AcceptedAIStoryInputSnapshot input, AIStoryInputContextSnapshot context)
         {
             _calls++;
+            ParagraphCounts.Add(new StoryPlatform.Application.Features.MediaGeneration.Services.StoryBlockParser()
+                .Parse(CanonicalStoryContent.Render(story)).Count);
             var pass = new ContentQualityGate(true, false, null, []);
             if (_calls > 1) return new ContentQualityResult(true, pass, pass, pass, pass, pass);
             var fail = new ContentQualityGate(false, true, "CONTENT_READABILITY_NOT_MET", ["Câu quá dài."]);
@@ -1300,10 +1365,12 @@ public sealed class ContentGenerationServiceTests
         private int _vocabularyCalls;
         public List<string> Calls { get; } = [];
         public RefineStoryContentRequest? LastRefinement { get; private set; }
+        public GenerateStoryContentRequest? LastContentRequest { get; private set; }
         public CancellationToken ContentToken { get; private set; }
         public virtual Task<GenerateStoryContentResponse> GenerateStoryContentAsync(GenerateStoryContentRequest request, CancellationToken cancellationToken = default)
         {
             ContentToken = cancellationToken;
+            LastContentRequest = request;
             Calls.Add("content");
             return Task.FromResult(new GenerateStoryContentResponse
             {

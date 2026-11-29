@@ -45,7 +45,7 @@ public sealed class GeminiIllustrationBeatPlanner : IIllustrationBeatPlanner
         var elapsed = Stopwatch.StartNew();
         var serializedContext = ProviderMediaContextSerializer.Serialize(request.MediaContext);
         var prompt = new StringBuilder()
-            .AppendLine("Plan 1 to 3 distinct illustrations for this children's story scene.")
+            .AppendLine($"Plan 1 to {Math.Clamp(request.MaxBeats, 1, 3)} distinct illustrations for this children's story scene.")
             .AppendLine("Two illustrations may depict distinct moments within the SAME paragraph.")
             .AppendLine("For each beat, copy an EXACT nonempty excerpt from SceneText as anchorText. Do not change the text.")
             .AppendLine("Return ONLY a JSON array of objects: [{\"beatOrder\":1,\"anchorText\":\"exact excerpt\",\"visualFocus\":\"specific visible moment\"}].")
@@ -135,7 +135,7 @@ public sealed class GeminiIllustrationBeatPlanner : IIllustrationBeatPlanner
             MediaProviderDiagnostics.LogCompleted(
                 _logger, OperationName, provider, Model, elapsed.Elapsed.TotalMilliseconds,
                 (int)response.StatusCode, providerRequestId, responseBytes, "application/json", usage);
-            return selections;
+            return selections.Count <= Math.Clamp(request.MaxBeats, 1, 3) ? selections : [];
         }
         catch (OperationCanceledException)
         {

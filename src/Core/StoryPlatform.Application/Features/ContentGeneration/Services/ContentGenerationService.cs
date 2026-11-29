@@ -17,6 +17,7 @@ using StoryPlatform.Application.Features.ContentGeneration.Interfaces;
 using StoryPlatform.Application.Features.ContentGeneration.Quality;
 using StoryPlatform.Application.Features.ExistingStories.Interfaces;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
@@ -449,7 +450,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             else
             {
                 var response = await _aiClient.GenerateStoryContentAsync(
-                    BuildContentRequest(handoff.Job, handoff.BaseVersion, handoff.Input, handoff.Context) with
+                    BuildContentRequest(handoff.Job, handoff.BaseVersion, handoff.Input, handoff.Context, handoff.SplitParagraphs) with
                     { ExecutionBudgetSeconds = RemainingCallBudget(timer, 90) }, cancellationToken);
                 storyContent = response.Story;
                 metadata = response.Metadata;
@@ -468,6 +469,17 @@ public sealed partial class ContentGenerationService : IContentGenerationService
 
         for (; ; )
         {
+            if (handoff.SplitParagraphs)
+            {
+                var original = storyContent;
+                storyContent = StoryParagraphSplitter.EnsureMinimum(storyContent,
+                    ListeningInteractionPlanner.FullSetBlockCount, ListeningInteractionPlanner.MaxBlockCount);
+                if (!ReferenceEquals(original, storyContent))
+                    _logger.LogInformation("Story paragraphs split Story={StoryId} Before={Before} After={After}",
+                        handoff.Job.StoryId,
+                        new StoryBlockParser().Parse(CanonicalStoryContent.Render(original)).Count,
+                        new StoryBlockParser().Parse(CanonicalStoryContent.Render(storyContent)).Count);
+            }
             var quality = _qualityEvaluator.Evaluate(storyContent, ToOutline(handoff.BaseVersion), handoff.Input, handoff.Context);
             if (quality.Safety.Passed)
             {
@@ -915,7 +927,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 x.Kind == "content-repair" && x.RequestHash == fingerprint, cancellationToken))
                 throw new ConflictException("STALE_REPAIR_SOURCE");
         }
-        return new ContentHandoff(job, request, baseVersion, input, context);
+        return new ContentHandoff(job, request, baseVersion, input, context,
+            story.Source == StorySource.Ai && story.OutputMode == StoryOutputMode.Learning);
     }
 
     private async Task<ArtifactState> LoadArtifactStateAsync(
@@ -993,7 +1006,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
     }
 
     private static GenerateStoryContentRequest BuildContentRequest(
-        StoryGenerationJob job, StoryVersion version, AcceptedAIStoryInputSnapshot input, AIStoryInputContextSnapshot context) => new()
+        StoryGenerationJob job, StoryVersion version, AcceptedAIStoryInputSnapshot input, AIStoryInputContextSnapshot context,
+        bool splitParagraphs) => new()
         {
             ExecutionBudgetSeconds = 90,
             RequestId = $"content-job-{job.Id}",
@@ -1015,11 +1029,13 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 Lesson = input.Lesson,
                 RequestedLength = input.TargetLength
             },
-            Constraints = Constraints(context)
+            Constraints = Constraints(context, splitParagraphs)
         };
 
-    private static GenerationConstraintsDto Constraints(AIStoryInputContextSnapshot context) => new()
+    private static GenerationConstraintsDto Constraints(AIStoryInputContextSnapshot context, bool splitParagraphs = false) => new()
     {
+        MinimumParagraphs = splitParagraphs ? ListeningInteractionPlanner.FullSetBlockCount : 0,
+        MaximumParagraphs = splitParagraphs ? ListeningInteractionPlanner.MaxBlockCount : 0,
         Readability = ContentReadabilityLimits.ForLevel(context.ReadingLevel, context.ReadabilityScoreThreshold),
         MinimumWords = context.LearningProfile?.MinimumWords ?? 0,
         MaximumWords = Math.Min(context.MaximumLength, context.LearningProfile?.MaximumWords ?? context.MaximumLength),
@@ -1227,7 +1243,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
     private static bool HasRelevantTerm(string value, string source) => LearningArtifactGrounding.HasRelevantTerm(value, source);
 
     private sealed record ContentHandoff(StoryGenerationJob Job, StoryGenerationRequest Request, StoryVersion BaseVersion,
-        AcceptedAIStoryInputSnapshot Input, AIStoryInputContextSnapshot Context);
+        AcceptedAIStoryInputSnapshot Input, AIStoryInputContextSnapshot Context, bool SplitParagraphs);
     private sealed record CandidateMetadataEnvelope(
         GenerationMetadataDto? Generation,
         ContentQualityResult? Quality,

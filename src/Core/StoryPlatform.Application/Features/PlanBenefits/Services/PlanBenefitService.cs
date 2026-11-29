@@ -47,6 +47,9 @@ public class PlanBenefitService(IUnitOfWork unitOfWork, IPlanSettingsProvider se
                 PlanId = plan.Id,
                 MaxChildProfiles = plan.MaxChildProfiles,
                 WeeklyNewLibraryStories = payment?.NewLibraryStoriesLimit,
+                LibraryLimitRule = payment?.LibraryLimitRule == LibraryLimitRule.Reads
+                    ? PlanBenefitsDto.ReadsRule
+                    : PlanBenefitsDto.NewStoriesRule,
                 NewLibraryStoriesPeriod = PlanBenefitsDto.CyclePeriod,
                 NewLibraryStoriesPeriodStart = cycle.StartAt,
                 NewLibraryStoriesResetsAt = cycle.EndAt,
@@ -75,6 +78,7 @@ public class PlanBenefitService(IUnitOfWork unitOfWork, IPlanSettingsProvider se
         Tier = PlanBenefitsDto.FreeTier,
         MaxChildProfiles = settings.FreeMaxChildProfiles,
         WeeklyNewLibraryStories = settings.FreeWeeklyNewLibraryStories,
+        LibraryLimitRule = PlanBenefitsDto.ReadsRule,
         NewLibraryStoriesPeriodStart = VietnamTime.StartOfWeekUtc(now),
         NewLibraryStoriesResetsAt = VietnamTime.StartOfNextWeekUtc(now),
         CanCopyRoadmapTemplates = settings.FreeCanCopyRoadmapTemplates,

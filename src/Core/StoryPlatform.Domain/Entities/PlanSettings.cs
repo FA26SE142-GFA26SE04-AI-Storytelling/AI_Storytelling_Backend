@@ -26,7 +26,7 @@ public class PlanSettings : BaseEntity
 
     public int FreeMaxChildProfiles { get; set; } = 1;
     /// <summary>Số truyện thư viện công khai mới mỗi tuần; null = không giới hạn.</summary>
-    public int? FreeWeeklyNewLibraryStories { get; set; } = 3;
+    public int? FreeWeeklyNewLibraryStories { get; set; } = 7;
     public bool FreeCanCopyRoadmapTemplates { get; set; }
     /// <summary>Chỉ lưu, chưa chặn (để sau Defense 1.1).</summary>
     public int? FreeReadAloudPerMonth { get; set; } = 5;

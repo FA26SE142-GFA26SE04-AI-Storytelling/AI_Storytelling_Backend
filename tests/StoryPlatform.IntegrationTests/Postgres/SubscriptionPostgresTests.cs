@@ -99,23 +99,26 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         var migrations = db.Database.GetMigrations().ToList();
         var previous = migrations[migrations.FindIndex(id => id.EndsWith("_SoftDeleteLegacyPlan")) - 1];
         await migrator.MigrateAsync(previous);
-        db.AddRange(
-            new PaymentTransaction
-            {
-                PlanId = 1, PayerUserId = database.ParentUserId, TransactionCode = "TOPUP-LEGACY-1", Amount = 49000,
-                Status = PaymentStatus.Paid, PaidAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow
-            },
-            new PaymentTransaction
-            {
-                PlanId = CreativePlanId, PayerUserId = database.ParentUserId, TransactionCode = "SEPAYKEEP1", Amount = 99000,
-                Status = PaymentStatus.Paid, PaidAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow
-            });
-        await db.SaveChangesAsync();
-        var legacyId = await db.PaymentTransactions.Where(item => item.PlanId == 1).Select(item => item.Id).SingleAsync();
-        db.AddRange(
-            new CreditLot { UserId = database.ParentUserId, Source = CreditSource.Legacy, Total = 50, Remaining = 50, PaymentId = legacyId },
-            new PaymentReconciliationException { PaymentId = legacyId, Reason = "NotApplied" });
-        await db.SaveChangesAsync();
+
+        // Chèn theo schema AddChildProfileAge trong lúc DB đang ở migration trước SoftDeleteLegacyPlan.
+        async Task<int> InsertPaidTransactionAsync(int planId, string transactionCode, int amount) =>
+            (await db.Database.SqlQuery<int>($"""
+                INSERT INTO payment_transactions
+                    ("PlanId", "PayerUserId", "TransactionCode", "Amount", "Status", "PaidAt", "ExpiresAt", "CreatedAt", "IsDeleted")
+                VALUES ({planId}, {database.ParentUserId}, {transactionCode}, {amount}, 'Paid', NOW(), NOW(), NOW(), FALSE)
+                RETURNING "Id" AS "Value"
+                """).ToListAsync()).Single();
+
+        var legacyId = await InsertPaidTransactionAsync(1, "TOPUP-LEGACY-1", 49000);
+        await InsertPaidTransactionAsync(CreativePlanId, "SEPAYKEEP1", 99000);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO credit_lots ("UserId", "CreditType", "Source", "Total", "Remaining", "PaymentId", "CreatedAt", "IsDeleted")
+            VALUES ({database.ParentUserId}, 'AI', 'Legacy', 50, 50, {legacyId}, NOW(), FALSE)
+            """);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO payment_reconciliation_exceptions ("PaymentId", "Status", "Reason", "CreatedAt", "IsDeleted")
+            VALUES ({legacyId}, 'Open', 'NotApplied', NOW(), FALSE)
+            """);
 
         await migrator.MigrateAsync();
         Assert.Equal("SEPAYKEEP1", (await db.PaymentTransactions.AsNoTracking().SingleAsync()).TransactionCode);

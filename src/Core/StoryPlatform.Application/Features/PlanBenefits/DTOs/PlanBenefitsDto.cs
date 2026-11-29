@@ -5,6 +5,8 @@ public class PlanBenefitsDto
 {
     public const string WeekPeriod = "Week";
     public const string CyclePeriod = "Cycle";
+    public const string NewStoriesRule = "NewStories";
+    public const string ReadsRule = "Reads";
     public const string FreeTier = "Free";
     public const string CreatorTier = "Creator";
     /// <summary>Creator đối tác (Luồng 5, 5g).</summary>
@@ -16,6 +18,7 @@ public class PlanBenefitsDto
     public int MaxChildProfiles { get; set; }
     /// <summary>Hạn mức truyện thư viện mới của kỳ hiện tại (tuần với Miễn phí/Creator, chu kỳ với gói trả phí); null là không giới hạn.</summary>
     public int? WeeklyNewLibraryStories { get; set; }
+    public string LibraryLimitRule { get; set; } = NewStoriesRule;
     public string NewLibraryStoriesPeriod { get; set; } = WeekPeriod;
     /// <summary>Thời điểm bắt đầu kỳ theo UTC.</summary>
     public DateTime NewLibraryStoriesPeriodStart { get; set; }

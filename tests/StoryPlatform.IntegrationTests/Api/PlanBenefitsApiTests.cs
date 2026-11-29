@@ -78,7 +78,7 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
 
         var quota = await AdminApi.GetDataAsync(parent, "/api/v1/TokenQuota/me");
 
-        Assert.Equal(("Free", 1, 3, 0, 0), (quota.GetProperty("benefits").GetProperty("tier").GetString(),
+        Assert.Equal(("Free", 1, 7, 0, 0), (quota.GetProperty("benefits").GetProperty("tier").GetString(),
             quota.GetProperty("benefits").GetProperty("maxChildProfiles").GetInt32(),
             quota.GetProperty("benefits").GetProperty("weeklyNewLibraryStories").GetInt32(),
             quota.GetProperty("newLibraryStoriesThisWeek").GetInt32(), quota.GetProperty("writingAssistsToday").GetInt32()));

@@ -37,7 +37,7 @@ public sealed class PlanSettingsServiceTests
     {
         var settings = await _sut.GetAsync();
 
-        Assert.Equal((30, 10, 2, 5, 60, 1, 1, (int?)3), (settings.ReadingFundPercent, settings.CreativeFundPercent,
+        Assert.Equal((30, 10, 2, 5, 60, 1, 1, (int?)7), (settings.ReadingFundPercent, settings.CreativeFundPercent,
             settings.CreatorMonthlyAiCredits, settings.CreatorMonthlySubmitCredits, settings.MinimumReadSeconds,
             settings.TrialAiCredits, settings.FreeMaxChildProfiles, settings.FreeWeeklyNewLibraryStories));
     }

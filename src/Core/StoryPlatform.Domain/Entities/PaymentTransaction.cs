@@ -20,6 +20,7 @@ public class PaymentTransaction : BaseEntity
     public int? SubmitCredits { get; set; }
     /// <summary>Hạn mức truyện thư viện mới mỗi chu kỳ, chốt từ SubscriptionPlan.WeeklyNewLibraryStories lúc tạo giao dịch; null là không giới hạn.</summary>
     public int? NewLibraryStoriesLimit { get; set; }
+    public LibraryLimitRule LibraryLimitRule { get; set; } = LibraryLimitRule.NewStories;
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
     public string? SepayTransactionId { get; set; }
     public string? QrCodeUrl { get; set; }

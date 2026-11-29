@@ -15,6 +15,11 @@ internal static class ContentWritingPrompt
             var ending = opening;
             prompt += FormattableString.Invariant($"\nPlan the body before writing: opening about {opening}, development about {target - opening - ending}, ending about {ending} lexical units. Distribute these budgets across the required sections; do not add a planning section to the output.");
         }
+        if (constraints.MinimumParagraphs > 0)
+        {
+            var maximum = Math.Max(constraints.MinimumParagraphs, constraints.MaximumParagraphs);
+            prompt += FormattableString.Invariant($"\nWrite between {constraints.MinimumParagraphs} and {maximum} paragraphs in storySections[].content. Separate paragraphs with a blank line, either inside a section or by splitting sections. Each paragraph is about {target / constraints.MinimumParagraphs} lexical units and ends with a complete small moment. Do not use headings to reach the count.");
+        }
         if (constraints.Readability is { } limits)
         {
             prompt += FormattableString.Invariant($"\nReading limits: grade <= {limits.MaximumGradeLevel}, ease >= {limits.MinimumEaseScore}, average lexical units per sentence <= {limits.MaximumAverageWordsPerSentence}. Use many short, complete sentences and concrete, familiar words. Aim for average sentence length comfortably below the limit. Reach the total length through events, actions and dialogue, not longer sentences.");

@@ -83,7 +83,7 @@ public sealed partial class ContentGenerationService
             Story = content, Outline = ToOutline(handoff.BaseVersion), AgeBand = handoff.Context.AgeBand,
             ReadingLevel = handoff.Context.ReadingLevel.ToString(), VocabularyLevel = handoff.Context.VocabularyLevel,
             Language = handoff.Context.Language, TargetLength = handoff.Input.TargetLength,
-            Constraints = Constraints(handoff.Context), Reasons = quality.RefinementReasons,
+            Constraints = Constraints(handoff.Context, handoff.SplitParagraphs), Reasons = quality.RefinementReasons,
             Feedback = new()
             {
                 Readability = quality.ReadabilityDetails,

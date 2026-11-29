@@ -6,7 +6,7 @@ public sealed record SceneSelection(int SceneIndex, IReadOnlyList<string> BlockI
 
 public sealed record IllustrationBeatSelection(int BeatOrder, int StartOffset, int EndOffset, string VisualFocus);
 
-public sealed record IllustrationBeatPlanRequest(string SceneText, string? SceneVisualDescription, ProviderMediaContext MediaContext);
+public sealed record IllustrationBeatPlanRequest(string SceneText, string? SceneVisualDescription, ProviderMediaContext MediaContext, int MaxBeats = 3);
 
 public sealed record ValidatedScene(
     int SceneIndex, int TextRangeStart, int TextRangeEnd, string SceneText, string? VisualDescription);

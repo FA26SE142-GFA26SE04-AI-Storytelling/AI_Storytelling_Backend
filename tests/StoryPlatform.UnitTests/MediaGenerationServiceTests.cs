@@ -16,6 +16,73 @@ namespace StoryPlatform.UnitTests;
 
 public sealed partial class MediaGenerationServiceTests
 {
+    [Theory]
+    [InlineData(true, 1, 0, 1)]
+    [InlineData(true, 2, 2, 2)]
+    [InlineData(false, 1, 2, 3)]
+    public async Task InteractionImageLimitControlsPlannerAndWholeSceneCoverage(
+        bool interactions, int limit, int calls, int expectedMaximum)
+    {
+        var store = Seed();
+        if (interactions)
+            store.Seed(new ListeningInteraction { Id = 70, StoryVersionId = 10,
+                Type = ListeningInteractionType.Checkpoint, AnchorOffset = FirstBlockEnd });
+        var requests = new List<IllustrationBeatPlanRequest>();
+        var planner = new Mock<IIllustrationBeatPlanner>(MockBehavior.Strict);
+        planner.Setup(x => x.PlanAsync(It.IsAny<IllustrationBeatPlanRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IllustrationBeatPlanRequest request, CancellationToken _) =>
+            {
+                requests.Add(request);
+                return new IllustrationBeatSelection[] { new(1, 0, request.SceneText.Length, "Whole scene") };
+            });
+        Assert.True((await Create(store, planner: planner.Object, options: new()
+            { IllustrationsPerSceneWithInteractions = limit }).RunPackageAsync()).Success);
+        Assert.Equal(calls, requests.Count);
+        Assert.All(requests, request => Assert.Equal(expectedMaximum, request.MaxBeats));
+        Assert.All(store.Items<StoryScene>(), scene =>
+        {
+            var beat = Assert.Single(store.Items<IllustrationBeat>().Where(x => x.StorySceneId == scene.Id));
+            Assert.Equal(0, beat.StartOffset);
+            Assert.Equal(scene.SceneText.Length, beat.EndOffset);
+            Assert.Single(store.Items<MediaAsset>().Where(x => x.StorySceneId == scene.Id && x.Type == MediaType.Illustration));
+        });
+    }
+
+    [Fact]
+    public async Task WholeSceneImageCanBeSelectedAtBothEndsOfTheScene()
+    {
+        var store = Seed();
+        store.Seed(new ListeningInteraction { Id = 70, StoryVersionId = 10,
+            Type = ListeningInteractionType.Checkpoint, AnchorOffset = FirstBlockEnd });
+        var service = Create(store, storage: new ReadableStorage(), locator: new FakeLocator(Found));
+        Assert.True((await service.RunPackageAsync()).Success);
+        var id = 19000;
+        foreach (var scene in store.Items<StoryScene>())
+        {
+            var picture = Assert.Single(store.Items<MediaAsset>(), x => x.StorySceneId == scene.Id && x.Type == MediaType.Illustration);
+            foreach (var offset in new[] { scene.TextRangeStart, scene.TextRangeEnd - 1 })
+            {
+                var interaction = SeedSearch(store, id++, sceneId: scene.Id);
+                interaction.SourceStart = offset;
+                Assert.True(await service.BackfillListeningHotspotsAsync());
+                Assert.Equal(picture.Id, StoryPlatform.Application.Features.ListeningInteractions.Services.HotspotBox.TryParse(interaction.HotspotJson)!.AssetId);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PlannerCannotExceedInteractionImageLimit()
+    {
+        var store = Seed();
+        store.Seed(new ListeningInteraction { Id = 70, StoryVersionId = 10,
+            Type = ListeningInteractionType.Checkpoint, AnchorOffset = FirstBlockEnd });
+        var planner = new FixedBeatPlanner([new(1, 0, 1, "One"), new(2, 1, 2, "Two"), new(3, 2, 3, "Three")]);
+        Assert.True((await Create(store, planner: planner, options: new()
+            { IllustrationsPerSceneWithInteractions = 2 }).RunPackageAsync()).Success);
+        Assert.All(store.Items<StoryScene>(), scene =>
+            Assert.Single(store.Items<IllustrationBeat>().Where(x => x.StorySceneId == scene.Id)));
+    }
+
     [Fact]
     public async Task Diagnostics_FailedAssetWithFailedValidation_ReportsTtsFailedNotManualReview()
     {

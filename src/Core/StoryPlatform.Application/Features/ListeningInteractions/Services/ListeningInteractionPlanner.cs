@@ -8,6 +8,9 @@ namespace StoryPlatform.Application.Features.ListeningInteractions.Services;
 /// <summary>Plans independent listening interaction sets for each exact age.</summary>
 public static class ListeningInteractionPlanner
 {
+    public const int FullSetBlockCount = 6;
+    public const int MaxBlockCount = 8;
+
     public static ListeningInteractionPlan Create(int targetAge, IReadOnlyList<StoryTextBlock> blocks)
     {
         var plan = targetAge switch

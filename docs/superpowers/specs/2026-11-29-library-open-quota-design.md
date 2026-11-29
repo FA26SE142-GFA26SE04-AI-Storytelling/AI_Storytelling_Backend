@@ -127,6 +127,19 @@ Test cũ kỳ vọng Free / Creator là `"Reads"` hoặc đếm theo ngày với
 - Quy tắc ở mục 3.
 - Phần so sánh với lượt đọc hợp lệ.
 
+## 8b. Bổ sung: chuyển chu kỳ `Reads` sang `Opens` (2026-11-29, chủ dự án chọn hướng A)
+
+Quy tắc `Reads` chỉ chạy trên production khoảng 3 giờ (deploy PR #233 lúc 12:52 → deploy PR #235 lúc 15:12, giờ Việt Nam, ngày 29/11/2026). Đơn tạo trong khoảng đó, kể cả đơn thử của chủ dự án, bị chốt `Reads` (đếm theo ngày), nên không thể hiện "bắt đầu đọc là tính lượt". Chủ dự án yêu cầu chuyển các chu kỳ này sang `Opens`.
+
+- Migration mới `ConvertReadsLibraryRuleToOpens`, **được yêu cầu rõ**:
+  - `Up`: `UPDATE payment_transactions SET "LibraryLimitRule" = 2 WHERE "LibraryLimitRule" = 1;`
+  - Không đổi `NewLibraryStoriesLimit`; không đụng giao dịch `NewStories` (0).
+  - `Down`: không đổi dữ liệu (không phân biệt được dòng nào vốn là `Reads`); ghi comment giải thích.
+- Không đổi code nghiệp vụ. Nhánh `Reads` giữ lại trong code (dữ liệu cũ hoặc khôi phục), chỉ là không còn giao dịch nào dùng.
+- Seed: không có giao dịch `Reads` (seed dùng 0), không cần sửa.
+- Test: test Postgres cho migration: chèn 3 giao dịch rule 0/1/2 ở schema migration trước, migrate lên, kỳ vọng 0/2/2; giữ nguyên `NewLibraryStoriesLimit`.
+- Sau khi deploy: chu kỳ của tài khoản thử dùng `Opens`, hạn mức 24. Số đã dùng được tính lại theo số phiên mới trong chu kỳ.
+
 ## 9. Ràng buộc
 
 - Không commit/push/branch/worktree.

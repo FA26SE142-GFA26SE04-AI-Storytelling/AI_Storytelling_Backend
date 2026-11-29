@@ -133,6 +133,36 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
     }
 
     [PostgresFact]
+    public async Task Migration_ConvertsReadsToOpens_PreservesLibraryLimits()
+    {
+        const string previous = "20261202080340_AddLibraryLimitRuleToPaymentTransactions";
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(previous);
+
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO payment_transactions
+                ("PlanId", "PayerUserId", "TransactionCode", "Amount", "Status", "PaidAt", "ExpiresAt",
+                 "CreatedAt", "IsDeleted", "LibraryLimitRule", "NewLibraryStoriesLimit")
+            VALUES ({CreativePlanId}, {database.ParentUserId}, 'LIBRULE0', 99000, 'Paid', NOW(), NOW(), NOW(), FALSE, 0, 12),
+                   ({CreativePlanId}, {database.ParentUserId}, 'LIBRULE1', 99000, 'Paid', NOW(), NOW(), NOW(), FALSE, 1, 24),
+                   ({CreativePlanId}, {database.ParentUserId}, 'LIBRULE2', 99000, 'Paid', NOW(), NOW(), NOW(), FALSE, 2, 36)
+            """);
+
+        await migrator.MigrateAsync("ConvertReadsLibraryRuleToOpens");
+
+        var transactions = await db.PaymentTransactions.AsNoTracking()
+            .Where(transaction => transaction.PayerUserId == database.ParentUserId)
+            .OrderBy(transaction => transaction.TransactionCode)
+            .ToListAsync();
+        Assert.Equal(
+            new[] { ("LIBRULE0", 0, (int?)12), ("LIBRULE1", 2, (int?)24), ("LIBRULE2", 2, (int?)36) },
+            transactions.Select(transaction =>
+                (transaction.TransactionCode, (int)transaction.LibraryLimitRule, transaction.NewLibraryStoriesLimit)));
+    }
+
+    [PostgresFact]
     public async Task WebhookAndMarkPaidRacingOnOneTransaction_ApplyThePlanOnce()
     {
         await using var database = await fixture.CreateDatabaseAsync();

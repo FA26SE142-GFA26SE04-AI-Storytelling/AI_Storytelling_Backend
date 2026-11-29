@@ -14,11 +14,11 @@ using Xunit;
 
 namespace StoryPlatform.IntegrationTests.Postgres;
 
-// Opt-in only (STORYPLATFORM_TEST_PG): khoá advisory theo tài khoản khi mở truyện thư viện mới (F-17).
+// Opt-in only (STORYPLATFORM_TEST_PG): khoá advisory theo tài khoản khi mở truyện thư viện (F-17).
 public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixture) : IClassFixture<AuthoringGuidePostgresFixture>
 {
     [PostgresFact]
-    public async Task TwoChildrenOpenThirdAndFourthNewStoriesConcurrently_OnlyOneSucceeds()
+    public async Task TwoChildrenOpenSeventhAndEighthStoriesConcurrently_OnlyOneSucceeds()
     {
         await using var database = await fixture.CreateDatabaseAsync();
         var owner = database.ParentUserId;
@@ -36,7 +36,7 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
             }
 
             seed.ChildProfiles.AddRange(children);
-            for (var i = 0; i < 4; i++)
+            for (var i = 0; i < 8; i++)
             {
                 stories.Add(new Story
                 {
@@ -67,19 +67,19 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
             await seed.SaveChangesAsync();
         }
 
-        // Tài khoản (Miễn phí, 3 truyện mỗi tuần) đã mở 2 truyện mới trong tuần.
-        for (var i = 0; i < 2; i++)
+        // Tài khoản (Miễn phí, 7 lượt đọc mỗi tuần) dùng trước 6 lượt cho 6 truyện khác nhau.
+        for (var i = 0; i < 6; i++)
         {
             await StartAsync(database.Options, children[0].Id, sessionKeys[0], stories[i].Id);
         }
 
         var outcomes = await Task.WhenAll(
-            Outcome(() => StartAsync(database.Options, children[0].Id, sessionKeys[0], stories[2].Id)),
-            Outcome(() => StartAsync(database.Options, children[1].Id, sessionKeys[1], stories[3].Id)));
+            Outcome(() => StartAsync(database.Options, children[0].Id, sessionKeys[0], stories[6].Id)),
+            Outcome(() => StartAsync(database.Options, children[1].Id, sessionKeys[1], stories[7].Id)));
 
         Assert.Equal(["Forbidden", "Started"], outcomes.Order());
         await using var db = new ApplicationDbContext(database.Options);
-        Assert.Equal(3, await db.ReadingSessions.Select(session => session.StoryId).Distinct().CountAsync());
+        Assert.Equal(7, await db.ReadingSessions.Select(session => session.StoryId).Distinct().CountAsync());
     }
 
     private static async Task<string> Outcome(Func<Task> start)

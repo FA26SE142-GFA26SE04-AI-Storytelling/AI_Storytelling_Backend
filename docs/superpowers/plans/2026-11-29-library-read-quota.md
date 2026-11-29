@@ -139,6 +139,11 @@ Khi bé mở truyện thư viện theo quy tắc lượt đọc: truyện đã t
 >
 > Không đổi test nào khác vì lý do này.
 >
+> **Sửa sau CI (2026-11-29, lần 4):** `tests/StoryPlatform.IntegrationTests/Api/PlanBenefitsApiTests.cs` → `FreeParent_QuotaShowsFreeBenefits` kiểm giá trị mặc định Miễn phí qua API; chỉ đổi kỳ vọng `3` → `7`, cùng loại với các test đã duyệt ở Task 1. Kiểm chứng cuối phải chạy **toàn bộ** `tests/StoryPlatform.IntegrationTests`, không lọc.
+> `PlanBenefitsPostgresTests.TwoChildrenOpenThirdAndFourthNewStoriesConcurrently_OnlyOneSucceeds` (chỉ chạy khi bật `STORYPLATFORM_TEST_PG`) giữ **mục đích** kiểm khóa chống vượt hạn mức, đổi **dữ liệu** theo hạn mức Miễn phí 7 lượt đọc: mở trước 6 truyện khác nhau, hai bé đồng thời mở truyện thứ 7 và 8 → `["Forbidden", "Started"]`, tổng 7 truyện khác nhau. Đổi tên test thành `TwoChildrenOpenSeventhAndEighthStoriesConcurrently_OnlyOneSucceeds` và comment cho đúng.
+>
+> **Sửa test Postgres đã hỏng từ trước (2026-11-29, lần 5):** `SubscriptionPostgresTests.Migration_SoftDeletesThePersonalPlanAndItsTransactions_KeepsCredits_AndDownRestores` lùi DB về migration trước `SoftDeleteLegacyPlan` rồi chèn dữ liệu bằng model EF hiện tại, nên hỏng từ khi `payment_transactions` có cột mới (`NewLibraryStoriesLimit` ở PR #230, `LibraryLimitRule` ở PR này). Chủ dự án yêu cầu sửa trong PR này: mọi lệnh chèn dữ liệu **khi DB đang ở schema cũ** đổi sang SQL thuần chỉ với cột có ở schema đó (theo mẫu `ExecuteSqlAsync` / `SqlQuery` đã có trong cùng file); giữ nguyên mọi assertion và luồng migrate lên / xuống.
+>
 > **Bổ sung phạm vi (2026-11-29, lần 3):** `SeedDataAlignmentTests` yêu cầu seed liệt kê mọi cột hiện có. Được sửa thêm `Database/Seed/39_payment_transactions.sql`: thêm cột `"LibraryLimitRule"` với giá trị `0` (`NewStories`) cho mọi dòng, nhất quán với giá trị mặc định migration gán cho giao dịch cũ. Không sửa test seed.
 - [ ] **Step 3: Implement** theo spec quy tắc 4 và 8, giữ khóa và nhánh `NewStories` như cũ.
 - [ ] **Step 4: Tài liệu API.**

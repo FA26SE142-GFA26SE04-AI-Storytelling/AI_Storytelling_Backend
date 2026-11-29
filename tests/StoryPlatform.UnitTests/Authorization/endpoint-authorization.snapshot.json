@@ -424,6 +424,15 @@
   "ChildRoadmapController.ListEnrollments#GET {childProfileId:int}/enrollments": [
     "User"
   ],
+  "ChildRoadmapController.GetSkills#GET {childProfileId:int}/skills": [
+    "User"
+  ],
+  "ChildRoadmapController.GetEnrollmentReport#GET {childProfileId:int}/enrollments/{enrollmentId:int}/report": [
+    "User"
+  ],
+  "ChildRoadmapController.GetRecommendations#GET {childProfileId:int}/recommendations": [
+    "User"
+  ],
   "ChildRoadmapController.Clear#DELETE {childProfileId:int}/items": [
     "User"
   ],

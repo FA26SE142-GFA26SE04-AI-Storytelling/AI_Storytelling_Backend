@@ -3977,6 +3977,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("LibraryLimitRule")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("NewLibraryStoriesLimit")
                         .HasColumnType("integer");
 
@@ -4174,7 +4177,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             FreeCanCopyRoadmapTemplates = false,
                             FreeMaxChildProfiles = 1,
                             FreeReadAloudPerMonth = 5,
-                            FreeWeeklyNewLibraryStories = 3,
+                            FreeWeeklyNewLibraryStories = 7,
                             FreeWritingAssistPerDay = 5,
                             ImageRegenerationLimit = 3,
                             IsDeleted = false,

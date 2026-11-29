@@ -88,6 +88,11 @@ Gói Đọc (49.000 đ) hiện cho mở truyện thư viện mới **không gi�
    - Dùng hàm định dạng ngày đang có trong repo.
 3. `app/features/staff/CreatePlanDialog.tsx` (và form sửa gói nếu dùng chung nhãn): nhãn ô hạn mức thư viện của gói thành `Truyện thư viện mới mỗi chu kỳ`, ghi chú ngắn "Áp dụng cho giao dịch tạo sau khi lưu".
 4. Không đổi luồng thanh toán, không thêm route.
+6. **Thẻ mua gói** (bổ sung 2026-11-29; thiếu ở bản đầu, gây hiểu nhầm "Gói Đọc vẫn không giới hạn"). Trong `app/features/account/PaymentSection.tsx`, hằng `BENEFITS` viết cứng `'Đọc không giới hạn thư viện công khai'` và `'Tối đa 4 hồ sơ bé'` cho Gói Đọc, `'Mọi quyền lợi của Gói Đọc'` cho Gói Sáng tạo. Backend `GET /Payment/plans` đã trả `benefits` (`PlanBenefitsInputDto`) cho gói chu kỳ; không sửa Backend.
+   - Type `SubscriptionPlanDto` (FE) thêm `benefits?: PlanBenefitsInput | null`.
+   - Dòng thư viện của gói Reading và Creative lấy từ `benefits.weeklyNewLibraryStories`: số `n` → `` `${n} truyện thư viện mới mỗi chu kỳ` ``; `null` → `'Đọc không giới hạn thư viện công khai'`; không có `benefits` (Backend cũ) → giữ chuỗi cũ của gói đó.
+   - Dòng hồ sơ: `` `Tối đa ${benefits.maxChildProfiles} hồ sơ bé` ``; không có `benefits` → `'Tối đa 4 hồ sơ bé'`.
+   - Gói Sáng tạo: thay `'Mọi quyền lợi của Gói Đọc'` bằng dòng thư viện và dòng hồ sơ của chính gói đó, rồi đến các dòng AI hiện có. Gói Đọc giữ các dòng `'Dùng lộ trình mẫu cho bé'`, `'Không kèm lượt tạo truyện AI'`. AddOn / CreatorPack / Legacy không đổi.
 5. **Form sửa gói của Admin** (bổ sung 2026-11-28; thiếu ở bản đầu, cần để làm bước 2 của mục 9). Form sửa trong `app/features/staff/AdminSystem.tsx` (`AdminPlans`) chưa có ô hạn mức thư viện. Backend đã sẵn: danh sách gói Admin trả `benefits`, `PUT /Payment/admin/plans/{id}` nhận `benefits` (bỏ trống = giữ nguyên) và **ghi đè cả 5 quyền lợi**. Không sửa Backend.
    - Type: `AdminSubscriptionPlanDto` thêm `benefits?: PlanBenefitsInput | null`; `UpdateSubscriptionPlanRequestDto` thêm `benefits?: PlanBenefitsInput` (dùng `PlanBenefitsInput` có sẵn trong `app/types/planSettings.ts`).
    - Với gói Reading/Creative có `benefits`: thêm ô `Truyện thư viện mới mỗi chu kỳ` (số nguyên ≥ 0) kèm ô tích `Không giới hạn` (giống form tạo gói), điền sẵn từ `benefits.weeklyNewLibraryStories`. Gói khác hoặc không có `benefits`: không hiện ô.

@@ -162,6 +162,9 @@ public class PaymentService : IPaymentService
             NewLibraryStoriesLimit = plan.PlanType is PlanType.Reading or PlanType.Creative
                 ? plan.WeeklyNewLibraryStories
                 : null,
+            LibraryLimitRule = plan.PlanType is PlanType.Reading or PlanType.Creative
+                ? LibraryLimitRule.Reads
+                : LibraryLimitRule.NewStories,
             Status = PaymentStatus.Pending,
             QrCodeUrl = qrCodeUrl,
             ExpiresAt = now.Add(TransactionTtl)

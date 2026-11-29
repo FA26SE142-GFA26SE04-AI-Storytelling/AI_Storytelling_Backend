@@ -153,6 +153,40 @@ public class PaymentServiceTests
 
     // ---------- CreateTransactionAsync ----------
 
+    [Theory]
+    [InlineData(ReadingPlanId)]
+    [InlineData(CreativePlanId)]
+    public async Task CreatePayment_ReadingAndCreative_RuleReads(int planId)
+    {
+        await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = planId });
+
+        Assert.Equal(LibraryLimitRule.Reads, Assert.Single(_store.Items<PaymentTransaction>()).LibraryLimitRule);
+    }
+
+    [Theory]
+    [InlineData(AddOnPlanId, ParentId)]
+    [InlineData(CreatorPackPlanId, CreatorId)]
+    public async Task CreatePayment_AddOnAndCreatorPack_RuleNewStories(int planId, int payerId)
+    {
+        HasActivePlan();
+
+        await _sut.CreateTransactionAsync(payerId, new CreatePaymentTransactionRequestDto { PlanId = planId });
+
+        Assert.Equal(LibraryLimitRule.NewStories, Assert.Single(_store.Items<PaymentTransaction>()).LibraryLimitRule);
+    }
+
+    [Fact]
+    public void PaymentTransaction_DefaultRule_IsNewStories()
+    {
+        Assert.Equal(LibraryLimitRule.NewStories, new PaymentTransaction().LibraryLimitRule);
+    }
+
+    [Fact]
+    public void PlanSettings_DefaultFreeLibraryLimit_Is7()
+    {
+        Assert.Equal(7, new PlanSettings().FreeWeeklyNewLibraryStories);
+    }
+
     [Fact]
     public async Task CreatePayment_ReadingPlan_SnapshotsNewLibraryStoriesLimit()
     {

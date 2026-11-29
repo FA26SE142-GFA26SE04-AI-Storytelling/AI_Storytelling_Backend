@@ -23,6 +23,22 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
         int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default) =>
         (await ListNewLibraryStoryIdsInPeriodAsync(ownerUserId, periodStart, periodEnd, cancellationToken)).Count;
 
+    public async Task<int> CountLibraryReadsInPeriodAsync(
+        int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)
+    {
+        var sessions = await LibrarySessionsAsync(ownerUserId, null, periodStart, periodEnd, cancellationToken);
+        var counted = await ExcludeWaivedSessionsAsync(sessions, cancellationToken);
+        return counted.Select(session => (session.StoryId, VietnamTime.LocalDate(session.StartedAt))).Distinct().Count();
+    }
+
+    public async Task<bool> HasCountedLibraryReadTodayAsync(
+        int ownerUserId, int storyId, DateTime utcNow, CancellationToken cancellationToken = default)
+    {
+        var dayStart = VietnamTime.StartOfDayUtc(utcNow);
+        var sessions = await LibrarySessionsAsync(ownerUserId, storyId, dayStart, dayStart.AddDays(1), cancellationToken);
+        return (await ExcludeWaivedSessionsAsync(sessions, cancellationToken)).Count > 0;
+    }
+
     public Task<IReadOnlyList<int>> ListNewLibraryStoryIdsThisWeekAsync(
         int ownerUserId, DateTime utcNow, CancellationToken cancellationToken = default) =>
         ListNewLibraryStoryIdsInPeriodAsync(
@@ -33,16 +49,22 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
     {
         var openedInPeriod = (await FirstOpenedLibraryStoriesAsync(ownerUserId, storyId: null, cancellationToken))
             .Where(session => session.StartedAt >= periodStart && session.StartedAt < periodEnd).ToList();
-        if (openedInPeriod.Count == 0)
+        return (await ExcludeWaivedSessionsAsync(openedInPeriod, cancellationToken)).Select(session => session.StoryId).ToList();
+    }
+
+    private async Task<IReadOnlyList<ReadingSession>> ExcludeWaivedSessionsAsync(
+        IReadOnlyList<ReadingSession> sessions, CancellationToken cancellationToken)
+    {
+        if (sessions.Count == 0)
             return [];
 
-        var sessionIds = openedInPeriod.Select(session => session.Id).ToList();
+        var sessionIds = sessions.Select(session => session.Id).ToList();
         var waivers = await unitOfWork.Repository<TelemetryLog>().FindAsync(
             log => sessionIds.Contains(log.ReadingSessionId) && log.EventType == TelemetryEventType.SessionStarted
                 && log.EventPayload == EventWeeklyLimitWaiver && !log.IsDeleted,
             cancellationToken: cancellationToken);
         var waivedSessionIds = waivers.Select(log => log.ReadingSessionId).ToHashSet();
-        return openedInPeriod.Where(session => !waivedSessionIds.Contains(session.Id)).Select(session => session.StoryId).ToList();
+        return sessions.Where(session => !waivedSessionIds.Contains(session.Id)).ToList();
     }
 
     public async Task<bool> HasOpenedLibraryStoryAsync(int ownerUserId, int storyId, CancellationToken cancellationToken = default) =>
@@ -59,6 +81,15 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
     private async Task<IReadOnlyList<ReadingSession>> FirstOpenedLibraryStoriesAsync(
         int ownerUserId, int? storyId, CancellationToken cancellationToken)
     {
+        return (await LibrarySessionsAsync(ownerUserId, storyId, null, null, cancellationToken))
+            .GroupBy(session => session.StoryId)
+            .Select(group => group.OrderBy(session => session.StartedAt).ThenBy(session => session.Id).First())
+            .ToList();
+    }
+
+    private async Task<IReadOnlyList<ReadingSession>> LibrarySessionsAsync(
+        int ownerUserId, int? storyId, DateTime? periodStart, DateTime? periodEnd, CancellationToken cancellationToken)
+    {
         var childIds = (await unitOfWork.Repository<ChildProfile>().FindAsync(
                 child => child.OwnerUserId == ownerUserId, cancellationToken: cancellationToken))
             .Select(child => child.Id)
@@ -70,7 +101,9 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
 
         var sessions = await unitOfWork.Repository<ReadingSession>().FindAsync(
             session => childIds.Contains(session.ChildProfileId) && session.FamilyConfirmationId == null
-                       && (storyId == null || session.StoryId == storyId),
+                       && (storyId == null || session.StoryId == storyId)
+                       && (periodStart == null || session.StartedAt >= periodStart)
+                       && (periodEnd == null || session.StartedAt < periodEnd),
             cancellationToken: cancellationToken);
         if (sessions.Count == 0)
         {
@@ -86,8 +119,6 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
 
         return sessions
             .Where(session => libraryStoryIds.Contains(session.StoryId))
-            .GroupBy(session => session.StoryId)
-            .Select(group => group.OrderBy(session => session.StartedAt).ThenBy(session => session.Id).First())
             .ToList();
     }
 }

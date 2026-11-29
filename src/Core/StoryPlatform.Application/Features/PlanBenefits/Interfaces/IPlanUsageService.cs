@@ -12,6 +12,10 @@ public interface IPlanUsageService
     /// <summary>Đếm truyện thư viện mở lần đầu từ đầu kỳ đến trước mốc kết thúc kỳ.</summary>
     Task<int> CountNewLibraryStoriesInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
 
+    Task<int> CountLibraryReadsInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
+
+    Task<bool> HasCountedLibraryReadTodayAsync(int ownerUserId, int storyId, DateTime utcNow, CancellationToken cancellationToken = default);
+
     /// <summary>Danh sách StoryId thư viện công khai mà các hồ sơ trẻ của tài khoản mở lần đầu trong tuần hiện tại.</summary>
     Task<IReadOnlyList<int>> ListNewLibraryStoryIdsThisWeekAsync(int ownerUserId, DateTime utcNow, CancellationToken cancellationToken = default);
 

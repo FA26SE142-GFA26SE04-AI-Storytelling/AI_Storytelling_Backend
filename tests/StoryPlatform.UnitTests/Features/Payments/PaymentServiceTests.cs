@@ -156,11 +156,11 @@ public class PaymentServiceTests
     [Theory]
     [InlineData(ReadingPlanId)]
     [InlineData(CreativePlanId)]
-    public async Task CreatePayment_ReadingAndCreative_RuleReads(int planId)
+    public async Task CreatePayment_ReadingAndCreative_RuleOpens(int planId)
     {
         await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = planId });
 
-        Assert.Equal(LibraryLimitRule.Reads, Assert.Single(_store.Items<PaymentTransaction>()).LibraryLimitRule);
+        Assert.Equal(LibraryLimitRule.Opens, Assert.Single(_store.Items<PaymentTransaction>()).LibraryLimitRule);
     }
 
     [Theory]

@@ -198,11 +198,11 @@ public sealed class ChildReadingLibraryLimitTests
     }
 
     [Fact]
-    public async Task StartReading_FreeReads_EighthForbidden_WithWeekMessage()
+    public async Task StartReading_FreeOpens_EighthForbidden_WithWeekMessage()
     {
-        AddFirstOpens(7, VietnamTime.StartOfWeekUtc(Now));
+        AddCompletedLibrarySessions(7, VietnamTime.StartOfWeekUtc(Now));
 
-        var error = await Assert.ThrowsAsync<ForbiddenException>(() => StartWithPlanAsync());
+        var error = await Assert.ThrowsAsync<ForbiddenException>(() => StartOpensAsync());
 
         Assert.Equal("Đã dùng hết 7 lượt đọc thư viện trong tuần. Lượt đọc mới có lại vào thứ Hai.", error.Message);
     }
@@ -297,6 +297,113 @@ public sealed class ChildReadingLibraryLimitTests
 
         Assert.Equal(61, _h.Sessions.Count);
     }
+
+    [Fact]
+    public async Task StartReading_OpensCycle_AllowsSixtiethButRejectsReopeningCompletedStory()
+    {
+        AddOpensCycle();
+        AddCompletedLibrarySessions(59, Now);
+
+        var sixtieth = await StartOpensAsync();
+        Assert.False(sixtieth.Resumed);
+        _h.Sessions.Single(session => session.Id == sixtieth.SessionId).Status = SessionStatus.Completed;
+
+        var error = await Assert.ThrowsAsync<ForbiddenException>(() => StartOpensAsync());
+        Assert.Equal(string.Format(ChildReadingService.CycleLibraryReadLimitMessageFormat, 60,
+            VietnamTime.LocalDate(CycleEnd)), error.Message);
+        Assert.Equal(60, _h.Sessions.Count);
+        Assert.Equal(60, await new PlanUsageService(_h.UnitOfWork.Object)
+            .CountLibraryOpensInPeriodAsync(OwnerId, CycleStart, CycleEnd));
+    }
+
+    [Fact]
+    public async Task StartReading_OpensCycle_CompletedAndReopenedSameDay_CountsTwice()
+    {
+        AddOpensCycle();
+        AddCompletedLibrarySessions(1, Now);
+
+        Assert.False((await StartOpensAsync()).Resumed);
+        Assert.Equal(2, await new PlanUsageService(_h.UnitOfWork.Object)
+            .CountLibraryOpensInPeriodAsync(OwnerId, CycleStart, CycleEnd));
+    }
+
+    [Fact]
+    public async Task StartReading_OpensCycle_ResumesAfterTwoDaysEvenAtLimit()
+    {
+        AddOpensCycle();
+        AddCompletedLibrarySessions(59, Now.AddDays(-2));
+        var opened = await StartWithPlanAsync(clock: new ManualTimeProvider(Now.AddDays(-2)));
+
+        var continued = await StartOpensAsync();
+
+        Assert.True(continued.Resumed);
+        Assert.Equal(opened.SessionId, continued.SessionId);
+        Assert.Equal(60, _h.Sessions.Count);
+        Assert.Equal(60, await new PlanUsageService(_h.UnitOfWork.Object)
+            .CountLibraryOpensInPeriodAsync(OwnerId, CycleStart, CycleEnd));
+    }
+
+    [Fact]
+    public async Task StartReading_OpensCycle_EventExemptionIsRecordedAndAllowsStartAtLimit()
+    {
+        AddOpensCycle();
+        AddCompletedLibrarySessions(60, Now);
+        _eventHooks.Setup(h => h.IsStoryExemptFromWeeklyLimitAsync(OwnerId, LibraryStory, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var opened = await StartOpensAsync();
+
+        var waiver = Assert.Single(_h.Telemetry);
+        Assert.Equal(opened.SessionId, waiver.ReadingSessionId);
+        Assert.Equal("{\"eventWeeklyLimitWaived\":true}", waiver.EventPayload);
+        Assert.Equal(60, await new PlanUsageService(_h.UnitOfWork.Object)
+            .CountLibraryOpensInPeriodAsync(OwnerId, CycleStart, CycleEnd));
+    }
+
+    [Fact]
+    public async Task StartReading_OpensCycle_SessionStopsBeingResumable_DoesNotBypassLimit()
+    {
+        _benefits.Setup(service => service.GetForUserAsync(OwnerId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PlanBenefitsDto
+            {
+                LibraryLimitRule = PlanBenefitsDto.OpensRule,
+                NewLibraryStoriesPeriod = PlanBenefitsDto.CyclePeriod,
+                NewLibraryStoriesPeriodStart = CycleStart,
+                NewLibraryStoriesResetsAt = CycleEnd,
+                WeeklyNewLibraryStories = 60
+            });
+        // Mô phỏng phiên bị buộc thoát sau khi kiểm tra nhưng trước lúc lấy phiên để tiếp tục.
+        _usage.Setup(usage => usage.HasOpenLibrarySessionAsync(
+            ReadingHarness.Child, LibraryStory, LibraryVersion, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _usage.Setup(usage => usage.CountLibraryOpensInPeriodAsync(
+            OwnerId, CycleStart, CycleEnd, It.IsAny<CancellationToken>())).ReturnsAsync(60);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => StartAsync());
+        Assert.Empty(_h.Sessions);
+    }
+
+    private void AddOpensCycle()
+    {
+        AddCycle(CycleStart, CycleEnd);
+        var payment = _plans.Items<PaymentTransaction>().Single();
+        payment.LibraryLimitRule = LibraryLimitRule.Opens;
+        payment.NewLibraryStoriesLimit = 60;
+    }
+
+    private void AddCompletedLibrarySessions(int count, DateTime startedAt)
+    {
+        for (var index = 0; index < count; index++)
+        {
+            _h.Sessions.Add(new ReadingSession
+            {
+                Id = index + 1, ChildProfileId = ReadingHarness.Child, StoryId = LibraryStory,
+                StoryVersionId = LibraryVersion, Status = SessionStatus.Completed, StartedAt = startedAt
+            });
+        }
+    }
+
+    private Task<ReadingSessionStartedDto> StartOpensAsync() =>
+        StartWithPlanAsync(clock: new ManualTimeProvider(Now));
 
     private void AddReadsCycle(PlanType type = PlanType.Reading)
     {

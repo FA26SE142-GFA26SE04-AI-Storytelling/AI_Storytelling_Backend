@@ -82,7 +82,7 @@ Lịch sử giao dịch của chính người gọi, mới nhất trước. `pag
     "planId": 3,
     "maxChildProfiles": 4,
     "weeklyNewLibraryStories": null,
-    "libraryLimitRule": "Reads",
+    "libraryLimitRule": "Opens",
     "newLibraryStoriesPeriod": "Cycle",
     "newLibraryStoriesPeriodStart": "2026-11-10T03:00:00Z",
     "newLibraryStoriesResetsAt": "2026-12-10T03:00:00Z",
@@ -99,7 +99,7 @@ Lịch sử giao dịch của chính người gọi, mới nhất trước. `pag
 - `plan` là `null` khi ở mức Miễn phí. `nextPlan` là chu kỳ đã thanh toán trước (gia hạn sớm hoặc hạ gói), bắt đầu khi
   chu kỳ hiện tại kết thúc.
 - `otherCredits`: lượt còn dư chuyển từ gói Personal cũ, không hết hạn.
-- `newLibraryStoriesUsed` đếm mức đã dùng trong kỳ theo `benefits.libraryLimitRule` (`Reads` hoặc `NewStories`).
+- `newLibraryStoriesUsed` đếm mức đã dùng trong kỳ theo `benefits.libraryLimitRule` (`Opens`, `Reads` hoặc `NewStories`).
   `newLibraryStoriesThisWeek` vẫn đếm số truyện thư viện mở lần đầu trong tuần Việt Nam.
 
 ### GET /api/v1/TokenQuota/child/{childProfileId} — đăng nhập (giữ tạm)
@@ -485,7 +485,12 @@ Quyền lợi hiệu lực = gói `Reading` / `Creative` có chu kỳ `Active` c
 | Tạo yêu cầu trợ lý viết (`.../assistance-tasks`, phụ huynh và Creator) | Đã tạo đủ `writingAssistPerDay` task trong ngày; gửi lại cùng `operationId` không tính | 429, mã `ASSISTANCE_DAILY_LIMIT` |
 | Trẻ vào đọc bằng QR, phiên giám sát, "Cho bé đọc truyện này", mở phiên đọc | Hồ sơ đang chỉ xem (mục 10.4) | 403 |
 
-Hạn mức dùng chung cho các hồ sơ trẻ trong gia đình. Quy tắc `Reads` tính một lượt cho mỗi truyện thư viện có phiên đọc mới
+Hạn mức dùng chung cho các hồ sơ trẻ trong gia đình. Quy tắc `Opens` tính một lượt cho mỗi phiên đọc thư viện mới.
+Đọc lại sau khi hoàn thành và hai trẻ mở cùng một truyện đều tính theo từng phiên. Trẻ có thể tiếp tục phiên đang mở
+của đúng truyện và phiên bản, kể cả khi đã hết lượt. Phiên qua gói truyện gia đình, phiên được miễn do sự kiện
+và truyện ngoài thư viện công khai được loại khỏi số lượt đã dùng.
+
+Quy tắc `Reads` của các chu kỳ đã mua tính một lượt cho mỗi truyện thư viện có phiên đọc mới
 trong một ngày theo giờ Việt Nam. Đọc lại vào ngày khác cũng tính một lượt nếu tạo phiên mới. Phiên đọc qua gói truyện gia đình,
 phiên được miễn do sự kiện và truyện ngoài thư viện công khai không tính. Tiếp tục phiên còn mở không tạo lượt mới, nhưng khi
 đã hết hạn mức thì vẫn bị chặn nếu truyện chưa tính lượt hôm nay và không được miễn do sự kiện.
@@ -495,8 +500,8 @@ cả tài khoản, từ mốc bắt đầu đến trước mốc kết thúc. Đ
 
 | Quy tắc | Kỳ | Thông báo 403 |
 |---|---|---|
-| `Reads` | Tuần | Đã dùng hết {0} lượt đọc thư viện trong tuần. Lượt đọc mới có lại vào thứ Hai. |
-| `Reads` | Chu kỳ | Đã dùng hết {0} lượt đọc thư viện trong chu kỳ. Lượt đọc mới có lại từ ngày {1:dd/MM/yyyy} nếu gia hạn gói. |
+| `Opens` / `Reads` | Tuần | Đã dùng hết {0} lượt đọc thư viện trong tuần. Lượt đọc mới có lại vào thứ Hai. |
+| `Opens` / `Reads` | Chu kỳ | Đã dùng hết {0} lượt đọc thư viện trong chu kỳ. Lượt đọc mới có lại từ ngày {1:dd/MM/yyyy} nếu gia hạn gói. |
 | `NewStories` | Tuần | Đã mở đủ {0} truyện thư viện mới trong tuần. Truyện mới mở lại vào thứ Hai. |
 | `NewStories` | Chu kỳ | Đã mở đủ {0} truyện thư viện mới trong chu kỳ. Truyện mới mở lại từ ngày {1:dd/MM/yyyy} nếu gia hạn gói. |
 
@@ -505,7 +510,8 @@ Ngày trong thông báo tính theo giờ Việt Nam.
 Trong `GET /api/v1/TokenQuota/me`, `benefits.weeklyNewLibraryStories` là hạn mức của kỳ hiện tại.
 `benefits.newLibraryStoriesPeriod` là `Week` cho Miễn phí/Creator và `Cycle` cho gói Đọc/Sáng tạo.
 `benefits.newLibraryStoriesPeriodStart` và `benefits.newLibraryStoriesResetsAt` là hai mốc UTC.
-Các phiên được tính từ mốc bắt đầu đến trước mốc kết thúc. Mức Miễn phí và Creator dùng `Reads`.
+Các phiên được tính từ mốc bắt đầu đến trước mốc kết thúc. Mức Miễn phí và Creator dùng `Opens`.
+Giao dịch mới của Gói Đọc và Gói Sáng tạo chốt `Opens`. Chu kỳ đã mua giữ giá trị `libraryLimitRule` của giao dịch.
 
 ### 10.4 Hồ sơ được đọc khi về Miễn phí (Luồng 1, 1e)
 
@@ -522,7 +528,7 @@ không bị xoá, không đổi trạng thái; gia hạn gói thì đọc lại 
 ## 11. Admin quản lý tài khoản phụ huynh
 
 Chi tiết tài khoản trả `libraryStories.rule` cùng hạn mức và số đã dùng trong kỳ. Mỗi mục trong `currentCycle`,
-`upcomingCycles` và `cycleHistory` có `libraryLimitRule` theo giao dịch của chu kỳ. Admin dùng `Reads` để hiển thị
+`upcomingCycles` và `cycleHistory` có `libraryLimitRule` theo giao dịch của chu kỳ. Admin dùng `Opens` và `Reads` để hiển thị
 số lượt đọc thư viện, và `NewStories` để hiển thị số truyện thư viện mới.
 
 Bốn endpoint dưới đây yêu cầu quyền `parent.account.manage`, mặc định cấp cho Administrator.

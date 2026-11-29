@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
@@ -22,6 +23,31 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
     public async Task<int> CountNewLibraryStoriesInPeriodAsync(
         int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default) =>
         (await ListNewLibraryStoryIdsInPeriodAsync(ownerUserId, periodStart, periodEnd, cancellationToken)).Count;
+
+    public async Task<int> CountLibraryOpensInPeriodAsync(
+        int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)
+    {
+        var sessions = await LibrarySessionsAsync(ownerUserId, null, periodStart, periodEnd, cancellationToken);
+        return (await ExcludeWaivedSessionsAsync(sessions, cancellationToken)).Count;
+    }
+
+    public async Task<bool> HasOpenLibrarySessionAsync(
+        int childProfileId, int storyId, int storyVersionId, CancellationToken cancellationToken = default) =>
+        await unitOfWork.Repository<ReadingSession>().FirstOrDefaultAsync(
+            OpenSessionFilter(childProfileId, storyId, storyVersionId, familyConfirmationId: null),
+            cancellationToken: cancellationToken) != null;
+
+    internal static Expression<Func<ReadingSession, bool>> OpenSessionFilter(
+        int childProfileId, int storyId, int storyVersionId, int? familyConfirmationId) =>
+        session => session.ChildProfileId == childProfileId
+                   && session.StoryId == storyId
+                   && session.StoryVersionId == storyVersionId
+                   && session.FamilyConfirmationId == familyConfirmationId
+                   && !session.IsDeleted
+                   && session.ForceExitRequestedAt == null
+                   && (session.Status == SessionStatus.Started
+                       || session.Status == SessionStatus.Reading
+                       || session.Status == SessionStatus.Activity);
 
     public async Task<int> CountLibraryReadsInPeriodAsync(
         int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)

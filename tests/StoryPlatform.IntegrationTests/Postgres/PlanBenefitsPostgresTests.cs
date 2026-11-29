@@ -18,7 +18,14 @@ namespace StoryPlatform.IntegrationTests.Postgres;
 public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixture) : IClassFixture<AuthoringGuidePostgresFixture>
 {
     [PostgresFact]
-    public async Task TwoChildrenOpenSeventhAndEighthStoriesConcurrently_OnlyOneSucceeds()
+    public Task TwoChildrenOpenSeventhAndEighthStoriesConcurrently_OnlyOneSucceeds() =>
+        AssertOnlyOneChildUsesLastFreeOpenAsync(sameStory: false);
+
+    [PostgresFact]
+    public Task TwoChildrenOpenSameStoryConcurrentlyAtLastFreeOpen_OnlyOneSucceeds() =>
+        AssertOnlyOneChildUsesLastFreeOpenAsync(sameStory: true);
+
+    private async Task AssertOnlyOneChildUsesLastFreeOpenAsync(bool sameStory)
     {
         await using var database = await fixture.CreateDatabaseAsync();
         var owner = database.ParentUserId;
@@ -36,7 +43,7 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
             }
 
             seed.ChildProfiles.AddRange(children);
-            for (var i = 0; i < 8; i++)
+            for (var i = 0; i < (sameStory ? 7 : 8); i++)
             {
                 stories.Add(new Story
                 {
@@ -75,11 +82,11 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
 
         var outcomes = await Task.WhenAll(
             Outcome(() => StartAsync(database.Options, children[0].Id, sessionKeys[0], stories[6].Id)),
-            Outcome(() => StartAsync(database.Options, children[1].Id, sessionKeys[1], stories[7].Id)));
+            Outcome(() => StartAsync(database.Options, children[1].Id, sessionKeys[1], stories[sameStory ? 6 : 7].Id)));
 
         Assert.Equal(["Forbidden", "Started"], outcomes.Order());
         await using var db = new ApplicationDbContext(database.Options);
-        Assert.Equal(7, await db.ReadingSessions.Select(session => session.StoryId).Distinct().CountAsync());
+        Assert.Equal(7, await db.ReadingSessions.CountAsync());
     }
 
     private static async Task<string> Outcome(Func<Task> start)

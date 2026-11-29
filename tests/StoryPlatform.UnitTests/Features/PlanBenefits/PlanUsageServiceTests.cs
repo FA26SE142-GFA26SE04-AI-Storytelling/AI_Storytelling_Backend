@@ -77,6 +77,60 @@ public sealed class PlanUsageServiceTests
         Assert.True(await _sut.HasCountedLibraryReadTodayAsync(OwnerId, 10, Now));
     }
 
+    [Fact]
+    public async Task CountOpens_CountsEachSessionWithinPeriod()
+    {
+        var end = Now.AddHours(1);
+        Session(1, 10, Now.AddTicks(-1));
+        Session(1, 10, Now);
+        Session(1, 10, Now.AddMinutes(1));
+        Session(2, 10, Now.AddMinutes(1));
+        Session(1, 10, end);
+
+        Assert.Equal(3, await _sut.CountLibraryOpensInPeriodAsync(OwnerId, Now, end));
+    }
+
+    [Fact]
+    public async Task CountOpens_ExcludesFamilyPackageWaiverNonLibraryAndOtherOwner()
+    {
+        Session(1, 10, Now);
+        WaiveLastSession();
+        Session(2, 11, Now, familyConfirmationId: 5);
+        Session(1, 20, Now);
+        Session(3, 12, Now);
+
+        Assert.Equal(0, await _sut.CountLibraryOpensInPeriodAsync(OwnerId, Now, Now.AddHours(1)));
+    }
+
+    [Theory]
+    [InlineData(SessionStatus.Started, true)]
+    [InlineData(SessionStatus.Reading, true)]
+    [InlineData(SessionStatus.Activity, true)]
+    [InlineData(SessionStatus.Completed, false)]
+    public async Task HasOpenLibrarySession_MatchesStartConditions(SessionStatus status, bool expected)
+    {
+        _uow.Seed(new ReadingSession
+        {
+            Id = 1, ChildProfileId = 1, StoryId = 10, StoryVersionId = 100, StartedAt = Now, Status = status
+        });
+        var session = _uow.Items<ReadingSession>().Single();
+
+        Assert.Equal(expected, await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(2, 10, 100));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 11, 100));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 101));
+
+        session.Status = SessionStatus.Reading;
+        session.FamilyConfirmationId = 5;
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+        session.FamilyConfirmationId = null;
+        session.ForceExitRequestedAt = Now;
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+        session.ForceExitRequestedAt = null;
+        session.IsDeleted = true;
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+    }
+
     private void WaiveLastSession() => _uow.Seed(new TelemetryLog
     {
         Id = _nextId - 1,

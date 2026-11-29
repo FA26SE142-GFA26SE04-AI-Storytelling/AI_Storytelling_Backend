@@ -1,3 +1,5 @@
+using LibraryRule = StoryPlatform.Domain.Enums.LibraryLimitRule;
+
 namespace StoryPlatform.Application.Features.PlanBenefits.DTOs;
 
 /// <summary>Quyền lợi đang áp dụng cho một tài khoản (gói chu kỳ đang hiệu lực, mức Miễn phí hoặc Creator).</summary>
@@ -7,10 +9,18 @@ public class PlanBenefitsDto
     public const string CyclePeriod = "Cycle";
     public const string NewStoriesRule = "NewStories";
     public const string ReadsRule = "Reads";
+    public const string OpensRule = "Opens";
     public const string FreeTier = "Free";
     public const string CreatorTier = "Creator";
     /// <summary>Creator đối tác (Luồng 5, 5g).</summary>
     public const string PartnerCreatorTier = "PartnerCreator";
+
+    internal static string GetLibraryLimitRuleName(LibraryRule? rule) => rule switch
+    {
+        LibraryRule.Opens => OpensRule,
+        LibraryRule.Reads => ReadsRule,
+        _ => NewStoriesRule
+    };
 
     /// <summary>"Free", "Creator", "PartnerCreator" hoặc tên gói đang dùng.</summary>
     public string Tier { get; set; } = FreeTier;

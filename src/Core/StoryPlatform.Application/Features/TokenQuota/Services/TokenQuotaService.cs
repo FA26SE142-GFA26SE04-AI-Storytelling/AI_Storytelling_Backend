@@ -561,11 +561,15 @@ public partial class TokenQuotaService : ITokenQuotaService
             quota.WritingAssistsToday = await _planUsage.CountWritingAssistsTodayAsync(userId, now, cancellationToken);
             if (quota.Benefits is { } benefits)
             {
-                quota.NewLibraryStoriesUsed = benefits.LibraryLimitRule == PlanBenefitsDto.ReadsRule
-                    ? await _planUsage.CountLibraryReadsInPeriodAsync(
+                quota.NewLibraryStoriesUsed = benefits.LibraryLimitRule switch
+                {
+                    PlanBenefitsDto.OpensRule => await _planUsage.CountLibraryOpensInPeriodAsync(
+                        userId, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken),
+                    PlanBenefitsDto.ReadsRule => await _planUsage.CountLibraryReadsInPeriodAsync(
+                        userId, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken),
+                    _ => await _planUsage.CountNewLibraryStoriesInPeriodAsync(
                         userId, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken)
-                    : await _planUsage.CountNewLibraryStoriesInPeriodAsync(
-                        userId, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, cancellationToken);
+                };
             }
         }
 

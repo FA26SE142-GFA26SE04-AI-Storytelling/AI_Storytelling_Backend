@@ -29,7 +29,8 @@ VALUES
     (23, NULL, NULL, false, NULL, NULL, 'Pending', NOW() - INTERVAL '30 minutes', NULL, NULL, NULL),
     (24, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
     (900, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
-    (901, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL)
+    (901, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
+    (902, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;
 
 UPDATE story_version_moderation_states
@@ -75,4 +76,12 @@ INSERT INTO story_version_moderation_states (
 VALUES
     (25, NULL, NULL, false, NULL, NULL, 'Approved', NOW() - INTERVAL '5 days', 12, NOW() - INTERVAL '4 days', '{"general":"Đạt yêu cầu công khai"}'::jsonb),
     (26, NULL, NULL, false, NULL, NULL, 'Approved', NOW() - INTERVAL '4 days', 11, NOW() - INTERVAL '3 days', '{"general":"Đạt yêu cầu công khai"}'::jsonb)
+ON CONFLICT ("StoryVersionId") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO story_version_moderation_states (
+    "StoryVersionId", "ModerationZone", "GrayZoneFlags", "GrayZoneCleared", "GrayZoneClearedByUserId", "GrayZoneClearedAt", "ReviewStatus", "ReviewSubmittedAt", "ReviewedByUserId", "ReviewedAt", "ReviewFeedback"
+)
+VALUES
+    (903, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;

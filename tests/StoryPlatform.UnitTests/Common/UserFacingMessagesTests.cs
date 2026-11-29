@@ -18,6 +18,7 @@ public class UserFacingMessagesTests
         Assert.Equal("Ý tưởng có chủ đề chưa phù hợp.", UserFacingMessages.Translate("INPUT_TOPIC_BLOCKED: Ý tưởng có chủ đề chưa phù hợp."));
 
     [Theory]
+    [InlineData("CHILD_AGE_REQUIRED", "Bé chưa có tuổi cụ thể. Vào Hồ sơ bé để chọn tuổi trước khi tạo truyện tương tác.")]
     [InlineData("STORY_STATUS_INVALID:Draft", "Trạng thái hiện tại của truyện không cho phép thao tác này.")]
     [InlineData("SOMETHING_UNKNOWN_CHANGED", "Dữ liệu vừa được cập nhật ở nơi khác. Bạn tải lại trang rồi thử lại nhé.")]
     [InlineData("WIDGET_NOT_FOUND", "Không tìm thấy dữ liệu yêu cầu. Có thể dữ liệu đã bị xoá hoặc bạn không có quyền truy cập.")]

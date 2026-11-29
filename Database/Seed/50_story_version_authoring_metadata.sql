@@ -28,7 +28,8 @@ VALUES
     (23, 18, 'Write', NULL, 'Nội dung mẫu tự sáng tác để kiểm thử', 'Người kiểm thử có quyền sử dụng nội dung mẫu', NULL, NULL, NULL),
     (24, 19, NULL, NULL, '', '', NULL, NULL, NULL),
     (900, 900, NULL, NULL, '', '', NULL, NULL, NULL),
-    (901, 901, NULL, NULL, '', '', NULL, NULL, NULL)
+    (901, 901, NULL, NULL, '', '', NULL, NULL, NULL),
+    (902, 902, NULL, NULL, '', '', NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;
 
 INSERT INTO story_version_authoring_metadata (
@@ -37,4 +38,12 @@ INSERT INTO story_version_authoring_metadata (
 VALUES
     (25, 20, 'Write', NULL, 'Nội dung mẫu tự sáng tác để kiểm thử', 'Người kiểm thử có quyền sử dụng nội dung mẫu', NULL, NULL, NULL),
     (26, 21, 'Write', NULL, 'Nội dung mẫu tự sáng tác để kiểm thử', 'Người kiểm thử có quyền sử dụng nội dung mẫu', NULL, NULL, NULL)
+ON CONFLICT ("StoryVersionId") DO NOTHING;
+
+-- Bộ nghe tuổi 10: truyện 903, chờ người lớn duyệt và worker tạo media.
+INSERT INTO story_version_authoring_metadata (
+    "StoryVersionId", "StoryId", "AuthoringOrigin", "AssistanceProvenanceJson", "SourceDeclaration", "RightsDeclaration", "ImportFileName", "ImportSourceHash", "ImportPreviewHash"
+)
+VALUES
+    (903, 903, NULL, NULL, '', '', NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;

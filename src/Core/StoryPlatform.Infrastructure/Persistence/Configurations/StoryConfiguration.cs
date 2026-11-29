@@ -12,6 +12,7 @@ public class StoryConfiguration : IEntityTypeConfiguration<Story>
             "(\"Scope\" = 'Parent' AND ((\"ChildProfileId\" IS NOT NULL AND \"ChildProfileId\" > 0) OR (\"Source\" = 'Manual' AND \"ChildProfileId\" IS NULL AND \"CreateOperationId\" IS NOT NULL AND \"CreateOperationId\" <> ''))) OR (\"Scope\" = 'Creator' AND \"ChildProfileId\" IS NULL)"));
 
         builder.HasKey(s => s.Id);
+        builder.Property(s => s.ListeningTargetAge).IsRequired(false);
 
         builder.Property(s => s.Scope)
             .HasConversion<string>()

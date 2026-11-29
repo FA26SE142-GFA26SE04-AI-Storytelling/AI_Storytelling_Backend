@@ -18,6 +18,89 @@ namespace StoryPlatform.UnitTests;
 public sealed class StoryReviewListeningTests
 {
     [Fact]
+    public async Task TargetAge_RequiresOnlyItsSet_AndStillRequiresConfirmation()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        foreach (var item in uow.Items<ListeningInteraction>().Where(x => x.TargetAge != 6)) item.IsDeleted = true;
+        var (service, _, _) = Build(uow);
+        var dto = await service.GetListeningForReviewAsync(1, 1);
+        Assert.Empty(dto.Issues);
+        Assert.All(dto.Plan, p => Assert.Equal(6, p.TargetAge));
+        Assert.False(dto.Reviewed);
+        Assert.Null(dto.ShortfallReason);
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+    }
+
+    [Fact]
+    public async Task ShortStory_ReviewExplainsReducedPlan()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        var version = uow.Items<StoryVersion>().Single();
+        version.Content = string.Join("\n\n", version.Content!.Split("\n\n").Take(3));
+        var dto = await Build(uow).Service.GetListeningForReviewAsync(1, 1);
+        Assert.NotNull(dto.ShortfallReason);
+        Assert.Contains("3 đoạn", dto.ShortfallReason);
+        Assert.Equal(2, dto.Plan.Sum(x => x.Count));
+    }
+
+    [Theory]
+    [InlineData(null, 6)]
+    [InlineData(7, 7)]
+    public async Task Generate_UsesRequiredAgeByDefault_AndAllowsSupplementalAge(int? requested, int expected)
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        var result = await Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(1, 1, ListeningOnly with { TargetAge = requested });
+        Assert.Equal(5, result.ListeningCount);
+        Assert.All(uow.Items<ListeningInteraction>().Where(x => !x.IsDeleted), x => Assert.Equal(expected, x.TargetAge));
+    }
+
+    [Fact]
+    public async Task Generate_UnbuiltAgeIsRejected()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+                .GenerateArtifactsAsync(1, 1, ListeningOnly with { TargetAge = 10 }));
+        Assert.Equal("LISTENING_TARGET_AGE_INVALID", error.Message);
+    }
+
+    [Fact]
+    public async Task SupplementalSet_IsVisibleAndMustBeValidBeforeConfirmation()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        foreach (var item in uow.Items<ListeningInteraction>().Where(x => x.TargetAge == 8)) item.IsDeleted = true;
+        var service = Build(uow).Service;
+        var dto = await service.GetListeningForReviewAsync(1, 1);
+        Assert.Equal(new[] { 6, 7 }, dto.AgeSets.Select(x => x.TargetAge));
+        Assert.Empty(dto.Issues);
+        uow.Items<ListeningInteraction>().First(x => x.TargetAge == 7).IsDeleted = true;
+        await Assert.ThrowsAsync<ConflictException>(() => service.CompleteListeningReviewAsync(1, 1));
+    }
+
+    [Fact]
+    public async Task PublishedCreatorStory_BlocksSupplementalGeneration()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        var story = uow.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        story.ListeningTargetAge = 6;
+        story.IsPublished = true;
+        uow.Items<UserAccount>().Single(x => x.Id == 1).Role = UserRole.ContentCreator;
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+                .GenerateArtifactsAsync(1, 1, ListeningOnly with { TargetAge = 7 }));
+        Assert.Equal("CREATOR_PUBLICATION_LOCKED", error.Message);
+    }
+    [Fact]
     public async Task Review_HidesLegacyRows_AndRequiresBuiltAgeSet()
     {
         var uow = ListeningTestStory.SeedReviewStory();
@@ -37,7 +120,7 @@ public sealed class StoryReviewListeningTests
     }
 
     [Fact]
-    public async Task Review_BandWithoutBuiltAges_DoesNotRequireListeningOrGenerationContext()
+    public async Task Review_Age9RequiresListeningGenerationContext()
     {
         var uow = ListeningTestStory.SeedReviewStory(withContext: false);
         uow.Items<Story>().Single().AgeBand = "9-10";
@@ -45,10 +128,9 @@ public sealed class StoryReviewListeningTests
 
         var dto = await service.GetListeningForReviewAsync(1, 1);
 
-        Assert.False(dto.Required);
+        Assert.True(dto.Required);
         Assert.Empty(dto.Plan);
-        Assert.Empty(dto.Issues);
-        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+        Assert.Contains(dto.Issues, x => x.Code == "LISTENING_CONTEXT_MISSING");
     }
 
     [Fact]
@@ -274,11 +356,11 @@ public sealed class StoryReviewListeningTests
     public void Unknown_fields_land_in_extension_data()
     {
         var input = JsonSerializer.Deserialize<UpdateListeningInteractionRequestDto>(
-            "{\"versionId\":1,\"hiddenWord\":\"x\",\"options\":[{\"id\":1,\"correctOrder\":1}]}",
+            "{\"versionId\":1,\"madeUpField\":\"x\",\"options\":[{\"id\":1,\"madeUpOptionField\":1}]}",
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
-        Assert.True(input.ExtensionData!.ContainsKey("hiddenWord"));
-        Assert.True(input.Options![0].ExtensionData!.ContainsKey("correctOrder"));
+        Assert.True(input.ExtensionData!.ContainsKey("madeUpField"));
+        Assert.True(input.Options![0].ExtensionData!.ContainsKey("madeUpOptionField"));
     }
 
     [Fact]

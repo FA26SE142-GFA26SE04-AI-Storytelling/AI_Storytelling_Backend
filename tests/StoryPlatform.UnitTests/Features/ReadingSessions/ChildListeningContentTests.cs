@@ -395,6 +395,9 @@ public sealed class ChildListeningContentTests
         var dto = (await Content()).Scenes[0].Interaction!;
         Assert.Equal(new string?[] { null, "ỏ" }, dto.NameUnits);
         Assert.Equal("_ỏ", dto.MaskedName);
+        // Tên đầy đủ chứa đáp án: không lộ qua tên nhân vật hay câu hướng dẫn.
+        Assert.Null(dto.CharacterName);
+        Assert.DoesNotContain("Thỏ", dto.Instruction);
         Assert.Equal("picture-10.png", dto.CharacterImageUrl);
         Assert.Equal(2, dto.MaxChoices);
         Assert.Equal(2, dto.MaxVoiceRetries);
@@ -574,11 +577,11 @@ public sealed class ChildListeningContentTests
     [Fact]
     public async Task RolePlay_CreatedBeforeInstructionAudio_IsStillReturnedWithInstructionText()
     {
-        // Tuổi chưa có bộ riêng (9): dòng cũ tạo trước khi có câu hướng dẫn vẫn hiện, không đòi audio câu hướng dẫn.
-        _h.Children.Single(x => x.Id == ReadingHarness.Child).Age = 9;
+        // Tuổi chưa có bộ riêng (11): dòng cũ tạo trước khi có câu hướng dẫn vẫn hiện, không đòi audio câu hướng dẫn.
+        _h.Children.Single(x => x.Id == ReadingHarness.Child).Age = 11;
         var interaction = Add(4, ListeningInteractionType.RolePlay, 1, x =>
         {
-            x.TargetAge = 9;
+            x.TargetAge = 11;
             x.CharacterName = "Thỏ";
             x.SourceQuote = "Có ai không?";
             x.SourceStart = 32;

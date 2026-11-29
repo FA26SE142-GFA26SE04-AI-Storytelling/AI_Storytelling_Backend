@@ -92,11 +92,11 @@ public sealed class ReadingHarness
 
         Children.Add(new ChildProfile
         {
-            Id = Child, OwnerUserId = 7, Nickname = "Bé", AgeBand = AgeBand.Age_6_8, Status = ChildProfileStatus.Active
+            Id = Child, OwnerUserId = 7, Nickname = "Bé", AgeBand = AgeBand.Age_6_8, Age = 6, Status = ChildProfileStatus.Active
         });
         Children.Add(new ChildProfile
         {
-            Id = OtherChild, OwnerUserId = 7, Nickname = "Bé khác", AgeBand = AgeBand.Age_6_8,
+            Id = OtherChild, OwnerUserId = 7, Nickname = "Bé khác", AgeBand = AgeBand.Age_6_8, Age = 6,
             Status = ChildProfileStatus.Active
         });
         ChildSessions.Add(new ChildSession

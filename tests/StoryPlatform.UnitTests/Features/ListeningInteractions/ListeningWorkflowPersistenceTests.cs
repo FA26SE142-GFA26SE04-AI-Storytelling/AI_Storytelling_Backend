@@ -39,8 +39,10 @@ public sealed class ListeningWorkflowPersistenceTests
         Assert.False(await lease.RenewAsync(1, "owner", TimeSpan.FromMinutes(4), default));
     }
 
-    [Fact]
-    public async Task Phase4_jobs_persist_valid_package_and_snapshots_across_scopes_until_content_review()
+    [Theory]
+    [InlineData(null, 15)]
+    [InlineData(7, 5)]
+    public async Task Phase4_jobs_persist_valid_package_and_snapshots_across_scopes_until_content_review(int? targetAge, int expectedCount)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -50,7 +52,7 @@ public sealed class ListeningWorkflowPersistenceTests
         {
             await seed.Database.EnsureCreatedAsync();
             seed.Add(new UserAccount { Id = 1, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
-            seed.Add(new Story { Id = 1, AuthorUserId = 1, Scope = StoryScope.Creator, Source = StorySource.Ai, Status = StoryStatus.OutlineReview });
+            seed.Add(new Story { Id = 1, AuthorUserId = 1, Scope = StoryScope.Creator, Source = StorySource.Ai, ListeningTargetAge = targetAge, Status = StoryStatus.OutlineReview });
             seed.Add(new StoryVersion { Id = 1, StoryId = 1, VersionNo = 1, Title = "Thỏ con", Content = ListeningTestStory.Content,
                 Lesson = "Biết nhờ người lớn giúp đỡ", IsCurrent = true });
             var context = new AIStoryInputContextSnapshot(null, "6-8", 2, "level_2", "vi", 1000, "always_manual", [], [], [], [],
@@ -61,7 +63,8 @@ public sealed class ListeningWorkflowPersistenceTests
             seed.Add(new QuizItem { Id = 1, StoryVersionId = 1, Type = QuizType.ShortAnswer, Question = "Ai giúp Thỏ?", CorrectAnswer = "Bác Gấu" });
             seed.Add(new StoryGenerationJob { Id = 1, StoryId = 1, StoryVersionId = 1, GenerationRequestId = 1, RequestedByUserId = 1,
                 OperationKey = "fixture-listening", Operation = GenerationJobOperation.GenerateListeningInteraction,
-                ListeningInteractionType = ListeningInteractionType.Checkpoint, MaxAttempts = 3 });
+                ListeningInteractionType = targetAge == 7 ? ListeningInteractionType.PictureSearch : ListeningInteractionType.Checkpoint,
+                GenerationMetadataJson = targetAge is int age ? JsonSerializer.Serialize(new ListeningJobState { TargetAge = age }, JsonOptions) : null, MaxAttempts = 3 });
             await seed.SaveChangesAsync();
         }
         var ai = ListeningTestStory.AiClient();
@@ -69,7 +72,7 @@ public sealed class ListeningWorkflowPersistenceTests
         var finalizer = new Mock<IContentGenerationJobFailureFinalizer>();
         finalizer.Setup(x => x.MarkFailedAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback<int, string, string, CancellationToken>((id, token, code, ct) => failures.Add(code)).Returns(Task.CompletedTask);
-        for (var i = 0; i < 15; i++)
+        for (var i = 0; i < expectedCount; i++)
         {
             await using var db = new ListeningDb(options);
             var service = new ContentGenerationService(new UnitOfWork(db), ai.Object, null!, finalizer.Object, null!, new());
@@ -78,7 +81,7 @@ public sealed class ListeningWorkflowPersistenceTests
         }
         await using var result = new ListeningDb(options);
         var jobs = await result.StoryGenerationJobs.AsNoTracking().ToListAsync();
-        Assert.Equal(15, jobs.Count);
+        Assert.Equal(expectedCount, jobs.Count);
         Assert.All(jobs, x => Assert.Equal(GenerationJobStatus.Completed, x.Status));
         Assert.All(jobs, x =>
         {
@@ -86,14 +89,14 @@ public sealed class ListeningWorkflowPersistenceTests
             Assert.NotNull(receipt.PinnedRequest?.Snapshot);
             Assert.Equal(1, receipt.ProviderCalls);
         });
-        Assert.Equal(15, await result.Set<ListeningInteraction>().CountAsync());
-        Assert.Equal(5, await result.Set<ListeningInteraction>().CountAsync(x => x.TargetAge == 6));
+        Assert.Equal(expectedCount, await result.Set<ListeningInteraction>().CountAsync());
+        Assert.Equal(targetAge.HasValue ? 0 : 5, await result.Set<ListeningInteraction>().CountAsync(x => x.TargetAge == 6));
         Assert.Equal(5, await result.Set<ListeningInteraction>().CountAsync(x => x.TargetAge == 7));
-        Assert.Equal(5, await result.Set<ListeningInteraction>().CountAsync(x => x.TargetAge == 8));
+        Assert.Equal(targetAge.HasValue ? 0 : 5, await result.Set<ListeningInteraction>().CountAsync(x => x.TargetAge == 8));
         Assert.Equal(StoryStatus.ContentReview, (await result.Stories.SingleAsync()).Status);
         var progress = await new ContentGenerationService(new UnitOfWork(result), ai.Object, null!, finalizer.Object, null!, new()).GetProgressAsync(1, 1);
         Assert.True(progress.IsComplete);
-        Assert.Equal(15, progress.ListeningDetails.Count);
+        Assert.Equal(expectedCount, progress.ListeningDetails.Count);
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

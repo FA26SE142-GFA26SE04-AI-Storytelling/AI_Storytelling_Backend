@@ -60,8 +60,24 @@ public sealed partial class StoryReviewService
                 x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted, cancellationToken: cancellationToken))
             .OrderBy(x => x.SortOrder).ToList();
         var changes = input.Options ?? [];
+        if (changes.Any(change => change.CorrectOrder.HasValue) &&
+            (interaction.TargetAge != 10 || interaction.Type is not (ListeningInteractionType.CompareTable or ListeningInteractionType.ConsequenceChain)))
+            throw new BadRequestException("FIELD_NOT_EDITABLE");
         if (changes.Select(x => x.Id).Distinct().Count() != changes.Count || changes.Any(c => options.All(o => o.Id != c.Id)))
             throw new BadRequestException("LISTENING_OPTION_NOT_FOUND");
+        if (interaction.Type == ListeningInteractionType.RelationshipMap &&
+            (changes.Any(change => change.Role.HasValue && change.Role != options.First(option => option.Id == change.Id).Role) ||
+             input.Relations is not null && (RelationMap.TryParse(interaction.RelationsJson) is not { } existingMap ||
+                 input.Relations.Count != existingMap.Edges.Count ||
+                 input.Relations.Where((edge, index) => edge.From != existingMap.Edges[index].From ||
+                     edge.To != existingMap.Edges[index].To).Any())))
+            throw new BadRequestException("FIELD_NOT_EDITABLE");
+
+        if (interaction.TargetAge == 10 && (changes.Any(change => change.Role.HasValue &&
+                change.Role != options.First(option => option.Id == change.Id).Role) ||
+            interaction.Type == ListeningInteractionType.ParallelTracks && input.Layout is { } layout &&
+                !SameTrackStructure(interaction.LayoutJson, layout)))
+            throw new BadRequestException("FIELD_NOT_EDITABLE");
 
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, interaction.TargetAge!.Value);
         var planItem = scope.Plan.Items.FirstOrDefault(p => p.Type == interaction.Type)
@@ -77,6 +93,9 @@ public sealed partial class StoryReviewService
             Prompt = Edited(input.Prompt) ?? current.Prompt,
             TargetLabel = Edited(input.TargetLabel) ?? current.TargetLabel,
             AcceptedOrdersJson = input.AcceptedOrders is null ? current.AcceptedOrdersJson : JsonSerializer.Serialize(input.AcceptedOrders),
+            LayoutJson = input.Layout is null ? current.LayoutJson : input.Layout.Value.GetRawText(),
+            RelationsJson = input.Relations is null ? current.RelationsJson : JsonSerializer.Serialize(new { edges = input.Relations }),
+            HiddenWord = Edited(input.HiddenWord) ?? current.HiddenWord,
             Hint = Edited(input.Hint) ?? current.Hint,
             Explanation = Edited(input.Explanation) ?? current.Explanation,
             MatchFeedback = Edited(input.MatchFeedback) ?? current.MatchFeedback,
@@ -84,8 +103,9 @@ public sealed partial class StoryReviewService
             WaitFeedback = Edited(input.WaitFeedback) ?? current.WaitFeedback,
             Options = current.Options.Select((o, i) => byId.TryGetValue(options[i].Id, out var c)
                 ? o with { Text = Edited(c.Text) ?? o.Text, Feedback = Edited(c.Feedback) ?? o.Feedback,
+                    Counterpoint = Edited(c.Counterpoint) ?? o.Counterpoint,
                     ImageDescription = Edited(c.ImageDescription) ?? o.ImageDescription, IsMatch = c.IsMatch ?? o.IsMatch,
-                    Role = c.Role ?? o.Role, Speaker = Edited(c.Speaker) ?? o.Speaker, Emotion = Edited(c.Emotion) ?? o.Emotion }
+                    Role = c.Role ?? o.Role, CorrectOrder = c.CorrectOrder ?? o.CorrectOrder, Speaker = Edited(c.Speaker) ?? o.Speaker, Emotion = Edited(c.Emotion) ?? o.Emotion }
                 : o).ToArray()
         };
         var errors = new List<ListeningValidationError>(EmptyEdits(input));
@@ -106,6 +126,8 @@ public sealed partial class StoryReviewService
         var sourceChanged = interaction.SourceStart != draft.SourceStart;
         interaction.TargetLabel = draft.TargetLabel;
         interaction.AcceptedOrdersJson = draft.AcceptedOrdersJson;
+        interaction.RelationsJson = draft.RelationsJson;
+        interaction.LayoutJson = draft.LayoutJson;
         if (targetLabelChanged || imageDescriptionChanged || sourceChanged) interaction.HotspotJson = null;
         interaction.BlankIndex = draft.BlankIndex;
         interaction.CharacterName = draft.CharacterName;
@@ -113,6 +135,7 @@ public sealed partial class StoryReviewService
         interaction.SourceStart = draft.SourceStart;
         interaction.SourceEnd = draft.SourceEnd;
         interaction.Hint = draft.Hint;
+        interaction.HiddenWord = draft.HiddenWord;
         interaction.Explanation = draft.Explanation;
         interaction.MatchFeedback = draft.MatchFeedback;
         interaction.NoMatchFeedback = draft.NoMatchFeedback;
@@ -122,12 +145,14 @@ public sealed partial class StoryReviewService
         {
             options[i].Text = draft.Options[i].Text;
             options[i].Feedback = draft.Options[i].Feedback;
+            options[i].Counterpoint = draft.Options[i].Counterpoint;
             // Đúng/sai: ImageDescription là tên chi tiết làm bằng chứng trong tranh; đổi tên thì định vị lại.
             if (!string.Equals(options[i].ImageDescription, draft.Options[i].ImageDescription, StringComparison.Ordinal))
                 options[i].HotspotJson = null;
             options[i].ImageDescription = draft.Options[i].ImageDescription;
             options[i].IsMatch = draft.Options[i].IsMatch;
             options[i].Role = draft.Options[i].Role;
+            options[i].CorrectOrder = draft.Options[i].CorrectOrder;
             options[i].Speaker = draft.Options[i].Speaker;
             options[i].Emotion = draft.Options[i].Emotion;
             optionRepo.Update(options[i]);
@@ -138,6 +163,26 @@ public sealed partial class StoryReviewService
         return ToListeningReviewDto(storyId, version.Id, await InspectListeningAsync(story, version, cancellationToken));
     }
 
+    private static JsonElement? ReviewLayout(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try { using var doc = JsonDocument.Parse(json); return doc.RootElement.Clone(); }
+        catch (JsonException) { return null; }
+    }
+
+    private static bool SameTrackStructure(string? currentJson, JsonElement proposed)
+    {
+        var current = ParallelTracksDefinition.TryParse(currentJson);
+        var next = ParallelTracksDefinition.TryParse(proposed.GetRawText());
+        if (current?.Tracks is not { Count: 2 } || next?.Tracks is not { Count: 2 } ||
+            current.Tracks.Any(track => track is null || track.Events is null || track.Events.Any(e => e is null)) ||
+            next.Tracks.Any(track => track is null || track.Events is null || track.Events.Any(e => e is null))) return false;
+        return current.Tracks.Zip(next.Tracks).All(pair => pair.First.NodeIndex == pair.Second.NodeIndex &&
+            pair.First.Events is not null && pair.Second.Events is not null &&
+            pair.First.Events.Select(e => (e.Position, e.CardIndex.HasValue)).SequenceEqual(
+                pair.Second.Events.Where(e => e is not null).Select(e => (e.Position, e.CardIndex.HasValue))));
+    }
+
     private static string? Edited(string? value) => value?.Trim();
 
     // Gửi chuỗi rỗng là xoá chữ; không cho, vì FE dùng null để giữ nguyên.
@@ -146,7 +191,7 @@ public sealed partial class StoryReviewService
         (string Field, string? Value)[] fields =
         [
             ("question", input.Prompt), ("targetLabel", input.TargetLabel), ("hint", input.Hint), ("explanation", input.Explanation),
-            ("characterName", input.CharacterName), ("sourceQuote", input.SourceQuote),
+            ("characterName", input.CharacterName), ("sourceQuote", input.SourceQuote), ("hiddenWord", input.HiddenWord),
             ("matchFeedback", input.MatchFeedback), ("noMatchFeedback", input.NoMatchFeedback), ("waitFeedback", input.WaitFeedback)
         ];
         foreach (var (field, value) in fields)
@@ -156,6 +201,7 @@ public sealed partial class StoryReviewService
             if (option.ImageDescription is not null && string.IsNullOrWhiteSpace(option.ImageDescription)) yield return new("FIELD_EMPTY", null, $"options[{option.Id}].imageDescription");
             if (option.Text is not null && string.IsNullOrWhiteSpace(option.Text)) yield return new("FIELD_EMPTY", null, $"options[{option.Id}].text");
             if (option.Feedback is not null && string.IsNullOrWhiteSpace(option.Feedback)) yield return new("FIELD_EMPTY", null, $"options[{option.Id}].feedback");
+            if (option.Counterpoint is not null && string.IsNullOrWhiteSpace(option.Counterpoint)) yield return new("FIELD_EMPTY", null, $"options[{option.Id}].counterpoint");
             if (option.Speaker is not null && string.IsNullOrWhiteSpace(option.Speaker)) yield return new("FIELD_EMPTY", null, $"options[{option.Id}].speaker");
             if (option.Emotion is not null && string.IsNullOrWhiteSpace(option.Emotion)) yield return new("FIELD_EMPTY", null, $"options[{option.Id}].emotion");
         }
@@ -177,7 +223,7 @@ public sealed partial class StoryReviewService
         if (story.Source != StorySource.Ai || story.OutputMode != StoryOutputMode.Learning ||
             !ListeningInteractionGenerator.HasPlan(version.Content, ListeningInteractionGenerator.ToAgeBand(story.AgeBand)))
             return new(false, null, null, null);
-        var ages = ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand));
+        var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge);
         var scopes = new List<ListeningScope>();
         var items = new List<ListeningSavedItem>();
         var issues = new List<ListeningIssue>();
@@ -191,10 +237,24 @@ public sealed partial class StoryReviewService
             items.AddRange(inspection.Items.Where(x => x.Interaction.TargetAge == age));
             issues.AddRange(inspection.Issues);
         }
-        // Keep tagged future-age content visible to reviewers without making unbuilt ages a publication requirement.
+        // Supplemental built sets still pass all validation before the reviewer can confirm them.
         var extraRows = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
             x => x.StoryVersionId == version.Id && x.ParentStoryPackageId == null && x.TargetAge != null && !x.IsDeleted, cancellationToken: ct);
-        var extra = extraRows.Where(x => x.TargetAge.HasValue && !ages.Contains(x.TargetAge.Value)).ToArray();
+        var supplementalAges = extraRows.Select(x => x.TargetAge!.Value).Distinct()
+            .Where(age => !ages.Contains(age) && ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(age))
+            .Order().ToArray();
+        foreach (var age in supplementalAges)
+        {
+            ListeningScope scope;
+            try { scope = await _listening.LoadScopeAsync(story, version, ct, age); }
+            catch (ConflictException ex) { return new(true, null, null, ex.Message); }
+            scopes.Add(scope);
+            var inspection = await _listening.InspectAsync(scope, ct);
+            items.AddRange(inspection.Items.Where(x => x.Interaction.TargetAge == age));
+            issues.AddRange(inspection.Issues);
+        }
+        // Unbuilt future-age content remains visible without becoming a publication requirement.
+        var extra = extraRows.Where(x => x.TargetAge.HasValue && !ages.Contains(x.TargetAge.Value) && !supplementalAges.Contains(x.TargetAge.Value)).ToArray();
         if (extra.Length > 0)
         {
             var extraIds = extra.Select(x => x.Id).ToList();
@@ -215,6 +275,9 @@ public sealed partial class StoryReviewService
         StoryId = storyId,
         VersionId = versionId,
         Required = state.Required,
+        ShortfallReason = state.Scopes.Any(s => s.Plan.ShortfallReason is not null)
+            ? string.Join(" ", state.Scopes.Where(s => s.Plan.ShortfallReason is not null)
+                .Select(s => $"Tuổi {s.TargetAge}: {s.Plan.ShortfallReason}")) : null,
         Reviewed = _reviewCompletionStore?.IsListeningReviewed(storyId, versionId) ?? false,
         Plan = state.Scopes.SelectMany(s => s.Plan.Items.Select(p => new ListeningPlanItemDto { TargetAge = s.TargetAge, Type = p.Type.ToString(), Count = p.Count, Zones = p.Zones })).ToList(),
         Items = state.Inspection?.Items.OrderBy(x => x.Interaction.TargetAge).Select(ToListeningItemDto).ToList() ?? [],
@@ -243,6 +306,8 @@ public sealed partial class StoryReviewService
         Hotspot = HotspotBox.TryParse(item.Interaction.HotspotJson),
         HasValidHotspot = HotspotBox.TryParse(item.Interaction.HotspotJson) is not null,
         AcceptedOrders = SentenceOrders.Parse(item.Interaction.AcceptedOrdersJson),
+        Relations = RelationMap.TryParse(item.Interaction.RelationsJson)?.Edges,
+        Layout = ReviewLayout(item.Interaction.LayoutJson),
         SourceQuote = item.Interaction.SourceQuote,
         CharacterName = item.Interaction.CharacterName,
         HiddenWord = item.Interaction.HiddenWord,
@@ -259,6 +324,7 @@ public sealed partial class StoryReviewService
             SortOrder = o.SortOrder,
             Text = o.Text,
             Feedback = o.Feedback,
+            Counterpoint = o.Counterpoint,
             IsMatch = o.IsMatch,
             CorrectOrder = o.CorrectOrder,
             BlockId = item.Draft.Options[i].BlockId,
@@ -279,8 +345,8 @@ public sealed partial class StoryReviewService
     {
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
         if (story.Source != StorySource.Ai) throw new ConflictException("LISTENING_NOT_SUPPORTED");
-        var ages = ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand));
-        if (ages.Count == 0 || targetAge.HasValue && !ages.Contains(targetAge.Value)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge);
+        if (ages.Count == 0 || targetAge.HasValue && !ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(targetAge.Value)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, targetAge ?? ages[0]);
         IReadOnlyList<ListeningInteractionDraft> drafts;
         try

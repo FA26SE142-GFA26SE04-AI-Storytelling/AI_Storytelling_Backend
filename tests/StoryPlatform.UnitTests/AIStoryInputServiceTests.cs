@@ -18,6 +18,32 @@ namespace StoryPlatform.UnitTests;
 
 public sealed partial class AIStoryInputServiceTests
 {
+    [Theory]
+    [InlineData(7, "learning", 7)]
+    [InlineData(null, "reading_media_only", null)]
+    public async Task Submit_PinsListeningAgeOnlyForLearning(int? age, string mode, int? expected)
+    {
+        var store = CreateEligibleUnitOfWork();
+        store.Items<ChildProfile>().Single().Age = age;
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store));
+        var request = ValidRequest(outputMode: mode);
+        await service.SubmitAsync(1, request);
+        Assert.Equal(expected, Assert.Single(store.Items<Story>()).ListeningTargetAge);
+    }
+
+    [Fact]
+    public async Task Submit_LearningWithoutAge_RequiresChildAge()
+    {
+        var store = CreateEligibleUnitOfWork();
+        store.Items<ChildProfile>().Single().Age = null;
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store));
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.SubmitAsync(1, ValidRequest()));
+        Assert.Equal("CHILD_AGE_REQUIRED", error.Message);
+        Assert.Equal("CHILD_AGE_REQUIRED", error.ErrorCode);
+        Assert.Equal(409, error.StatusCode);
+        Assert.Empty(store.Items<Story>());
+    }
+
     [Fact]
     public void CreativeInput_TooLongTopic_ReturnsVietnameseFieldMessage()
     {
@@ -571,11 +597,12 @@ public sealed partial class AIStoryInputServiceTests
             new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
 
     private static SubmitAIStoryInputRequestDto ValidRequest(string topic = "Tình bạn", int targetLength = 500,
-        string generationMode = "standard", int? quizCount = null) => new()
+        string generationMode = "standard", int? quizCount = null, string outputMode = "learning") => new()
     {
         ChildProfileId = 1,
         IdempotencyKey = "operation-0001",
         GenerationMode = generationMode,
+        OutputMode = outputMode,
         QuizQuestionCount = quizCount,
         Topic = topic,
         Lesson = "Biết giúp đỡ bạn bè",
@@ -613,6 +640,7 @@ public sealed partial class AIStoryInputServiceTests
             OwnerUserId = 1,
             Nickname = "Mây",
             AgeBand = AgeBand.Age_6_8,
+            Age = 6,
             Language = "vi",
             Status = ChildProfileStatus.Active
         });

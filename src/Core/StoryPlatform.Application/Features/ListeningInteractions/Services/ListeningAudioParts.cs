@@ -16,6 +16,9 @@ public static class ListeningAudioParts
     public const string Name = "name", Sound = "sound", RetryLook = "retryLook", RetryArrow = "retryArrow", Unclear = "unclear";
     public const string RetryLookClose = "retryLookClose", RetryHear = "retryHear", RetryTry = "retryTry", Sentence = "sentence",
         TruthYes = "truthYes", TruthNo = "truthNo", Explanation = "explanation", Chain = "chain";
+    public const string Thanks = "thanks", Positive = "positive", Limitation = "limitation";
+    public static string RelationKey(int edgeIndex) => $"relation:{edgeIndex}";
+    public static string TrackEventKey(int row, int position) => $"track:{row}:{position}";
 
     /// <summary>
     /// Phần âm thanh cần mốc thời gian từng chữ: câu bé nhìn chữ đi theo giọng đọc ở mức tương tác, và từng lượt thoại
@@ -24,7 +27,10 @@ public static class ListeningAudioParts
     public static bool NeedsWordTimings(ListeningInteractionType type, int? optionId, string? partKey) =>
         partKey is not null && (optionId is null
             ? HighlightKeys.Contains(partKey) || partKey.StartsWith(Sentence + ":", StringComparison.Ordinal)
-            : type == ListeningInteractionType.AlternateReading && partKey == Text);
+            : type == ListeningInteractionType.AlternateReading && partKey == Text ||
+                type == ListeningInteractionType.LogicPuzzle && partKey == Text ||
+                type == ListeningInteractionType.ConsequenceChain && partKey == Feedback) ||
+            type == ListeningInteractionType.ParallelTracks && partKey?.StartsWith("track:", StringComparison.Ordinal) == true;
 
     public static string SentenceKey(int orderIndex) => orderIndex == 0 ? Sentence : $"sentence:{orderIndex + 1}";
 
@@ -50,9 +56,8 @@ public static class ListeningAudioParts
     /// </summary>
     public static string? InstructionFor(ListeningInteraction interaction) => interaction.Type switch
     {
-        ListeningInteractionType.CharacterLetter => string.IsNullOrWhiteSpace(interaction.CharacterName)
-            ? "Em hãy chọn chữ còn thiếu trong tên nhân vật nhé!"
-            : $"Em hãy chọn chữ còn thiếu trong tên bạn {interaction.CharacterName.Trim()} nhé!",
+        // Không nêu tên đầy đủ: chữ cần chọn chính là chữ khuyết trong tên, nói tên ra là lộ đáp án.
+        ListeningInteractionType.CharacterLetter => "Em hãy nhìn tranh rồi chọn chữ còn thiếu trong tên bạn nhé!",
         ListeningInteractionType.WhoSaidIt => "Em hãy nghe rồi chạm vào bạn đã nói câu này nhé!",
         ListeningInteractionType.RolePlay => string.IsNullOrWhiteSpace(interaction.CharacterName)
             ? "Em hãy nghe mẫu rồi nói theo câu này nhé!"
@@ -68,6 +73,16 @@ public static class ListeningAudioParts
         ListeningInteractionType.CauseEffect => "Em hãy kéo nối chuyện đã xảy ra với lí do của nó nhé!",
         ListeningInteractionType.SceneTitle => "Em hãy chọn tiêu đề hợp nhất với cảnh vừa nghe nhé!",
         ListeningInteractionType.ThoughtBubble => "Em hãy chạm vào suy nghĩ hợp nhất với bạn trong tranh nhé!",
+        ListeningInteractionType.CharacterTrial => "Em hãy nghe tình huống rồi chọn nhận định và lý do của mình nhé!",
+        ListeningInteractionType.FindWrongDetail => "Em hãy tìm câu có chi tiết lạ rồi chọn chi tiết trong truyện nhé!",
+        ListeningInteractionType.RelationshipMap => "Em hãy đặt thẻ quan hệ vào các đường nối giữa nhân vật nhé!",
+        ListeningInteractionType.StoryEditor => "Em hãy chạm để bỏ những câu chưa cần, giữ lại ba câu quan trọng nhất nhé!",
+        ListeningInteractionType.WhatIf => "Em hãy chọn điều có thể xảy ra hoặc chia sẻ ý riêng nhé!",
+        ListeningInteractionType.LogicPuzzle => "Em hãy nghe các dữ kiện rồi chọn câu trả lời phù hợp nhé!",
+        ListeningInteractionType.CompareTable => "Em hãy chạm thẻ rồi chạm cột, hoặc kéo thẻ vào cột phù hợp nhé!",
+        ListeningInteractionType.ProblemPlan => "Em hãy chọn các bước rồi xếp thành kế hoạch giúp bạn nhé!",
+        ListeningInteractionType.ConsequenceChain => "Em hãy xếp ba thẻ để kể lại chuyện gì dẫn đến chuyện gì nhé!",
+        ListeningInteractionType.ParallelTracks => "Em hãy đặt thẻ vào từng hành trình và điểm gặp nhau nhé!",
         _ => null
     };
 
@@ -83,6 +98,27 @@ public static class ListeningAudioParts
         Add(null, Instruction, InstructionFor(interaction), required: ListeningAgeSets.HasOwnSet(interaction.TargetAge));
         switch (interaction.Type)
         {
+            case ListeningInteractionType.LogicPuzzle:
+            case ListeningInteractionType.CompareTable:
+            case ListeningInteractionType.ProblemPlan:
+            case ListeningInteractionType.ConsequenceChain:
+            case ListeningInteractionType.ParallelTracks:
+                Add(null, Prompt, interaction.Prompt);
+                if (interaction.Type == ListeningInteractionType.ConsequenceChain) Add(null, Text, interaction.SourceQuote);
+                if (interaction.Type == ListeningInteractionType.LogicPuzzle) Add(null, Explanation, interaction.Explanation);
+                if (interaction.Type == ListeningInteractionType.ParallelTracks && ParallelTracksDefinition.TryParse(interaction.LayoutJson) is { } tracks &&
+                    tracks.IsValid(options.Count(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted && x.Role == ListeningOptionRole.Node),
+                        options.Count(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted && x.Role == ListeningOptionRole.Card)))
+                {
+                    Add(null, Explanation, tracks.CrossExplanation);
+                    foreach (var (track, row) in tracks.Tracks.Select((track, index) => (track, index + 1)))
+                        foreach (var entry in track.Events.Where(entry => entry.CardIndex is null))
+                            Add(null, TrackEventKey(row, entry.Position), entry.SourceQuote);
+                }
+                Add(null, Match, interaction.MatchFeedback);
+                Add(null, NoMatch, interaction.NoMatchFeedback);
+                Add(null, RetryTry, FixedLine(RetryTry));
+                break;
             case ListeningInteractionType.ReadAloud:
                 Add(null, Text, interaction.SourceQuote);
                 Add(null, Match, interaction.MatchFeedback);
@@ -194,17 +230,52 @@ public static class ListeningAudioParts
                 Add(null, Match, interaction.MatchFeedback);
                 Add(null, RetryLook, FixedLine(RetryLook));
                 break;
+            case ListeningInteractionType.CharacterTrial:
+                Add(null, Text, interaction.Prompt);
+                Add(null, Thanks, "Cảm ơn con đã chia sẻ! Mỗi quyết định đều có mặt tốt và mặt cần cân nhắc.");
+                break;
+            case ListeningInteractionType.FindWrongDetail:
+                Add(null, Text, interaction.Prompt);
+                Add(null, Match, interaction.MatchFeedback);
+                Add(null, Explanation, interaction.Explanation);
+                Add(null, RetryLookClose, FixedLine(RetryLookClose));
+                break;
+            case ListeningInteractionType.RelationshipMap:
+                Add(null, Match, interaction.MatchFeedback);
+                Add(null, RetryTry, FixedLine(RetryTry));
+                var relationMap = RelationMap.TryParse(interaction.RelationsJson);
+                if (relationMap is not null)
+                    for (var i = 0; i < relationMap.Edges.Count; i++)
+                        Add(null, RelationKey(i), relationMap.Edges[i].Explanation);
+                break;
+            case ListeningInteractionType.StoryEditor:
+                Add(null, Text, interaction.SourceQuote);
+                Add(null, Match, interaction.MatchFeedback);
+                Add(null, RetryHear, FixedLine(RetryHear));
+                break;
+            case ListeningInteractionType.WhatIf:
+                Add(null, Text, interaction.Prompt);
+                Add(null, Thanks, "Cảm ơn con đã nghĩ ra điều này! Mình cùng nghe tiếp nhé.");
+                break;
         }
         // RolePlay dùng audio segment; đáp án chấp nhận của FillBlank không đọc riêng; ReadAloud không có option.
         if (interaction.Type is ListeningInteractionType.RolePlay or ListeningInteractionType.FillBlank or ListeningInteractionType.ReadAloud) return parts;
 
-        var readsFeedback = interaction.Type is ListeningInteractionType.Checkpoint or ListeningInteractionType.PicturePrediction or ListeningInteractionType.SceneTitle;
+        var readsFeedback = interaction.Type is ListeningInteractionType.Checkpoint or ListeningInteractionType.PicturePrediction or
+            ListeningInteractionType.SceneTitle or ListeningInteractionType.WhatIf or ListeningInteractionType.StoryEditor or
+            ListeningInteractionType.CompareTable or ListeningInteractionType.ConsequenceChain or ListeningInteractionType.ParallelTracks;
         foreach (var option in options.Where(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted)
                      .OrderBy(x => x.SortOrder))
         {
             if (option.Role == ListeningOptionRole.Clue) continue;   // manh mối chỉ để tô sáng đoạn, không đọc riêng
             Add(option.Id, Text, option.Text);
-            if (readsFeedback) Add(option.Id, Feedback, option.Feedback);
+            if (readsFeedback && (interaction.Type != ListeningInteractionType.StoryEditor || option.IsMatch))
+                Add(option.Id, Feedback, option.Feedback);
+            if (interaction.Type is ListeningInteractionType.CharacterTrial or ListeningInteractionType.ProblemPlan)
+            {
+                Add(option.Id, Positive, option.Feedback);
+                Add(option.Id, Limitation, option.Counterpoint);
+            }
         }
         return parts;
     }

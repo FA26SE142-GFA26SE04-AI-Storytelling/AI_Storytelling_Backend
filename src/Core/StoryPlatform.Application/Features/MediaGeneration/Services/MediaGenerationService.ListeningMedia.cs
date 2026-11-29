@@ -193,7 +193,9 @@ public sealed partial class MediaGenerationService
             .Where(interaction => !interaction.IsDeleted && interaction.ParentStoryPackageId == null && interaction.StorySceneId != null
                 // So từng loại thay vì array.Contains: C# 14 đổi Contains sang ReadOnlySpan, EF không dịch được.
                 && (interaction.Type == ListeningInteractionType.RolePlay || interaction.Type == ListeningInteractionType.FillBlank
-                    || interaction.Type == ListeningInteractionType.EventOrdering)
+                    || interaction.Type == ListeningInteractionType.EventOrdering
+                    // Câu hướng dẫn chữ cái nhân vật đã đổi để không nói tên đầy đủ: audio cũ được đặt lại (xóa mềm hoặc Failed) thì tạo bù bản mới.
+                    || interaction.Type == ListeningInteractionType.CharacterLetter)
                 // Media của tương tác đã tạo xong; chưa xong thì bước tạo media thường sẽ tạo luôn câu hướng dẫn.
                 && assets.Any(a => a.ListeningInteractionId == interaction.Id && a.Type == MediaType.ListeningAudio
                     && a.ParentStoryPackageId == null && a.Status == MediaStatus.Ready && a.IsCurrent && !a.IsDeleted)

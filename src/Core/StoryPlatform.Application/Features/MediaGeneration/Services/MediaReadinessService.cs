@@ -69,7 +69,7 @@ public sealed class MediaReadinessService : IMediaReadinessService
         var version = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(storyVersionId, ct);
         var story = version is null ? null : await _unitOfWork.Repository<Story>().GetByIdAsync(version.StoryId, ct);
         var ages = story is { Source: StorySource.Ai, OutputMode: StoryOutputMode.Learning } && ListeningInteractionGenerator.HasPlan(version?.Content, ListeningInteractionGenerator.ToAgeBand(story.AgeBand))
-            ? ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).ToList() : [];
+            ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge).ToList() : [];
         var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
             x => x.ParentStoryPackageId == null && x.StoryVersionId == storyVersionId && x.TargetAge != null && !x.IsDeleted, cancellationToken: ct);
         interactions = interactions.Where(x => x.TargetAge.HasValue && ages.Contains(x.TargetAge.Value)).ToList();

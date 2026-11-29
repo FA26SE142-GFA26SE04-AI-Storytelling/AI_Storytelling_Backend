@@ -77,13 +77,13 @@ public sealed partial class ContentGenerationService
         {
             if (!await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
                 await _listeningGenerator.InsertAsync(versionId, drafts, cancellationToken, targetAge: scope.TargetAge);
-            if (ListeningNext(scope, type) is null)
+            if (ListeningNext(scope, type, state.ListeningTargetAge) is null)
             {
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 var inspection = await _listeningGenerator.InspectAsync(scope, cancellationToken);
                 if (!inspection.Valid) throw new InvalidOperationException("LISTENING_PACKAGE_INVALID");
             }
-        }, ListeningNext(scope, type), cancellationToken);
+        }, ListeningNext(scope, type, state.ListeningTargetAge), cancellationToken);
     }
 
     private static ListeningJobState ReadListeningState(string? json) => string.IsNullOrWhiteSpace(json)
@@ -136,8 +136,8 @@ public sealed partial class ContentGenerationService
         _unitOfWork.Repository<ListeningInteraction>().ExistsAsync(
             x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && x.Type == type && x.TargetAge == targetAge && !x.IsDeleted, cancellationToken);
 
-    private static ListeningInteractionPlan ListeningPlan(AIStoryInputContextSnapshot context, IReadOnlyList<StoryTextBlock> blocks) =>
-        ListeningInteractionPlanner.Create(ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(context.AgeBand)).FirstOrDefault(), blocks);
+    private static ListeningInteractionPlan ListeningPlan(AIStoryInputContextSnapshot context, int? listeningTargetAge, IReadOnlyList<StoryTextBlock> blocks) =>
+        ListeningInteractionPlanner.Create(ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(context.AgeBand), listeningTargetAge).FirstOrDefault(), blocks);
 
     /// <summary>Job kế tiếp sau loại after (null = ngay sau Quiz); null khi đã hết kế hoạch, truyện sang ContentReview.</summary>
     private static NextArtifact? ListeningNext(ListeningInteractionPlan plan, ListeningInteractionType? after)
@@ -146,11 +146,11 @@ public sealed partial class ContentGenerationService
         return index < plan.Items.Count ? new(GenerationJobOperation.GenerateListeningInteraction, plan.Items[index].Type, plan.TargetAge) : null;
     }
 
-    private static NextArtifact? ListeningNext(ListeningScope scope, ListeningInteractionType after)
+    private static NextArtifact? ListeningNext(ListeningScope scope, ListeningInteractionType after, int? listeningTargetAge)
     {
         var next = ListeningNext(scope.Plan, after);
         if (next is not null) return next;
-        var ages = ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(scope.Context.AgeBand));
+        var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(scope.Context.AgeBand), listeningTargetAge);
         foreach (var age in ages.Where(a => a > scope.TargetAge))
         {
             var plan = ListeningInteractionPlanner.Create(age, scope.Blocks);

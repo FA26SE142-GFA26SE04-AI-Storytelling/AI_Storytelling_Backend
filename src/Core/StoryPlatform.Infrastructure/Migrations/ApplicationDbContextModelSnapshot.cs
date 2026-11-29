@@ -2778,6 +2778,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<string>("LayoutJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("MatchFeedback")
                         .HasColumnType("text");
 
@@ -2788,6 +2791,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("integer");
 
                     b.Property<string>("Prompt")
+                        .HasColumnType("text");
+
+                    b.Property<string>("RelationsJson")
                         .HasColumnType("text");
 
                     b.Property<int?>("RevealOffset")
@@ -2913,6 +2919,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<int?>("CorrectOrder")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Counterpoint")
+                        .HasColumnType("text");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -5268,6 +5277,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
+
+                    b.Property<int?>("ListeningTargetAge")
+                        .HasColumnType("integer");
 
                     b.Property<string>("MoralLesson")
                         .HasMaxLength(500)

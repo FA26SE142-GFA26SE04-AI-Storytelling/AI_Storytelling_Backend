@@ -40,7 +40,22 @@ public static class ListeningInteractionMapper
                 case ListeningInteractionType.SentenceBuilder:
                 case ListeningInteractionType.InferenceQuestion:
                 case ListeningInteractionType.ThoughtBubble:
+                case ListeningInteractionType.CharacterTrial:
+                case ListeningInteractionType.FindWrongDetail:
+                case ListeningInteractionType.StoryEditor:
+                case ListeningInteractionType.WhatIf:
                     item = LocateBeforeAnchor(item, i, content, anchor.EndOffset, errors);
+                    if (item.Type == ListeningInteractionType.StoryEditor && item.SourceStart is { } passageStart)
+                    {
+                        var cursor = 0;
+                        item = item with { Options = item.Options.Select(option =>
+                        {
+                            var at = item.SourceQuote!.IndexOf(option.Text, cursor, StringComparison.Ordinal);
+                            if (at < 0) return option;
+                            cursor = at + option.Text.Length;
+                            return option with { SourceStart = passageStart + at, SourceEnd = passageStart + cursor };
+                        }).ToArray() };
+                    }
                     if (item.Type == ListeningInteractionType.PicturePrediction && item.RevealBlockId is not null)
                     {
                         if (item.RevealBlockId is not null && byId.TryGetValue(item.RevealBlockId, out var reveal))
@@ -54,6 +69,14 @@ public static class ListeningInteractionMapper
                     var span = LocateIn(anchor, item.SourceQuote);
                     if (span is null) errors.Add(new("QUOTE_NOT_FOUND", i, field));
                     else item = item with { SourceStart = span.Value.Start, SourceEnd = span.Value.End };
+                    break;
+                case ListeningInteractionType.LogicPuzzle:
+                case ListeningInteractionType.CompareTable:
+                case ListeningInteractionType.ConsequenceChain:
+                case ListeningInteractionType.ParallelTracks:
+                    if (!string.IsNullOrWhiteSpace(item.SourceQuote)) item = LocateBeforeAnchor(item, i, content, anchor.EndOffset, errors);
+                    item = item with { Options = item.Options.Select((option, j) => string.IsNullOrWhiteSpace(option.SourceQuote)
+                        ? option : LocateCard(option, i, j, content, anchor.EndOffset, errors)).ToArray() };
                     break;
                 case ListeningInteractionType.CauseEffect:
                     item = item with { Options = item.Options.Select((option, j) => LocateCard(option, i, j, content, anchor.EndOffset, errors)).ToArray() };
@@ -88,6 +111,8 @@ public static class ListeningInteractionMapper
             Prompt = draft.Prompt,
             TargetLabel = draft.TargetLabel,
             AcceptedOrdersJson = draft.AcceptedOrdersJson,
+            RelationsJson = draft.RelationsJson,
+            LayoutJson = draft.LayoutJson,
             SourceQuote = draft.SourceQuote,
             SourceStart = draft.SourceStart,
             SourceEnd = draft.SourceEnd,
@@ -105,6 +130,7 @@ public static class ListeningInteractionMapper
             SortOrder = index + 1,
             Text = o.Text,
             Feedback = o.Feedback,
+            Counterpoint = o.Counterpoint,
             IsMatch = o.IsMatch,
             Role = o.Role,
             CorrectOrder = o.CorrectOrder,
@@ -130,6 +156,8 @@ public static class ListeningInteractionMapper
         Prompt = interaction.Prompt,
         TargetLabel = interaction.TargetLabel,
         AcceptedOrdersJson = interaction.AcceptedOrdersJson,
+        RelationsJson = interaction.RelationsJson,
+            LayoutJson = interaction.LayoutJson,
         SourceQuote = interaction.SourceQuote,
         SourceStart = interaction.SourceStart,
         SourceEnd = interaction.SourceEnd,
@@ -146,6 +174,7 @@ public static class ListeningInteractionMapper
         {
             Text = o.Text,
             Feedback = o.Feedback,
+            Counterpoint = o.Counterpoint,
             IsMatch = o.IsMatch,
             Role = o.Role,
             CorrectOrder = o.CorrectOrder,

@@ -40,6 +40,7 @@ public static class ChildListeningContent
 
             var own = options.Where(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted)
                 .OrderBy(x => x.SortOrder).ToList();
+            if (IsAge10Type(interaction.Type) && !IsValidAge10(interaction, own)) continue;
             if (interaction.Type == ListeningInteractionType.PictureSearch)
             {
                 var box = HotspotBox.TryParse(interaction.HotspotJson);
@@ -48,6 +49,9 @@ public static class ChildListeningContent
             }
             if (interaction.Type == ListeningInteractionType.ThoughtBubble &&
                 StoryPicture(interaction.SourceStart, scenes, beats, assets, true) is null) continue;
+            if (interaction.Type == ListeningInteractionType.StoryEditor &&
+                (interaction.SourceQuote is null || !own.Select(option => option.Text).SequenceEqual(
+                    SentenceSplitter.Split(interaction.SourceQuote)))) continue;
             // Manh mối phải còn nằm trong đoạn (người duyệt có thể đã sửa đoạn); nếu không thì ẩn thay vì tô sai chỗ.
             if (interaction.Type == ListeningInteractionType.InferenceQuestion && (string.IsNullOrWhiteSpace(interaction.SourceQuote) ||
                 ClueSpans.Find(interaction.SourceQuote, own.Where(x => x.Role == ListeningOptionRole.Clue).Select(x => x.Text).ToArray()) is null)) continue;
@@ -105,8 +109,49 @@ public static class ChildListeningContent
             ListeningInteractionType.PictureSearch or ListeningInteractionType.TrueFalse or
             ListeningInteractionType.FollowAction or ListeningInteractionType.SentenceBuilder or
             ListeningInteractionType.InferenceQuestion or ListeningInteractionType.SceneTitle or
-            ListeningInteractionType.ThoughtBubble ||
+            ListeningInteractionType.ThoughtBubble or ListeningInteractionType.FindWrongDetail or
+            ListeningInteractionType.RelationshipMap or ListeningInteractionType.StoryEditor ||
+        IsAge10Type(interaction.Type) ||
         interaction.Type == ListeningInteractionType.Checkpoint && interaction.Kind == CheckpointKind.Literal;
+
+    public static bool IsAge10Type(ListeningInteractionType type) => type is ListeningInteractionType.LogicPuzzle or
+        ListeningInteractionType.CompareTable or ListeningInteractionType.ProblemPlan or ListeningInteractionType.ConsequenceChain or ListeningInteractionType.ParallelTracks;
+
+    public static bool IsValidAge10(ListeningInteraction interaction, IReadOnlyList<ListeningInteractionOption> own)
+    {
+        if (interaction.TargetAge != 10 || string.IsNullOrWhiteSpace(interaction.Prompt) ||
+            string.IsNullOrWhiteSpace(interaction.MatchFeedback) || string.IsNullOrWhiteSpace(interaction.NoMatchFeedback) ||
+            own.Any(o => string.IsNullOrWhiteSpace(o.Text))) return false;
+        var cards = own.Where(o => o.Role == ListeningOptionRole.Card).ToArray();
+        var nodes = own.Where(o => o.Role == ListeningOptionRole.Node).ToArray();
+        switch (interaction.Type)
+        {
+            case ListeningInteractionType.LogicPuzzle:
+                var facts = own.Where(o => o.Role == ListeningOptionRole.Fact).ToArray();
+                var answers = own.Where(o => o.Role == ListeningOptionRole.None).ToArray();
+                return facts.Length + answers.Length == own.Count && facts.Length is >= 3 and <= 4 && answers.Length is >= 3 and <= 4 &&
+                    answers.Count(o => o.IsMatch) == 1 && !facts.Any(o => o.IsMatch) && !string.IsNullOrWhiteSpace(interaction.Explanation) &&
+                    PuzzleLayout.TryParse(interaction.LayoutJson)?.IsValid(facts.Length) == true;
+            case ListeningInteractionType.CompareTable:
+                return nodes.Length == 2 && cards.Length is >= 6 and <= 8 && cards.Length + nodes.Length == own.Count &&
+                    cards.All(c => c.CorrectOrder is 1 or 2 or 3 && !string.IsNullOrWhiteSpace(c.Feedback)) &&
+                    cards.Select(c => c.CorrectOrder).Distinct().Count() == 3;
+            case ListeningInteractionType.ProblemPlan:
+                var orders = SentenceOrders.Parse(interaction.AcceptedOrdersJson);
+                var feasible = cards.Select((card, index) => (card, index)).Where(x => x.card.IsMatch).Select(x => x.index + 1).ToHashSet();
+                return cards.Length == 6 && own.Count == cards.Length && feasible.Count is >= 4 and <= 5 &&
+                    cards.All(c => !string.IsNullOrWhiteSpace(c.Feedback) && !string.IsNullOrWhiteSpace(c.Counterpoint)) &&
+                    orders is { Count: >= 1 and <= 3 } && orders.All(order => order is { Count: >= 3 and <= 4 } && PlanGrader.Grade([order], feasible, order).Valid);
+            case ListeningInteractionType.ConsequenceChain:
+                return cards.Length is >= 5 and <= 6 && own.Count == cards.Length && !string.IsNullOrWhiteSpace(interaction.SourceQuote) &&
+                    cards.Where(c => c.IsMatch).Select(c => c.CorrectOrder).Order().SequenceEqual(new int?[] { 1, 2, 3 }) &&
+                    cards.All(c => !string.IsNullOrWhiteSpace(c.Feedback) && (c.IsMatch || c.CorrectOrder is null));
+            case ListeningInteractionType.ParallelTracks:
+                return nodes.Length + cards.Length == own.Count && cards.All(c => !string.IsNullOrWhiteSpace(c.Feedback)) &&
+                    ParallelTracksDefinition.TryParse(interaction.LayoutJson)?.IsValid(nodes.Length, cards.Length) == true;
+            default: return false;
+        }
+    }
 
     public static string? Mask(string? sentence, string? hiddenWord)
     {
@@ -125,7 +170,8 @@ public static class ChildListeningContent
             TargetAge = interaction.TargetAge,
             // Nối nguyên nhân: mỗi thẻ kết quả được nối tối đa 2 lần.
             MaxChoices = AllowsRetry(interaction) || interaction.Type == ListeningInteractionType.CauseEffect ? MaxChoiceAttempts : 1,
-            Graded = !(interaction.Type == ListeningInteractionType.PicturePrediction && interaction.TargetAge == 6),
+            Graded = interaction.Type is not (ListeningInteractionType.CharacterTrial or ListeningInteractionType.WhatIf) &&
+                !(interaction.Type == ListeningInteractionType.PicturePrediction && interaction.TargetAge == 6),
             MaxVoiceRetries = interaction.TargetAge == 6 && interaction.Type is ListeningInteractionType.RolePlay or ListeningInteractionType.CharacterLetter
                 || interaction.TargetAge == 7 && interaction.Type == ListeningInteractionType.SentenceBuilder
                 || interaction.TargetAge == 8 && interaction.Type == ListeningInteractionType.AlternateReading
@@ -134,7 +180,8 @@ public static class ChildListeningContent
             Kind = interaction.Kind?.ToString(),
             Prompt = interaction.Prompt,
             Instruction = ListeningAudioParts.InstructionFor(interaction),
-            CharacterName = interaction.CharacterName,
+            // CharacterLetter: tên đầy đủ chứa đáp án (chữ khuyết) nên chỉ gửi tên đã che (MaskedName/NameUnits).
+            CharacterName = interaction.Type == ListeningInteractionType.CharacterLetter ? null : interaction.CharacterName,
             ModelSentence = interaction.Type == ListeningInteractionType.RolePlay ? interaction.SourceQuote : null,
             ModelAudioUrl = modelAudio,
             MaskedSentence = interaction.Type == ListeningInteractionType.FillBlank
@@ -148,13 +195,119 @@ public static class ChildListeningContent
                      ListeningAudioParts.Match, ListeningAudioParts.NoMatch, ListeningAudioParts.Hint, ListeningAudioParts.Text,
                      ListeningAudioParts.Name, ListeningAudioParts.RetryLook, ListeningAudioParts.RetryArrow,
                      ListeningAudioParts.RetryLookClose, ListeningAudioParts.RetryHear, ListeningAudioParts.RetryTry,
-                     ListeningAudioParts.Unclear, ListeningAudioParts.Explanation })
+                     ListeningAudioParts.Unclear, ListeningAudioParts.Explanation, ListeningAudioParts.Thanks })
         {
             var audio = ListeningMediaRequirements.FindAudio(assets, interaction.Id, null, key);
             if (audio?.Url is { } url) dto.AudioUrls[key] = url;
             if (ListeningAudioParts.HighlightKeys.Contains(key) && !string.IsNullOrWhiteSpace(audio?.WordTimings))
                 dto.AudioWordTimings[key] = audio.WordTimings;
         }
+
+        if (IsAge10Type(interaction.Type))
+        {
+            dto.AudioUrls.Remove(ListeningAudioParts.Explanation);
+            dto.AudioWordTimings.Remove(ListeningAudioParts.Explanation);
+            ReadingInteractionOptionDto Card(ListeningInteractionOption option) => new()
+            {
+                Id = option.Id, Text = option.Text,
+                AudioUrl = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url
+            };
+            var nodes = own.Where(o => o.Role == ListeningOptionRole.Node).ToArray();
+            var cardOptions = own.Where(o => o.Role == ListeningOptionRole.Card).ToArray();
+            if (nodes.Length > 0) dto.Subjects = nodes.Select(option => new ReadingMapNodeDto(option.Id, option.Text,
+                ListeningMediaRequirements.FindImage(assets, option.Id)?.Url,
+                ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url)).ToArray();
+            switch (interaction.Type)
+            {
+                case ListeningInteractionType.LogicPuzzle:
+                    dto.Facts = own.Where(o => o.Role == ListeningOptionRole.Fact).Select(option =>
+                    {
+                        var audio = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text);
+                        return new ReadingFactDto(option.Id, option.Text, audio?.Url, audio?.WordTimings);
+                    }).ToArray();
+                    dto.Options = ShuffleItems(sessionId, interaction.Id, own.Where(o => o.Role == ListeningOptionRole.None).ToArray()).Select(Card).ToList();
+                    break;
+                case ListeningInteractionType.CompareTable:
+                    dto.CompareCards = ShuffleItems(sessionId, interaction.Id, cardOptions).Select(Card).ToArray();
+                    break;
+                case ListeningInteractionType.ProblemPlan:
+                    dto.PlanCards = ShuffleItems(sessionId, interaction.Id, cardOptions).Select(Card).ToArray();
+                    dto.AllowedPlanLengths = SentenceOrders.Parse(interaction.AcceptedOrdersJson)!.Select(order => order.Count).Distinct().Order().ToArray();
+                    dto.PlanSlots = dto.AllowedPlanLengths.Max();
+                    break;
+                case ListeningInteractionType.ConsequenceChain:
+                    dto.ChainStart = interaction.SourceQuote;
+                    dto.ChainCards = ShuffleItems(sessionId, interaction.Id, cardOptions).Select(Card).ToArray();
+                    dto.SlotCount = 3;
+                    break;
+                case ListeningInteractionType.ParallelTracks:
+                    var layout = ParallelTracksDefinition.TryParse(interaction.LayoutJson)!;
+                    dto.Cards = ShuffleItems(sessionId, interaction.Id, cardOptions).Select(Card).ToArray();
+                    dto.Tracks = layout.Tracks.Select((track, row) => new ReadingTrackDto(row + 1, nodes[track.NodeIndex - 1].Id,
+                        track.Events.OrderBy(entry => entry.Position).Select(entry =>
+                        {
+                            var audio = entry.CardIndex.HasValue ? null : ListeningMediaRequirements.FindAudio(assets, interaction.Id,
+                                null, ListeningAudioParts.TrackEventKey(row + 1, entry.Position));
+                            return new ReadingTrackEventDto(entry.Position, entry.CardIndex.HasValue ? $"track:{row + 1}:{entry.Position}" : null,
+                                entry.CardIndex.HasValue ? null : entry.SourceQuote, audio?.Url, audio?.WordTimings);
+                        }).ToArray())).ToArray();
+                    dto.MeetingSlot = "meet";
+                    break;
+            }
+            return dto;
+        }
+
+        if (interaction.Type is ListeningInteractionType.CharacterTrial or ListeningInteractionType.WhatIf)
+        {
+            dto.AllowsFreeAnswer = true;
+            dto.FreeAnswerMaxLength = 100;
+        }
+        if (interaction.Type == ListeningInteractionType.CharacterTrial)
+        {
+            dto.Situation = interaction.Prompt;
+            dto.Verdicts = [new("reasonable", "Hợp lý"), new("notYet", "Chưa hợp lý"),
+                new("couldBeBetter", "Có thể làm tốt hơn")];
+            dto.Reasons = ShuffleItems(sessionId, interaction.Id, own).Select(Age9Card).ToArray();
+            return dto;
+        }
+        if (interaction.Type == ListeningInteractionType.FindWrongDetail)
+        {
+            dto.RetoldSentences = SentenceSplitter.Split(interaction.Prompt ?? string.Empty)
+                .Select((sentence, index) => new ReadingRetoldSentenceDto(index, sentence)).ToArray();
+            dto.Options = ShuffleItems(sessionId, interaction.Id, own).Select(Age9Card).ToList();
+            return dto;
+        }
+        if (interaction.Type == ListeningInteractionType.RelationshipMap)
+        {
+            var nodes = own.Where(option => option.Role == ListeningOptionRole.Node).ToArray();
+            var relationCards = own.Where(option => option.Role == ListeningOptionRole.Card).ToArray();
+            dto.Nodes = nodes.Select(option => new ReadingMapNodeDto(option.Id, option.Text,
+                ListeningMediaRequirements.FindImage(assets, option.Id)?.Url,
+                ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url)).ToArray();
+            dto.Edges = RelationMap.TryParse(interaction.RelationsJson)!.Edges.Select((edge, index) =>
+                new ReadingMapEdgeDto(index, nodes[edge.From].Id, nodes[edge.To].Id)).ToArray();
+            dto.Cards = ShuffleItems(sessionId, interaction.Id, relationCards).Select(Age9Card).ToArray();
+            return dto;
+        }
+        if (interaction.Type == ListeningInteractionType.StoryEditor)
+        {
+            dto.Passage = interaction.SourceQuote;
+            dto.KeepLimit = 3;
+            dto.EditSentences = own.Select(Age9Card).ToArray();
+            return dto;
+        }
+        if (interaction.Type == ListeningInteractionType.WhatIf)
+        {
+            dto.Question = interaction.Prompt;
+            dto.Outcomes = ShuffleItems(sessionId, interaction.Id, own).Select(Age9Card).ToArray();
+            return dto;
+        }
+
+        ReadingInteractionOptionDto Age9Card(ListeningInteractionOption option) => new()
+        {
+            Id = option.Id, Text = option.Text,
+            AudioUrl = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url
+        };
 
         if (interaction.Type == ListeningInteractionType.PictureSearch)
         {

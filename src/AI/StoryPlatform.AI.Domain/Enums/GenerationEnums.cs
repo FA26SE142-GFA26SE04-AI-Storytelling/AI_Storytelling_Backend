@@ -45,5 +45,15 @@ public enum PromptType
     ListeningInferenceQuestion = 26,
     ListeningCauseEffect = 27,
     ListeningSceneTitle = 28,
-    ListeningThoughtBubble = 29
+    ListeningThoughtBubble = 29,
+    ListeningCharacterTrial = 30,
+    ListeningFindWrongDetail = 31,
+    ListeningRelationshipMap = 32,
+    ListeningStoryEditor = 33,
+    ListeningWhatIf = 34,
+    ListeningLogicPuzzle = 35,
+    ListeningCompareTable = 36,
+    ListeningProblemPlan = 37,
+    ListeningConsequenceChain = 38,
+    ListeningParallelTracks = 39
 }

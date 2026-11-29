@@ -81,6 +81,29 @@ public class ReadingSceneDto
 /// <summary>Tương tác lúc nghe cho trẻ. Không có đáp án: không IsMatch, CorrectOrder, HiddenWord, Explanation.</summary>
 public class ReadingInteractionDto
 {
+    public IReadOnlyList<ReadingFactDto>? Facts { get; set; }
+    public IReadOnlyList<ReadingMapNodeDto>? Subjects { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? CompareCards { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? PlanCards { get; set; }
+    public int? PlanSlots { get; set; }
+    public IReadOnlyList<int>? AllowedPlanLengths { get; set; }
+    public string? ChainStart { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? ChainCards { get; set; }
+    public IReadOnlyList<ReadingTrackDto>? Tracks { get; set; }
+    public string? MeetingSlot { get; set; }
+    public string? Situation { get; set; }
+    public IReadOnlyList<ReadingVerdictDto>? Verdicts { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? Reasons { get; set; }
+    public IReadOnlyList<ReadingRetoldSentenceDto>? RetoldSentences { get; set; }
+    public IReadOnlyList<ReadingMapNodeDto>? Nodes { get; set; }
+    public IReadOnlyList<ReadingMapEdgeDto>? Edges { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? Cards { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? EditSentences { get; set; }
+    public int? KeepLimit { get; set; }
+    public string? Question { get; set; }
+    public IReadOnlyList<ReadingInteractionOptionDto>? Outcomes { get; set; }
+    public bool AllowsFreeAnswer { get; set; }
+    public int? FreeAnswerMaxLength { get; set; }
     public string? SearchImageUrl { get; set; }
     public string? SearchTarget { get; set; }
     public List<ReadingStatementDto>? Statements { get; set; }
@@ -149,6 +172,15 @@ public class ReadingInteractionDto
     /// <summary>Thẻ của Checkpoint, PicturePrediction, EventOrdering (đã xáo). Rỗng với RolePlay, FillBlank.</summary>
     public List<ReadingInteractionOptionDto> Options { get; set; } = new();
 }
+
+public sealed record ReadingVerdictDto(string Code, string Label);
+public sealed record ReadingFactDto(int Id, string Text, string? AudioUrl, string? WordTimings);
+public sealed record ReadingTrackDto(int Row, int SubjectOptionId, IReadOnlyList<ReadingTrackEventDto> Events);
+public sealed record ReadingTrackEventDto(int Position, string? SlotKey, string? Text, string? AudioUrl, string? WordTimings);
+public sealed record ReadingCrossLinkDto(int FromRow, int ToRow);
+public sealed record ReadingRetoldSentenceDto(int Index, string Text);
+public sealed record ReadingMapNodeDto(int Id, string Name, string? ImageUrl, string? AudioUrl);
+public sealed record ReadingMapEdgeDto(int Index, int FromNodeId, int ToNodeId);
 
 public class ReadingLineDto
 {

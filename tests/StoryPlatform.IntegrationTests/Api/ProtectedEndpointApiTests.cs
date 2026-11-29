@@ -135,6 +135,11 @@ public sealed class AIStoryInputApiTests(ApiFactory factory) : IClassFixture<Api
     {
         var parent = await factory.AddUserAsync(UserRole.User);
         var child = await ApiSeed.ChildAsync(factory, parent.Id);
+        await factory.WithDbAsync(async db =>
+        {
+            (await db.ChildProfiles.FindAsync(child.Id))!.Age = 7;
+            await db.SaveChangesAsync();
+        });
 
         var response = await factory.ClientFor(parent).PostAsJsonAsync("/api/v1/ai-story-input/requests", Submit(child.Id));
 
@@ -144,6 +149,20 @@ public sealed class AIStoryInputApiTests(ApiFactory factory) : IClassFixture<Api
         var storyId = data.GetProperty("storyId").GetInt32();
         Assert.True(await factory.WithDbAsync(db => db.Set<StoryGenerationJob>().AnyAsync(
             job => job.StoryId == storyId && job.Operation == GenerationJobOperation.GenerateOutline)));
+        Assert.Equal(7, await factory.WithDbAsync(async db => (await db.Stories.FindAsync(storyId))!.ListeningTargetAge));
+    }
+
+    [Fact]
+    public async Task Submit_ChildWithoutAge_Returns409WithVietnameseMessageAndCode()
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var child = await ApiSeed.ChildAsync(factory, parent.Id);
+        var response = await factory.ClientFor(parent).PostAsJsonAsync("/api/v1/ai-story-input/requests",
+            Submit(child.Id, "api-missing-age-0001"));
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await ReadJsonAsync(response);
+        Assert.Contains("Hồ sơ bé", body.GetProperty("message").GetString());
+        Assert.Equal("CHILD_AGE_REQUIRED", body.GetProperty("errors")[0].GetString());
     }
 
     [Fact]

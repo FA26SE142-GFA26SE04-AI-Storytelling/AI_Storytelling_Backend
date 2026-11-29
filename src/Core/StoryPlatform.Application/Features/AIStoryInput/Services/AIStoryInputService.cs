@@ -115,6 +115,11 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             normalized.VocabularyLevel,
             normalized.Language,
             cancellationToken);
+        if (!creator && outputMode == StoryOutputMode.Learning && context.ChildAge is null)
+            throw new ConflictException("CHILD_AGE_REQUIRED", "CHILD_AGE_REQUIRED");
+        var listeningTargetAge = outputMode == StoryOutputMode.Learning &&
+            StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningAgeSets.HasOwnSet(context.ChildAge)
+                ? context.ChildAge : null;
         var profile = _learningOptions.Profile(context.AgeBand,
             normalized.TargetLength > 0 ? normalized.TargetLength : context.DefaultTargetLength ?? 0, context.ReadingLevel);
         if (quick && outputMode == StoryOutputMode.Learning)
@@ -179,6 +184,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                     item => item.StoryId == story.Id, cancellationToken))
                 throw new ConflictException("OUTPUT_MODE_LOCKED: Story draft đã có generation job.");
             story.OutputMode = outputMode;
+            story.ListeningTargetAge = listeningTargetAge;
             story.AgeBand = context.AgeBand; story.ReadingLevel = context.ReadingLevel;
             story.Language = context.Language; story.VocabularyLevel = context.VocabularyLevel;
         }
@@ -192,6 +198,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 Scope = creator ? StoryScope.Creator : StoryScope.Parent,
                 Source = StorySource.Ai,
                 OutputMode = outputMode,
+                ListeningTargetAge = listeningTargetAge,
                 Status = StoryStatus.Draft,
                 IsPublished = false,
                 AgeBand = context.AgeBand,
@@ -820,7 +827,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             Fingerprint(snapshot),
             blockedTerms,
             restrictedTerms,
-            storyLength.Target);
+            storyLength.Target, child.Age);
     }
 
     private async Task EnsureGeneratePermissionAsync(int userId, int childProfileId, CancellationToken cancellationToken)
@@ -1014,5 +1021,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         string Fingerprint,
         IReadOnlyList<string> BlockedTerms,
         IReadOnlyList<string> RestrictedTerms,
-        int? DefaultTargetLength = null);
+        int? DefaultTargetLength = null,
+        int? ChildAge = null);
 }

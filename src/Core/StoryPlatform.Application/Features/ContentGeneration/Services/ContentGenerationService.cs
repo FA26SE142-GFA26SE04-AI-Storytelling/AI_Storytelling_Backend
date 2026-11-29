@@ -669,7 +669,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             if (!await _unitOfWork.Repository<QuizItem>().ExistsAsync(item => item.ParentStoryPackageId == null && item.StoryVersionId == state.Version.Id, cancellationToken))
                 await _unitOfWork.Repository<QuizItem>().AddRangeAsync(
                     mapped.Select(item => (QuizItem)(item with { StoryVersionId = state.Version.Id })), cancellationToken);
-        }, ListeningNext(ListeningPlan(state.Context, ListeningBlockParser.Parse(state.Version.Content!)), null), cancellationToken);
+        }, ListeningNext(ListeningPlan(state.Context, state.ListeningTargetAge, ListeningBlockParser.Parse(state.Version.Content!)), null), cancellationToken);
     }
 
     private async Task CompleteArtifactAsync(
@@ -934,7 +934,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         var context = JsonSerializer.Deserialize<AIStoryInputContextSnapshot>(request.ContextSnapshotJson, JsonOptions)
                       ?? throw new InvalidOperationException("INVALID_PHASE3_HANDOFF");
         GenerationStoryAccess.ValidateSnapshot(story!, context);
-        return new ArtifactState(job, version, context);
+        return new ArtifactState(job, version, context, story!.ListeningTargetAge);
     }
 
     private async Task<StoryGenerationJob> RequireClaimedJobAsync(
@@ -1234,7 +1234,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         int RefinementAttempts = 0,
         string? Description = null,
         int? LastMeasuredWordCount = null);
-    private sealed record ArtifactState(StoryGenerationJob Job, StoryVersion Version, AIStoryInputContextSnapshot Context);
+    private sealed record ArtifactState(StoryGenerationJob Job, StoryVersion Version, AIStoryInputContextSnapshot Context, int? ListeningTargetAge);
     private sealed record NextArtifact(GenerationJobOperation Operation, ListeningInteractionType? ListeningType = null, int? TargetAge = null);
     private sealed record QuizItemSeed(QuizType Type, string Question, string CorrectAnswer, string Choices)
     {

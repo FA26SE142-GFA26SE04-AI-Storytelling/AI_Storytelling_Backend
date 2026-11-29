@@ -178,6 +178,79 @@ public static class ListeningInteractionAiMapper
             SourceQuote = x.SourceQuote, MatchFeedback = x.MatchFeedback,
             Options = (x.Bubbles ?? []).Select(b => new ListeningOptionDraft { Text = b.Text ?? string.Empty, IsMatch = b.IsCorrect, Emotion = b.Emotion }).ToArray()
         }).ToArray(),
+        ListeningInteractionType.CharacterTrial => (response.CharacterTrials ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, Prompt = x.Situation, SourceQuote = x.DecisionQuote,
+            MatchFeedback = x.MatchFeedback,
+            Options = x.Reasons.Select(reason => new ListeningOptionDraft
+                { Text = reason.Text, Feedback = reason.Positive, Counterpoint = reason.Limitation }).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.FindWrongDetail => (response.FindWrongDetails ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, SourceQuote = x.OriginalQuote, Prompt = x.Retold,
+            HiddenWord = x.WrongDetail, Explanation = x.Explanation, MatchFeedback = x.MatchFeedback,
+            Options = x.Choices.Select(choice => new ListeningOptionDraft
+                { Text = choice.Text, IsMatch = choice.IsCorrect }).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.RelationshipMap => (response.RelationshipMaps ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, MatchFeedback = x.MatchFeedback,
+            RelationsJson = System.Text.Json.JsonSerializer.Serialize(new { edges = x.Relations }),
+            Options = x.Characters.Select(character => new ListeningOptionDraft
+                { Text = character.Name, ImageDescription = character.ImageDescription, Role = ListeningOptionRole.Node })
+                .Concat(x.Cards.Select(card => new ListeningOptionDraft { Text = card, Role = ListeningOptionRole.Card })).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.StoryEditor => (response.StoryEditors ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, SourceQuote = x.Passage, MatchFeedback = x.MatchFeedback,
+            Options = x.Sentences.Select((sentence, index) => new ListeningOptionDraft
+                { Text = sentence.Text, IsMatch = sentence.IsMain, Feedback = sentence.IsMain ? sentence.WhyImportant : null,
+                    CorrectOrder = index + 1 }).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.WhatIf => (response.WhatIfs ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, SourceQuote = x.DecisionQuote,
+            Prompt = x.Question, MatchFeedback = x.MatchFeedback,
+            Options = x.Outcomes.Select(outcome => new ListeningOptionDraft
+                { Text = outcome.Text, Feedback = outcome.Because }).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.LogicPuzzle => (response.LogicPuzzles ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, Prompt = x.Question, Explanation = x.Explanation,
+            MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.RetryFeedback,
+            LayoutJson = System.Text.Json.JsonSerializer.Serialize(new { usedFacts = x.UsedFacts }),
+            Options = x.Facts.Select(f => new ListeningOptionDraft { Text = f.Text, SourceQuote = f.SourceQuote, Role = ListeningOptionRole.Fact })
+                .Concat(x.Answers.Select(a => new ListeningOptionDraft { Text = a.Text, IsMatch = a.IsMatch })).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.CompareTable => (response.CompareTables ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, Prompt = x.Question, MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.RetryFeedback,
+            Options = x.Subjects.Select(n => new ListeningOptionDraft { Text = n.Name, ImageDescription = n.ImageDescription, Role = ListeningOptionRole.Node })
+                .Concat(x.Cards.Select(c => new ListeningOptionDraft { Text = c.Text, CorrectOrder = c.Column,
+                    SourceQuote = c.SourceQuote, Feedback = c.Feedback, Role = ListeningOptionRole.Card })).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.ProblemPlan => (response.ProblemPlans ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, Prompt = x.Problem, MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.RetryFeedback,
+            AcceptedOrdersJson = System.Text.Json.JsonSerializer.Serialize(x.AcceptedOrders),
+            Options = x.Cards.Select(c => new ListeningOptionDraft { Text = c.Text, IsMatch = c.IsFeasible,
+                Feedback = c.Positive, Counterpoint = c.Limitation, Role = ListeningOptionRole.Card }).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.ConsequenceChain => (response.ConsequenceChains ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, Prompt = x.Question, SourceQuote = x.StartQuote,
+            MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.RetryFeedback,
+            Options = x.Cards.Select(c => new ListeningOptionDraft { Text = c.Text, IsMatch = c.IsMatch, CorrectOrder = c.Order,
+                SourceQuote = string.IsNullOrWhiteSpace(c.SourceQuote) ? null : c.SourceQuote, Feedback = c.Feedback, Role = ListeningOptionRole.Card }).ToArray()
+        }).ToArray(),
+        ListeningInteractionType.ParallelTracks => (response.ParallelTracks ?? []).Select(x => new ListeningInteractionDraft
+        {
+            Type = type, AnchorBlockId = x.AfterBlockId, Prompt = x.Question, MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.RetryFeedback,
+            LayoutJson = System.Text.Json.JsonSerializer.Serialize(x.Layout, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)),
+            Options = x.Subjects.Select(n => new ListeningOptionDraft { Text = n.Name, ImageDescription = n.ImageDescription, Role = ListeningOptionRole.Node })
+                .Concat(x.Cards.Select(c => new ListeningOptionDraft { Text = c.Text, SourceQuote = c.SourceQuote,
+                    Feedback = c.Feedback, Role = ListeningOptionRole.Card })).ToArray()
+        }).ToArray(),
         _ => []
     };
 

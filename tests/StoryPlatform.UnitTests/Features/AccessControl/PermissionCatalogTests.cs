@@ -8,6 +8,15 @@ namespace StoryPlatform.UnitTests.Features.AccessControl;
 public class PermissionCatalogTests
 {
     [Fact]
+    public void ParentAccountManage_IsGrantedByDefaultOnlyToAdministrator()
+    {
+        const string permission = "parent.account.manage";
+        Assert.Equal("Quản lý tài khoản phụ huynh", PermissionCatalog.Find(permission)?.Description);
+        Assert.Equal(new[] { RoleCodes.Administrator },
+            DefaultRolePermissions.Map.Where(pair => pair.Value.Contains(permission)).Select(pair => pair.Key));
+    }
+
+    [Fact]
     public void Codes_are_unique_and_well_formed()
     {
         var codes = PermissionCatalog.All.Select(p => p.Code).ToList();

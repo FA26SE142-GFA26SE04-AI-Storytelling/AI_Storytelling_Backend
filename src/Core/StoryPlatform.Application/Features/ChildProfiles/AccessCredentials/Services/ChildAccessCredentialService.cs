@@ -361,6 +361,13 @@ public class ChildAccessCredentialService : IChildAccessCredentialService
             throw new ForbiddenException(ChildEntryBlockedMessage);
         }
 
+        var owner = await _unitOfWork.Repository<UserAccount>()
+            .GetByIdAsync(profile.OwnerUserId, cancellationToken);
+        if (owner == null || owner.IsDeleted || owner.Status != AccountStatus.Active)
+        {
+            throw new ForbiddenException(ChildEntryBlockedMessage);
+        }
+
         if (_readingSlots != null
             && !(await _readingSlots.GetReadableProfileIdsAsync(profile.OwnerUserId, cancellationToken)).Contains(profile.Id))
         {

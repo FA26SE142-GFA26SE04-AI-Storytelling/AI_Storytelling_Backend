@@ -72,6 +72,7 @@ public static class PermissionCatalog
 
         P(Permissions.Admin.StaffAccountManage, AdminGroup, "Mời và quản lý tài khoản vận hành"),
         P(Permissions.Admin.CreatorAccountManage, AdminGroup, "Quản lý tài khoản nhà sáng tạo"),
+        P(Permissions.Admin.ParentAccountManage, AdminGroup, "Quản lý tài khoản phụ huynh"),
         P(Permissions.Admin.CreatorApplicationReview, AdminGroup, "Duyệt đơn đăng ký nhà sáng tạo"),
         P(Permissions.Admin.CreatorTierManage, AdminGroup, "Quản lý cấp đối tác của nhà sáng tạo"),
         P(Permissions.Admin.CreatorPayoutManage, AdminGroup, "Duyệt và ghi nhận chi trả cho nhà sáng tạo"),

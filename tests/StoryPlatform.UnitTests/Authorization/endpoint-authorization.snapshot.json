@@ -1196,6 +1196,18 @@
     "Moderator",
     "User"
   ],
+  "ParentAccountController.Get#GET {parentUserId:int}": [
+    "Administrator"
+  ],
+  "ParentAccountController.List#GET ": [
+    "Administrator"
+  ],
+  "ParentAccountController.Lock#POST {parentUserId:int}/lock": [
+    "Administrator"
+  ],
+  "ParentAccountController.Unlock#POST {parentUserId:int}/unlock": [
+    "Administrator"
+  ],
   "ParentAssistanceController.Answer#POST {taskId:int}/clarification-answer": [
     "User"
   ],

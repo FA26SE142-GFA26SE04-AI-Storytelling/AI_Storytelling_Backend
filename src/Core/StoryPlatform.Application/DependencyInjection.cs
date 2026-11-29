@@ -195,6 +195,7 @@ public static class DependencyInjection
         services.AddScoped<IRoadmapReviewService, RoadmapReviewService>();
         services.AddScoped<IStaffAccountService, StaffAccountService>();
         services.AddScoped<ICreatorAccountService, CreatorAccountService>();
+        services.AddScoped<IParentAccountService, ParentAccountService>();
         services.AddScoped<
             Features.CreatorApplications.Interfaces.ICreatorApplicationService,
             Features.CreatorApplications.Services.CreatorApplicationService>();

@@ -27,6 +27,8 @@ public class ChildAccessCredentialServiceTests
     private readonly Mock<IGenericRepository<ChildAccessCredential>> _credentialRepo = new();
     private readonly Mock<IGenericRepository<ChildSession>> _sessionRepo = new();
     private readonly Mock<IGenericRepository<ChildProfile>> _profileRepo = new();
+    private readonly Mock<IGenericRepository<UserAccount>> _ownerRepo = new();
+    private readonly UserAccount _owner = new() { Id = 2, Status = AccountStatus.Active };
     private readonly Mock<IGenericRepository<RefreshToken>> _refreshTokenRepo = new();
     private readonly Mock<IGenericRepository<Story>> _storyRepo = new();
     private readonly Mock<IGenericRepository<StoryVersion>> _versionRepo = new();
@@ -45,12 +47,15 @@ public class ChildAccessCredentialServiceTests
         _unitOfWork.Setup(u => u.Repository<ChildAccessCredential>()).Returns(_credentialRepo.Object);
         _unitOfWork.Setup(u => u.Repository<ChildSession>()).Returns(_sessionRepo.Object);
         _unitOfWork.Setup(u => u.Repository<ChildProfile>()).Returns(_profileRepo.Object);
+        _unitOfWork.Setup(u => u.Repository<UserAccount>()).Returns(_ownerRepo.Object);
+        _ownerRepo.Setup(r => r.GetByIdAsync((object)2, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(_owner);
         _unitOfWork.Setup(u => u.Repository<RefreshToken>()).Returns(_refreshTokenRepo.Object);
         _unitOfWork.Setup(u => u.Repository<Story>()).Returns(_storyRepo.Object);
         _unitOfWork.Setup(u => u.Repository<StoryVersion>()).Returns(_versionRepo.Object);
         _unitOfWork.Setup(u => u.Repository<ChildRoadmapItem>()).Returns(_roadmapItemRepo.Object);
         _profileRepo.Setup(r => r.GetByIdAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ChildProfile { Id = 1, Status = ChildProfileStatus.Active });
+            .ReturnsAsync(new ChildProfile { Id = 1, OwnerUserId = 2, Status = ChildProfileStatus.Active });
         _jwtTokenGenerator.Setup(generator => generator.ChildTokenExpiresInSeconds).Returns(14400);
         _auditLogWriter.Setup(w => w.LogAsync(
                 It.IsAny<int?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
@@ -392,6 +397,67 @@ public class ChildAccessCredentialServiceTests
             Enum.GetNames<ChildEntryMethod>());
 
     // ---------- LoginWithEasyLoginAsync ----------
+
+    [Fact]
+    public async Task EasyLogin_ParentSuspended_IsBlockedWithGenericChildMessage()
+    {
+        _owner.Status = AccountStatus.Suspended;
+        SetupCredentials(Credential("qr-secret"));
+
+        var error = await Assert.ThrowsAsync<ForbiddenException>(
+            () => _sut.LoginWithEasyLoginAsync("qr-secret", ClientKey));
+
+        Assert.Equal(ChildAccessCredentialService.ChildEntryBlockedMessage, error.Message);
+        _limiter.Verify(l => l.RegisterFailure(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task StartSupervisedSession_ParentSuspended_IsBlocked()
+    {
+        _owner.Status = AccountStatus.Suspended;
+        AllowSupervision();
+        SetupSupervisorSession(SupervisorSession());
+
+        await Assert.ThrowsAsync<ForbiddenException>(
+            () => _sut.StartSupervisedSessionAsync(1, 2, "supervisor-refresh"));
+    }
+
+    [Fact]
+    public async Task StartStoryHandover_ParentSuspended_IsBlocked()
+    {
+        _owner.Status = AccountStatus.Suspended;
+        AllowSupervision();
+        SetupSupervisorSession(SupervisorSession());
+        SetupStory(LibraryStory());
+
+        await Assert.ThrowsAsync<ForbiddenException>(
+            () => _sut.StartStoryHandoverAsync(1, 2, 42, "supervisor-refresh"));
+    }
+
+    [Fact]
+    public async Task EasyLogin_AfterParentUnlocked_Succeeds()
+    {
+        _owner.Status = AccountStatus.Suspended;
+        SetupCredentials(Credential("qr-secret"));
+
+        await Assert.ThrowsAsync<ForbiddenException>(
+            () => _sut.LoginWithEasyLoginAsync("qr-secret", ClientKey));
+        _owner.Status = AccountStatus.Active;
+
+        Assert.Equal(1, (await _sut.LoginWithEasyLoginAsync("qr-secret", ClientKey)).ChildProfileId);
+    }
+
+    [Fact]
+    public async Task EasyLogin_ParentActive_Unchanged()
+    {
+        SetupCredentials(Credential("qr-secret"));
+        var addedSession = CaptureAddedSession();
+
+        var result = await _sut.LoginWithEasyLoginAsync("qr-secret", ClientKey);
+
+        Assert.Equal(1, result.ChildProfileId);
+        Assert.Equal(ChildEntryMethod.EasyLogin, addedSession()!.EntryMethod);
+    }
 
     [Fact]
     public async Task LoginWithEasyLoginAsync_ValidSecret_CreatesSessionBoundToCredentialAndResetsFailures()

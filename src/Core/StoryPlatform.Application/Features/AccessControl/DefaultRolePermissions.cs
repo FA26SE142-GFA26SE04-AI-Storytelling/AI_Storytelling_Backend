@@ -71,6 +71,7 @@ public static class DefaultRolePermissions
                 Permissions.Shared.CommunityView,
                 Permissions.Admin.StaffAccountManage,
                 Permissions.Admin.CreatorAccountManage,
+                Permissions.Admin.ParentAccountManage,
                 Permissions.Admin.CreatorApplicationReview,
                 Permissions.Admin.CreatorTierManage,
                 Permissions.Admin.CreatorPayoutManage,

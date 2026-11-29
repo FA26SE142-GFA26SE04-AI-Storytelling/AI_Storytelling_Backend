@@ -42,6 +42,59 @@ public sealed class ListeningInteractionPlannerTests
         Assert.Equal(new[] { T.LogicPuzzle, T.ConsequenceChain, T.CompareTable }.Take(expected), plan.Items.Select(x => x.Type));
         Assert.Empty(ListeningInteractionPlanner.Create(11, Story(count)).Items);
     }
+    // 6 đoạn; đoạn đầu nêu tên các nhân vật và có thoại khi withDialogue.
+    private static IReadOnlyList<StoryTextBlock> Named(int names, bool withDialogue) =>
+        new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, 6).Select(i => i == 1
+            ? string.Join(" và ", new[] { "Thỏ", "Cáo", "Nai" }.Take(names)) + " đi dạo." + (withDialogue ? " Thỏ hỏi: \"Ai đó?\"" : "")
+            : $"Đoạn số {i} kể chuyện.")));
+
+    [Fact]
+    public void Age9_RelationshipMapNeedsThreeNamedCharacters_AndTheAdviceSaysSo()
+    {
+        var two = ListeningInteractionPlanner.Create(9, Named(2, true));
+        Assert.DoesNotContain(two.Items, x => x.Type == T.RelationshipMap);
+        Assert.Contains("ít nhất 3 nhân vật có tên", two.ShortfallReason);
+        Assert.Contains("“Sơ đồ quan hệ nhân vật”", two.ShortfallReason);
+        Assert.Contains("không có tương tác này", two.ShortfallReason);
+
+        var three = ListeningInteractionPlanner.Create(9, Named(3, true));
+        Assert.Contains(three.Items, x => x.Type == T.RelationshipMap);
+        Assert.Null(three.ShortfallReason);
+        Assert.Equal(5, three.Items.Sum(x => x.Count));
+    }
+
+    [Fact]
+    public void Age6_WithoutDialogue_AdviceNamesTheDialogueTypes_AndFullStoryHasNoAdvice()
+    {
+        var silent = ListeningInteractionPlanner.Create(6, Named(1, false));
+        Assert.DoesNotContain(silent.Items, x => x.Type is T.RolePlay or T.WhoSaidIt);
+        Assert.Contains("“Nhập vai” và “Ai đã nói câu này”", silent.ShortfallReason);
+        Assert.Contains("lời thoại", silent.ShortfallReason);
+
+        var full = ListeningInteractionPlanner.Create(6, Named(2, true));
+        Assert.Equal(5, full.Items.Sum(x => x.Count));
+        Assert.Null(full.ShortfallReason);
+    }
+
+    [Fact]
+    public void Age8_WithoutDialogue_StillHasFiveButExplainsHowToGetReadingAlong()
+    {
+        var plan = ListeningInteractionPlanner.Create(8, Named(2, false));
+        Assert.Equal(5, plan.Items.Sum(x => x.Count));
+        Assert.DoesNotContain(plan.Items, x => x.Type == T.AlternateReading);
+        Assert.Contains("“Đọc luân phiên”", plan.ShortfallReason);
+        Assert.Null(ListeningInteractionPlanner.Create(8, Named(2, true)).ShortfallReason);
+    }
+
+    [Fact]
+    public void Age10_OneJourney_AdviceExplainsTwoJourneysAndShortStoryAdviceNamesSixParagraphs()
+    {
+        var plan = ListeningInteractionPlanner.Create(10, Story(6));
+        Assert.Contains("“Ghép các tuyến truyện”", plan.ShortfallReason);
+        Assert.Contains("ít nhất 3 đoạn", plan.ShortfallReason);
+        Assert.Contains("viết ít nhất 6 đoạn", ListeningInteractionPlanner.Create(7, Story(4)).ShortfallReason);
+    }
+
     // blockCount đoạn, đoạn đầu có thoại khi withDialogue.
     private static IReadOnlyList<StoryTextBlock> Story(int blockCount, bool withDialogue = true) =>
         new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blockCount)
@@ -63,7 +116,7 @@ public sealed class ListeningInteractionPlannerTests
             Assert.Equal(plan.Items.Sum(x => x.Count), zones.Length);
             Assert.All(zones, zone => Assert.NotEmpty(zone));
             Assert.Equal(zones.Sum(x => x.Count), zones.SelectMany(x => x).Distinct().Count());
-            Assert.Equal(plan.Items.Sum(x => x.Count) < 5, plan.ShortfallReason is not null);
+            Assert.True(plan.Items.Sum(x => x.Count) >= 5 || plan.ShortfallReason is not null);
         }
     }
 
@@ -78,7 +131,7 @@ public sealed class ListeningInteractionPlannerTests
         var plan = ListeningInteractionPlanner.Create(age, blocks);
         Assert.DoesNotContain(plan.Items, x => x.Type is T.CharacterLetter or T.RolePlay or T.WhoSaidIt
             or T.FollowAction or T.ThoughtBubble or T.RelationshipMap or T.CharacterTrial);
-        Assert.Contains("thiếu nhân vật", plan.ShortfallReason);
+        Assert.Contains("nhân vật có tên", plan.ShortfallReason);
     }
 
     private static string DescribeAge6(int blocks, bool dialogue = true) =>
@@ -174,7 +227,10 @@ public sealed class ListeningInteractionPlannerTests
     [InlineData(6, "FindWrongDetail,RelationshipMap,StoryEditor,CharacterTrial,WhatIf")]
     public void Age9_prioritizes_its_own_five_types(int blocks, string expected)
     {
-        var plan = ListeningInteractionPlanner.Create(9, Story(blocks));
+        // Sơ đồ quan hệ cần 3 nhân vật có tên: dùng truyện có ba nhân vật.
+        var story = new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blocks).Select(i => i == 1
+            ? "Thỏ, Cáo và Nai đi dạo. Thỏ hỏi: \"Ai đó?\"" : $"Đoạn số {i} kể chuyện.")));
+        var plan = ListeningInteractionPlanner.Create(9, story);
         Assert.Equal(expected, string.Join(',', plan.Items.Select(item => item.Type)));
         Assert.Equal(9, plan.TargetAge);
         Assert.All(plan.Items, item => Assert.Single(item.Zones));

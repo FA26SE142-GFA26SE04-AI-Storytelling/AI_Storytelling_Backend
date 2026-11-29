@@ -16,7 +16,7 @@ public interface IPlanUsageService
     Task<int> CountLibraryOpensInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
 
     /// <summary>Kiểm tra phiên thư viện có thể tiếp tục của trẻ và phiên bản truyện đã chọn.</summary>
-    Task<bool> HasOpenLibrarySessionAsync(int childProfileId, int storyId, int storyVersionId, CancellationToken cancellationToken = default);
+    Task<bool> HasOpenLibrarySessionAsync(int childProfileId, int storyId, int storyVersionId, DateTime utcNow, CancellationToken ct = default);
 
     Task<int> CountLibraryReadsInPeriodAsync(int ownerUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
 

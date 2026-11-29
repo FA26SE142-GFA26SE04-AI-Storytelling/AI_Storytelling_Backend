@@ -115,20 +115,36 @@ public sealed class PlanUsageServiceTests
         });
         var session = _uow.Items<ReadingSession>().Single();
 
-        Assert.Equal(expected, await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
-        Assert.False(await _sut.HasOpenLibrarySessionAsync(2, 10, 100));
-        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 11, 100));
-        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 101));
+        Assert.Equal(expected, await _sut.HasOpenLibrarySessionAsync(1, 10, 100, Now));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(2, 10, 100, Now));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 11, 100, Now));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 101, Now));
 
         session.Status = SessionStatus.Reading;
         session.FamilyConfirmationId = 5;
-        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100, Now));
         session.FamilyConfirmationId = null;
         session.ForceExitRequestedAt = Now;
-        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100, Now));
         session.ForceExitRequestedAt = null;
         session.IsDeleted = true;
-        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100));
+        Assert.False(await _sut.HasOpenLibrarySessionAsync(1, 10, 100, Now));
+    }
+
+    [Theory]
+    [InlineData(-1, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    public async Task HasOpenLibrarySession_UsesVietnamMidnight(int secondsFromMidnight, bool expected)
+    {
+        var midnight = new DateTime(2026, 11, 10, 17, 0, 0, DateTimeKind.Utc);
+        _uow.Seed(new ReadingSession
+        {
+            Id = 1, ChildProfileId = 1, StoryId = 10, StoryVersionId = 100,
+            StartedAt = midnight.AddSeconds(secondsFromMidnight), Status = SessionStatus.Reading
+        });
+
+        Assert.Equal(expected, await _sut.HasOpenLibrarySessionAsync(1, 10, 100, Now));
     }
 
     private void WaiveLastSession() => _uow.Seed(new TelemetryLog

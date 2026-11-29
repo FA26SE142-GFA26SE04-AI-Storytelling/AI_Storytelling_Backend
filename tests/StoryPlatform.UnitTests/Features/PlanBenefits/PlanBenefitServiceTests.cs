@@ -15,6 +15,29 @@ public sealed class PlanBenefitServiceTests
     private readonly InMemoryUnitOfWork _uow = new();
     private readonly PlanBenefitService _service;
 
+    [Fact]
+    public async Task GetForUser_CycleFromReadsTransaction_RuleReads()
+    {
+        GivenReadingCycle(Now.AddDays(-1), Now.AddDays(29), 60);
+        _uow.Items<PaymentTransaction>().Single().LibraryLimitRule = LibraryLimitRule.Reads;
+        Assert.Equal("Reads", (await _service.GetForUserAsync(10)).LibraryLimitRule);
+    }
+
+    [Fact]
+    public async Task GetForUser_CycleFromLegacyTransaction_RuleNewStories()
+    {
+        GivenReadingCycle(Now.AddDays(-1), Now.AddDays(29), 24);
+        Assert.Equal("NewStories", (await _service.GetForUserAsync(10)).LibraryLimitRule);
+    }
+
+    [Fact]
+    public async Task GetForUser_Free_RuleReads() =>
+        Assert.Equal("Reads", (await _service.GetForUserAsync(10)).LibraryLimitRule);
+
+    [Fact]
+    public async Task GetForUser_Creator_RuleReads() =>
+        Assert.Equal("Reads", (await _service.GetForUserAsync(20)).LibraryLimitRule);
+
     public PlanBenefitServiceTests()
     {
         _service = new PlanBenefitService(_uow, new PlanSettingsProvider(_uow), new ManualTimeProvider(Now));
@@ -137,7 +160,7 @@ public sealed class PlanBenefitServiceTests
 
         var benefits = await _service.GetForUserAsync(10);
 
-        Assert.Equal((PlanBenefitsDto.FreeTier, (int?)null, 1, (int?)3, false, (int?)5, 5),
+        Assert.Equal((PlanBenefitsDto.FreeTier, (int?)null, 1, (int?)7, false, (int?)5, 5),
             (benefits.Tier, benefits.PlanId, benefits.MaxChildProfiles, benefits.WeeklyNewLibraryStories,
                 benefits.CanCopyRoadmapTemplates, benefits.ReadAloudPerMonth, benefits.WritingAssistPerDay));
     }
@@ -163,7 +186,7 @@ public sealed class PlanBenefitServiceTests
     {
         var benefits = await _service.GetForUserAsync(20);
 
-        Assert.Equal((1, (int?)3, false), (benefits.MaxChildProfiles, benefits.WeeklyNewLibraryStories, benefits.CanCopyRoadmapTemplates));
+        Assert.Equal((1, (int?)7, false), (benefits.MaxChildProfiles, benefits.WeeklyNewLibraryStories, benefits.CanCopyRoadmapTemplates));
     }
 
     [Fact]
@@ -182,7 +205,7 @@ public sealed class PlanBenefitServiceTests
         _uow.Seed(new UserAccount { Id = 11, Role = UserRole.User });
 
         Assert.Equal(99, (await _service.GetForUserAsync(10)).WeeklyNewLibraryStories);
-        Assert.Equal(3, (await _service.GetForUserAsync(11)).WeeklyNewLibraryStories);
+        Assert.Equal(7, (await _service.GetForUserAsync(11)).WeeklyNewLibraryStories);
     }
 
     [Theory]

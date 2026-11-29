@@ -17,6 +17,74 @@ public sealed class PlanUsageServiceTests
     private readonly PlanUsageService _sut;
     private int _nextId = 1;
 
+    [Fact]
+    public async Task CountReads_SameStorySameDay_TwoChildrenThreeSessions_IsOne()
+    {
+        Session(1, 10, Now);
+        Session(2, 10, Now.AddHours(1));
+        Session(1, 10, Now.AddHours(2));
+        Assert.Equal(1, await _sut.CountLibraryReadsInPeriodAsync(OwnerId, WeekStart, WeekStart.AddDays(7)));
+    }
+
+    [Fact]
+    public async Task CountReads_SameStoryTwoDays_IsTwo()
+    {
+        Session(1, 10, Now);
+        Session(1, 10, Now.AddDays(1));
+        Assert.Equal(2, await _sut.CountLibraryReadsInPeriodAsync(OwnerId, WeekStart, WeekStart.AddDays(7)));
+    }
+
+    [Fact]
+    public async Task CountReads_SameVietnamDayAcrossUtcMidnight_IsOne()
+    {
+        var first = new DateTime(2026, 11, 14, 23, 30, 0, DateTimeKind.Utc);
+        Session(1, 10, first);
+        Session(2, 10, first.AddMinutes(90));
+        Assert.Equal(1, await _sut.CountLibraryReadsInPeriodAsync(OwnerId, WeekStart, WeekStart.AddDays(7)));
+    }
+
+    [Fact]
+    public async Task CountReads_ExcludesFamilyPackageWaiverAndNonLibrary()
+    {
+        Session(1, 10, Now);
+        WaiveLastSession();
+        Session(2, 11, Now, familyConfirmationId: 5);
+        Session(1, 20, Now);
+        Session(3, 12, Now);
+        Session(2, 13, Now);
+        Assert.Equal(1, await _sut.CountLibraryReadsInPeriodAsync(OwnerId, WeekStart, WeekStart.AddDays(7)));
+    }
+
+    [Fact]
+    public async Task CountReads_OnlyInsidePeriod()
+    {
+        Session(1, 10, Now.AddTicks(-1));
+        Session(1, 11, Now);
+        Session(1, 12, Now.AddHours(1));
+        Assert.Equal(1, await _sut.CountLibraryReadsInPeriodAsync(OwnerId, Now, Now.AddHours(1)));
+    }
+
+    [Fact]
+    public async Task HasCountedToday_TrueOnlyForNonWaivedSessionStartedTodayVietnam()
+    {
+        var midnight = Now.Date.AddHours(-7);
+        Session(1, 10, midnight.AddTicks(-1));
+        Session(1, 10, midnight);
+        WaiveLastSession();
+        Session(1, 10, midnight, familyConfirmationId: 5);
+        Assert.False(await _sut.HasCountedLibraryReadTodayAsync(OwnerId, 10, Now));
+        Session(2, 10, midnight);
+        Assert.True(await _sut.HasCountedLibraryReadTodayAsync(OwnerId, 10, Now));
+    }
+
+    private void WaiveLastSession() => _uow.Seed(new TelemetryLog
+    {
+        Id = _nextId - 1,
+        ReadingSessionId = _nextId - 1,
+        EventType = TelemetryEventType.SessionStarted,
+        EventPayload = "{\"eventWeeklyLimitWaived\":true}"
+    });
+
     public PlanUsageServiceTests()
     {
         _uow.Seed(new ChildProfile { Id = 1, OwnerUserId = OwnerId, Status = ChildProfileStatus.Active });

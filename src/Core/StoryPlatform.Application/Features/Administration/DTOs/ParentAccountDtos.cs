@@ -31,11 +31,11 @@ public class ParentAccountDetailDto : ParentAccountDto
     public DateTime? LockedAt { get; init; }
 }
 
-public record ParentLibraryStoriesDto(int? Limit, int Used, string Period, DateTime PeriodStart, DateTime ResetsAt);
+public record ParentLibraryStoriesDto(int? Limit, int Used, string Period, DateTime PeriodStart, DateTime ResetsAt, string Rule);
 
 public record ParentCycleDto(
     int SubscriptionId, string? PlanName, string? PlanType, string Status,
-    DateTime StartAt, DateTime EndAt, int PaymentId, int? NewLibraryStoriesLimit);
+    DateTime StartAt, DateTime EndAt, int PaymentId, int? NewLibraryStoriesLimit, string LibraryLimitRule);
 
 public record ParentPaymentDto(
     int Id, string? PlanName, string? PlanType, int Amount, string Status, DateTime CreatedAt, DateTime? PaidAt);

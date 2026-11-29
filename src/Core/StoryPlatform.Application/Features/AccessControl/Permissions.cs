@@ -69,6 +69,7 @@ public static class Permissions
     {
         public const string StaffAccountManage = "staff.account.manage";
         public const string CreatorAccountManage = "creator.account.manage";
+        public const string ParentAccountManage = "parent.account.manage";
         public const string CreatorApplicationReview = "creator.application.review";
         public const string CreatorTierManage = "creator.tier.manage";
         public const string CreatorPayoutManage = "creator.payout.manage";

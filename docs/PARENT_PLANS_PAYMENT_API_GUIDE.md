@@ -506,3 +506,25 @@ không bị xoá, không đổi trạng thái; gia hạn gói thì đọc lại 
 - `PUT /api/v1/ChildProfile/reading-slots` với `{ "childProfileIds": [12] }`: chọn 1 đến `slots` hồ sơ Active của chính
   tài khoản (sai → 400). Đổi tối đa **1 lần mỗi tuần**: lần thứ hai trong tuần → 409 kèm ngày được đổi tiếp. Trẻ của hồ sơ
   chuyển sang chỉ xem bị đăng xuất. Ghi audit `ReadingSlotsChanged`.
+
+## 11. Admin quản lý tài khoản phụ huynh
+
+Bốn endpoint dưới đây yêu cầu quyền `parent.account.manage`, mặc định cấp cho Administrator.
+API chỉ xử lý tài khoản có role `User` còn tồn tại.
+
+| Endpoint | Đầu vào và kết quả |
+|---|---|
+| `GET /api/v1/admin/parents` | Lọc tùy chọn theo `status` (`Registered`, `Active`, `Suspended`), `plan` (`Free`, `Reading`, `Creative`) và `search` (username, email hoặc họ tên, không phân biệt hoa thường). `pageIndex` mặc định 1, `pageSize` mặc định 20 và tối đa 100. Sắp xếp theo `createdAt` rồi `id` giảm dần. |
+| `GET /api/v1/admin/parents/{parentUserId}` | Trả thông tin tài khoản, chu kỳ hiện tại, các chu kỳ đã trả trước, tối đa 12 chu kỳ trong lịch sử, 10 giao dịch mới nhất, hạn mức và mức dùng truyện thư viện, lượt AI, số hồ sơ trẻ, lý do và thời điểm khóa. |
+| `POST /api/v1/admin/parents/{parentUserId}/lock` | Nhận `{ "reason": "Lý do khóa" }`, dài 1–500 ký tự sau khi cắt khoảng trắng. Khóa tài khoản Active và trả bản ghi danh sách đã cập nhật. |
+| `POST /api/v1/admin/parents/{parentUserId}/unlock` | Mở khóa tài khoản Suspended và trả bản ghi danh sách đã cập nhật. |
+
+Gói hiện tại căn cứ vào chu kỳ Active tại thời điểm gọi. Tài khoản chỉ có chu kỳ đã hết hạn hoặc chu kỳ Scheduled thuộc gói `Free`.
+API chỉ trả số lượng hồ sơ trẻ, không trả tên, ảnh hay lịch sử đọc của trẻ.
+
+- **400** khi giá trị bộ lọc sai hoặc lý do khóa không hợp lệ.
+- **403** khi người gọi thiếu quyền.
+- **404** với thông báo “Không tìm thấy tài khoản phụ huynh” nếu ID không tồn tại, đã bị xóa hoặc thuộc role khác.
+- **409** khi khóa tài khoản đã khóa (“Tài khoản phụ huynh này đã bị khóa.”), khóa tài khoản chưa hoạt động (“Chỉ khóa được tài khoản đang hoạt động.”), hoặc mở khóa tài khoản đang không bị khóa (“Tài khoản phụ huynh này không bị khóa.”).
+
+Khóa thu hồi refresh token của phụ huynh, vô hiệu hóa access token cũ và kết thúc các phiên của trẻ. Các lượt vào qua cổng chung của trẻ bị từ chối trong thời gian khóa. Mã EasyLogin vẫn dùng được sau khi mở khóa và cả gia đình phải đăng nhập lại. Chu kỳ tiếp tục chạy, giao dịch vẫn được xử lý theo luồng hiện có. Nhật ký ghi `ParentAccountLocked` (lý do và số phiên trẻ đã kết thúc) hoặc `ParentAccountUnlocked`.

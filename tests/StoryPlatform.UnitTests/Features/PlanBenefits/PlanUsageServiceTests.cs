@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -16,6 +17,28 @@ public sealed class PlanUsageServiceTests
     private readonly InMemoryUnitOfWork _uow = new();
     private readonly PlanUsageService _sut;
     private int _nextId = 1;
+
+    [Theory]
+    [InlineData(PlanBenefitsDto.OpensRule, 4)]
+    [InlineData(PlanBenefitsDto.ReadsRule, 3)]
+    [InlineData(PlanBenefitsDto.NewStoriesRule, 1)]
+    public async Task CountLibraryUsage_UsesBenefitRuleAndPeriod(string rule, int expected)
+    {
+        Session(1, 10, Now.AddMinutes(-1));
+        Session(1, 10, Now);
+        Session(2, 10, Now.AddHours(1));
+        Session(1, 10, Now.AddDays(1));
+        Session(1, 11, Now.AddDays(1));
+        Session(1, 12, Now.AddDays(2));
+
+        var benefits = new PlanBenefitsDto
+        {
+            LibraryLimitRule = rule,
+            NewLibraryStoriesPeriodStart = Now,
+            NewLibraryStoriesResetsAt = Now.AddDays(2)
+        };
+        Assert.Equal(expected, await _sut.CountLibraryUsageAsync(OwnerId, benefits));
+    }
 
     [Fact]
     public async Task CountReads_SameStorySameDay_TwoChildrenThreeSessions_IsOne()

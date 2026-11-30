@@ -128,7 +128,8 @@ không còn được đọc. Admin cấp / điều chỉnh lượt cho từng t�
 |---|---|---|
 | Gói Đọc / Gói Sáng tạo | Chưa có gói hoặc gói đã hết | Chu kỳ mới 1 tháng từ lúc Paid; Gói Sáng tạo cấp 4 lượt |
 | Gói Sáng tạo | Đang có Gói Đọc | Nâng gói ngay: chu kỳ mới 1 tháng, 4 lượt; ngày Gói Đọc còn lại không quy đổi; lượt Add-on còn dư chuyển sang chu kỳ mới |
-| Các trường hợp khác khi đang có gói | Gia hạn sớm, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
+| Gói Đọc | Đang có Gói Đọc **đã hết lượt đọc thư viện** của chu kỳ | Kích hoạt ngay (mục 4.1): chu kỳ cũ `Superseded`, chu kỳ vừa mua chạy 1 tháng từ lúc Paid với hạn mức của giao dịch mới |
+| Các trường hợp khác khi đang có gói | Gia hạn sớm khi còn lượt, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
 | Add-on | Đang có gói | +2 lượt, hết hạn cùng ngày kết thúc chu kỳ |
 | Add-on | Gói vừa hết lúc tiền về | +2 lượt, dùng trong 1 tháng từ lúc Paid |
 
@@ -143,6 +144,26 @@ Worker `SubscriptionCycleWorker` chạy mỗi 15 phút (`Payments:SubscriptionCy
 - Chu kỳ đã gia hạn sớm đến ngày bắt đầu → kích hoạt; Gói Sáng tạo được cấp 4 lượt mới.
 - Gói còn không quá 3 ngày và chưa gia hạn → thông báo `SubscriptionExpiring` (type 32), mỗi chu kỳ một lần.
   Payload: `{ "subscriptionId": 12, "planName": "Gói Sáng tạo", "endAt": "2026-12-10T03:00:00Z" }`.
+
+### 4.1 Kích hoạt sớm khi hết lượt đọc thư viện (bổ sung 30/11/2026)
+
+Khi chu kỳ `Active` có giới hạn lượt đọc thư viện theo chu kỳ (Gói Đọc) **đã dùng hết lượt**, gồm cả hạn mức riêng do Admin
+đặt, và tài khoản **có chu kỳ `Scheduled`** đã thanh toán, thì chu kỳ chờ sớm nhất được kích hoạt ngay:
+
+- chu kỳ đang chạy chuyển `Superseded`;
+- chu kỳ chờ chuyển `Active`, `startAt` = lúc kích hoạt, `endAt` = lúc kích hoạt + 1 tháng; lượt đọc thư viện đếm lại từ 0
+  theo hạn mức của giao dịch đó;
+- các chu kỳ chờ còn lại dời nối tiếp; lượt AI của chu kỳ được cấp một lần.
+
+Hệ thống xét ở hai thời điểm:
+
+1. Khi giao dịch gia hạn Gói Đọc chuyển Paid (mục 3).
+2. Khi trẻ gọi `POST /child/reading/sessions` mở truyện thư viện mà vừa chạm giới hạn. Nếu kích hoạt được, phiên đọc
+   được tạo bình thường thay vì trả 403. Nhờ vậy, chu kỳ đã mua trước khi có luật này cũng tự kích hoạt ở lần mở truyện
+   kế tiếp.
+
+Chu kỳ còn lượt thì không kích hoạt: gia hạn sớm vẫn nối sau, không mất ngày. Gói Sáng tạo không giới hạn lượt nên không
+áp dụng. Thao tác dùng khóa tài khoản chung với luồng mở truyện và luồng thanh toán, nên không kích hoạt hai lần.
 
 Thông báo `PaymentConfirmed` (type 17) không đổi.
 
@@ -308,6 +329,7 @@ Trả tổng của kỳ và `stories[]`, mỗi truyện gồm:
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
+| `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 200) |
 | `totalValidReadsAllCreators` | Tổng lượt đọc hợp lệ của mọi Creator trong kỳ |
 | `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi |
 | `estimatedEarningsVnd` | `myValidReads × creatorFundVnd ÷ totalValidReadsAllCreators`, làm tròn xuống đến đồng |
@@ -331,9 +353,11 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
    thành sớm nhất, nên đọc lại truyện yêu thích trong ngày vẫn được tính), và tối đa `validReadsPerChildPerDay` lượt
    mỗi ngày trên mọi truyện (mặc định 10). "Ngày" ở đây tính theo giờ Việt Nam. Admin đổi được ở mục 10.2.
 7. Truyện bị gỡ vì vi phạm trong kỳ mất toàn bộ lượt đọc hợp lệ của kỳ đó; truyện bị gỡ sau kỳ vẫn giữ lượt của kỳ.
-8. *(Đã bỏ ngày 30/11/2026.)* Không còn giới hạn theo tài khoản phụ huynh; lượt hợp lệ chỉ giới hạn theo từng trẻ ở
-   điều 6. Khi chốt kỳ, các lượt ở phần ngày giờ Việt Nam nằm trước đầu kỳ vẫn trừ vào hạn mức ngày của trẻ, nên một
-   ngày vắt qua hai kỳ không bị tính trùng.
+8. Sau giới hạn theo trẻ ở điều 6, mỗi tài khoản phụ huynh được tính tối đa `validReadsPerFamilyPerMonth` lượt
+   (mặc định 200, Admin đổi được ở mục 10.2) mỗi tháng dương lịch theo giờ Việt Nam, gộp mọi hồ sơ trẻ và mọi truyện.
+   Giữ các lượt hoàn thành sớm nhất. Nếu trùng thời điểm, ưu tiên mã truyện nhỏ hơn rồi mã hồ sơ trẻ nhỏ hơn. Khi chốt
+   giữa tháng, các lượt đã dùng từ đầu tháng vẫn trừ vào hạn mức và chỉ các lượt hoàn thành trong kỳ mới được tính
+   vào kỳ đó. (Giới hạn này bị bỏ ngày 30/11/2026 rồi được khôi phục cùng ngày với mặc định 200.)
 9. **Đọc hết truyện.** Trong cùng phiên, trẻ đã xem mọi trang của phiên bản truyện trừ trang đầu, căn cứ vào sự kiện
    `PageViewed` ghi khi lưu tiến độ (`PUT .../progress`). Trang đầu không bắt buộc vì nó hiện ngay khi mở truyện mà
    không có lần lưu tiến độ. Truyện 1 trang chỉ cần phiên `Completed`. Phiên không có `StoryVersionId` không được tính.
@@ -474,6 +498,7 @@ và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không gi�
 | `minimumReadSeconds` | 60 | Thời gian đọc tối thiểu của lượt đọc hợp lệ (1–3600) |
 | `validReadsPerStoryPerChildPerDay` | 3 | Lượt hợp lệ tối đa mỗi truyện của một trẻ mỗi ngày (1–10). Bỏ trống thì giữ giá trị cũ |
 | `validReadsPerChildPerDay` | 10 | Lượt hợp lệ tối đa của một trẻ mỗi ngày (1–100). Bỏ trống thì giữ giá trị cũ |
+| `validReadsPerFamilyPerMonth` | 200 | Lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (1–3000). Bỏ trống thì giữ giá trị cũ |
 | `trialAiCredits` | 1 | Lượt AI dùng thử |
 | `freeMaxChildProfiles` | 1 | Mức Miễn phí: số hồ sơ trẻ (≥ 1) |
 | `freeWeeklyNewLibraryStories` | 7 | Hạn mức lượt đọc thư viện mỗi tuần của mức Miễn phí (null = không giới hạn) |

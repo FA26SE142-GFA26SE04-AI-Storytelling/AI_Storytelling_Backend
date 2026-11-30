@@ -1,6 +1,6 @@
 # Bỏ giới hạn "số lượt mỗi gia đình / tháng" của lượt đọc hợp lệ — thiết kế
 
-Ngày: 2026-11-30 · Trạng thái: đã triển khai (Codex), Claude đã review và chạy test; chờ chủ repo commit
+Ngày: 2026-11-30 · Trạng thái: đã triển khai (PR 243), **sau đó bị đảo ngược** bởi `2026-11-30-restore-family-monthly-valid-read-limit-design.md` (giới hạn gia đình được khôi phục, mặc định 200).
 
 Nối tiếp:
 - `2026-11-29-valid-read-repeat-and-admin-limits-design.md` (gọi tắt là "spec 11-29").

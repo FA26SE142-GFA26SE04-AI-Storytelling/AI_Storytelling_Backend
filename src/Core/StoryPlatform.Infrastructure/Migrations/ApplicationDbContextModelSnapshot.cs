@@ -4238,6 +4238,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(10);
 
+                    b.Property<int>("ValidReadsPerFamilyPerMonth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(200);
+
                     b.Property<int>("ValidReadsPerStoryPerChildPerDay")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -4255,7 +4260,7 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_plan_settings_min_read_seconds", "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
 
-                            t.HasCheckConstraint("CK_plan_settings_valid_read_limits", "\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND 10 AND \"ValidReadsPerChildPerDay\" BETWEEN 1 AND 100");
+                            t.HasCheckConstraint("CK_plan_settings_valid_read_limits", "\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND 10 AND \"ValidReadsPerChildPerDay\" BETWEEN 1 AND 100 AND \"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND 3000");
                         });
 
                     b.HasData(
@@ -4286,6 +4291,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             ReadingFundPercent = 30,
                             TrialAiCredits = 1,
                             ValidReadsPerChildPerDay = 10,
+                            ValidReadsPerFamilyPerMonth = 200,
                             ValidReadsPerStoryPerChildPerDay = 3
                         });
                 });

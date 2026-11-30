@@ -20,6 +20,7 @@ public class PlanSettingsDto
     public int MinimumReadSeconds { get; set; }
     public int ValidReadsPerStoryPerChildPerDay { get; set; }
     public int ValidReadsPerChildPerDay { get; set; }
+    public int ValidReadsPerFamilyPerMonth { get; set; }
     /// <summary>Lượt AI dùng thử cấp một lần khi có hồ sơ trẻ Active đầu tiên.</summary>
     public int TrialAiCredits { get; set; }
     public int FreeMaxChildProfiles { get; set; }
@@ -58,6 +59,7 @@ public class UpdatePlanSettingsRequestDto
     public int MinimumReadSeconds { get; set; }
     public int? ValidReadsPerStoryPerChildPerDay { get; set; }
     public int? ValidReadsPerChildPerDay { get; set; }
+    public int? ValidReadsPerFamilyPerMonth { get; set; }
     public int TrialAiCredits { get; set; }
     public int FreeMaxChildProfiles { get; set; }
     public int? FreeWeeklyNewLibraryStories { get; set; }

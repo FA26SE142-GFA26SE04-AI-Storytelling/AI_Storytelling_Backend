@@ -136,7 +136,7 @@ public sealed class Luong5ModeratorSchemaModelTests
     }
 
     [Fact]
-    public void ReadingRoadmap_enforces_single_published_per_age_and_category_and_single_open_clone()
+    public void ReadingRoadmap_allows_many_published_per_age_and_category_and_single_open_clone()
     {
         using var context = CreateModelOnlyContext();
         var entity = context.Model.FindEntityType(typeof(ReadingRoadmap))!;
@@ -144,9 +144,14 @@ public sealed class Luong5ModeratorSchemaModelTests
         Assert.Equal("reading_roadmaps", entity.GetTableName());
         Assert.Equal(RoadmapTemplateStatus.Draft, entity.FindProperty(nameof(ReadingRoadmap.Status))!.GetDefaultValue());
 
-        var published = Assert.Single(entity.GetIndexes(), i => i.IsUnique &&
+        Assert.DoesNotContain(entity.GetIndexes(), i => i.IsUnique &&
             i.Properties.Select(p => p.Name).SequenceEqual(new[] { "AgeBand", "MainCategoryId" }));
-        Assert.Contains("Published", published.GetFilter());
+        Assert.Equal(500, entity.FindProperty(nameof(ReadingRoadmap.OutcomeGoal))!.GetMaxLength());
+
+        var skills = context.Model.FindEntityType(typeof(ReadingRoadmapSkill))!;
+        Assert.Equal("reading_roadmap_skills", skills.GetTableName());
+        Assert.Single(skills.GetIndexes(), i => i.IsUnique &&
+            i.Properties.Select(p => p.Name).SequenceEqual(new[] { "ReadingRoadmapId", "SkillCode" }));
 
         var clone = Assert.Single(entity.GetIndexes(), i => i.IsUnique &&
             i.Properties.Select(p => p.Name).SequenceEqual(new[] { "ClonedFromId" }));

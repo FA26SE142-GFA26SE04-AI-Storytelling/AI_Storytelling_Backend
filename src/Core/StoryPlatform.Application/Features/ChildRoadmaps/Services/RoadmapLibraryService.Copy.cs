@@ -135,6 +135,16 @@ public partial class RoadmapLibraryService
             return SkippedChild(childId, ChildRoadmapSkipCodes.ProfileInactive);
         }
 
+        var alreadyEnrolled = await _unitOfWork.Repository<ChildRoadmapEnrollment>().ExistsAsync(
+            enrollment => enrollment.ChildProfileId == childId && !enrollment.IsDeleted
+                          && enrollment.ReadingRoadmapId == context.Roadmap.Id
+                          && (enrollment.Status == ChildRoadmapEnrollmentStatus.NotStarted
+                              || enrollment.Status == ChildRoadmapEnrollmentStatus.InProgress), cancellationToken);
+        if (alreadyEnrolled)
+        {
+            return SkippedChild(childId, ChildRoadmapSkipCodes.AlreadyEnrolled);
+        }
+
         var existing = await _unitOfWork.Repository<ChildRoadmapItem>().FindAsync(
             item => item.ChildProfileId == childId
                     && (item.Status == ChildRoadmapItemStatus.Waiting || item.Status == ChildRoadmapItemStatus.Open),
@@ -180,6 +190,12 @@ public partial class RoadmapLibraryService
             plan.Warnings.Add("reading_level_outside_range");
         }
 
+        var childProfile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childId, cancellationToken);
+        if (context.Roadmap.TargetAge is int targetAge && childProfile?.Age is int childAge && childAge != targetAge)
+        {
+            plan.Warnings.Add("target_age_mismatch");
+        }
+
         if (plan.Steps.All(step => step.Action == "Skip"))
         {
             plan.Outcome = "Skipped";
@@ -207,22 +223,54 @@ public partial class RoadmapLibraryService
             return plan;
         }
 
-        var steps = plan.Steps.Where(step => step.Action == "Copy")
-            .Select(step => new NewRoadmapStep(step.StoryId, step.Days, null)).ToList();
-
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
             await _unitOfWork.AcquireTransactionLockAsync(-childId, cancellationToken);
-            await _inserter.InsertAsync(new InsertRequest(
+            // Recheck under the child lock because preview may have become stale.
+            plan = await PlanForChildAsync(actorUserId, childId, context, cancellationToken);
+            if (plan.Outcome != "Copy")
+            {
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                return plan;
+            }
+
+            var steps = plan.Steps.Where(step => step.Action == "Copy").Select(step =>
+            {
+                var templateItem = context.Items.First(item => item.StoryId == step.StoryId);
+                return new NewRoadmapStep(step.StoryId, step.Days, null, templateItem.Phase, templateItem.FocusInteractionType);
+            }).ToList();
+            var enrollment = new ChildRoadmapEnrollment
+            {
+                ChildProfileId = childId, ReadingRoadmapId = context.Roadmap.Id,
+                Status = ChildRoadmapEnrollmentStatus.NotStarted,
+                EnrolledByUserId = actorUserId, EnrolledAt = DateTime.UtcNow
+            };
+            await _unitOfWork.Repository<ChildRoadmapEnrollment>().AddAsync(enrollment, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var inserted = await _inserter.InsertAsync(new InsertRequest(
                 childId,
                 actorUserId,
                 steps,
                 position,
                 ChildRoadmapItemSource.TemplateCopy,
                 context.Roadmap.Id,
-                MoveExisting: false), cancellationToken);
+                MoveExisting: false, EnrollmentId: enrollment.Id), cancellationToken);
+            if (!inserted.Any(step => step.Created))
+            {
+                var tracked = await _unitOfWork.Repository<ChildRoadmapEnrollment>().GetByIdAsync(enrollment.Id, cancellationToken);
+                tracked!.Status = ChildRoadmapEnrollmentStatus.Cancelled;
+                tracked.CancelledAt = DateTime.UtcNow;
+                _unitOfWork.Repository<ChildRoadmapEnrollment>().Update(tracked);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                plan.Outcome = "Skipped";
+                plan.SkipCode = RoadmapLibrarySkipCodes.NoValidStory;
+                plan.Message = "Bộ này không có truyện nào chép được cho bé.";
+                return plan;
+            }
             await _advancer.AdvanceAsync(childId, cancellationToken);
+            plan.EnrollmentId = enrollment.Id;
             await _auditLogWriter.LogAsync(
                 actorUserId,
                 "ChildRoadmapTemplateCopied",
@@ -231,6 +279,7 @@ public partial class RoadmapLibraryService
                 beforeState: null,
                 afterState: new
                 {
+                    enrollmentId = enrollment.Id,
                     roadmapId = context.Roadmap.Id,
                     copied = steps.Select(step => step.StoryId).ToList(),
                     skipped = plan.Steps.Where(step => step.Action == "Skip")
@@ -300,6 +349,7 @@ public partial class RoadmapLibraryService
         ChildRoadmapSkipCodes.TooLong => "Truyện dài hơn mức cho phép của bé này.",
         ChildRoadmapSkipCodes.StoryUnavailable => "Truyện đã bị gỡ khỏi thư viện hoặc không còn đọc được.",
         ChildRoadmapSkipCodes.AlreadyInRoadmap => "Truyện đã có trong lộ trình của con.",
+        ChildRoadmapSkipCodes.AlreadyEnrolled => "Bé đang học lộ trình này rồi.",
         _ => "Không chép được truyện này cho bé."
     };
 }

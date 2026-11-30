@@ -1028,6 +1028,8 @@ public class ChildReadingServiceTests
         _h.Stories.Add(roadmap.Stories.Single(s => s.Id == 11));
         _h.UnitOfWork.Setup(u => u.Repository<ChildRoadmapItem>())
             .Returns(roadmap.UnitOfWork.Object.Repository<ChildRoadmapItem>());
+        _h.UnitOfWork.Setup(u => u.Repository<ChildRoadmapEnrollment>())
+            .Returns(roadmap.UnitOfWork.Object.Repository<ChildRoadmapEnrollment>());
         if (retake) _h.AddSession(SessionStatus.Completed);
         var session = _h.AddSession();
         var recorder = new ChildRoadmapProgressRecorder(_h.UnitOfWork.Object,

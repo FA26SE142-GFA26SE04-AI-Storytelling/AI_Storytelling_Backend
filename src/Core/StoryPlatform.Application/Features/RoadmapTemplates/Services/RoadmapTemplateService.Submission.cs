@@ -3,6 +3,10 @@ using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
 
@@ -17,7 +21,7 @@ public partial class RoadmapTemplateService
                 item => item.ReadingRoadmapId == roadmap.Id, cancellationToken: cancellationToken))
             .OrderBy(item => item.Position).ToList();
         var failing = (await _checker.EvaluateAsync(roadmap, items, cancellationToken))
-            .Where(check => !check.Passed).ToList();
+            .Where(check => !check.Passed && !check.IsWarning).ToList();
         if (failing.Count > 0)
         {
             throw new BadRequestException(
@@ -37,7 +41,18 @@ public partial class RoadmapTemplateService
         }
 
         var now = DateTime.UtcNow;
+        var recipients = _notificationService is not null
+                         && await _accessPolicy.RoleHoldsAsync(RoleCodes.Moderator, Permissions.Review.Roadmap,
+                             cancellationToken)
+            ? await _unitOfWork.Repository<UserAccount>().FindAsync(
+                user => user.Role == UserRole.Moderator && user.Id != actor.Id
+                        && user.Status == AccountStatus.Active && !user.IsDeleted
+                        && (user.LockedUntil == null || user.LockedUntil <= now),
+                cancellationToken: cancellationToken)
+            : [];
+
         ModerationItem queued;
+        var notices = new List<(int RecipientId, NotificationDto Notification)>();
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -89,12 +104,48 @@ public partial class RoadmapTemplateService
                     storyCount = items.Count
                 },
                 cancellationToken: cancellationToken);
+
+            if (_notificationService is not null && recipients.Count > 0)
+            {
+                var payload = JsonSerializer.Serialize(new
+                {
+                    itemId = queued.Id,
+                    itemType = ModerationItemType.RoadmapTemplateReview.ToString(),
+                    roadmapId = roadmap.Id,
+                    roadmapName = roadmap.Name,
+                    submittedByUserId = actor.Id
+                });
+                foreach (var recipient in recipients)
+                {
+                    var notice = await _notificationService.CreateStoredAsync(
+                        recipient.Id, NotificationType.RoadmapTemplateReviewRequested, payload,
+                        cancellationToken);
+                    notices.Add((recipient.Id, notice));
+                }
+            }
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_notificationPublisher is not null)
+        {
+            foreach (var (recipientId, notice) in notices)
+            {
+                try
+                {
+                    await _notificationPublisher.PublishAsync(recipientId, notice, cancellationToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex,
+                        "Roadmap review notification stored but realtime delivery failed for item {ItemId} and moderator {RecipientId}",
+                        queued.Id, recipientId);
+                }
+            }
         }
 
         return new RoadmapSubmitResultDto

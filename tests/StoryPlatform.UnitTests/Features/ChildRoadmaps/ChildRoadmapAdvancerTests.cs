@@ -22,6 +22,19 @@ public class ChildRoadmapAdvancerTests
     private ChildRoadmapItem Item(int id) => _h.Items.Single(item => item.Id == id);
 
     [Fact]
+    public async Task Advance_OpeningTheFirstStoryOfAnEnrollment_StartsIt()
+    {
+        _h.AddEnrollment(1, Child, 1);
+        _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Waiting).EnrollmentId = 1;
+
+        await _sut.AdvanceAsync(Child);
+
+        var enrollment = Assert.Single(_h.Enrollments);
+        Assert.Equal(ChildRoadmapEnrollmentStatus.InProgress, enrollment.Status);
+        Assert.NotNull(enrollment.StartedAt);
+    }
+
+    [Fact]
     public async Task AdvanceAsync_OpensTheFirstWaitingStepByPosition()
     {
         _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Waiting, position: 2);

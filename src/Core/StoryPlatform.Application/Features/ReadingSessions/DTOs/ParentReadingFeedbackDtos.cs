@@ -33,6 +33,8 @@ public sealed record ParentListeningChoiceDto(int? SelectedOptionId, string? Ans
     public IReadOnlyList<ParentListeningPlacementDto> Placements { get; init; } = [];
     public bool? Truth { get; init; }
     public int? ActionTargetOptionId { get; init; }
+    /// <summary>Chữ của thẻ ActionTargetOptionId (Nối nguyên nhân: thẻ "vì sao" bé đã nối; Làm theo lời: vật đích).</summary>
+    public string? TargetText { get; init; }
     public IReadOnlyList<int>? OrderedOptionIds { get; init; }
 }
 
@@ -40,6 +42,9 @@ public sealed record ParentListeningTapDto(double X, double Y, bool? IsMatch, Da
 public sealed record ParentListeningPlacementDto(int EdgeIndex, int CardOptionId, string? CardText, bool? Matched)
 {
     public string? SlotKey { get; init; }
+    /// <summary>Bản đồ quan hệ: tên hai đầu của đường nối EdgeIndex (hiện "A — B" thay vì "Đường nối n").</summary>
+    public string? FromName { get; init; }
+    public string? ToName { get; init; }
     public string? Positive { get; init; }
     public string? Limitation { get; init; }
 }

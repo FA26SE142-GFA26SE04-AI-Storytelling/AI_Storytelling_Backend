@@ -108,3 +108,20 @@ INSERT INTO story_versions (
 VALUES
     (903, 903, 1, 'Lan và Minh đưa giỏ qua suối', E'Sáng sớm, Lan đến bến trước Minh. Sau Lan, Minh mang giỏ tre tới bến. Cuối cùng, Lan và Minh đếm ba tấm ván. Lan mặc áo đỏ. Minh mặc áo xanh. Lan và Minh đều đội mũ, đều thích giúp bạn.\n\nLan cần đưa giỏ qua suối. Minh chỉ có ba tấm ván và một cuộn dây. Lan gọi người lớn giúp. Minh đứng chờ trên bờ. Lan và Minh muốn giữ giỏ khô.\n\nLan lấy dây trong giỏ. Minh mang ván tới bờ. Lan nhờ bác thợ kiểm tra dây. Minh nhờ bác thợ kiểm tra ván. Lan và Minh nghe lời bác thợ.\n\nLan đặt tấm ván xuống nước. Minh kéo dây giữ ván. Nhờ dây giữ, tấm ván đứng yên. Lan đặt giỏ lên ván vững. Lan và Minh thấy giỏ vẫn khô.\n\nLan kéo giỏ về bờ. Minh đỡ giỏ bằng hai tay. Lan và Minh cùng mang giỏ tới nhà. Lan cảm ơn bác thợ. Minh cất dây gọn gàng.\n\nLan và Minh vui vì biết chờ người lớn và cùng nhau giải quyết khó khăn.', 'Lan và Minh đến bến', 'Hai bạn nhờ người lớn và giữ giỏ khô', 'Cùng mang giỏ về nhà', 'Chờ người lớn và cùng nhau giải quyết khó khăn', 4.000, 75.000, 96.000, 'Initial', NULL, 3, NOW() - INTERVAL '1 day', true, NOW() - INTERVAL '1 day', false, 1, NULL)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Current versions for the six public roadmap authoring candidates.
+INSERT INTO story_versions (
+    "Id", "StoryId", "VersionNo", "Title", "Content", "OutlineOpening",
+    "OutlineDevelopment", "OutlineEnding", "Lesson", "ReadabilityFkgl", "ReadabilityFre",
+    "SafetyScore", "EditType", "EditorUserId", "IsCurrent", "CreatedAt", "IsDeleted",
+    "AudienceRevision", "BaseVersionId"
+)
+SELECT fixture.id, fixture.id, 1, story."Title", source."Content", source."OutlineOpening",
+       source."OutlineDevelopment", source."OutlineEnding", source."Lesson",
+       source."ReadabilityFkgl", source."ReadabilityFre", source."SafetyScore",
+       'Initial', 13, true, NOW() - INTERVAL '5 days', false, 1, NULL
+FROM (VALUES (2000, 902), (2001, 902), (2002, 902),
+             (2003, 903), (2004, 903), (2005, 903)) AS fixture(id, source_id)
+JOIN story_versions AS source ON source."Id" = fixture.source_id
+JOIN stories AS story ON story."Id" = fixture.id
+ON CONFLICT ("Id") DO NOTHING;

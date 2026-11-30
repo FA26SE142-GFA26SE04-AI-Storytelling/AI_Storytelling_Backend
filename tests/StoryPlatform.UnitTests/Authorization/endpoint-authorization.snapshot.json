@@ -415,6 +415,24 @@
   "ChildRoadmapController.AddStory#POST stories": [
     "User"
   ],
+  "ChildRoadmapController.CancelEnrollment#POST {childProfileId:int}/enrollments/{enrollmentId:int}/cancel": [
+    "User"
+  ],
+  "ChildRoadmapController.GetEnrollment#GET {childProfileId:int}/enrollments/{enrollmentId:int}": [
+    "User"
+  ],
+  "ChildRoadmapController.ListEnrollments#GET {childProfileId:int}/enrollments": [
+    "User"
+  ],
+  "ChildRoadmapController.GetSkills#GET {childProfileId:int}/skills": [
+    "User"
+  ],
+  "ChildRoadmapController.GetEnrollmentReport#GET {childProfileId:int}/enrollments/{enrollmentId:int}/report": [
+    "User"
+  ],
+  "ChildRoadmapController.GetRecommendations#GET {childProfileId:int}/recommendations": [
+    "User"
+  ],
   "ChildRoadmapController.Clear#DELETE {childProfileId:int}/items": [
     "User"
   ],
@@ -1740,6 +1758,10 @@
     "Moderator"
   ],
   "RoadmapTemplateController.Get#GET {id:int}": [
+    "Administrator",
+    "Moderator"
+  ],
+  "RoadmapTemplateController.GetSkills#GET skills": [
     "Administrator",
     "Moderator"
   ],

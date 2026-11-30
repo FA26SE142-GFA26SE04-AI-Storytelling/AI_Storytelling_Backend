@@ -1,3 +1,5 @@
+using StoryPlatform.Domain.Enums;
+
 namespace StoryPlatform.Domain.Entities;
 
 public class ReadingRoadmapItem : BaseEntity
@@ -12,4 +14,8 @@ public class ReadingRoadmapItem : BaseEntity
 
     /// <summary>null = dùng ReadingRoadmap.DefaultDaysPerStory.</summary>
     public int? Days { get; set; }
+    /// <summary>Giai đoạn sư phạm Làm quen / Rèn luyện / Vận dụng (khác "chặng" trên bản đồ của bé).</summary>
+    public RoadmapPhase? Phase { get; set; }
+    /// <summary>Tương tác trọng tâm của truyện trong lộ trình; phải thuộc kỹ năng của bộ.</summary>
+    public ListeningInteractionType? FocusInteractionType { get; set; }
 }

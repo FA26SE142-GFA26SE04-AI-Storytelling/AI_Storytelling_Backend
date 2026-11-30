@@ -1,6 +1,48 @@
 using System.Text.Json.Serialization;
+using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 
 namespace StoryPlatform.Application.Features.ChildRoadmaps;
+
+public class ChildRoadmapEnrollmentDto
+{
+    public int Id { get; set; }
+    public int ChildProfileId { get; set; }
+    public int RoadmapId { get; set; }
+    public string RoadmapName { get; set; } = string.Empty;
+    public int? TargetAge { get; set; }
+    public RoadmapDomainDto? Domain { get; set; }
+    public List<RoadmapSkillDto> Skills { get; set; } = new();
+    public string? OutcomeGoal { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public DateTime EnrolledAt { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+    public DateTime? CancelledAt { get; set; }
+
+    /// <summary>Số truyện của đăng ký không tính truyện đã bỏ qua hoặc gỡ.</summary>
+    public int TotalCount { get; set; }
+    public int CompletedCount { get; set; }
+    public int SkippedCount { get; set; }
+    public int RemovedCount { get; set; }
+}
+
+public class ChildRoadmapEnrollmentStoryDto
+{
+    public int ItemId { get; set; }
+    public int StoryId { get; set; }
+    public string? Title { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public int Position { get; set; }
+    public string? Phase { get; set; }
+    public string? FocusInteractionType { get; set; }
+    public DateTime? OpenedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
+}
+
+public class ChildRoadmapEnrollmentDetailDto : ChildRoadmapEnrollmentDto
+{
+    public List<ChildRoadmapEnrollmentStoryDto> Stories { get; set; } = new();
+}
 
 public enum RoadmapInsertPosition
 {
@@ -21,6 +63,7 @@ public static class ChildRoadmapPolicy
 
 public static class ChildRoadmapSkipCodes
 {
+    public const string AlreadyEnrolled = "already_enrolled";
     public const string NoPermission = "no_permission";
     public const string ProfileInactive = "profile_inactive";
     public const string NoAccessToStory = "no_access_to_story";

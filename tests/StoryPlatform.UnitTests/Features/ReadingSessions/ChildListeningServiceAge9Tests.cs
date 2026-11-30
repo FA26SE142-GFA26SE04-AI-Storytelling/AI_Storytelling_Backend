@@ -91,6 +91,9 @@ public sealed class ChildListeningServiceAge9Tests
         Assert.Equal(1, second.CorrectSentenceIndex);
         Assert.Equal(921, second.CorrectOptionId);
         Assert.NotNull(second.SourceSpan);
+        Assert.NotNull(second.SourceSceneIndex);
+        var scene = _h.Scenes.Single(x => x.SceneIndex == second.SourceSceneIndex);
+        Assert.Equal(second.SourceSpan!.Start - scene.TextRangeStart, second.SourceSceneSpan!.Start);
     }
 
     [Fact]
@@ -108,6 +111,23 @@ public sealed class ChildListeningServiceAge9Tests
         Assert.True(result.Matched);
         Assert.Equal([932, 933, 934], result.ModelKeptOptionIds);
         Assert.Equal(3, result.ModelSentenceAudioUrls!.Count);
+    }
+
+    [Fact]
+    public async Task Editor_KeepingTooManySentences_GetsTheTooLongLineWithAudio()
+    {
+        var interaction = Add(93, T.StoryEditor, x => x.SourceQuote = "Một. Hai. Ba. Bốn.");
+        Option(931, 93, 1, "Một.");
+        Option(932, 93, 2, "Hai.", true, feedback: "Ý chính thứ nhất.");
+        Option(933, 93, 3, "Ba.", true, feedback: "Ý chính thứ hai.");
+        Option(934, 93, 4, "Bốn.", true, feedback: "Ý chính thứ ba.");
+        _h.AddListeningMedia(interaction);
+
+        var result = await Submit(93, new() { KeptOptionIds = [931, 932, 933, 934] });
+        Assert.True(result.TooLong);
+        Assert.True(result.CanRetry);
+        Assert.Equal("Đoạn còn dài quá, mình bỏ bớt một câu nữa nhé.", result.Feedback);
+        Assert.Equal("listen-93-i-tooLong.mp3", result.FeedbackAudioUrl);
     }
 
     [Fact]

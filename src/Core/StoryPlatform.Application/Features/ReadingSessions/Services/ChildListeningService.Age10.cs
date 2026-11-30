@@ -94,8 +94,40 @@ public partial class ChildListeningService
         return values;
     }
 
-    private static ListeningInteractionOption[] Age10Cards(ListeningContext context) =>
-        context.Options.Where(o => o.Role == ListeningOptionRole.Card).OrderBy(o => o.SortOrder).ToArray();
+    private static ListeningInteractionOption[] Age10Cards(ListeningContext context) => Age10Cards(context.Options);
+
+    private static ListeningInteractionOption[] Age10Cards(IReadOnlyList<ListeningInteractionOption> options) =>
+        options.Where(o => o.Role == ListeningOptionRole.Card).OrderBy(o => o.SortOrder).ToArray();
+
+    /// <summary>
+    /// Lần thử gần nhất của bé ở các loại ghép thẻ, kèm đúng/sai từng ô (cùng cách chấm như lúc trả lời),
+    /// để content khoá lại các ô đã đúng khi bé mở lại giữa chừng.
+    /// </summary>
+    internal static ReadingPreviousAttemptDto? PreviousAttemptFor(ListeningInteraction interaction,
+        IReadOnlyList<ListeningInteractionOption> options, IReadOnlyList<ListeningInteractionAttempt> attempts)
+    {
+        if (attempts.Count == 0 || interaction.Type is not (ListeningInteractionType.RelationshipMap or ListeningInteractionType.CompareTable
+            or ListeningInteractionType.ConsequenceChain or ListeningInteractionType.ParallelTracks)) return null;
+        var placements = ReadAge10Placements(attempts[^1]);
+        if (placements.Count == 0) return null;
+        Func<PlacementDto, bool> matched;
+        if (interaction.Type == ListeningInteractionType.RelationshipMap)
+        {
+            var map = RelationMap.TryParse(interaction.RelationsJson);
+            if (map is null) return null;
+            var cards = options.Where(option => option.Role == ListeningOptionRole.Card).ToArray();
+            var grades = map.Grade(placements.ToDictionary(value => value.EdgeIndex,
+                value => Array.FindIndex(cards, card => card.Id == value.CardOptionId)));
+            matched = value => grades[value.EdgeIndex];
+        }
+        else
+        {
+            var grades = Age10PlacementGrades(interaction, options, placements);
+            matched = value => grades.GetValueOrDefault(PlacementIdentity(interaction.Type, value));
+        }
+        return new ReadingPreviousAttemptDto(attempts.Count, placements
+            .Select(value => new ReadingPlacementResultDto(value.EdgeIndex, value.SlotKey, value.CardOptionId, matched(value))).ToList());
+    }
 
     private static IReadOnlyList<PlacementDto> ReadAge10Placements(ListeningInteractionAttempt attempt) =>
         JsonSerializer.Deserialize<List<PlacementDto>>(attempt.AnswerText ?? "[]") ?? [];
@@ -108,22 +140,26 @@ public partial class ChildListeningService
             cards.Select((card, index) => (card, index)).Where(x => x.card.IsMatch).Select(x => x.index + 1).ToHashSet(), chosen);
     }
 
-    private static IReadOnlyDictionary<string, bool> Age10PlacementGrades(ListeningContext context, IReadOnlyList<PlacementDto> placements)
+    private static IReadOnlyDictionary<string, bool> Age10PlacementGrades(ListeningContext context, IReadOnlyList<PlacementDto> placements) =>
+        Age10PlacementGrades(context.Interaction, context.Options, placements);
+
+    private static IReadOnlyDictionary<string, bool> Age10PlacementGrades(ListeningInteraction interaction,
+        IReadOnlyList<ListeningInteractionOption> options, IReadOnlyList<PlacementDto> placements)
     {
-        var cards = Age10Cards(context);
-        if (context.Interaction.Type == ListeningInteractionType.CompareTable)
+        var cards = Age10Cards(options);
+        if (interaction.Type == ListeningInteractionType.CompareTable)
         {
             var grades = CompareGrader.Grade(cards.ToDictionary(c => c.Id, c => c.CorrectOrder!.Value),
                 placements.ToDictionary(p => p.CardOptionId, p => SlotNumber(p.SlotKey!)));
             return grades.ToDictionary(x => x.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), x => x.Value);
         }
-        if (context.Interaction.Type == ListeningInteractionType.ConsequenceChain)
+        if (interaction.Type == ListeningInteractionType.ConsequenceChain)
         {
             var ordered = placements.OrderBy(p => SlotNumber(p.SlotKey!)).ToArray();
             var grade = ChainGrader.Grade(cards.Where(c => c.IsMatch).ToDictionary(c => c.Id, c => c.CorrectOrder!.Value), ordered.Select(p => p.CardOptionId).ToArray());
             return ordered.Select((p, index) => (p, index)).ToDictionary(x => x.p.SlotKey!, x => grade[x.index]);
         }
-        return ParallelTracksDefinition.TryParse(context.Interaction.LayoutJson)!.Grade(placements.ToDictionary(p => p.SlotKey!,
+        return ParallelTracksDefinition.TryParse(interaction.LayoutJson)!.Grade(placements.ToDictionary(p => p.SlotKey!,
             p => Array.FindIndex(cards, card => card.Id == p.CardOptionId) + 1));
     }
 

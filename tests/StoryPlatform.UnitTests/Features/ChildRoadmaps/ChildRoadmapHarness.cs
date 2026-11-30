@@ -11,6 +11,46 @@ namespace StoryPlatform.UnitTests.Features.ChildRoadmaps;
 /// <summary>Dữ liệu giả trong bộ nhớ cho lộ trình của trẻ (WF-L4A).</summary>
 public sealed class ChildRoadmapHarness
 {
+    public ListeningInteraction AddInteraction(int id, int storyId, ListeningInteractionType type, int targetAge)
+    {
+        if (Versions.All(version => version.Id != storyId))
+        {
+            Versions.Add(new StoryVersion { Id = storyId, StoryId = storyId, IsCurrent = true });
+        }
+
+        var interaction = new ListeningInteraction
+        {
+            Id = id, StoryVersionId = storyId, Type = type, TargetAge = targetAge, StorySceneId = 1
+        };
+        Interactions.Add(interaction);
+        return interaction;
+    }
+
+    public ListeningInteractionAttempt AddAttempt(
+        int id, int childId, int interactionId, bool? match, int sessionId = 1, int minutes = 0, int? optionId = null)
+    {
+        var attempt = new ListeningInteractionAttempt
+        {
+            Id = id, ChildProfileId = childId, ListeningInteractionId = interactionId, ReadingSessionId = sessionId,
+            IsMatch = match, SelectedOptionId = optionId,
+            AttemptedAt = DateTime.UtcNow.AddDays(-1).AddMinutes(minutes)
+        };
+        Attempts.Add(attempt);
+        return attempt;
+    }
+
+    public ReadAloudRecording AddRecording(
+        int id, int childId, int interactionId, int good, int retry, int skipped, DateTime? recordedAt = null)
+    {
+        var recording = new ReadAloudRecording
+        {
+            Id = id, ChildProfileId = childId, ListeningInteractionId = interactionId, ReadingSessionId = 1,
+            GoodCount = good, RetryCount = retry, SkippedCount = skipped, TotalCount = good + retry + skipped,
+            RecordedAt = recordedAt ?? DateTime.UtcNow.AddDays(-1)
+        };
+        Recordings.Add(recording);
+        return recording;
+    }
     public const int ParentId = 7;
     public const int ModeratorId = 11;
     public const int Child = 100;
@@ -25,6 +65,12 @@ public sealed class ChildRoadmapHarness
     public readonly List<ChildProfile> Children = new();
     public readonly List<Story> Stories = new();
     public readonly List<ChildRoadmapItem> Items = new();
+    public readonly List<ChildRoadmapEnrollment> Enrollments = new();
+    public readonly List<ListeningInteraction> Interactions = new();
+    public readonly List<ListeningInteractionOption> InteractionOptions = new();
+    public readonly List<ListeningInteractionAttempt> Attempts = new();
+    public readonly List<StoryVersion> Versions = new();
+    public readonly List<ReadAloudRecording> Recordings = new();
     public readonly List<SafetyPolicy> Policies = new();
     public readonly List<SafetyPolicyCategory> PolicyCategories = new();
     public readonly List<StoryCategory> StoryCategories = new();
@@ -33,6 +79,7 @@ public sealed class ChildRoadmapHarness
     public readonly List<ReadingSession> Sessions = new();
     public readonly List<ReadingRoadmap> Roadmaps = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
+    public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
     public readonly List<ContentCategory> Categories = new();
     public readonly List<StoryWish> Wishes = new();
     public readonly List<StoryWishSuggestion> WishSuggestions = new();
@@ -42,6 +89,12 @@ public sealed class ChildRoadmapHarness
         Back(Children);
         Back(Stories);
         Back(Items);
+        Back(Enrollments);
+        Back(Interactions);
+        Back(InteractionOptions);
+        Back(Attempts);
+        Back(Versions);
+        Back(Recordings);
         Back(Policies);
         Back(PolicyCategories);
         Back(StoryCategories);
@@ -50,6 +103,7 @@ public sealed class ChildRoadmapHarness
         Back(Sessions);
         Back(Roadmaps);
         Back(RoadmapItems);
+        Back(RoadmapSkills);
         Back(Categories);
         Back(Wishes);
         Back(WishSuggestions);
@@ -67,6 +121,19 @@ public sealed class ChildRoadmapHarness
         {
             AddStory(id);
         }
+    }
+
+    public ChildRoadmapEnrollment AddEnrollment(
+        int id, int childId, int roadmapId,
+        ChildRoadmapEnrollmentStatus status = ChildRoadmapEnrollmentStatus.NotStarted, DateTime? startedAt = null)
+    {
+        var enrollment = new ChildRoadmapEnrollment
+        {
+            Id = id, ChildProfileId = childId, ReadingRoadmapId = roadmapId, Status = status,
+            EnrolledByUserId = ParentId, EnrolledAt = DateTime.UtcNow.AddDays(-1), StartedAt = startedAt
+        };
+        Enrollments.Add(enrollment);
+        return enrollment;
     }
 
     public ChildProfile AddChild(int id, ChildProfileStatus status)

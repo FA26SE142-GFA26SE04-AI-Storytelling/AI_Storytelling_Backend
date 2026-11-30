@@ -19,6 +19,78 @@ namespace StoryPlatform.UnitTests;
 
 public sealed class SeedDataAlignmentTests
 {
+    [Fact]
+    public void ChildRoadmapEnrollmentSeed_MatchesTheStatusOfItsCopiedSteps_AndTheRunnerAcceptsThreeDigitOrders()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var database = Path.Combine(root!.FullName, "Database");
+
+        var runner = File.ReadAllText(Path.Combine(database, "Seed-Database.ps1"));
+        Assert.Contains(@"(?<order>\d{2,3})", runner);
+
+        var sql = File.ReadAllText(Path.Combine(database, "Seed", "100_child_roadmap_enrollments.sql"));
+        Assert.Contains("INSERT INTO child_roadmap_enrollments", sql);
+        // Bé An (1) có bước chờ chép từ bộ 5 trong khi đang đọc truyện khác: NotStarted. Bé Chi (3) có bước mở chép từ bộ 5: InProgress.
+        Assert.Matches(@"\(1, 1, 5, 'NotStarted'", sql);
+        Assert.Matches(@"\(2, 3, 5, 'InProgress'", sql);
+        Assert.Contains(@"UPDATE child_roadmap_items SET ""EnrollmentId"" = 1 WHERE ""Id"" = 4", sql);
+        Assert.Contains(@"UPDATE child_roadmap_items SET ""EnrollmentId"" = 2 WHERE ""Id"" = 5", sql);
+    }
+    // Kỹ năng seed của bộ mẫu phải có trong danh mục, đúng tuổi + lĩnh vực của bộ; tương tác trọng tâm thuộc kỹ năng của bộ.
+    [Fact]
+    public void RoadmapSkillSeed_UsesCatalogSkillsOfEachRoadmapsAgeAndDomain_AndFocusBelongsToThoseSkills()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var seed = Path.Combine(root!.FullName, "Database", "Seed");
+
+        var roadmaps = Regex.Matches(File.ReadAllText(Path.Combine(seed, "40_reading_roadmaps.sql")),
+                @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+, \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
+            .ToDictionary(m => int.Parse(m.Groups[1].Value),
+                m => (Age: int.Parse(m.Groups[2].Value), Domain: Enum.Parse<SkillDomain>(m.Groups[3].Value)));
+        Assert.Equal(14, roadmaps.Count);
+
+        var skillRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "99_reading_roadmap_skills.sql")),
+            @"\(\d+, (\d+), '(\w+)'").Select(m => (Roadmap: int.Parse(m.Groups[1].Value), Code: m.Groups[2].Value)).ToList();
+        Assert.Equal(16, skillRows.Count);
+        foreach (var (roadmapId, code) in skillRows)
+        {
+            var skill = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.Find(code);
+            Assert.NotNull(skill);
+            Assert.Equal(roadmaps[roadmapId], (skill!.Age, skill.Domain));
+        }
+
+        var itemRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "41_reading_roadmap_items.sql")),
+            @"\(\d+, (\d+), \d+, \d+, \d+, NOW\(\) - INTERVAL '[^']*', false, (NULL|'\w+'), (NULL|'(\w+)')\)");
+        Assert.Equal(13, itemRows.Count);
+        foreach (System.Text.RegularExpressions.Match row in itemRows.Where(m => m.Groups[4].Success))
+        {
+            var allowed = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.TypesFor(
+                skillRows.Where(s => s.Roadmap == int.Parse(row.Groups[1].Value)).Select(s => s.Code));
+            Assert.Contains(Enum.Parse<ListeningInteractionType>(row.Groups[4].Value), allowed);
+        }
+
+        var fixtureRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "41_reading_roadmap_items.sql")),
+                @"\((8|9|10|11|12|13|14),\s*(\d+),\s*([123]),\s*'(\w+)'\)")
+            .Select(m => (Roadmap: int.Parse(m.Groups[1].Value), Story: int.Parse(m.Groups[2].Value),
+                Position: int.Parse(m.Groups[3].Value), Focus: Enum.Parse<ListeningInteractionType>(m.Groups[4].Value)))
+            .ToList();
+        Assert.Equal(21, fixtureRows.Count);
+        foreach (var group in fixtureRows.GroupBy(row => row.Roadmap))
+        {
+            Assert.Equal([1, 2, 3], group.OrderBy(row => row.Position).Select(row => row.Position));
+            Assert.Equal(3, group.Select(row => row.Story).Distinct().Count());
+            var allowed = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.TypesFor(
+                skillRows.Where(s => s.Roadmap == group.Key).Select(s => s.Code));
+            Assert.All(group, row => Assert.Contains(row.Focus, allowed));
+        }
+    }
+
     // Seed của truyện 900 phải qua đúng luật mà bộ sinh dùng (cùng văn bản truyện với ListeningTestStory).
     [Theory]
     [InlineData(6)]
@@ -186,11 +258,12 @@ public sealed class SeedDataAlignmentTests
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln"))) root = root.Parent;
         Assert.NotNull(root);
-        var files = Directory.GetFiles(Path.Combine(root.FullName, "Database", "Seed"), "*.sql").OrderBy(x => x).ToArray();
+        var files = Directory.GetFiles(Path.Combine(root.FullName, "Database", "Seed"), "*.sql")
+            .OrderBy(x => int.Parse(Path.GetFileName(x).Split('_')[0])).ToArray();
         for (var index = 0; index < files.Length; index++)
         {
             var name = Path.GetFileName(files[index]);
-            var match = Regex.Match(name, @"^(?<order>\d{2})_(?<table>[a-z][a-z0-9_]*)\.sql$");
+            var match = Regex.Match(name, @"^(?<order>\d{2,3})_(?<table>[a-z][a-z0-9_]*)\.sql$");
             Assert.True(match.Success, name);
             Assert.Equal(index + 1, int.Parse(match.Groups["order"].Value));
             // Same pattern as Seed-Database.ps1:Get-SeedTableName, including quoted identifiers.

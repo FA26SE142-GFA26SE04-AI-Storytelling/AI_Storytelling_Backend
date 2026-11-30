@@ -649,6 +649,24 @@ public sealed class ChildListeningServiceTests
         Assert.Equal(new[] { 0, 1 }, result.ReplaySceneIndexes);
         Assert.False(result.Revealed);
         Assert.Null(result.CorrectOrderOptionIds);
+        // Chỉ thẻ đặt sai chỗ quay về: thẻ 43 đã đúng vị trí 3.
+        Assert.Equal(new[] { (1, 42, false), (2, 41, false), (3, 43, true) },
+            result.OrderSlotResults!.Select(x => (x.Position, x.OptionId, x.Matched)).ToArray());
+    }
+
+    [Fact]
+    public async Task Age7TrueFalse_ContentTellsWhichStatementIsOpen()
+    {
+        var shown = TrueFalseSet();
+        var interaction = _h.ListeningInteractions.Single(x => x.Id == 6);
+        ReadingInteractionDto Reopen() => ChildListeningContent.Build(_session.Id, 7, _scenes, [], [interaction],
+            _h.ListeningOptions, _h.Assets, _h.ListeningAttempts).Values.Single().Interaction;
+
+        Assert.Equal(shown[0].Id, Reopen().OpenStatementId);
+        await Answer(shown[0], shown[0].IsMatch);
+        Assert.Equal(shown[1].Id, Reopen().OpenStatementId);
+        await Answer(shown[1], shown[1].IsMatch);
+        Assert.Null(Reopen().OpenStatementId);
     }
 
     [Fact]

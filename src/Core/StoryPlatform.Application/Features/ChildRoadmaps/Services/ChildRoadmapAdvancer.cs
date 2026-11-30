@@ -22,6 +22,13 @@ public class ChildRoadmapAdvancer : IChildRoadmapAdvancer
 
     public async Task<ChildRoadmapItem?> AdvanceAsync(int childProfileId, CancellationToken cancellationToken = default)
     {
+        var opened = await AdvanceCoreAsync(childProfileId, cancellationToken);
+        await ChildRoadmapEnrollments.RecomputeAsync(_unitOfWork, childProfileId, cancellationToken);
+        return opened;
+    }
+
+    private async Task<ChildRoadmapItem?> AdvanceCoreAsync(int childProfileId, CancellationToken cancellationToken)
+    {
         var child = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, cancellationToken);
         if (child == null || child.IsDeleted || child.Status != ChildProfileStatus.Active)
         {

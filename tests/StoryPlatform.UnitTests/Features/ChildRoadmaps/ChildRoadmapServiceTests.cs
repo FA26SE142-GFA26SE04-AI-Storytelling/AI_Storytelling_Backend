@@ -39,6 +39,32 @@ public class ChildRoadmapServiceTests
     private ChildRoadmapItem Item(int id) => _h.Items.Single(item => item.Id == id);
 
     [Fact]
+    public async Task Remove_TheOnlyRemainingStepOfAnEnrollment_CancelsIt_WhenNothingWasReadYet()
+    {
+        _h.AddEnrollment(1, Child, 1);
+        _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Waiting).EnrollmentId = 1;
+
+        await _sut.RemoveAsync(Owner, Child, 1);
+
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Cancelled, Assert.Single(_h.Enrollments).Status);
+    }
+
+    [Fact]
+    public async Task Clear_FinishesEnrollmentsAccordingToWhatWasAlreadyRead()
+    {
+        _h.AddEnrollment(1, Child, 1, ChildRoadmapEnrollmentStatus.InProgress, DateTime.UtcNow.AddDays(-1));
+        _h.AddEnrollment(2, Child, 2);
+        _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Completed).EnrollmentId = 1;
+        _h.AddItem(2, Child, 11, ChildRoadmapItemStatus.Open).EnrollmentId = 1;
+        _h.AddItem(3, Child, 12, ChildRoadmapItemStatus.Waiting).EnrollmentId = 2;
+
+        await _sut.ClearAsync(Owner, Child);
+
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Completed, _h.Enrollments.Single(e => e.Id == 1).Status);
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Cancelled, _h.Enrollments.Single(e => e.Id == 2).Status);
+    }
+
+    [Fact]
     public async Task AddStory_TakesPerChildTransactionLock()
     {
         await _sut.AddStoryAsync(Owner, Add(10, Child));

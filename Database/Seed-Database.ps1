@@ -18,7 +18,7 @@
     Seed read_aloud_recordings va story_reflections dung duong dan ghi am GIA (khong co file
     that trong storage), nen link nghe cac ban ghi seed se loi khi mo.
 
-    Moi file seed phai co ten "<thu-tu-2-chu-so>_<ten-bang>.sql" va cac so
+    Moi file seed phai co ten "<thu-tu-2-3-chu-so>_<ten-bang>.sql" va cac so
     phai lien tuc tu 01 den dung tong so bang can seed trong EF Core model snapshot.
     Sau khi nap, identity sequence duoc reset tu chinh danh sach bang da seed,
     khong can duy tri mot danh sach bang viet tay.
@@ -135,15 +135,16 @@ function Get-SeedManifest {
         throw "Khong tim thay thu muc seed: $SeedDirectory"
     }
 
-    $seedFiles = @(Get-ChildItem -LiteralPath $SeedDirectory -Filter "*.sql" -File | Sort-Object Name)
+    $seedFiles = @(Get-ChildItem -LiteralPath $SeedDirectory -Filter "*.sql" -File |
+        Sort-Object { if ($_.Name -match '^(\d+)_') { [int]$Matches[1] } else { [int]::MaxValue } }, Name)
     if ($seedFiles.Count -eq 0) {
         throw "Khong tim thay file .sql nao trong thu muc: $SeedDirectory"
     }
 
     $manifest = @()
     foreach ($seedFile in $seedFiles) {
-        if ($seedFile.Name -notmatch '^(?<order>\d{2})_(?<table>[a-z][a-z0-9_]*)\.sql$') {
-            throw "Ten file seed '$($seedFile.Name)' khong dung mau '<STT-2-chu-so>_<ten_bang>.sql'."
+        if ($seedFile.Name -notmatch '^(?<order>\d{2,3})_(?<table>[a-z][a-z0-9_]*)\.sql$') {
+            throw "Ten file seed '$($seedFile.Name)' khong dung mau '<STT-2-3-chu-so>_<ten_bang>.sql'."
         }
 
         $expectedOrder = $manifest.Count + 1

@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
@@ -25,14 +26,17 @@ public class PublishedContentReviewService : IPublishedContentReviewService
     private readonly IMediaStorage? _mediaStorage;
     private readonly IAccessPolicy _accessPolicy;
     private readonly IStoryCoverResolver? _covers;
+    private readonly ILogger<PublishedContentReviewService>? _logger;
 
     public PublishedContentReviewService(
         IUnitOfWork unitOfWork,
         IAuditLogWriter auditLogWriter,
         IMediaStorage? mediaStorage = null,
         IAccessPolicy? accessPolicy = null,
-        IStoryCoverResolver? covers = null)
+        IStoryCoverResolver? covers = null,
+        ILogger<PublishedContentReviewService>? logger = null)
     {
+        _logger = logger;
         _covers = covers;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
@@ -360,6 +364,6 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         if (string.IsNullOrWhiteSpace(path)) return path;
         if (Uri.TryCreate(path, UriKind.Absolute, out var uri))
             return uri.Scheme == Uri.UriSchemeHttps ? path : null;
-        return await _mediaStorage!.GetSignedUrlAsync(path, ReviewMediaUrlLifetime, cancellationToken);
+        return await _mediaStorage!.TryGetSignedUrlAsync(path, ReviewMediaUrlLifetime, _logger, cancellationToken);
     }
 }

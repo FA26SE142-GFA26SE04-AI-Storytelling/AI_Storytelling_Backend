@@ -23,6 +23,9 @@ public sealed class RoadmapHarness
     public readonly List<Story> Stories = new();
     public readonly List<ReadingRoadmap> Roadmaps = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
+    public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
+    public readonly List<StoryVersion> Versions = new();
+    public readonly List<ListeningInteraction> Interactions = new();
     public readonly List<ContentCategory> Categories = new();
     public readonly List<StoryCategory> StoryCategories = new();
     public readonly List<ModerationItem> Items = new();
@@ -33,6 +36,9 @@ public sealed class RoadmapHarness
         Back(Stories);
         Back(Roadmaps);
         Back(RoadmapItems);
+        Back(RoadmapSkills);
+        Back(Versions);
+        Back(Interactions);
         Back(Categories);
         Back(StoryCategories);
         Back(Items);
@@ -94,13 +100,62 @@ public sealed class RoadmapHarness
         return story;
     }
 
+    public ListeningInteraction AddReadyInteraction(int storyId, ListeningInteractionType type, int age)
+    {
+        if (Versions.All(v => v.Id != storyId))
+            Versions.Add(new StoryVersion { Id = storyId, StoryId = storyId, IsCurrent = true });
+        var interaction = new ListeningInteraction
+        {
+            Id = Interactions.Count + 1, StoryVersionId = storyId, Type = type, TargetAge = age, StorySceneId = 1
+        };
+        Interactions.Add(interaction);
+        return interaction;
+    }
+
+    /// <summary>
+    /// Bộ theo kỹ năng hợp lệ đủ mọi kiểm gửi duyệt: tuổi 7, kỹ năng Sequencing, truyện 10/11/13 đủ ba giai đoạn,
+    /// mỗi truyện có tương tác EventOrdering tuổi 7 dùng được.
+    /// </summary>
+    public ReadingRoadmap AddSkillReadyRoadmap(int id, RoadmapTemplateStatus status, int createdBy, int categoryId = 5)
+    {
+        if (Stories.All(story => story.Id != 13)) AddStory(13, "6-8", 2);
+        var roadmap = AddRoadmap(
+            id, AgeBand.Age_6_8, categoryId, status, createdBy, [10, 11, 13], 7, SkillDomain.Thinking, ["Sequencing"]);
+        RoadmapPhase[] phases = [RoadmapPhase.Familiarize, RoadmapPhase.Practice, RoadmapPhase.Apply];
+        var items = RoadmapItems.Where(item => item.ReadingRoadmapId == id).OrderBy(item => item.Position)
+            .Take(phases.Length).ToList();
+        for (var index = 0; index < items.Count; index++)
+        {
+            items[index].Phase = phases[index];
+            items[index].FocusInteractionType = ListeningInteractionType.EventOrdering;
+            if (!Interactions.Any(x => x.StoryVersionId == items[index].StoryId
+                                       && x.Type == ListeningInteractionType.EventOrdering))
+                AddReadyInteraction(items[index].StoryId, ListeningInteractionType.EventOrdering, 7);
+        }
+
+        return roadmap;
+    }
+
     public ReadingRoadmap AddRoadmap(
         int id,
         AgeBand ageBand,
         int categoryId,
         RoadmapTemplateStatus status,
         int createdBy,
-        params int[] storyIds)
+        params int[] storyIds) =>
+        AddRoadmap(id, ageBand, categoryId, status, createdBy, storyIds, null, null, null);
+
+    /// <summary>Bộ theo kỹ năng: tuổi đích + lĩnh vực + mã kỹ năng (ghi vào RoadmapSkills).</summary>
+    public ReadingRoadmap AddRoadmap(
+        int id,
+        AgeBand ageBand,
+        int categoryId,
+        RoadmapTemplateStatus status,
+        int createdBy,
+        int[] storyIds,
+        int? targetAge,
+        SkillDomain? domain,
+        string[]? skills)
     {
         var roadmap = new ReadingRoadmap
         {
@@ -113,8 +168,18 @@ public sealed class RoadmapHarness
             ReadingLevelMax = 3,
             DefaultDaysPerStory = 2,
             Status = status,
-            CreatedByUserId = createdBy
+            CreatedByUserId = createdBy,
+            TargetAge = targetAge,
+            Domain = domain
         };
+        foreach (var code in skills ?? [])
+        {
+            RoadmapSkills.Add(new ReadingRoadmapSkill
+            {
+                Id = RoadmapSkills.Count + 1, ReadingRoadmapId = id, SkillCode = code
+            });
+        }
+
         if (status == RoadmapTemplateStatus.Published)
         {
             roadmap.PublishedAt = DateTime.UtcNow.AddDays(-2);

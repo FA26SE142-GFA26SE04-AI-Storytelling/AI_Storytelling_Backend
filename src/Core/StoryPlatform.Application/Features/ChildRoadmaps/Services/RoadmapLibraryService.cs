@@ -60,13 +60,43 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         var filterByCategory = query.ContentCategoryId.HasValue;
         var categoryId = query.ContentCategoryId ?? 0;
 
+        if (query.TargetAge is < RoadmapSkillCatalog.MinAge or > RoadmapSkillCatalog.MaxAge)
+        {
+            throw new BadRequestException("Tuổi phải từ 6 đến 10.");
+        }
+
+        var filterByTarget = query.TargetAge.HasValue;
+        var targetValue = query.TargetAge ?? 0;
+        var domainValue = default(SkillDomain);
+        var filterByDomain = !string.IsNullOrWhiteSpace(query.Domain);
+        if (filterByDomain && !RoadmapSkillCatalog.TryParseDomain(query.Domain, out domainValue))
+        {
+            throw new BadRequestException("Lĩnh vực không hợp lệ.");
+        }
+
+        var skillCode = query.SkillCode?.Trim() ?? string.Empty;
+        var filterBySkill = skillCode.Length > 0;
+        if (filterBySkill && RoadmapSkillCatalog.Find(skillCode) is null)
+        {
+            throw new BadRequestException("Kỹ năng không hợp lệ.");
+        }
+
+        var skillRoadmapIds = filterBySkill
+            ? (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+                    skill => skill.SkillCode == skillCode && !skill.IsDeleted, cancellationToken: cancellationToken))
+                .Select(skill => skill.ReadingRoadmapId).ToList()
+            : new List<int>();
+
         Expression<Func<ReadingRoadmap, bool>> filter = roadmap =>
             !roadmap.IsDeleted
             && roadmap.Status == RoadmapTemplateStatus.Published
             && roadmap.ArchivedAt == null
             && (!filterByAge || roadmap.AgeBand == ageValue)
             && (!filterByLevel || (roadmap.ReadingLevelMin <= level && roadmap.ReadingLevelMax >= level))
-            && (!filterByCategory || roadmap.MainCategoryId == categoryId);
+            && (!filterByCategory || roadmap.MainCategoryId == categoryId)
+            && (!filterByTarget || roadmap.TargetAge == targetValue)
+            && (!filterByDomain || roadmap.Domain == domainValue)
+            && (!filterBySkill || skillRoadmapIds.Contains(roadmap.Id));
 
         var (roadmaps, total) = await _unitOfWork.Repository<ReadingRoadmap>().GetPagedAsync(
             pageIndex, pageSize, filter,
@@ -81,9 +111,14 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         var categories = await LoadCategoriesAsync(
             roadmaps.Select(roadmap => roadmap.MainCategoryId).Distinct().ToList(), cancellationToken);
 
+        var skillRows = await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+            skill => roadmapIds.Contains(skill.ReadingRoadmapId) && !skill.IsDeleted,
+            cancellationToken: cancellationToken);
+
         var rows = roadmaps.Select(roadmap => ToItem(
             roadmap,
-            items.Count(item => item.ReadingRoadmapId == roadmap.Id),
+            items.Where(item => item.ReadingRoadmapId == roadmap.Id).ToList(),
+            skillRows.Where(skill => skill.ReadingRoadmapId == roadmap.Id).Select(skill => skill.SkillCode),
             retired.ContainsKey(roadmap.Id),
             categories)).ToList();
         return new PagedResult<RoadmapLibraryItemDto>(rows, total, pageIndex, pageSize);
@@ -114,12 +149,18 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
                 Title = story?.Title,
                 AgeBand = story?.AgeBand ?? string.Empty,
                 ReadingLevel = story?.ReadingLevel,
-                IsAvailable = !RoadmapNeedsUpdate.IsRetired(story)
+                IsAvailable = !RoadmapNeedsUpdate.IsRetired(story),
+                Phase = item.Phase?.ToString(),
+                FocusInteractionType = item.FocusInteractionType?.ToString()
             };
         }).ToList();
 
+        var skillCodes = (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+                skill => skill.ReadingRoadmapId == roadmapId && !skill.IsDeleted,
+                cancellationToken: cancellationToken))
+            .Select(skill => skill.SkillCode).ToList();
         var detail = new RoadmapLibraryDetailDto { Stories = stepDtos };
-        Fill(detail, roadmap, items.Count, stepDtos.Any(step => !step.IsAvailable), categories);
+        Fill(detail, roadmap, items, skillCodes, stepDtos.Any(step => !step.IsAvailable), categories);
         return detail;
     }
 
@@ -167,22 +208,30 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
 
     private static RoadmapLibraryItemDto ToItem(
         ReadingRoadmap roadmap,
-        int storyCount,
+        IReadOnlyCollection<ReadingRoadmapItem> roadmapItems,
+        IEnumerable<string> skillCodes,
         bool needsUpdate,
         Dictionary<int, RoadmapCategoryDto> categories)
     {
         var dto = new RoadmapLibraryItemDto();
-        Fill(dto, roadmap, storyCount, needsUpdate, categories);
+        Fill(dto, roadmap, roadmapItems, skillCodes, needsUpdate, categories);
         return dto;
     }
 
     private static void Fill(
         RoadmapLibraryItemDto dto,
         ReadingRoadmap roadmap,
-        int storyCount,
+        IReadOnlyCollection<ReadingRoadmapItem> roadmapItems,
+        IEnumerable<string> skillCodes,
         bool needsUpdate,
         Dictionary<int, RoadmapCategoryDto> categories)
     {
+        var storyCount = roadmapItems.Count;
+        dto.TargetAge = roadmap.TargetAge;
+        dto.Domain = RoadmapSkillDtos.DomainOrNull(roadmap.Domain);
+        dto.Skills = RoadmapSkillDtos.ForCodes(skillCodes);
+        dto.OutcomeGoal = roadmap.OutcomeGoal;
+        dto.TotalDays = roadmapItems.Sum(item => item.Days ?? roadmap.DefaultDaysPerStory);
         dto.Id = roadmap.Id;
         dto.Name = roadmap.Name;
         dto.Description = roadmap.Description;

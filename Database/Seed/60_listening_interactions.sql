@@ -129,3 +129,50 @@ VALUES
     (948, 903, 'ConsequenceChain', 10, 606, 'Sau khi Minh kéo dây, chuyện gì nối tiếp?', 'Lan đặt tấm ván xuống nước.', 468, 495, NULL, NULL, NULL, 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false),
     (949, 903, 'ParallelTracks', 10, 730, 'Lan và Minh đã cùng đưa giỏ về nhà thế nào?', NULL, NULL, NULL, NULL, '{"tracks": [{"nodeIndex": 1, "events": [{"position": 1, "sourceQuote": "Lan mặc áo đỏ.", "cardIndex": null}, {"position": 2, "sourceQuote": "", "cardIndex": 1}, {"position": 3, "sourceQuote": "Lan nhờ bác thợ kiểm tra dây.", "cardIndex": null}, {"position": 4, "sourceQuote": "", "cardIndex": 2}, {"position": 5, "sourceQuote": "Lan cảm ơn bác thợ.", "cardIndex": null}]}, {"nodeIndex": 2, "events": [{"position": 1, "sourceQuote": "Minh mặc áo xanh.", "cardIndex": null}, {"position": 2, "sourceQuote": "", "cardIndex": 3}, {"position": 3, "sourceQuote": "Minh nhờ bác thợ kiểm tra ván.", "cardIndex": null}, {"position": 4, "sourceQuote": "", "cardIndex": 4}, {"position": 5, "sourceQuote": "Minh cất dây gọn gàng.", "cardIndex": null}]}], "meetingCardIndex": 5, "crossExplanation": "Vì Lan kéo giỏ nên Minh đỡ được giỏ, hai bạn cùng mang về nhà.", "crossLinks": [{"fromRow": 1, "toRow": 2}]}', NULL, 'Con suy nghĩ rất cẩn thận!', 'Con xem lại chi tiết truyện nhé.', NOW() - INTERVAL '1 day', false)
 ON CONFLICT ("Id") DO NOTHING;
+
+-- Roadmap authoring fixtures: age-specific focus on each published Creator story.
+-- One scene anchor per type is sufficient for the roadmap readiness query.
+-- These prompts exercise selection/review; the existing listening fixtures above cover detailed child playback.
+WITH focus AS (
+    SELECT v."Id" AS version_id, spec.age, spec.type,
+           ROW_NUMBER() OVER (ORDER BY v."Id", spec.age, spec.type) AS fixture_no,
+           ROW_NUMBER() OVER (PARTITION BY v."Id", spec.age ORDER BY spec.type) AS anchor_no
+    FROM story_versions AS v
+    CROSS JOIN (VALUES
+        (6, 'Checkpoint'), (7, 'PictureSearch'), (7, 'TrueFalse'),
+        (8, 'InferenceQuestion')
+    ) AS spec(age, type)
+    WHERE v."Id" IN (16, 19, 21)
+    UNION ALL
+    SELECT v."Id", 9, 'StoryEditor', 100 + ROW_NUMBER() OVER (ORDER BY v."Id"), 1
+    FROM story_versions AS v WHERE v."Id" IN (2000, 2001, 2002)
+    UNION ALL
+    SELECT v."Id", 10, spec.type,
+           200 + ROW_NUMBER() OVER (ORDER BY v."Id", spec.type),
+           ROW_NUMBER() OVER (PARTITION BY v."Id" ORDER BY spec.type)
+    FROM story_versions AS v
+    CROSS JOIN (VALUES ('LogicPuzzle'), ('CompareTable')) AS spec(type)
+    WHERE v."Id" IN (2003, 2004, 2005)
+)
+INSERT INTO listening_interactions (
+    "Id", "StoryVersionId", "Type", "TargetAge", "AnchorOffset", "StorySceneId",
+    "Prompt", "CreatedAt", "IsDeleted"
+)
+SELECT 3000 + fixture_no, version_id, type, age, 20 + anchor_no * 10,
+       version_id, 'Câu hỏi mẫu cho kỹ năng ' || type || ' ở tuổi ' || age,
+       NOW() - INTERVAL '4 days', false
+FROM focus
+ON CONFLICT ("Id") DO NOTHING;
+
+-- Additional ready examples bring the public age-7 roadmap to five stories,
+-- satisfying the evidence threshold instead of showing the sparse-data warning.
+INSERT INTO listening_interactions (
+    "Id", "StoryVersionId", "Type", "TargetAge", "AnchorOffset",
+    "StorySceneId", "Prompt", "CreatedAt", "IsDeleted"
+)
+SELECT 3500 + ROW_NUMBER() OVER (ORDER BY v."Id"), v."Id",
+       'TrueFalse', 7, 30, v."Id",
+       'Điều vừa đọc là đúng hay sai?', NOW() - INTERVAL '4 days', false
+FROM story_versions AS v
+WHERE v."Id" IN (25, 26)
+ON CONFLICT ("Id") DO NOTHING;

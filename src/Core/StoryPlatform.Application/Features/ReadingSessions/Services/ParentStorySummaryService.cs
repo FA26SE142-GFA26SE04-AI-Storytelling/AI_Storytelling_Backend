@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
@@ -19,10 +20,12 @@ public class ParentStorySummaryService : IParentStorySummaryService
     private readonly IChildProfileAccessGuard _guard;
     private readonly IMediaStorage _storage;
     private readonly IChildMediaUrlSigner? _mediaUrls;
+    private readonly ILogger<ParentStorySummaryService>? _logger;
 
     public ParentStorySummaryService(IUnitOfWork unitOfWork, IChildProfileAccessGuard guard, IMediaStorage storage,
-        IChildMediaUrlSigner? mediaUrls = null)
+        IChildMediaUrlSigner? mediaUrls = null, ILogger<ParentStorySummaryService>? logger = null)
     {
+        _logger = logger;
         _unitOfWork = unitOfWork;
         _guard = guard;
         _storage = storage;
@@ -64,9 +67,7 @@ public class ParentStorySummaryService : IParentStorySummaryService
         var items = new List<ParentStorySummaryItemDto>();
         foreach (var summary in summaries)
         {
-            var url = summary.AudioStoragePath == null
-                ? null
-                : await _storage.GetSignedUrlAsync(summary.AudioStoragePath, StorySummaryPolicy.ListenUrlLifetime, ct);
+            var url = await _storage.TryGetSignedUrlAsync(summary.AudioStoragePath, StorySummaryPolicy.ListenUrlLifetime, _logger, ct);
             var mine = flags.Where(flag => flag.StorySummaryId == summary.Id && scenes.ContainsKey(flag.StorySceneId)
                                            && scenes[flag.StorySceneId].StoryVersionId == summary.StoryVersionId)
                 .OrderBy(flag => scenes[flag.StorySceneId].SceneIndex)
@@ -89,8 +90,7 @@ public class ParentStorySummaryService : IParentStorySummaryService
                         ? scene.SceneText[beat.StartOffset..beat.EndOffset].Trim() : null,
                     IllustrationUrl = illustrationUrls.TryGetValue(flag.Id, out var image) ? image : null,
                     QuestionText = flag.QuestionText,
-                    QuestionAudioUrl = flag.AudioStoragePath == null ? null
-                        : await _storage.GetSignedUrlAsync(flag.AudioStoragePath, StorySummaryPolicy.ListenUrlLifetime, ct),
+                    QuestionAudioUrl = await _storage.TryGetSignedUrlAsync(flag.AudioStoragePath, StorySummaryPolicy.ListenUrlLifetime, _logger, ct),
                     AskedAt = flag.CreatedAt,
                     AnsweredAt = flag.AnsweredAt
                 });

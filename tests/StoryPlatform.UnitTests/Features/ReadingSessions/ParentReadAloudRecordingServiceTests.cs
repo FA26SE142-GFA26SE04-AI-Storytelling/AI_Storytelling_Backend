@@ -52,6 +52,22 @@ public class ParentReadAloudRecordingServiceTests
         _storage.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task ListAsync_WhenSigningFails_ReturnsNullUrlInsteadOfThrowing()
+    {
+        var session = _h.AddSession();
+        Recording(session, 1, null, "bad.webm");
+        Recording(session, 2, null, "good.webm");
+        _storage.Setup(s => s.GetSignedUrlAsync("bad.webm", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("402"));
+
+        var result = await _sut.ListAsync(Parent, ReadingHarness.Child, session.Id);
+
+        Assert.Equal(2, result.Recordings.Count);
+        Assert.Null(result.Recordings.Single(r => r.SegmentId == 1).AudioUrl);
+        Assert.Equal("https://signed.test/good.webm", result.Recordings.Single(r => r.SegmentId == 2).AudioUrl);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

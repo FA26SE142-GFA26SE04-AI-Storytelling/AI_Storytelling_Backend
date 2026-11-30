@@ -48,6 +48,11 @@ public class ListeningAttemptResultDto
     public bool? SentenceCorrect { get; set; }
     public int? CorrectSentenceIndex { get; set; }
     public ClueSpanDto? SourceSpan { get; set; }
+    /// <summary>FindWrongDetail: cảnh chứa đoạn gốc (SceneIndex) và vị trí đoạn gốc tính trong chữ của cảnh đó, để tô đoạn gốc.</summary>
+    public int? SourceSceneIndex { get; set; }
+    public ClueSpanDto? SourceSceneSpan { get; set; }
+    /// <summary>EventOrdering: đúng/sai từng ô theo thứ tự bé vừa xếp; thẻ nào Matched = false thì quay về.</summary>
+    public List<OrderSlotResultDto>? OrderSlotResults { get; set; }
     public bool? TooLong { get; set; }
     public List<int>? MissingMainOptionIds { get; set; }
     public List<int>? ModelKeptOptionIds { get; set; }
@@ -100,6 +105,7 @@ public sealed record PlacementDto(int EdgeIndex, int CardOptionId)
 {
     public string? SlotKey { get; init; }
 }
+public sealed record OrderSlotResultDto(int Position, int OptionId, bool Matched);
 public sealed record CardResultDto(int CardOptionId, bool Matched, string? Feedback, string? FeedbackAudioUrl, int? CorrectColumn);
 public sealed record SlotResultDto(string SlotKey, int CardOptionId, bool Matched, string? Feedback, string? FeedbackAudioUrl);
 public sealed record PlanStepResultDto(int OptionId, string Positive, string Limitation, string? PositiveAudioUrl, string? LimitationAudioUrl);

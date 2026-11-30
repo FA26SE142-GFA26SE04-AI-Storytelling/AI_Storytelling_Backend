@@ -16,7 +16,7 @@ public static class ListeningAudioParts
     public const string Name = "name", Sound = "sound", RetryLook = "retryLook", RetryArrow = "retryArrow", Unclear = "unclear";
     public const string RetryLookClose = "retryLookClose", RetryHear = "retryHear", RetryTry = "retryTry", Sentence = "sentence",
         TruthYes = "truthYes", TruthNo = "truthNo", Explanation = "explanation", Chain = "chain";
-    public const string Thanks = "thanks", Positive = "positive", Limitation = "limitation";
+    public const string Thanks = "thanks", Positive = "positive", Limitation = "limitation", TooLong = "tooLong";
     public static string RelationKey(int edgeIndex) => $"relation:{edgeIndex}";
     public static string TrackEventKey(int row, int position) => $"track:{row}:{position}";
 
@@ -45,6 +45,7 @@ public static class ListeningAudioParts
         RetryLookClose => "Nhìn kỹ lại nhé.",
         RetryHear => "Nghe lạ quá, mình thử lại nhé.",
         RetryTry => "Bé thử lại nhé.",
+        TooLong => "Đoạn còn dài quá, mình bỏ bớt một câu nữa nhé.",
         TruthYes => "Đúng rồi, truyện kể như vậy đó.",
         TruthNo => "Truyện không kể như vậy đâu, mình cùng xem lại nhé.",
         _ => throw new ArgumentOutOfRangeException(nameof(partKey))
@@ -252,6 +253,8 @@ public static class ListeningAudioParts
                 Add(null, Text, interaction.SourceQuote);
                 Add(null, Match, interaction.MatchFeedback);
                 Add(null, RetryHear, FixedLine(RetryHear));
+                // Giữ quá ba câu: câu nhắc riêng. Không bắt buộc để truyện tạo media trước khi có phần này không bị ẩn tương tác.
+                Add(null, TooLong, FixedLine(TooLong), required: false);
                 break;
             case ListeningInteractionType.WhatIf:
                 Add(null, Text, interaction.Prompt);

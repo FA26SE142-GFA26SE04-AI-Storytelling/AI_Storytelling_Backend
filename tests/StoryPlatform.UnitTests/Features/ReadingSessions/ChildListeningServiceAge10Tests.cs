@@ -64,6 +64,24 @@ public sealed class ChildListeningServiceAge10Tests
         new ChildListeningService(_h.UnitOfWork.Object, signer).SubmitAttemptAsync(ReadingHarness.Child, _session.Id, interaction.Id, request);
 
     [Theory]
+    [InlineData(T.CompareTable)] [InlineData(T.ConsequenceChain)] [InlineData(T.ParallelTracks)]
+    public async Task ReopenedContent_CarriesPreviousAttemptWithPerCellResults(T type)
+    {
+        var interaction = Add(type);
+        Assert.Null(Reopen(interaction).PreviousAttempt);
+        await Submit(interaction, Answer(interaction, false));
+
+        var previous = Assert.IsType<ReadingPreviousAttemptDto>(Reopen(interaction).PreviousAttempt);
+        Assert.Equal(1, previous.AttemptCount);
+        Assert.Equal(Correct(interaction).Count, previous.Placements.Count);
+        Assert.Contains(previous.Placements, p => !p.Matched);
+        Assert.Contains(previous.Placements, p => p.Matched);
+    }
+
+    private ReadingInteractionDto Reopen(ListeningInteraction interaction) => ChildListeningContent.Build(_session.Id, 10, _h.Scenes, [],
+        [interaction], _h.ListeningOptions, _h.Assets, _h.ListeningAttempts)[_scene.Id].Interaction;
+
+    [Theory]
     [InlineData(T.LogicPuzzle)] [InlineData(T.CompareTable)] [InlineData(T.ProblemPlan)] [InlineData(T.ConsequenceChain)] [InlineData(T.ParallelTracks)]
     public async Task CorrectAnswer_CompletesAndReplaysWithoutAnotherAttempt(T type)
     {

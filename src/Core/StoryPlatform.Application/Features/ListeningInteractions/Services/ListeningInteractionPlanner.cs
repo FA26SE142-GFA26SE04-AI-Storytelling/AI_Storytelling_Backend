@@ -42,6 +42,9 @@ public static class ListeningInteractionPlanner
             ListeningInteractionType.ProblemPlan, ListeningInteractionType.ParallelTracks]
     };
 
+    /// <summary>Số loại tương tác của bộ đầy đủ cho một tuổi (0 nếu tuổi chưa có bộ riêng).</summary>
+    public static int SetSize(int targetAge) => SetTypes.TryGetValue(targetAge, out var types) ? types.Length : 0;
+
     private static readonly IReadOnlyDictionary<ListeningInteractionType, string> TypeLabels = new Dictionary<ListeningInteractionType, string>
     {
         [ListeningInteractionType.RolePlay] = "Nhập vai", [ListeningInteractionType.WhoSaidIt] = "Ai đã nói câu này",

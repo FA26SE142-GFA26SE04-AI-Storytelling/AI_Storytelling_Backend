@@ -141,6 +141,10 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
 
     private async Task<ReviewContent> LoadContentAsync(int versionId, CancellationToken cancellationToken)
     {
+        var version = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
+            x => x.Id == versionId, cancellationToken: cancellationToken);
+        var story = version is null ? null : await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(
+            x => x.Id == version.StoryId, cancellationToken: cancellationToken);
         var scenes = (await _unitOfWork.Repository<StoryScene>().FindAsync(
             x => x.StoryVersionId == versionId, cancellationToken: cancellationToken))
             .OrderBy(x => x.SceneIndex).ToList();
@@ -157,8 +161,10 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         var vocabulary = await _unitOfWork.Repository<StoryVocabulary>().FindAsync(
             x => x.StoryVersionId == versionId, cancellationToken: cancellationToken);
         // Dòng xoá mềm là bản cũ, không đưa cho Moderator.
+        var manualAge = PublicVersionSnapshot.ManualListeningAge(story);
         var listening = (await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
-                x => x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: cancellationToken))
+                x => x.StoryVersionId == versionId && !x.IsDeleted && (manualAge == null || x.TargetAge == manualAge),
+                cancellationToken: cancellationToken))
             .OrderBy(x => x.AnchorOffset).ToList();
         var listeningIds = listening.Select(x => x.Id).ToList();
         var listeningOptions = await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(

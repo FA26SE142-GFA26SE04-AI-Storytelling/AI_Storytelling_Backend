@@ -1,9 +1,12 @@
 using StoryPlatform.Application.Features.AIStoryInput.DTOs;
+using StoryPlatform.Application.Features.AIStoryInput.Models;
 
 namespace StoryPlatform.Application.Features.AIStoryInput.Interfaces;
 
 public interface IAIStoryInputService
 {
+    Task<AIStoryInputContextSnapshot> ResolveCreatorSnapshotAsync(int userId, string ageBand, int readingLevel,
+        string? language, CancellationToken cancellationToken = default);
     Task<CreatorAIStoryInputContextDto> GetCreatorContextAsync(int userId, string ageBand, int readingLevel = 2, string language = "vi", CancellationToken cancellationToken = default);
     Task<AIStoryInputProgressDto> SubmitCreatorAsync(int userId, SubmitCreatorAIStoryInputRequestDto request, CancellationToken cancellationToken = default);
     Task<AIStoryInputContextDto> GetContextAsync(int userId, int childProfileId, CancellationToken cancellationToken = default);

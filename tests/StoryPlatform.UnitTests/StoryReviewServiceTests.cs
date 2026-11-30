@@ -966,16 +966,26 @@ public sealed class StoryReviewServiceTests
         public void Seed<T>(T item) where T : class => ((FakeRepository<T>)Repository<T>()).Items.Add(item);
         public IReadOnlyList<T> Items<T>() where T : class => ((FakeRepository<T>)Repository<T>()).Items;
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
-        public Task BeginTransactionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public bool InTransaction { get; private set; }
+        public Task BeginTransactionAsync(CancellationToken cancellationToken = default)
+        {
+            InTransaction = true;
+            return Task.CompletedTask;
+        }
         public Task AcquireTransactionLockAsync(int resourceId, CancellationToken cancellationToken = default)
         {
             LockCount++;
             return Task.CompletedTask;
         }
-        public Task RollbackTransactionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task RollbackTransactionAsync(CancellationToken cancellationToken = default)
+        {
+            InTransaction = false;
+            return Task.CompletedTask;
+        }
         public Task CommitTransactionAsync(CancellationToken cancellationToken = default)
         {
             CommitCount++;
+            InTransaction = false;
             return Task.CompletedTask;
         }
         public void Dispose() { }

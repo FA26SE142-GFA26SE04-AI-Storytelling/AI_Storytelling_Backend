@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.Moderation;
 using Microsoft.Extensions.DependencyInjection;
 using StoryPlatform.Application.Features.CreatorAuthoring.Interfaces;
@@ -259,6 +260,7 @@ public static class DependencyInjection
         services.AddScoped<Features.Events.Interfaces.IEventResultsQueryService, Features.Events.Services.EventResultsQueryService>();
         services.AddScoped<Features.Events.Interfaces.IEventResultSweepService, Features.Events.Services.EventResultSweepService>();
         services.AddScoped<Features.Events.Interfaces.IEventIntegrationHooks, Features.Events.Services.EventIntegrationHooks>();
+        services.TryAddScoped<IRealtimeActivityPublisher, NoOpRealtimeActivityPublisher>();
 
         return services;
     }

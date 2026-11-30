@@ -22,11 +22,20 @@ SELECT
         WHEN 17 THEN 'An holding a small guiding lamp in a calm evening scene.'
         WHEN 18 THEN 'An and friends noticing an unsafe lamp near a curtain, without frightening detail.'
         WHEN 19 THEN 'An placing a safe gentle lamp by the window while friends find their way home.'
+        WHEN 21 THEN 'A kitten listening carefully to a friend in a warm garden.'
+        WHEN 25 THEN 'A young elephant apologizing and rebuilding a sandcastle with a rabbit.'
+        WHEN 26 THEN 'A dolphin and friends helping a sea turtle escape a net.'
+        WHEN 2000 THEN 'Three friends caring for a small garden together.'
+        WHEN 2001 THEN 'Three friends caring for a small garden together.'
+        WHEN 2002 THEN 'Three friends caring for a small garden together.'
+        WHEN 2003 THEN 'Lan and Minh crossing a stream safely with an adult.'
+        WHEN 2004 THEN 'Lan and Minh crossing a stream safely with an adult.'
+        WHEN 2005 THEN 'Lan and Minh crossing a stream safely with an adult.'
     END,
     v."CreatedAt",
     false
 FROM story_versions AS v
-WHERE v."Id" IN (1, 3, 6, 10, 12, 14, 15, 16, 17, 18, 19)
+WHERE v."Id" IN (1, 3, 6, 10, 12, 14, 15, 16, 17, 18, 19, 21, 25, 26, 2000, 2001, 2002, 2003, 2004, 2005)
   AND v."Content" IS NOT NULL
   AND v."Content" <> ''
 ON CONFLICT ("Id") DO UPDATE SET

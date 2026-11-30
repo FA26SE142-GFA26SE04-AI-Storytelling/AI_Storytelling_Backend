@@ -1,4 +1,4 @@
--- 12. story_categories (16)
+-- 12. story_categories (29)
 INSERT INTO story_categories ("Id", "StoryId", "ContentCategoryId", "Source", "CreatedAt", "IsDeleted")
 VALUES
     (1, 1, 1, 'Ai', NOW() - INTERVAL '30 days', false),
@@ -26,4 +26,26 @@ INSERT INTO story_categories (
 )
 VALUES
     (18, 903, 1, 'Ai', NOW() - INTERVAL '1 day', false)
+ON CONFLICT ("Id") DO NOTHING;
+
+-- Roadmap fixture categories used by the candidate story filter.
+INSERT INTO story_categories (
+    "Id", "StoryId", "ContentCategoryId", "Source", "CreatedAt", "IsDeleted"
+)
+SELECT 19 + ROW_NUMBER() OVER (ORDER BY fixture.story_id),
+       fixture.story_id, fixture.category_id, 'Moderator',
+       NOW() - INTERVAL '4 days', false
+FROM (VALUES
+    (13, 5), (14, 5), (16, 5),
+    (2000, 12), (2001, 12), (2002, 12),
+    (2003, 12), (2004, 12), (2005, 12)
+) AS fixture(story_id, category_id)
+ON CONFLICT ("Id") DO NOTHING;
+
+INSERT INTO story_categories (
+    "Id", "StoryId", "ContentCategoryId", "Source", "CreatedAt", "IsDeleted"
+)
+VALUES
+    (29, 20, 5, 'Moderator', NOW() - INTERVAL '4 days', false),
+    (30, 21, 5, 'Moderator', NOW() - INTERVAL '4 days', false)
 ON CONFLICT ("Id") DO NOTHING;

@@ -1,4 +1,4 @@
--- 40. reading_roadmaps (7): published, open clone, pending review, archived and draft examples.
+-- 40. reading_roadmaps (14): published, open clone, pending review, archived and draft examples.
 -- Schema-only fixtures: current Story rows are child-owned until Public Library fields are added.
 -- TargetAge / Domain / OutcomeGoal: lộ trình theo kỹ năng (kỹ năng ở 99_reading_roadmap_skills.sql).
 -- Bộ 7 cố ý chưa có tương tác tuổi 8 trên truyện 13/14/16: gửi duyệt trượt kiểm focus_ready (ca test lỗi).
@@ -51,3 +51,43 @@ ON CONFLICT ("Id") DO NOTHING;
 UPDATE content_reports
 SET "ReadingRoadmapId" = 3
 WHERE "Id" = 7 AND "ReadingRoadmapId" IS NULL;
+
+-- Complete roadmap authoring fixtures by exact target age, plus public parent-copy examples.
+-- Drafts 8-12 pass mandatory submission checks; 13-14 are published comparison fixtures.
+INSERT INTO reading_roadmaps (
+    "Id", "Name", "Description", "AgeBand", "MainCategoryId", "ReadingLevelMin",
+    "ReadingLevelMax", "DefaultDaysPerStory", "Status", "CreatedByUserId", "SubmittedAt",
+    "PublishedByUserId", "PublishedAt", "ClonedFromId", "ArchivedReason",
+    "ArchivedByUserId", "ArchiveNote", "ArchivedAt", "CreatedAt", "IsDeleted",
+    "TargetAge", "Domain", "OutcomeGoal"
+)
+VALUES
+    (8, 'Mẫu 6 tuổi · hiểu chi tiết', 'Ba truyện công khai, ba giai đoạn, tương tác Checkpoint', 'Age_6_8', 5, 1,
+     3, 3, 'Draft', 11, NULL, NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     6, 'Cognition', 'Bé nhớ và trả lời chi tiết chính của từng truyện'),
+    (9, 'Mẫu 7 tuổi · quan sát', 'Ba truyện công khai, ba giai đoạn, tương tác PictureSearch', 'Age_6_8', 5, 1,
+     3, 3, 'Draft', 11, NULL, NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     7, 'Cognition', 'Bé quan sát và tìm chi tiết trong tranh'),
+    (10, 'Mẫu 8 tuổi · suy luận', 'Ba truyện công khai, ba giai đoạn, tương tác InferenceQuestion', 'Age_6_8', 5, 1,
+     3, 3, 'Draft', 11, NULL, NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     8, 'Thinking', 'Bé suy luận từ các chi tiết đã đọc'),
+    (11, 'Mẫu 9 tuổi · chọn ý chính', 'Ba truyện công khai, ba giai đoạn, tương tác StoryEditor', 'Age_9_10', 12, 3,
+     5, 3, 'Draft', 11, NULL, NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     9, 'Thinking', 'Bé chọn và sắp xếp ý chính của câu chuyện'),
+    (12, 'Mẫu 10 tuổi · logic', 'Ba truyện công khai, ba giai đoạn, tương tác LogicPuzzle', 'Age_9_10', 12, 3,
+     5, 3, 'Draft', 11, NULL, NULL, NULL, NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     10, 'Thinking', 'Bé phân tích tình huống và giải thích lựa chọn'),
+    (13, 'Mẫu công khai 7 tuổi · kiểm chứng', 'Phụ huynh có thể sao chép và điều chỉnh số ngày', 'Age_6_8', 5, 1,
+     3, 3, 'Published', 11, NOW() - INTERVAL '3 days', 12, NOW() - INTERVAL '2 days', NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     7, 'Cognition', 'Bé kiểm chứng thông tin trong truyện'),
+    (14, 'Mẫu công khai 10 tuổi · so sánh', 'Phụ huynh có thể sao chép và điều chỉnh số ngày', 'Age_9_10', 12, 3,
+     5, 3, 'Published', 11, NOW() - INTERVAL '3 days', 12, NOW() - INTERVAL '2 days', NULL, NULL,
+     NULL, NULL, NULL, NOW() - INTERVAL '4 days', false,
+     10, 'Thinking', 'Bé so sánh nhân vật và sự kiện trong truyện')
+ON CONFLICT ("Id") DO NOTHING;

@@ -19,6 +19,9 @@ public class CreatorStoryReadingDto
 {
     public int StoryId { get; set; }
     public string Title { get; set; } = string.Empty;
+    public string AgeBand { get; set; } = string.Empty;
+    public string? Genre { get; set; }
+    public bool IsPublished { get; set; }
     /// <summary>Số phiên đọc được mở trong kỳ.</summary>
     public int Views { get; set; }
     /// <summary>Số trẻ đang đánh dấu yêu thích truyện (số hiện tại, không theo kỳ).</summary>

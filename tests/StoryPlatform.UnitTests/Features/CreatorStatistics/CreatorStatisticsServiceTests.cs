@@ -1,3 +1,4 @@
+using System.Text.Json;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Application.Common.Exceptions;
@@ -35,6 +36,8 @@ public class CreatorStatisticsServiceTests
     private readonly CreatorStatisticsService _sut;
     private int _nextSessionId = 1;
     private int _nextPaymentId = 1;
+    private int _nextSceneId = 1;
+    private int _nextTelemetryId = 1;
 
     public CreatorStatisticsServiceTests()
     {
@@ -68,20 +71,53 @@ public class CreatorStatisticsServiceTests
         UserId = userId, PlanId = 2, Status = SubscriptionStatus.Active, StartAt = startAt, EndAt = endAt, PaymentId = 9000 + _nextPaymentId++
     });
 
-    private Story PublishedStory(int id, int authorUserId, string title) => _store.Seed(new Story
+    private Story PublishedStory(int id, int authorUserId, string title, int pageCount = 3)
     {
-        Id = id, AuthorUserId = authorUserId, Title = title, Scope = StoryScope.Creator, Status = StoryStatus.Ready,
-        IsPublished = true, PublishedAt = BeforePeriod, CreatedAt = BeforePeriod
-    });
+        var story = _store.Seed(new Story
+        {
+            Id = id, AuthorUserId = authorUserId, Title = title, Scope = StoryScope.Creator, Status = StoryStatus.Ready,
+            IsPublished = true, PublishedAt = BeforePeriod, CreatedAt = BeforePeriod
+        });
+        SeedStoryVersion(id, pageCount);
+        return story;
+    }
+
+    private StoryVersion SeedStoryVersion(int storyId, int pageCount)
+    {
+        var version = _store.Seed(new StoryVersion { Id = storyId, StoryId = storyId, VersionNo = 1, IsCurrent = true });
+        for (var index = 0; index < pageCount; index++)
+        {
+            _store.Seed(new StoryScene { Id = _nextSceneId++, StoryVersionId = version.Id, SceneIndex = index });
+        }
+        return version;
+    }
 
     private Story StoryOf(int id) => _store.Items<Story>().Single(story => story.Id == id);
 
-    /// <summary>Phiên đọc Completed, đủ thời gian đọc tối thiểu, trừ khi chỉ định khác.</summary>
-    private ReadingSession Completed(int storyId, int childId, DateTime completedAt, int seconds = 180) => _store.Seed(new ReadingSession
+    /// <summary>Phiên Completed đã đọc hết truyện ba trang, trừ khi chỉ định khác.</summary>
+    private ReadingSession Completed(int storyId, int childId, DateTime completedAt, int seconds = 180, int[]? viewedPages = null)
     {
-        Id = _nextSessionId++, StoryId = storyId, ChildProfileId = childId, Status = SessionStatus.Completed,
-        StartedAt = completedAt.AddSeconds(-seconds), CompletedAt = completedAt, TimeSpentSeconds = seconds
-    });
+        var version = _store.Items<StoryVersion>().SingleOrDefault(version => version.StoryId == storyId)
+            ?? SeedStoryVersion(storyId, pageCount: 3);
+        var session = _store.Seed(new ReadingSession
+        {
+            Id = _nextSessionId++, StoryId = storyId, StoryVersionId = version.Id, ChildProfileId = childId,
+            Status = SessionStatus.Completed, StartedAt = completedAt.AddSeconds(-seconds), CompletedAt = completedAt,
+            TimeSpentSeconds = seconds
+        });
+        foreach (var page in viewedPages ?? [2, 3])
+        {
+            SeedPageViewed(session, $$"""{"page":{{page}}}""");
+        }
+        return session;
+    }
+
+    private void SeedPageViewed(ReadingSession session, string payload) =>
+        _store.Seed(new TelemetryLog
+        {
+            Id = _nextTelemetryId++, ReadingSessionId = session.Id, EventType = TelemetryEventType.PageViewed,
+            EventPayload = payload, OccurredAt = session.CompletedAt!.Value
+        });
 
     private ReadingSession Opened(int storyId, int childId, DateTime startedAt, SessionStatus status = SessionStatus.Abandoned) =>
         _store.Seed(new ReadingSession
@@ -99,6 +135,132 @@ public class CreatorStatisticsServiceTests
         (await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, storyId)).Stories.Single().ValidReads;
 
     // ---------- Lượt đọc hợp lệ ----------
+
+    [Fact]
+    public async Task ValidRead_RepeatReadsOfSameStorySameDay_CountUpToDefaultThree()
+    {
+        for (var index = 0; index < 5; index++)
+        {
+            Completed(StoryId, PaidChildId, Morning.AddMinutes(index));
+        }
+
+        Assert.Equal(3, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_RepeatLimitPerStory_FollowsAdminSetting()
+    {
+        var sut = WithValidReadLimits(perStory: 5);
+        for (var index = 0; index < 5; index++)
+        {
+            Completed(StoryId, PaidChildId, Morning.AddMinutes(index));
+        }
+
+        var result = await sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
+
+        Assert.Equal(5, result.ValidReads);
+    }
+
+    [Fact]
+    public async Task ValidRead_PerChildDailyLimit_FollowsAdminSetting()
+    {
+        var sut = WithValidReadLimits(perChild: 2);
+        const int thirdStoryId = 102;
+        PublishedStory(thirdStoryId, CreatorId, "Truyện thứ ba");
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(SecondStoryId, PaidChildId, Morning.AddMinutes(5));
+        Completed(thirdStoryId, PaidChildId, Morning.AddMinutes(10));
+
+        var result = await sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(2, result.ValidReads);
+    }
+
+    [Fact]
+    public async Task ValidRead_PerFamilyMonthlyLimit_FollowsAdminSetting()
+    {
+        var sut = WithValidReadLimits(perFamily: 5);
+        for (var day = 0; day < 8; day++)
+        {
+            Completed(StoryId, PaidChildId, Morning.AddDays(day));
+        }
+
+        var result = await sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
+
+        Assert.Equal(5, result.ValidReads);
+    }
+
+    [Fact]
+    public async Task ValidRead_SkippingPages_DoesNotCount()
+    {
+        Completed(StoryId, PaidChildId, Morning, viewedPages: [3]);
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_MissingLastPage_DoesNotCount()
+    {
+        Completed(StoryId, PaidChildId, Morning, viewedPages: [2]);
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_SinglePageStory_CountsWithoutPageViews()
+    {
+        const int singlePageStoryId = 102;
+        PublishedStory(singlePageStoryId, CreatorId, "Truyện một trang", pageCount: 1);
+        Completed(singlePageStoryId, PaidChildId, Morning, viewedPages: []);
+
+        Assert.Equal(1, await ValidReadsAsync(singlePageStoryId));
+    }
+
+    [Fact]
+    public async Task ValidRead_WithoutStoryVersion_DoesNotCount()
+    {
+        Completed(StoryId, PaidChildId, Morning).StoryVersionId = null;
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_MalformedPageViewedPayload_IsIgnored()
+    {
+        var session = Completed(StoryId, PaidChildId, Morning, viewedPages: [3]);
+        SeedPageViewed(session, """{"page":2""");
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task Revenue_ExposesValidReadLimits()
+    {
+        var sut = WithValidReadLimits(perStory: 4, perChild: 7, perFamily: 50);
+
+        var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+        var json = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Equal(4, json.GetProperty("validReadsPerStoryPerChildPerDay").GetInt32());
+        Assert.Equal(7, json.GetProperty("validReadsPerChildPerDay").GetInt32());
+        Assert.Equal(50, json.GetProperty("validReadsPerFamilyPerMonth").GetInt32());
+    }
+
+    private CreatorStatisticsService WithValidReadLimits(
+        int perStory = PlanSettings.DefaultValidReadsPerStoryPerChildPerDay,
+        int perChild = PlanSettings.DefaultValidReadsPerChildPerDay,
+        int perFamily = PlanSettings.DefaultValidReadsPerFamilyPerMonth)
+    {
+        _store.Seed(new PlanSettings
+        {
+            Id = PlanSettings.SingletonId,
+            ValidReadsPerStoryPerChildPerDay = perStory,
+            ValidReadsPerChildPerDay = perChild,
+            ValidReadsPerFamilyPerMonth = perFamily
+        });
+        var settings = new PlanSettingsProvider(_store);
+        return new CreatorStatisticsService(_store, new RevenueStatisticsService(_store, settings), settings);
+    }
 
     [Fact]
     public async Task ValidRead_AtMostSixtyPerFamilyPerMonth_AcrossChildrenAndStories()
@@ -282,22 +444,36 @@ public class CreatorStatisticsServiceTests
     [Fact]
     public async Task ValidRead_SameChildSameStorySameDay_CountsOnce_ButAgainTheNextDay()
     {
+        // Cấu hình 1 lượt/truyện/ngày để kiểm ranh giới ngày.
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ValidReadsPerStoryPerChildPerDay = 1 });
+        var settings = new PlanSettingsProvider(_store);
+        var sut = new CreatorStatisticsService(_store, new RevenueStatisticsService(_store, settings), settings);
+
         Completed(StoryId, PaidChildId, Morning);
         Completed(StoryId, PaidChildId, Morning.AddHours(3));
         Completed(StoryId, PaidChildId, Morning.AddDays(1));
         Completed(StoryId, SecondPaidChildId, Morning);                   // trẻ khác: tính riêng
 
-        Assert.Equal(3, await ValidReadsAsync());
+        var reading = await sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
+
+        Assert.Equal(3, reading.Stories.Single().ValidReads);
     }
 
     [Fact]
     public async Task ValidRead_DayIsTheVietnamDay_NotTheUtcDay()
     {
+        // Cấu hình 1 lượt/truyện/ngày để kiểm ranh giới ngày.
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ValidReadsPerStoryPerChildPerDay = 1 });
+        var settings = new PlanSettingsProvider(_store);
+        var sut = new CreatorStatisticsService(_store, new RevenueStatisticsService(_store, settings), settings);
+
         // 23:30 UTC ngày 14 = 06:30 ngày 15 giờ Việt Nam; 12:00 UTC ngày 15 = 19:00 ngày 15: cùng một ngày với trẻ.
         Completed(StoryId, PaidChildId, new DateTime(2026, 11, 14, 23, 30, 0, DateTimeKind.Utc));
         Completed(StoryId, PaidChildId, new DateTime(2026, 11, 15, 12, 0, 0, DateTimeKind.Utc));
 
-        Assert.Equal(1, await ValidReadsAsync());
+        var reading = await sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
+
+        Assert.Equal(1, reading.Stories.Single().ValidReads);
     }
 
     [Fact]

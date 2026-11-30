@@ -18,6 +18,9 @@ public class PlanSettingsDto
     /// <summary>Ngày trong tháng (1-28, giờ Việt Nam) chốt kỳ thu nhập Creator của tháng trước.</summary>
     public int CreatorPeriodCloseDay { get; set; }
     public int MinimumReadSeconds { get; set; }
+    public int ValidReadsPerStoryPerChildPerDay { get; set; }
+    public int ValidReadsPerChildPerDay { get; set; }
+    public int ValidReadsPerFamilyPerMonth { get; set; }
     /// <summary>Lượt AI dùng thử cấp một lần khi có hồ sơ trẻ Active đầu tiên.</summary>
     public int TrialAiCredits { get; set; }
     public int FreeMaxChildProfiles { get; set; }
@@ -54,6 +57,9 @@ public class UpdatePlanSettingsRequestDto
     public int PartnerMonthlyAiCredits { get; set; }
     public int PartnerMonthlySubmitCredits { get; set; }
     public int MinimumReadSeconds { get; set; }
+    public int? ValidReadsPerStoryPerChildPerDay { get; set; }
+    public int? ValidReadsPerChildPerDay { get; set; }
+    public int? ValidReadsPerFamilyPerMonth { get; set; }
     public int TrialAiCredits { get; set; }
     public int FreeMaxChildProfiles { get; set; }
     public int? FreeWeeklyNewLibraryStories { get; set; }

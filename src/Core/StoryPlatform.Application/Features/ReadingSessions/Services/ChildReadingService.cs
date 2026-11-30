@@ -171,10 +171,24 @@ public class ChildReadingService : IChildReadingService
                 throw;
             }
 
-            var progress = await GetOrCreateProgressAsync(childProfileId, storyId, ct);
+            var (progress, progressExists) = await GetOrCreateProgressAsync(childProfileId, storyId, ct);
             var resumed = open != null;
             if (open == null)
             {
+                var (previousSessions, _) = await sessions.GetPagedAsync(1, 1,
+                    session => session.ChildProfileId == childProfileId && session.StoryId == storyId && !session.IsDeleted,
+                    query => query.OrderByDescending(session => session.StartedAt).ThenByDescending(session => session.Id),
+                    cancellationToken: ct);
+                if (previousSessions.FirstOrDefault()?.Status == SessionStatus.Completed)
+                {
+                    progress.LastPageRead = 1;
+                    progress.UpdatedAt = utcNow;
+                    if (progressExists)
+                    {
+                        _unitOfWork.Repository<ReadingProgress>().Update(progress);
+                    }
+                }
+
                 open = await sessions.AddAsync(new ReadingSession
                 {
                     ChildProfileId = childProfileId,
@@ -289,18 +303,20 @@ public class ChildReadingService : IChildReadingService
         return (story, version);
     }
 
-    private async Task<ReadingProgress> GetOrCreateProgressAsync(int childProfileId, int storyId, CancellationToken ct)
+    private async Task<(ReadingProgress Progress, bool Exists)> GetOrCreateProgressAsync(
+        int childProfileId, int storyId, CancellationToken ct)
     {
         var repository = _unitOfWork.Repository<ReadingProgress>();
         var progress = await repository.FirstOrDefaultAsync(
             value => value.ChildProfileId == childProfileId && value.StoryId == storyId, cancellationToken: ct);
         if (progress != null)
         {
-            return progress;
+            return (progress, true);
         }
 
-        return await repository.AddAsync(
+        progress = await repository.AddAsync(
             new ReadingProgress { ChildProfileId = childProfileId, StoryId = storyId, LastPageRead = 1 }, ct);
+        return (progress, false);
     }
 
     private Task AddTelemetryAsync(int sessionId, TelemetryEventType type, object? payload, CancellationToken ct) =>

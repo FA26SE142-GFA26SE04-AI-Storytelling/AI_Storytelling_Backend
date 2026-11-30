@@ -43,6 +43,9 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.PartnerMonthlyAiCredits = request.PartnerMonthlyAiCredits;
         settings.PartnerMonthlySubmitCredits = request.PartnerMonthlySubmitCredits;
         settings.MinimumReadSeconds = request.MinimumReadSeconds;
+        settings.ValidReadsPerStoryPerChildPerDay = request.ValidReadsPerStoryPerChildPerDay ?? settings.ValidReadsPerStoryPerChildPerDay;
+        settings.ValidReadsPerChildPerDay = request.ValidReadsPerChildPerDay ?? settings.ValidReadsPerChildPerDay;
+        settings.ValidReadsPerFamilyPerMonth = request.ValidReadsPerFamilyPerMonth ?? settings.ValidReadsPerFamilyPerMonth;
         settings.TrialAiCredits = request.TrialAiCredits;
         settings.FreeMaxChildProfiles = request.FreeMaxChildProfiles;
         settings.FreeWeeklyNewLibraryStories = request.FreeWeeklyNewLibraryStories;
@@ -76,6 +79,14 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
     /// <summary>Trần của giới hạn sinh lại: mỗi lần sinh lại tốn chi phí AI mà không trừ lượt.</summary>
     public const int MaxRegenerationLimit = 20;
 
+    public const int MaxValidReadsPerStoryPerChildPerDay = 10;
+    public const int MaxValidReadsPerChildPerDay = 100;
+    public const int MaxValidReadsPerFamilyPerMonth = 3000;
+
+    public const int DefaultValidReadsPerStoryPerChildPerDay = PlanSettings.DefaultValidReadsPerStoryPerChildPerDay;
+    public const int DefaultValidReadsPerChildPerDay = PlanSettings.DefaultValidReadsPerChildPerDay;
+    public const int DefaultValidReadsPerFamilyPerMonth = PlanSettings.DefaultValidReadsPerFamilyPerMonth;
+
     private static void Validate(UpdatePlanSettingsRequestDto request)
     {
         if (request.ReadingFundPercent is < 0 or > 100 || request.CreativeFundPercent is < 0 or > 100)
@@ -96,6 +107,21 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         if (request.MinimumReadSeconds is < 1 or > 3600)
         {
             throw new BadRequestException("Thời gian đọc tối thiểu phải từ 1 đến 3600 giây.");
+        }
+
+        if (request.ValidReadsPerStoryPerChildPerDay is < 1 or > MaxValidReadsPerStoryPerChildPerDay)
+        {
+            throw new BadRequestException($"Số lượt mỗi truyện của một trẻ mỗi ngày phải từ 1 đến {MaxValidReadsPerStoryPerChildPerDay}.");
+        }
+
+        if (request.ValidReadsPerChildPerDay is < 1 or > MaxValidReadsPerChildPerDay)
+        {
+            throw new BadRequestException($"Số lượt mỗi trẻ mỗi ngày phải từ 1 đến {MaxValidReadsPerChildPerDay}.");
+        }
+
+        if (request.ValidReadsPerFamilyPerMonth is < 1 or > MaxValidReadsPerFamilyPerMonth)
+        {
+            throw new BadRequestException($"Số lượt mỗi gia đình mỗi tháng phải từ 1 đến {MaxValidReadsPerFamilyPerMonth}.");
         }
 
         if (request.FreeMaxChildProfiles < 1)
@@ -137,6 +163,9 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         PartnerMonthlyAiCredits = settings.PartnerMonthlyAiCredits,
         PartnerMonthlySubmitCredits = settings.PartnerMonthlySubmitCredits,
         MinimumReadSeconds = settings.MinimumReadSeconds,
+        ValidReadsPerStoryPerChildPerDay = settings.ValidReadsPerStoryPerChildPerDay,
+        ValidReadsPerChildPerDay = settings.ValidReadsPerChildPerDay,
+        ValidReadsPerFamilyPerMonth = settings.ValidReadsPerFamilyPerMonth,
         TrialAiCredits = settings.TrialAiCredits,
         FreeMaxChildProfiles = settings.FreeMaxChildProfiles,
         FreeWeeklyNewLibraryStories = settings.FreeWeeklyNewLibraryStories,

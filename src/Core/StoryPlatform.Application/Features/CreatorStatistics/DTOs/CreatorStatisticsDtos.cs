@@ -45,6 +45,9 @@ public class CreatorRevenueStatisticsDto
     public decimal CreativeFundRate { get; set; }
     /// <summary>Thời gian đọc tối thiểu (giây) để một lượt đọc được tính là hợp lệ.</summary>
     public int MinimumReadSeconds { get; set; }
+    public int ValidReadsPerStoryPerChildPerDay { get; set; }
+    public int ValidReadsPerChildPerDay { get; set; }
+    public int ValidReadsPerFamilyPerMonth { get; set; }
 
     /// <summary>Tổng lượt đọc hợp lệ của mọi Creator trong kỳ (mẫu số khi chia quỹ).</summary>
     public int TotalValidReadsAllCreators { get; set; }

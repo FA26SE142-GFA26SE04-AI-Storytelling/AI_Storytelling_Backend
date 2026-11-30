@@ -308,7 +308,6 @@ Trả tổng của kỳ và `stories[]`, mỗi truyện gồm:
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
-| `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 60) |
 | `totalValidReadsAllCreators` | Tổng lượt đọc hợp lệ của mọi Creator trong kỳ |
 | `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi |
 | `estimatedEarningsVnd` | `myValidReads × creatorFundVnd ÷ totalValidReadsAllCreators`, làm tròn xuống đến đồng |
@@ -332,10 +331,9 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
    thành sớm nhất, nên đọc lại truyện yêu thích trong ngày vẫn được tính), và tối đa `validReadsPerChildPerDay` lượt
    mỗi ngày trên mọi truyện (mặc định 10). "Ngày" ở đây tính theo giờ Việt Nam. Admin đổi được ở mục 10.2.
 7. Truyện bị gỡ vì vi phạm trong kỳ mất toàn bộ lượt đọc hợp lệ của kỳ đó; truyện bị gỡ sau kỳ vẫn giữ lượt của kỳ.
-8. Sau giới hạn theo trẻ ở điều 6, mỗi tài khoản phụ huynh được tính tối đa `validReadsPerFamilyPerMonth` lượt
-   (mặc định 60) mỗi tháng dương lịch theo giờ Việt Nam, gộp mọi hồ sơ trẻ và mọi truyện. Giữ các lượt hoàn thành
-   sớm nhất. Nếu trùng thời điểm, ưu tiên mã truyện nhỏ hơn rồi mã hồ sơ trẻ nhỏ hơn. Khi chốt giữa tháng, các lượt
-   đã dùng từ đầu tháng vẫn trừ vào hạn mức và chỉ các lượt hoàn thành trong kỳ mới được tính vào kỳ đó.
+8. *(Đã bỏ ngày 30/11/2026.)* Không còn giới hạn theo tài khoản phụ huynh; lượt hợp lệ chỉ giới hạn theo từng trẻ ở
+   điều 6. Khi chốt kỳ, các lượt ở phần ngày giờ Việt Nam nằm trước đầu kỳ vẫn trừ vào hạn mức ngày của trẻ, nên một
+   ngày vắt qua hai kỳ không bị tính trùng.
 9. **Đọc hết truyện.** Trong cùng phiên, trẻ đã xem mọi trang của phiên bản truyện trừ trang đầu, căn cứ vào sự kiện
    `PageViewed` ghi khi lưu tiến độ (`PUT .../progress`). Trang đầu không bắt buộc vì nó hiện ngay khi mở truyện mà
    không có lần lưu tiến độ. Truyện 1 trang chỉ cần phiên `Completed`. Phiên không có `StoryVersionId` không được tính.
@@ -476,7 +474,6 @@ và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không gi�
 | `minimumReadSeconds` | 60 | Thời gian đọc tối thiểu của lượt đọc hợp lệ (1–3600) |
 | `validReadsPerStoryPerChildPerDay` | 3 | Lượt hợp lệ tối đa mỗi truyện của một trẻ mỗi ngày (1–10). Bỏ trống thì giữ giá trị cũ |
 | `validReadsPerChildPerDay` | 10 | Lượt hợp lệ tối đa của một trẻ mỗi ngày (1–100). Bỏ trống thì giữ giá trị cũ |
-| `validReadsPerFamilyPerMonth` | 60 | Lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (1–3000). Bỏ trống thì giữ giá trị cũ |
 | `trialAiCredits` | 1 | Lượt AI dùng thử |
 | `freeMaxChildProfiles` | 1 | Mức Miễn phí: số hồ sơ trẻ (≥ 1) |
 | `freeWeeklyNewLibraryStories` | 7 | Hạn mức lượt đọc thư viện mỗi tuần của mức Miễn phí (null = không giới hạn) |

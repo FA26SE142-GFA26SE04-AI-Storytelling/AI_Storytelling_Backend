@@ -4,6 +4,8 @@ Ngày: 2026-11-28 · Trạng thái: đã triển khai (Codex), đã review; ch�
 
 > Cập nhật 2026-11-29: con số 60 lượt/gia đình/tháng (và 10 lượt/trẻ/ngày, 1 → 3 lượt/truyện/trẻ/ngày) nay do Admin cấu hình trong `PlanSettings`. Xem `2026-11-29-valid-read-repeat-and-admin-limits-design.md`.
 
+> Cập nhật 2026-11-30: giới hạn theo gia đình (quy tắc 8) đã bị bỏ. Xem `2026-11-30-remove-family-monthly-valid-read-limit-design.md`.
+
 ## 1. Vì sao cần sửa
 
 Quỹ Creator chia theo công thức `lượt đọc hợp lệ của Creator × quỹ ÷ tổng lượt đọc hợp lệ`. Hiện có hai lỗ hổng cho phép gian lận có lời:

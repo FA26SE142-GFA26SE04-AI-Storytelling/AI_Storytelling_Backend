@@ -47,7 +47,6 @@ public class CreatorRevenueStatisticsDto
     public int MinimumReadSeconds { get; set; }
     public int ValidReadsPerStoryPerChildPerDay { get; set; }
     public int ValidReadsPerChildPerDay { get; set; }
-    public int ValidReadsPerFamilyPerMonth { get; set; }
 
     /// <summary>Tổng lượt đọc hợp lệ của mọi Creator trong kỳ (mẫu số khi chia quỹ).</summary>
     public int TotalValidReadsAllCreators { get; set; }

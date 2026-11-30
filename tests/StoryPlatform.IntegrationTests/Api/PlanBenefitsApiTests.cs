@@ -131,10 +131,13 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
         var body = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(settings.GetRawText())!;
         body["readingFundPercent"] = 20;
         body["creativeFundPercent"] = 5;
+        body["validReadsPerFamilyPerMonth"] = 5;
         try
         {
             var update = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
             Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+            var updatedSettings = await update.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            Assert.False(updatedSettings.GetProperty("data").TryGetProperty("validReadsPerFamilyPerMonth", out _));
 
             var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
             var revenue = await AdminApi.GetDataAsync(admin, $"/api/v1/BusinessReport/admin/revenue?periodStart={today}&periodEnd={today}");

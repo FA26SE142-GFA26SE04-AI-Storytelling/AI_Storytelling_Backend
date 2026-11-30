@@ -19,7 +19,18 @@ public class EventWorkflowRegressionTests
 {
     private readonly InMemoryUnitOfWork store = new();
     private readonly IAuditLogWriter audit = Mock.Of<IAuditLogWriter>();
-    private readonly DateTime now = DateTime.UtcNow;
+    private readonly DateTime now = StableNow();
+
+    /// <summary>
+    /// Hoạt động được xếp theo ngày lịch Việt Nam (UTC+7). Chạy ngay sau 00:00 giờ Việt Nam (17:00 UTC, giờ CI hay chạy) thì các mốc
+    /// "vài phút trước" rơi sang ngày hôm trước và bài kiểm tra ngày hoạt động đếm 2 ngày; lùi mốc để mọi lần seed cùng một ngày.
+    /// </summary>
+    private static DateTime StableNow()
+    {
+        var utc = DateTime.UtcNow;
+        var local = utc + StoryPlatform.Application.Common.Time.VietnamTime.Offset;
+        return local - local.Date < TimeSpan.FromMinutes(15) ? utc.AddMinutes(-20) : utc;
+    }
 
     private EventParticipationService ParentFixture(TaskVerifierType type, int target = 1)
     {

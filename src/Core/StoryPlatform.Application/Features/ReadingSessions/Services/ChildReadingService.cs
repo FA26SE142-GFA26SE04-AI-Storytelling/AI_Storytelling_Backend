@@ -14,6 +14,8 @@ using StoryPlatform.Application.Features.ChildProfiles.ReadingTime;
 using StoryPlatform.Application.Features.ChildProfiles.ReadingTime.DTOs;
 using StoryPlatform.Application.Features.ChildProfiles.ReadingTime.Interfaces;
 using StoryPlatform.Application.Common.Time;
+using StoryPlatform.Application.Features.Payments.Interfaces;
+using StoryPlatform.Application.Features.Payments.Services;
 using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
@@ -34,6 +36,7 @@ public class ChildReadingService : IChildReadingService
     private readonly ILogger<ChildReadingService>? _logger;
     private readonly IReadingTimeGate? _readingTime;
     private readonly TimeProvider _clock;
+    private readonly ISubscriptionService? _subscriptions;
 
     /// <param name="readingSlots">Hồ sơ đang chỉ xem (vượt số hồ sơ của gói) không mở được phiên đọc; null thì không chặn.</param>
     public ChildReadingService(
@@ -48,9 +51,11 @@ public class ChildReadingService : IChildReadingService
         IEventIntegrationHooks? eventHooks = null,
         ILogger<ChildReadingService>? logger = null,
         IReadingTimeGate? readingTime = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        ISubscriptionService? subscriptions = null)
     {
         _clock = clock ?? TimeProvider.System;
+        _subscriptions = subscriptions;
         _readingTime = readingTime;
         _readingSlots = readingSlots;
         _planBenefits = planBenefits;
@@ -120,7 +125,7 @@ public class ChildReadingService : IChildReadingService
             if (benefits?.WeeklyNewLibraryStories != null)
             {
                 // Khóa tài khoản trước khóa truyện để hai trẻ không dùng chung lượt cuối.
-                await _unitOfWork.AcquireTransactionLockAsync(-(1_000_000_000 + child.OwnerUserId), ct);
+                await _unitOfWork.AcquireTransactionLockAsync(SubscriptionService.AccountLockKey(child.OwnerUserId), ct);
             }
 
             // Serialize starts before checking sessions and the unique progress row.
@@ -141,34 +146,40 @@ public class ChildReadingService : IChildReadingService
                 sessions.Update(staleSession);
             }
 
-            ReadingSession? open;
-            try
+            string? limitMessage = null;
+            if (benefits?.WeeklyNewLibraryStories != null)
             {
-                if (benefits?.WeeklyNewLibraryStories is int limit)
-                {
-                    (eventWeeklyLimitWaived, allowedToResume) = await EnsureWeeklyLibraryAllowanceAsync(
-                        child.OwnerUserId, childProfileId, storyId, versionId, benefits, limit, utcNow, ct);
-                }
+                (eventWeeklyLimitWaived, allowedToResume, limitMessage, benefits) = await EnsureWeeklyLibraryAllowanceAsync(
+                    child.OwnerUserId, childProfileId, storyId, versionId, benefits, utcNow, ct);
+            }
 
+            ReadingSession? open = null;
+            if (limitMessage == null)
+            {
                 open = (await sessions.FindAsync(
                         PlanUsageService.OpenSessionFilter(childProfileId, storyId, versionId, request.FamilyConfirmationId, startOfToday),
                         cancellationToken: ct))
                     .OrderByDescending(session => session.StartedAt).FirstOrDefault();
 
-                if (open == null && allowedToResume && benefits?.WeeklyNewLibraryStories is int currentLimit)
+                if (open == null && allowedToResume && benefits?.WeeklyNewLibraryStories != null)
                 {
                     // Phiên có thể đã bị buộc thoát. Kiểm tra lượt mới trước khi tạo phiên thay thế.
-                    (eventWeeklyLimitWaived, _) = await EnsureWeeklyLibraryAllowanceAsync(
-                        child.OwnerUserId, childProfileId, storyId, versionId, benefits, currentLimit, utcNow, ct, allowResume: false);
+                    (eventWeeklyLimitWaived, _, limitMessage, benefits) = await EnsureWeeklyLibraryAllowanceAsync(
+                        child.OwnerUserId, childProfileId, storyId, versionId, benefits, utcNow, ct, allowResume: false);
                 }
             }
-            catch (ForbiddenException) when (staleSessions.Count > 0)
+
+            if (limitMessage != null)
             {
-                // Hết lượt vẫn phải lưu trạng thái Abandoned của các phiên cũ.
-                await _unitOfWork.SaveChangesAsync(ct);
-                await _unitOfWork.CommitTransactionAsync(ct);
-                committed = true;
-                throw;
+                if (staleSessions.Count > 0)
+                {
+                    // Hết lượt vẫn phải lưu trạng thái Abandoned của các phiên cũ.
+                    await _unitOfWork.SaveChangesAsync(ct);
+                    await _unitOfWork.CommitTransactionAsync(ct);
+                    committed = true;
+                }
+
+                throw new ForbiddenException(limitMessage);
             }
 
             var (progress, progressExists) = await GetOrCreateProgressAsync(childProfileId, storyId, ct);
@@ -197,7 +208,10 @@ public class ChildReadingService : IChildReadingService
                     FamilyConfirmationId = request.FamilyConfirmationId,
                     ParentStoryPackageId = request.FamilyConfirmationId is int grantId ? (await _unitOfWork.Repository<ParentStoryOperation>().GetByIdAsync(grantId, ct))!.ParentStoryPackageId : null,
                     Status = SessionStatus.Started,
-                    StartedAt = utcNow,
+                    StartedAt = benefits is { NewLibraryStoriesPeriod: PlanBenefitsDto.CyclePeriod }
+                        && benefits.NewLibraryStoriesPeriodStart > utcNow
+                        ? benefits.NewLibraryStoriesPeriodStart
+                        : utcNow,
                     ChildAccessCredentialId = childSession.ChildAccessCredentialId,
                     SupervisorSessionId = childSession.SupervisorSessionId
                 }, ct);
@@ -238,10 +252,17 @@ public class ChildReadingService : IChildReadingService
     public const string CycleLibraryReadLimitMessageFormat =
         "Đã dùng hết {0} lượt đọc thư viện trong chu kỳ. Lượt đọc mới có lại từ ngày {1:dd/MM/yyyy} nếu gia hạn gói.";
 
-    private async Task<(bool Waived, bool AllowedToResume)> EnsureWeeklyLibraryAllowanceAsync(
-        int ownerUserId, int childProfileId, int storyId, int storyVersionId,
-        PlanBenefitsDto benefits, int limit, DateTime utcNow, CancellationToken ct, bool allowResume = true)
+    private async Task<(bool Waived, bool AllowedToResume, string? LimitMessage, PlanBenefitsDto Benefits)>
+        EnsureWeeklyLibraryAllowanceAsync(
+            int ownerUserId, int childProfileId, int storyId, int storyVersionId,
+            PlanBenefitsDto benefits, DateTime utcNow, CancellationToken ct,
+            bool allowResume = true, bool allowActivation = true)
     {
+        if (benefits.WeeklyNewLibraryStories is not int limit)
+        {
+            return (false, false, null, benefits);
+        }
+
         var usage = _planUsage!;
         var usesOpens = benefits.LibraryLimitRule == PlanBenefitsDto.OpensRule;
         var usesReads = benefits.LibraryLimitRule == PlanBenefitsDto.ReadsRule;
@@ -253,12 +274,12 @@ public class ChildReadingService : IChildReadingService
         };
         if (alreadyCounted)
         {
-            return (false, usesOpens);
+            return (false, usesOpens, null, benefits);
         }
 
         if (_eventHooks != null && await _eventHooks.IsStoryExemptFromWeeklyLimitAsync(ownerUserId, storyId, ct))
         {
-            return (true, false);
+            return (true, false, null, benefits);
         }
 
         var counted = benefits.LibraryLimitRule switch
@@ -270,15 +291,33 @@ public class ChildReadingService : IChildReadingService
             _ => await usage.CountNewLibraryStoriesInPeriodAsync(
                 ownerUserId, benefits.NewLibraryStoriesPeriodStart, benefits.NewLibraryStoriesResetsAt, ct)
         };
-        if (counted >= limit)
+        if (counted < limit)
         {
-            var message = benefits.NewLibraryStoriesPeriod == PlanBenefitsDto.CyclePeriod
-                ? string.Format(usesOpens || usesReads ? CycleLibraryReadLimitMessageFormat : CycleLibraryLimitMessageFormat,
-                    limit, VietnamTime.LocalDate(benefits.NewLibraryStoriesResetsAt))
-                : string.Format(usesOpens || usesReads ? WeeklyLibraryReadLimitMessageFormat : WeeklyLibraryLimitMessageFormat, limit);
-            throw new ForbiddenException(message);
+            return (false, false, null, benefits);
         }
-        return (false, false);
+
+        var isCycle = benefits.NewLibraryStoriesPeriod == PlanBenefitsDto.CyclePeriod;
+        if (isCycle && allowActivation && _subscriptions != null)
+        {
+            var activated = await _subscriptions.ActivateNextCycleIfLibraryExhaustedAsync(ownerUserId, utcNow, ct);
+            var refreshed = await _planBenefits!.GetForUserAsync(ownerUserId, ct);
+
+            // A payment may have started another cycle while this request waited for the user lock.
+            if (activated || refreshed.NewLibraryStoriesPeriod != benefits.NewLibraryStoriesPeriod
+                || refreshed.NewLibraryStoriesPeriodStart != benefits.NewLibraryStoriesPeriodStart
+                || refreshed.NewLibraryStoriesResetsAt != benefits.NewLibraryStoriesResetsAt)
+            {
+                return await EnsureWeeklyLibraryAllowanceAsync(
+                    ownerUserId, childProfileId, storyId, storyVersionId, refreshed, utcNow, ct,
+                    allowResume, allowActivation: false);
+            }
+        }
+
+        var message = isCycle
+            ? string.Format(usesOpens || usesReads ? CycleLibraryReadLimitMessageFormat : CycleLibraryLimitMessageFormat,
+                limit, VietnamTime.LocalDate(benefits.NewLibraryStoriesResetsAt))
+            : string.Format(usesOpens || usesReads ? WeeklyLibraryReadLimitMessageFormat : WeeklyLibraryLimitMessageFormat, limit);
+        return (false, false, message, benefits);
     }
 
     private async Task<(Story Story, StoryVersion Version)> ResolveTargetAsync(

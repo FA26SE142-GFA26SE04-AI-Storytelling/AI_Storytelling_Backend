@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Time;
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -14,6 +15,19 @@ namespace StoryPlatform.Application.Features.PlanBenefits.Services;
 public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
 {
     internal const string EventWeeklyLimitWaiver = "{\"eventWeeklyLimitWaived\":true}";
+
+    public Task<int> CountLibraryUsageAsync(
+        int ownerUserId, PlanBenefitsDto benefits, CancellationToken cancellationToken = default)
+    {
+        var start = benefits.NewLibraryStoriesPeriodStart;
+        var end = benefits.NewLibraryStoriesResetsAt;
+        return benefits.LibraryLimitRule switch
+        {
+            PlanBenefitsDto.OpensRule => CountLibraryOpensInPeriodAsync(ownerUserId, start, end, cancellationToken),
+            PlanBenefitsDto.ReadsRule => CountLibraryReadsInPeriodAsync(ownerUserId, start, end, cancellationToken),
+            _ => CountNewLibraryStoriesInPeriodAsync(ownerUserId, start, end, cancellationToken)
+        };
+    }
 
     public Task<int> CountNewLibraryStoriesThisWeekAsync(
         int ownerUserId, DateTime utcNow, CancellationToken cancellationToken = default) =>

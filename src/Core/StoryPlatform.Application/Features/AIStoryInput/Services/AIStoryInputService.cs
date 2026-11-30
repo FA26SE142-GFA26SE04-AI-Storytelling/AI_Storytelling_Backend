@@ -76,7 +76,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         ValidateDataAnnotations(request);
         return SubmitAsync(userId, new SubmitAIStoryInputRequestDto
         {
-            CreatorAudience = new(request.AgeBand, request.ReadingLevel),
+            CreatorAudience = new(request.AgeBand, request.ReadingLevel, request.Age),
             EventId = request.EventId,
             ExistingStoryId = request.ExistingStoryId, IdempotencyKey = request.IdempotencyKey,
             OutputMode = request.OutputMode, Topic = request.Topic, Genre = request.Genre,
@@ -117,9 +117,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             cancellationToken);
         if (!creator && outputMode == StoryOutputMode.Learning && context.ChildAge is null)
             throw new ConflictException("CHILD_AGE_REQUIRED", "CHILD_AGE_REQUIRED");
+        var targetAge = creator ? request.CreatorAudience!.Age : context.ChildAge;
         var listeningTargetAge = outputMode == StoryOutputMode.Learning &&
-            StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningAgeSets.HasOwnSet(context.ChildAge)
-                ? context.ChildAge : null;
+            StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningAgeSets.HasOwnSet(targetAge)
+                ? targetAge : null;
         var profile = _learningOptions.Profile(context.AgeBand,
             normalized.TargetLength > 0 ? normalized.TargetLength : context.DefaultTargetLength ?? 0, context.ReadingLevel);
         if (quick && outputMode == StoryOutputMode.Learning)
@@ -130,7 +131,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         ValidateAgainstContext(normalized, context);
 
         var inputFingerprint = creator
-            ? Fingerprint(new { input = normalized, outputMode, context = context.Fingerprint })
+            ? Fingerprint(new { input = normalized, outputMode, context = context.Fingerprint, age = listeningTargetAge })
             : InputFingerprint(normalized, outputMode, pinnedContext);
         var requestRepository = _unitOfWork.Repository<StoryGenerationRequest>();
         var existing = await requestRepository.FirstOrDefaultAsync(
@@ -352,7 +353,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         }
 
         var fingerprint = story.Scope == StoryScope.Creator
-            ? Fingerprint(new { input = normalized, outputMode = story.OutputMode, context = context.Fingerprint })
+            ? Fingerprint(new { input = normalized, outputMode = story.OutputMode, context = context.Fingerprint, age = story.ListeningTargetAge })
             : InputFingerprint(normalized, story.OutputMode, context.Snapshot);
         if (!string.Equals(fingerprint, request.InputFingerprint, StringComparison.Ordinal))
         {
@@ -681,7 +682,8 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         if (user is null || user.IsDeleted || user.Role != UserRole.ContentCreator || user.Status != AccountStatus.Active ||
             user.LockedUntil > DateTime.UtcNow)
             throw new ForbiddenException();
-        if (audience.AgeBand is not ("6-8" or "9-10") || audience.ReadingLevel is < 1 or > 5)
+        if (audience.AgeBand is not ("6-8" or "9-10") || audience.ReadingLevel is < 1 or > 5 ||
+            (audience.Age is int age && (audience.AgeBand == "6-8" ? age is < 6 or > 8 : age is < 9 or > 10)))
             throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
         if (_creatorOptions.GenerationMaximumLength is <= 0 or > 10000 ||
             _creatorOptions.GenerationSafetyScoreThreshold is < 0m or > 100m)

@@ -81,6 +81,8 @@ public class ChildProfileService : IChildProfileService
             Nickname = request.Nickname.Trim(),
             AgeBand = request.AgeBand,
             Age = request.Age,
+            BirthMonth = request.BirthMonth,
+            BirthYear = request.BirthYear,
             Language = NormalizeLanguage(request.Language),
             Status = ChildProfileStatus.Draft
         };
@@ -215,6 +217,7 @@ public class ChildProfileService : IChildProfileService
         }
 
         ValidateAge(request.Age, request.AgeBand);
+        ValidateBirth(request.BirthMonth, request.BirthYear, request.Age);
         var language = NormalizeLanguage(request.Language);
         var previousAgeBand = profile.AgeBand;
         var ageBandChanged = previousAgeBand != request.AgeBand;
@@ -223,6 +226,8 @@ public class ChildProfileService : IChildProfileService
         profile.AgeBand = request.AgeBand;
         // Không gửi tuổi: giữ tuổi đang lưu nếu còn khớp nhóm tuổi mới, không thì xoá để không lệch nhóm tuổi.
         profile.Age = request.Age ?? (profile.Age is { } saved && AgeBandOf(saved) == request.AgeBand ? saved : null);
+        profile.BirthMonth = request.BirthMonth;
+        profile.BirthYear = request.BirthYear;
         profile.Language = language;
         if (!string.IsNullOrWhiteSpace(request.AvatarId))
         {
@@ -446,6 +451,44 @@ public class ChildProfileService : IChildProfileService
         }
 
         ValidateAge(request.Age, request.AgeBand);
+        ValidateBirth(request.BirthMonth, request.BirthYear, request.Age);
+    }
+
+    /// <summary>
+    /// Tháng/năm sinh không bắt buộc. Có tháng thì phải có năm; năm phải nằm trong khoảng của bé 6–10 tuổi
+    /// (chưa biết ngày nên cho lệch tối đa 1 tuổi); nếu đã chọn tuổi thì tuổi tính từ tháng/năm sinh không được lệch quá 1.
+    /// </summary>
+    private static void ValidateBirth(int? month, int? year, int? age)
+    {
+        if (month is { } m && m is < 1 or > 12)
+        {
+            throw new BadRequestException("Tháng sinh phải từ 1 đến 12.");
+        }
+
+        if (year is not { } y)
+        {
+            if (month is not null)
+            {
+                throw new BadRequestException("Hãy chọn năm sinh khi đã chọn tháng sinh.");
+            }
+
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (y < now.Year - (MaxAge + 1) || y > now.Year - (MinAge - 1))
+        {
+            throw new BadRequestException("Năm sinh của bé không hợp lệ.");
+        }
+
+        if (age is { } a)
+        {
+            var computed = now.Year - y - (month is { } mm && now.Month < mm ? 1 : 0);
+            if (Math.Abs(computed - a) > 1)
+            {
+                throw new BadRequestException("Tháng/năm sinh không khớp với tuổi của bé.");
+            }
+        }
     }
 
     private const int MinAge = 6;
@@ -497,6 +540,8 @@ public class ChildProfileService : IChildProfileService
             AvatarId = childProfile.AvatarId,
             AgeBand = childProfile.AgeBand.ToString(),
             Age = childProfile.Age,
+            BirthMonth = childProfile.BirthMonth,
+            BirthYear = childProfile.BirthYear,
             Language = childProfile.Language,
             Status = childProfile.Status.ToString(),
             CreatedAt = childProfile.CreatedAt

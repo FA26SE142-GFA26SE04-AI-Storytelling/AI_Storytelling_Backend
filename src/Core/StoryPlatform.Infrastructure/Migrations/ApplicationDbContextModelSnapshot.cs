@@ -577,6 +577,12 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("character varying(100)")
                         .HasDefaultValue("avatar-default");
 
+                    b.Property<int?>("BirthMonth")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("BirthYear")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 

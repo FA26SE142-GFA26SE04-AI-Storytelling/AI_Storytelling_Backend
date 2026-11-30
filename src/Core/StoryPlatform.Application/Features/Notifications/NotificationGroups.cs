@@ -29,7 +29,9 @@ public static class NotificationGroups
             or NotificationType.RoadmapCompleted
             or NotificationType.StoryWishSubmitted
             or NotificationType.StoryWishExpiring
-            or NotificationType.StorySummarySent => Children,
+            or NotificationType.StorySummarySent
+            or NotificationType.ChildAgedUp
+            or NotificationType.ChildAgeRangeExceeded => Children,
 
         NotificationType.ContentReported
             or NotificationType.ModerationSlaWarning

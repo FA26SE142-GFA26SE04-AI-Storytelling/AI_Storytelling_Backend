@@ -315,6 +315,9 @@ public static class DependencyInjection
         services.Configure<StoryWishSweepWorkerOptions>(
             configuration.GetSection(StoryWishSweepWorkerOptions.SectionName));
         services.AddHostedService<StoryWishSweepWorker>();
+        services.Configure<ChildAgeRefreshWorkerOptions>(
+            configuration.GetSection(ChildAgeRefreshWorkerOptions.SectionName));
+        services.AddHostedService<ChildAgeRefreshWorker>();
         services.Configure<EventResultSweepWorkerOptions>(
             configuration.GetSection(EventResultSweepWorkerOptions.SectionName));
         services.AddHostedService<EventResultSweepWorker>();

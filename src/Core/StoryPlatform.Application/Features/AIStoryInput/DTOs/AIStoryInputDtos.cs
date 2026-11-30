@@ -86,7 +86,8 @@ public sealed class SubmitAIStoryInputRequestDto : AIStoryCreativeInputDto
     public string IdempotencyKey { get; init; } = string.Empty;
 }
 
-public sealed record CreatorGenerationAudience(string AgeBand, int ReadingLevel);
+/// <summary>Age: tuổi cụ thể 6–10 nằm trong AgeBand; bỏ trống thì truyện học tập tạo tương tác cho mọi tuổi của nhóm.</summary>
+public sealed record CreatorGenerationAudience(string AgeBand, int ReadingLevel, int? Age = null);
 
 public sealed class SubmitCreatorAIStoryInputRequestDto : AIStoryCreativeInputDto
 {
@@ -95,6 +96,8 @@ public sealed class SubmitCreatorAIStoryInputRequestDto : AIStoryCreativeInputDt
     [Required, RegularExpression("^(6-8|9-10)$")]
     public string AgeBand { get; init; } = "6-8";
     [Range(1, 5)] public int ReadingLevel { get; init; } = 2;
+    /// <summary>Tuổi cụ thể 6–10, phải nằm trong AgeBand; quyết định bộ tương tác của truyện học tập.</summary>
+    [Range(6, 10)] public int? Age { get; init; }
     public string OutputMode { get; init; } = "reading_media_only";
     public string GenerationMode { get; init; } = "standard";
     public int? QuizQuestionCount { get; init; }

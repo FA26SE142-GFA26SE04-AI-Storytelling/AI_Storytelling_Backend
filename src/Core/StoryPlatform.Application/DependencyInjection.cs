@@ -107,6 +107,7 @@ public static class DependencyInjection
         services.AddScoped<StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService,
             StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService>();
         services.AddScoped<IChildProfileService, ChildProfileService>();
+        services.AddScoped<IChildAgeRefreshService, ChildAgeRefreshService>();
         services.AddScoped<IChildProfileAccessGuard, ChildProfileAccessGuard>();
         services.AddScoped<IChildProfileEraser, ChildProfileEraser>();
         services.AddScoped<ILearningProfileService, LearningProfileService>();

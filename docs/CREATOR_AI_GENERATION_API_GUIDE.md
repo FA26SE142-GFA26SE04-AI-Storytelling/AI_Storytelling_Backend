@@ -29,6 +29,7 @@ Nhóm chặn lấy từ các ContentCategory đang hoạt động có preset cho
 {
   "idempotencyKey": "creator-garden-generation-001",
   "ageBand": "6-8",
+  "age": 7,
   "readingLevel": 2,
   "topic": "Hai người bạn cùng chăm sóc khu vườn",
   "genre": "Đời thường",
@@ -50,6 +51,9 @@ Nhóm chặn lấy từ các ContentCategory đang hoạt động có preset cho
 - Để replay cùng request, giữ nguyên key và payload. Đổi nội dung/nhóm tuổi phải dùng key mới.
 - `existingStoryId` chỉ dùng lại AI draft thuộc chính Creator, chưa có accepted request/job đang hoạt động.
   Không chuyển bản nháp thủ công hoặc truyện Parent qua trường này.
+- `age` (tùy chọn, 6–10): tuổi cụ thể của bé đọc, phải nằm trong `ageBand` (6-8 → 6/7/8; 9-10 → 9/10), sai trả `400 CREATOR_AUDIENCE_INVALID`.
+  Với `outputMode=learning`, tuổi được ghim vào truyện và chỉ bộ tương tác của đúng tuổi đó được sinh/duyệt;
+  bỏ trống thì sinh cho mọi tuổi của nhóm. `reading_media_only` không ghim tuổi. Đổi `age` phải dùng key mới.
 - `outputMode=reading_media_only` bỏ qua vocabulary/quiz/tương tác lúc nghe; `learning` chạy cả chuỗi artifacts.
 
 Theo dõi input:

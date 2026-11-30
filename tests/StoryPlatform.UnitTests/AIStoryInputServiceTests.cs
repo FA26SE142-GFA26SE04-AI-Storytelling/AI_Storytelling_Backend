@@ -170,12 +170,50 @@ public sealed partial class AIStoryInputServiceTests
 
     private static SubmitCreatorAIStoryInputRequestDto CreatorRequest(
         string ageBand = "6-8", int? existingStoryId = null, int targetLength = 500, string idempotencyKey = "creator-generation-001",
-        string outputMode = "reading_media_only", string generationMode = "standard", int? quizCount = null) => new()
+        string outputMode = "reading_media_only", string generationMode = "standard", int? quizCount = null, int? age = null) => new()
     {
-        AgeBand = ageBand, ReadingLevel = 2, ExistingStoryId = existingStoryId, IdempotencyKey = idempotencyKey,
+        AgeBand = ageBand, Age = age, ReadingLevel = 2, ExistingStoryId = existingStoryId, IdempotencyKey = idempotencyKey,
         OutputMode = outputMode, GenerationMode = generationMode, QuizQuestionCount = quizCount,
         Topic = "Tình bạn", Lesson = "Biết giúp đỡ bạn bè", VocabularyLevel = "level_2", Language = "vi", TargetLength = targetLength
     };
+
+    [Theory]
+    [InlineData("6-8", 7, "learning", 7)]
+    [InlineData("9-10", 10, "learning", 10)]
+    [InlineData("6-8", null, "learning", null)]
+    [InlineData("6-8", 7, "reading_media_only", null)]
+    public async Task Creator_PinsListeningAgeOnlyForLearning(string band, int? age, string mode, int? expected)
+    {
+        var store = new FakeUnitOfWork();
+        store.Seed(new UserAccount { Id = 13, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreatorOnlyQuota());
+        await service.SubmitCreatorAsync(13, CreatorRequest(ageBand: band, age: age, outputMode: mode));
+        Assert.Equal(expected, Assert.Single(store.Items<Story>()).ListeningTargetAge);
+    }
+
+    [Theory]
+    [InlineData("6-8", 9)]
+    [InlineData("9-10", 8)]
+    public async Task Creator_AgeOutsideBand_IsRejected(string band, int age)
+    {
+        var store = new FakeUnitOfWork();
+        store.Seed(new UserAccount { Id = 13, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreatorOnlyQuota());
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            service.SubmitCreatorAsync(13, CreatorRequest(ageBand: band, age: age, outputMode: "learning")));
+        Assert.Equal("CREATOR_AUDIENCE_INVALID", error.Message);
+        Assert.Empty(store.Items<Story>());
+    }
+
+    [Fact]
+    public async Task Creator_CannotReplayKeyWithAnotherExactAge()
+    {
+        var store = new FakeUnitOfWork();
+        store.Seed(new UserAccount { Id = 13, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreatorOnlyQuota());
+        await service.SubmitCreatorAsync(13, CreatorRequest(age: 6, outputMode: "learning"));
+        await Assert.ThrowsAsync<ConflictException>(() => service.SubmitCreatorAsync(13, CreatorRequest(age: 7, outputMode: "learning")));
+    }
 
     [Fact]
     public async Task Creator_quick_generation_pins_the_default_count_and_rejects_changed_replays()

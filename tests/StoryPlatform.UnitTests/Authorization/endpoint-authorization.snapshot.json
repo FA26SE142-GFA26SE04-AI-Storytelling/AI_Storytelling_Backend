@@ -379,6 +379,9 @@
   "ChildReadingController.SaveFreeAnswer#POST sessions/{sessionId:int}/free-answer/{interactionId:int}": [
     "child"
   ],
+  "ChildReadingController.ReplayListening#POST sessions/{sessionId:int}/listening/{interactionId:int}/replay": [
+    "child"
+  ],
   "ChildReadingController.SaveListeningSteps#PATCH sessions/{sessionId:int}/listening/{interactionId:int}/steps": [
     "child"
   ],

@@ -492,6 +492,119 @@ public class ChildProfileServiceTests
     }
 
     [Fact]
+    public async Task CreateChildProfileAsync_WithBirthMonthYear_SavesAndReturnsBoth()
+    {
+        SetupOwner();
+        ChildProfile? profile = null;
+        _profileRepo.Setup(r => r.AddAsync(It.IsAny<ChildProfile>(), It.IsAny<CancellationToken>()))
+            .Callback<ChildProfile, CancellationToken>((value, _) => profile = value)
+            .ReturnsAsync((ChildProfile value, CancellationToken _) => value);
+        var request = PersonalRequest();
+        request.Age = 7;
+        request.BirthYear = DateTime.UtcNow.Year - 7;
+        request.BirthMonth = 1;
+
+        var result = await _sut.CreateChildProfileAsync(2, request);
+
+        Assert.Equal(1, profile!.BirthMonth);
+        Assert.Equal(DateTime.UtcNow.Year - 7, profile.BirthYear);
+        Assert.Equal(1, result.BirthMonth);
+        Assert.Equal(DateTime.UtcNow.Year - 7, result.BirthYear);
+    }
+
+    [Fact]
+    public async Task CreateChildProfileAsync_YearOnly_IsAllowed()
+    {
+        SetupOwner();
+        ChildProfile? profile = null;
+        _profileRepo.Setup(r => r.AddAsync(It.IsAny<ChildProfile>(), It.IsAny<CancellationToken>()))
+            .Callback<ChildProfile, CancellationToken>((value, _) => profile = value)
+            .ReturnsAsync((ChildProfile value, CancellationToken _) => value);
+        var request = PersonalRequest();
+        request.BirthYear = DateTime.UtcNow.Year - 7;
+
+        await _sut.CreateChildProfileAsync(2, request);
+
+        Assert.Null(profile!.BirthMonth);
+        Assert.Equal(DateTime.UtcNow.Year - 7, profile.BirthYear);
+    }
+
+    [Theory]
+    [InlineData(0, 7, "Tháng sinh phải từ 1 đến 12.")]
+    [InlineData(13, 7, "Tháng sinh phải từ 1 đến 12.")]
+    [InlineData(5, null, "Hãy chọn năm sinh khi đã chọn tháng sinh.")]
+    [InlineData(5, 4, "Năm sinh của bé không hợp lệ.")]
+    [InlineData(5, 12, "Năm sinh của bé không hợp lệ.")]
+    public async Task CreateChildProfileAsync_InvalidBirthMonthYear_ThrowsBadRequest(int month, int? yearsAgo, string message)
+    {
+        SetupOwner();
+        var request = PersonalRequest();
+        request.BirthMonth = month;
+        request.BirthYear = yearsAgo is { } y ? DateTime.UtcNow.Year - y : null;
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateChildProfileAsync(2, request));
+
+        Assert.Equal(message, ex.Message);
+        VerifyNothingWasSaved();
+    }
+
+    [Fact]
+    public async Task CreateChildProfileAsync_BirthYearFarFromAge_ThrowsBadRequest()
+    {
+        SetupOwner();
+        var request = PersonalRequest();
+        request.Age = 6;
+        request.BirthYear = DateTime.UtcNow.Year - 9;
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateChildProfileAsync(2, request));
+
+        Assert.Equal("Tháng/năm sinh không khớp với tuổi của bé.", ex.Message);
+        VerifyNothingWasSaved();
+    }
+
+    [Fact]
+    public async Task UpdateChildProfileAsync_SetsAndClearsBirthMonthYear()
+    {
+        var profile = new ChildProfile
+        {
+            Id = 1, OwnerUserId = 2, Nickname = "An",
+            AgeBand = AgeBand.Age_6_8, Status = ChildProfileStatus.Active
+        };
+        _profileRepo.Setup(repository => repository.GetByIdAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(profile);
+
+        var result = await _sut.UpdateChildProfileAsync(1, 2, new UpdateChildProfileRequestDto
+        {
+            Nickname = "An", AgeBand = AgeBand.Age_6_8, Age = 7, BirthMonth = 3, BirthYear = DateTime.UtcNow.Year - 7
+        });
+        Assert.Equal(3, profile.BirthMonth);
+        Assert.Equal(DateTime.UtcNow.Year - 7, result.BirthYear);
+
+        await _sut.UpdateChildProfileAsync(1, 2, new UpdateChildProfileRequestDto { Nickname = "An", AgeBand = AgeBand.Age_6_8, Age = 7 });
+        Assert.Null(profile.BirthMonth);
+        Assert.Null(profile.BirthYear);
+    }
+
+    [Fact]
+    public async Task UpdateChildProfileAsync_BirthYearFarFromAge_ThrowsBadRequestAndKeepsProfile()
+    {
+        var profile = new ChildProfile
+        {
+            Id = 1, OwnerUserId = 2, Nickname = "An",
+            AgeBand = AgeBand.Age_6_8, Status = ChildProfileStatus.Active
+        };
+        _profileRepo.Setup(repository => repository.GetByIdAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(profile);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateChildProfileAsync(
+            1, 2, new UpdateChildProfileRequestDto { Nickname = "Mới", AgeBand = AgeBand.Age_6_8, Age = 6, BirthYear = DateTime.UtcNow.Year - 9 }));
+
+        Assert.Equal("Tháng/năm sinh không khớp với tuổi của bé.", ex.Message);
+        Assert.Equal("An", profile.Nickname);
+        Assert.Null(profile.BirthYear);
+    }
+
+    [Fact]
     public async Task UpdateChildProfileAsync_AgeNotMatchingAgeBand_ThrowsBadRequestAndKeepsProfile()
     {
         var profile = new ChildProfile

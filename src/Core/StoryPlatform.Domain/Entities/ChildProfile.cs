@@ -16,6 +16,10 @@ public class ChildProfile : BaseEntity
     public AgeBand AgeBand { get; set; }
     /// <summary>Tuổi cụ thể (6–10), luôn khớp <see cref="AgeBand"/>; null với hồ sơ tạo trước khi có trường này. Không lưu ngày sinh.</summary>
     public int? Age { get; set; }
+    /// <summary>Tháng sinh (1–12), không bắt buộc, chỉ có khi có <see cref="BirthYear"/>. Không lưu ngày sinh.</summary>
+    public int? BirthMonth { get; set; }
+    /// <summary>Năm sinh, không bắt buộc; dùng để tự cập nhật tuổi và gợi ý lộ trình.</summary>
+    public int? BirthYear { get; set; }
     public string Language { get; set; } = "vi";
     public ChildProfileStatus Status { get; set; } = ChildProfileStatus.Draft;
     /// <summary>

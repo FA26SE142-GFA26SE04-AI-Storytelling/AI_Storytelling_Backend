@@ -64,5 +64,9 @@ public enum NotificationType
     /// <summary>Đơn khiếu nại sự kiện đã được Moderator chấp nhận.</summary>
     EventAppealAccepted = 45,
     /// <summary>Một lộ trình mẫu mới được gửi vào hàng chờ duyệt của Moderator.</summary>
-    RoadmapTemplateReviewRequested = 46
+    RoadmapTemplateReviewRequested = 46,
+    /// <summary>Bé vừa tròn tuổi mới theo tháng/năm sinh; tuổi (và nhóm tuổi nếu đổi) đã được cập nhật tự động.</summary>
+    ChildAgedUp = 47,
+    /// <summary>Bé đã quá 10 tuổi: hồ sơ vẫn dùng bộ nội dung của tuổi 10, phụ huynh cần biết (gửi một lần).</summary>
+    ChildAgeRangeExceeded = 48
 }

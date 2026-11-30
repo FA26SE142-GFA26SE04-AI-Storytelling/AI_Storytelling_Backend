@@ -14,6 +14,8 @@ public class ChildProfileDto
     public string AgeBand { get; set; } = string.Empty;
     /// <summary>Tuổi cụ thể 6–10; null nếu phụ huynh chưa chọn.</summary>
     public int? Age { get; set; }
+    public int? BirthMonth { get; set; }
+    public int? BirthYear { get; set; }
     public string Language { get; set; } = "vi";
     public string Status { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
@@ -36,6 +38,12 @@ public class CreateChildProfileRequestDto
 
     /// <summary>Tuổi cụ thể 6–10, phải khớp nhóm tuổi; null = không chọn.</summary>
     public int? Age { get; set; }
+
+    /// <summary>Tháng sinh 1–12, không bắt buộc; chỉ hợp lệ khi có năm sinh.</summary>
+    public int? BirthMonth { get; set; }
+
+    /// <summary>Năm sinh, không bắt buộc; phải hợp lý với tuổi 6–10.</summary>
+    public int? BirthYear { get; set; }
 
     /// <summary>Ảnh đại diện; trống = ảnh mặc định.</summary>
     [StringLength(100, ErrorMessage = "Mã ảnh đại diện tối đa 100 ký tự.")]
@@ -60,6 +68,12 @@ public class UpdateChildProfileRequestDto
 
     /// <summary>Tuổi cụ thể 6–10, phải khớp nhóm tuổi. null = giữ tuổi đang lưu nếu còn khớp nhóm tuổi mới, không thì xoá.</summary>
     public int? Age { get; set; }
+
+    /// <summary>Tháng sinh 1–12. Thay thế giá trị đang lưu: null = xoá.</summary>
+    public int? BirthMonth { get; set; }
+
+    /// <summary>Năm sinh. Thay thế giá trị đang lưu: null = xoá (kèm tháng sinh).</summary>
+    public int? BirthYear { get; set; }
 }
 
 public class ResumeChildProfileRequestDto

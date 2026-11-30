@@ -137,7 +137,13 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
             var update = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
             Assert.Equal(HttpStatusCode.OK, update.StatusCode);
             var updatedSettings = await update.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
-            Assert.False(updatedSettings.GetProperty("data").TryGetProperty("validReadsPerFamilyPerMonth", out _));
+            Assert.Equal(5, updatedSettings.GetProperty("data").GetProperty("validReadsPerFamilyPerMonth").GetInt32());
+
+            body.Remove("validReadsPerFamilyPerMonth");
+            var legacyUpdate = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
+            Assert.Equal(HttpStatusCode.OK, legacyUpdate.StatusCode);
+            var legacySettings = await legacyUpdate.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            Assert.Equal(5, legacySettings.GetProperty("data").GetProperty("validReadsPerFamilyPerMonth").GetInt32());
 
             var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
             var revenue = await AdminApi.GetDataAsync(admin, $"/api/v1/BusinessReport/admin/revenue?periodStart={today}&periodEnd={today}");
@@ -149,6 +155,7 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
         {
             body["readingFundPercent"] = 30;
             body["creativeFundPercent"] = 10;
+            body["validReadsPerFamilyPerMonth"] = settings.GetProperty("validReadsPerFamilyPerMonth").GetInt32();
             await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
         }
     }

@@ -45,6 +45,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.MinimumReadSeconds = request.MinimumReadSeconds;
         settings.ValidReadsPerStoryPerChildPerDay = request.ValidReadsPerStoryPerChildPerDay ?? settings.ValidReadsPerStoryPerChildPerDay;
         settings.ValidReadsPerChildPerDay = request.ValidReadsPerChildPerDay ?? settings.ValidReadsPerChildPerDay;
+        settings.ValidReadsPerFamilyPerMonth = request.ValidReadsPerFamilyPerMonth ?? settings.ValidReadsPerFamilyPerMonth;
         settings.TrialAiCredits = request.TrialAiCredits;
         settings.FreeMaxChildProfiles = request.FreeMaxChildProfiles;
         settings.FreeWeeklyNewLibraryStories = request.FreeWeeklyNewLibraryStories;
@@ -80,9 +81,11 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
 
     public const int MaxValidReadsPerStoryPerChildPerDay = 10;
     public const int MaxValidReadsPerChildPerDay = 100;
+    public const int MaxValidReadsPerFamilyPerMonth = 3000;
 
     public const int DefaultValidReadsPerStoryPerChildPerDay = PlanSettings.DefaultValidReadsPerStoryPerChildPerDay;
     public const int DefaultValidReadsPerChildPerDay = PlanSettings.DefaultValidReadsPerChildPerDay;
+    public const int DefaultValidReadsPerFamilyPerMonth = PlanSettings.DefaultValidReadsPerFamilyPerMonth;
 
     private static void Validate(UpdatePlanSettingsRequestDto request)
     {
@@ -114,6 +117,11 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         if (request.ValidReadsPerChildPerDay is < 1 or > MaxValidReadsPerChildPerDay)
         {
             throw new BadRequestException($"Số lượt mỗi trẻ mỗi ngày phải từ 1 đến {MaxValidReadsPerChildPerDay}.");
+        }
+
+        if (request.ValidReadsPerFamilyPerMonth is < 1 or > MaxValidReadsPerFamilyPerMonth)
+        {
+            throw new BadRequestException($"Số lượt mỗi gia đình mỗi tháng phải từ 1 đến {MaxValidReadsPerFamilyPerMonth}.");
         }
 
         if (request.FreeMaxChildProfiles < 1)
@@ -157,6 +165,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         MinimumReadSeconds = settings.MinimumReadSeconds,
         ValidReadsPerStoryPerChildPerDay = settings.ValidReadsPerStoryPerChildPerDay,
         ValidReadsPerChildPerDay = settings.ValidReadsPerChildPerDay,
+        ValidReadsPerFamilyPerMonth = settings.ValidReadsPerFamilyPerMonth,
         TrialAiCredits = settings.TrialAiCredits,
         FreeMaxChildProfiles = settings.FreeMaxChildProfiles,
         FreeWeeklyNewLibraryStories = settings.FreeWeeklyNewLibraryStories,

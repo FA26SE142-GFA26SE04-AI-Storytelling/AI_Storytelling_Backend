@@ -162,35 +162,43 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     {
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
         var creatorStories = await GetCreatorStoriesAsync(cancellationToken);
-        var stories = SelectOwnStories(creatorStories, creatorUserId, storyId);
+        var stories = storyId.HasValue
+            ? SelectOwnStories(creatorStories, creatorUserId, storyId)
+            : creatorStories.Where(story => story.AuthorUserId == creatorUserId).OrderBy(story => story.Id).ToList();
         var storyIds = stories.Select(story => story.Id).ToHashSet();
 
         // Lượt xem = phiên đọc được mở trong kỳ; lượt đọc hoàn thành = trong số đó, phiên đã Completed.
-        var opened = (await _unitOfWork.Repository<ReadingSession>().FindAsync(
+        var openedByStory = (await _unitOfWork.Repository<ReadingSession>().FindAsync(
                 session => session.StartedAt >= from && session.StartedAt < toExclusive,
                 cancellationToken: cancellationToken))
             .Where(session => storyIds.Contains(session.StoryId))
-            .ToList();
+            .ToLookup(session => session.StoryId);
         var favorites = (await _unitOfWork.Repository<ReadingProgress>().FindAsync(
                 progress => progress.IsFavorited, cancellationToken: cancellationToken))
             .Where(progress => storyIds.Contains(progress.StoryId))
             .ToList();
         var validReads = await GetValidReadsAsync(creatorStories, from, toExclusive, cancellationToken);
+        var validReadsByStory = validReads.ToLookup(read => read.StoryId);
 
         var rows = stories
+            .Where(story => storyId.HasValue || IsCurrentlyPublished(story)
+                || openedByStory.Contains(story.Id) || validReadsByStory.Contains(story.Id))
             .Select(story =>
             {
-                var views = opened.Count(session => session.StoryId == story.Id);
-                var completed = opened.Count(
-                    session => session.StoryId == story.Id && session.Status == SessionStatus.Completed);
+                var opened = openedByStory[story.Id];
+                var views = opened.Count();
+                var completed = opened.Count(session => session.Status == SessionStatus.Completed);
                 return new CreatorStoryReadingDto
                 {
                     StoryId = story.Id,
                     Title = story.Title ?? string.Empty,
+                    AgeBand = story.AgeBand,
+                    Genre = story.Genre,
+                    IsPublished = IsCurrentlyPublished(story),
                     Views = views,
                     Favorites = favorites.Count(progress => progress.StoryId == story.Id),
                     CompletedReadings = completed,
-                    ValidReads = validReads.Count(read => read.StoryId == story.Id),
+                    ValidReads = validReadsByStory[story.Id].Count(),
                     CompletionRate = Rate(completed, views)
                 };
             })

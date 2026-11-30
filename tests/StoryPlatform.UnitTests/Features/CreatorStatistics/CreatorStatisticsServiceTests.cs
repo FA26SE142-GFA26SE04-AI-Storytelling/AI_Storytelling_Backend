@@ -629,6 +629,84 @@ public class CreatorStatisticsServiceTests
     // ---------- F-21: thống kê lượt đọc ----------
 
     [Fact]
+    public async Task Reading_RowsIncludeAgeBandGenreAndPublishedFlag()
+    {
+        var story = StoryOf(StoryId);
+        story.AgeBand = "9-10";
+        story.Genre = "Adventure";
+
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
+        var row = JsonSerializer.SerializeToElement(
+            Assert.Single(result.Stories), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Equal("9-10", row.GetProperty("ageBand").GetString());
+        Assert.Equal("Adventure", row.GetProperty("genre").GetString());
+        Assert.True(row.GetProperty("isPublished").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Reading_IncludesUnpublishedStoryWithViewsInPeriod()
+    {
+        var story = StoryOf(StoryId);
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(1);
+        Opened(StoryId, PaidChildId, Morning);
+        _store.Seed(new ReadingProgress { ChildProfileId = PaidChildId, StoryId = StoryId, IsFavorited = true });
+
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal([StoryId, SecondStoryId], result.Stories.Select(row => row.StoryId));
+        var row = Assert.Single(result.Stories, row => row.StoryId == StoryId);
+        var json = JsonSerializer.SerializeToElement(row, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.False(json.GetProperty("isPublished").GetBoolean());
+        Assert.Equal((1, 1, 0, 0), (row.Views, row.Favorites, row.CompletedReadings, row.ValidReads));
+        Assert.Equal((1, 1, 0, 0, 0m), (result.Views, result.Favorites, result.CompletedReadings, result.ValidReads, result.CompletionRate));
+    }
+
+    [Fact]
+    public async Task Reading_IncludesUnpublishedStoryWithValidReadsInPeriod()
+    {
+        var story = StoryOf(StoryId);
+        story.IsPublished = false;
+        story.ArchivedAt = Morning;
+        story.ArchivedReason = ArchivedReason.SupervisorPreference;
+        Completed(StoryId, PaidChildId, PeriodStart.AddMinutes(1));
+
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        var row = Assert.Single(result.Stories, row => row.StoryId == StoryId);
+        var json = JsonSerializer.SerializeToElement(row, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.False(json.GetProperty("isPublished").GetBoolean());
+        Assert.Equal((0, 1), (row.Views, row.ValidReads));
+        Assert.Equal((0, 1), (result.Views, result.ValidReads));
+    }
+
+    [Fact]
+    public async Task Reading_ExcludesUnpublishedStoryWithoutActivity()
+    {
+        var story = StoryOf(StoryId);
+        story.IsPublished = false;
+        story.ArchivedAt = PeriodStart.AddDays(-1);
+        Opened(StoryId, PaidChildId, PeriodStart.AddDays(-2));
+        _store.Seed(new ReadingProgress { ChildProfileId = PaidChildId, StoryId = StoryId, IsFavorited = true });
+
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(SecondStoryId, Assert.Single(result.Stories).StoryId);
+        Assert.Equal(0, result.Favorites);
+    }
+
+    [Fact]
+    public async Task Reading_PublishedStoryWithoutActivity_StillListed()
+    {
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal([StoryId, SecondStoryId], result.Stories.Select(row => row.StoryId));
+        Assert.All(result.Stories, row =>
+            Assert.Equal((0, 0, 0, 0, 0m), (row.Views, row.Favorites, row.CompletedReadings, row.ValidReads, row.CompletionRate)));
+    }
+
+    [Fact]
     public async Task GetReadingAsync_ReportsViewsFavoritesCompletedValidReadsAndCompletionRatePerStory()
     {
         Completed(StoryId, PaidChildId, Morning);

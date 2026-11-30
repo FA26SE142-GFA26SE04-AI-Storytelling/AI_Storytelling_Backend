@@ -1846,6 +1846,12 @@
     "Moderator",
     "User"
   ],
+  "StoryCommunityController.GetStoryLearning#GET {id:int}/learning": [
+    "Administrator",
+    "ContentCreator",
+    "Moderator",
+    "User"
+  ],
   "StoryCommunityController.GetStoryMedia#GET {id:int}/media": [
     "Administrator",
     "ContentCreator",

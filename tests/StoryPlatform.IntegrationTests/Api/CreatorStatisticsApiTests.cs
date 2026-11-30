@@ -111,6 +111,9 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
 
         var reading = await AdminApi.GetDataAsync(client, $"/api/v1/CreatorStatistics/reading?{period}");
         var row = Assert.Single(reading.GetProperty("stories").EnumerateArray());
+        Assert.Equal("6-8", row.GetProperty("ageBand").GetString());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("genre").ValueKind);
+        Assert.True(row.GetProperty("isPublished").GetBoolean());
         Assert.Equal(
             (storyId, 2, 1, 1, 1, 0.5m),
             (row.GetProperty("storyId").GetInt32(), row.GetProperty("views").GetInt32(), row.GetProperty("favorites").GetInt32(),
@@ -118,6 +121,11 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
                 row.GetProperty("completionRate").GetDecimal()));
         // Chỉ có số tổng hợp: không lộ mã hay tên hồ sơ trẻ.
         Assert.DoesNotContain("childProfile", reading.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Gió", reading.GetRawText());
+        foreach (var nickname in new[] { "Mây", "Gió" })
+        {
+            Assert.DoesNotContain(JsonEncodedText.Encode(nickname).ToString(), reading.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        }
         Assert.DoesNotContain("Mây", reading.GetRawText());
 
         var revenue = await AdminApi.GetDataAsync(client, $"/api/v1/CreatorStatistics/revenue?{period}");

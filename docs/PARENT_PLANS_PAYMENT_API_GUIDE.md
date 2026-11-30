@@ -310,10 +310,15 @@ không tồn tại → 404; `periodEnd` trước `periodStart` → 400.
 
 ### 7.1 Lượt đọc — `GET /api/v1/CreatorStatistics/reading`
 
-Trả tổng của kỳ và `stories[]`, mỗi truyện gồm:
+Trả tổng của kỳ và `stories[]`. Không truyền `storyId` thì `stories[]` gồm mọi truyện đang Published của Creator, kể cả
+truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã gỡ, bị từ chối, về nháp) có ít nhất 1 phiên mở hoặc 1 lượt
+đọc hợp lệ trong kỳ (bổ sung 30/11/2026). Tổng của kỳ là tổng mọi dòng trả về. Mỗi truyện gồm:
 
 | Trường | Ý nghĩa |
 |---|---|
+| `ageBand` | Nhóm tuổi của truyện, ví dụ `"6-8"`, `"9-10"` |
+| `genre` | Thể loại, có thể `null` |
+| `isPublished` | `true` nếu truyện đang Published |
 | `views` | Số phiên đọc được mở trong kỳ |
 | `favorites` | Số trẻ đang đánh dấu yêu thích truyện (số hiện tại, không theo kỳ) |
 | `completedReadings` | Trong các phiên mở trong kỳ, số phiên đã đọc hết |

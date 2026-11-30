@@ -176,6 +176,15 @@ public sealed record ListeningReviewDto
     public IReadOnlyList<ListeningIssueDto> Issues { get; init; } = [];
 }
 
+/// <summary>Xem trước tương tác lúc nghe + câu đố của truyện Creator đã công khai; null = truyện không có phần đó.</summary>
+public sealed record CommunityLearningPreviewDto
+{
+    public int StoryId { get; init; }
+    public int VersionId { get; init; }
+    public ListeningReviewDto? Listening { get; init; }
+    public QuizReviewDto? Quiz { get; init; }
+}
+
 public sealed record ListeningPlanItemDto
 {
     public int? TargetAge { get; init; }
@@ -192,6 +201,8 @@ public sealed record ListeningInteractionReviewDto
     public string Type { get; init; } = string.Empty;
     public string AnchorBlockId { get; init; } = string.Empty;
     public int AnchorOffset { get; init; }
+    /// <summary>Chỉ số cảnh (StoryScene.SceneIndex) chứa tương tác; null khi chưa gắn cảnh.</summary>
+    public int? SceneIndex { get; init; }
     public string? Kind { get; init; }
     public string? Prompt { get; init; }
     public string? TargetLabel { get; init; }

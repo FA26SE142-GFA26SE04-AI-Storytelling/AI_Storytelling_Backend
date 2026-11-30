@@ -19,6 +19,7 @@ public class StoryDto
     public string OutputMode { get; set; } = "learning";
     public string Status { get; set; } = string.Empty;
     public bool IsPublished { get; set; }
+    public DateTime? PublishedAt { get; set; }
     public int AuthorUserId { get; set; }
     public string? AuthorName { get; set; }
     public DateTime CreatedAt { get; set; }

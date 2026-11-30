@@ -3,6 +3,8 @@ using Moq;
 using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.Payments.Services;
+using StoryPlatform.Application.Features.PlanBenefits.Services;
+using StoryPlatform.UnitTests.Features.ReadingSessions;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
@@ -42,7 +44,9 @@ public class SubscriptionServiceTests
     }
 
     private SubscriptionService CreateSut(ITokenQuotaService quota) =>
-        new(_store, quota, _notifications.Object, NullLogger<SubscriptionService>.Instance);
+        new(_store, quota, _notifications.Object, NullLogger<SubscriptionService>.Instance,
+            new PlanBenefitService(_store, new PlanSettingsProvider(_store), new ManualTimeProvider(Now)),
+            new PlanUsageService(_store));
 
     private SubscriptionPlan Plan(int id) => _store.Items<SubscriptionPlan>().Single(plan => plan.Id == id);
 
@@ -81,6 +85,115 @@ public class SubscriptionServiceTests
     private IReadOnlyList<CreditLot> Lots => _store.Items<CreditLot>();
 
     // ---------- ApplyPaidTransactionAsync: Gói Đọc / Gói Sáng tạo ----------
+
+    [Fact]
+    public async Task RenewReading_WhenLibraryExhausted_StartsNewCycleImmediately()
+    {
+        var current = SeedCurrentCycle(ReadingPlanId, 24);
+        var oldWindow = (current.StartAt, current.EndAt);
+        var payment = PaidTransaction(ReadingPlanId);
+
+        await _sut.ApplyPaidTransactionAsync(payment, Plan(ReadingPlanId), Now);
+
+        Assert.Equal(SubscriptionStatus.Superseded, current.Status);
+        Assert.Equal(oldWindow, (current.StartAt, current.EndAt));
+        var next = Subscriptions.Single(item => item.PaymentId == payment.Id);
+        Assert.Equal((SubscriptionStatus.Active, Now, Now.AddMonths(1)), (next.Status, next.StartAt, next.EndAt));
+    }
+
+    [Fact]
+    public Task RenewReading_WhenLibraryNotExhausted_StaysScheduled() => AssertRenewalStaysScheduled(10, null);
+
+    [Fact]
+    public Task RenewReading_AdminOverrideAboveUsage_IsNotExhausted() => AssertRenewalStaysScheduled(24, 40);
+
+    private async Task AssertRenewalStaysScheduled(int used, int? limitOverride)
+    {
+        var current = SeedCurrentCycle(ReadingPlanId, used);
+        _store.Items<UserAccount>().Single().WeeklyNewLibraryStoriesOverride = limitOverride;
+        var payment = PaidTransaction(ReadingPlanId);
+
+        await _sut.ApplyPaidTransactionAsync(payment, Plan(ReadingPlanId), Now);
+
+        Assert.Equal(SubscriptionStatus.Active, current.Status);
+        var next = Subscriptions.Single(item => item.PaymentId == payment.Id);
+        Assert.Equal((SubscriptionStatus.Scheduled, current.EndAt), (next.Status, next.StartAt));
+    }
+
+    [Fact]
+    public async Task ActivateNext_ShiftsLaterScheduledCycles()
+    {
+        var current = SeedCurrentCycle(ReadingPlanId, 24);
+        var first = SeedSubscription(ReadingPlanId, SubscriptionStatus.Scheduled, current.EndAt, current.EndAt.AddMonths(1));
+        var second = SeedSubscription(ReadingPlanId, SubscriptionStatus.Scheduled, first.EndAt, first.EndAt.AddMonths(1));
+
+        await _store.BeginTransactionAsync();
+        Assert.True(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+
+        Assert.Equal(SubscriptionStatus.Active, first.Status);
+        Assert.Equal((SubscriptionStatus.Scheduled, first.EndAt, first.EndAt.AddMonths(1)),
+            (second.Status, second.StartAt, second.EndAt));
+        Assert.Equal(new[] { "begin", "lock:-1000000001" }, _store.Calls);
+    }
+
+    [Fact]
+    public async Task ActivateNext_CreativePlan_DoesNothing()
+    {
+        var current = SeedCurrentCycle(CreativePlanId, 24);
+        var next = SeedSubscription(ReadingPlanId, SubscriptionStatus.Scheduled, current.EndAt, current.EndAt.AddMonths(1));
+
+        await _store.BeginTransactionAsync();
+        Assert.False(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+
+        Assert.Equal((SubscriptionStatus.Active, SubscriptionStatus.Scheduled), (current.Status, next.Status));
+    }
+
+    [Fact]
+    public async Task ActivateNext_NoScheduledCycle_ReturnsFalse()
+    {
+        var current = SeedCurrentCycle(ReadingPlanId, 24);
+
+        await _store.BeginTransactionAsync();
+        Assert.False(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+
+        Assert.Equal(SubscriptionStatus.Active, current.Status);
+    }
+
+    [Fact]
+    public async Task ActivateNext_GrantsCycleCreditsOnce()
+    {
+        var current = SeedCurrentCycle(ReadingPlanId, 24);
+        var payment = PaidTransaction(ReadingPlanId);
+        payment.AiCredits = 3;
+        var next = SeedSubscription(ReadingPlanId, SubscriptionStatus.Scheduled, current.EndAt, current.EndAt.AddMonths(1));
+        next.PaymentId = payment.Id;
+
+        await _store.BeginTransactionAsync();
+        Assert.True(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+        Assert.False(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+
+        var lot = Assert.Single(Lots);
+        Assert.Equal((CreditSource.Cycle, 3, (int?)payment.Id, (DateTime?)next.EndAt),
+            (lot.Source, lot.Total, lot.PaymentId, lot.ExpiresAt));
+    }
+
+    private UserSubscription SeedCurrentCycle(int planId, int used)
+    {
+        var current = SeedSubscription(planId, SubscriptionStatus.Active, Now.AddDays(-1), Now.AddDays(29));
+        current.Plan = Plan(planId);
+        _store.Seed(new PaymentTransaction
+        {
+            Id = current.PaymentId, PayerUserId = UserId, PlanId = planId,
+            NewLibraryStoriesLimit = planId == ReadingPlanId ? 24 : null, LibraryLimitRule = LibraryLimitRule.Opens
+        });
+        _store.Seed(new ChildProfile { Id = 1, OwnerUserId = UserId });
+        _store.Seed(new Story { Id = 1, Scope = StoryScope.Creator, IsPublished = true, Status = StoryStatus.Ready });
+        for (var i = 0; i < used; i++)
+        {
+            _store.Seed(new ReadingSession { Id = i + 1, ChildProfileId = 1, StoryId = 1, StartedAt = Now.AddHours(-1) });
+        }
+        return current;
+    }
 
     [Fact]
     public async Task Apply_Creative_NoCurrentPlan_StartsCycleAndGrantsCredits()
@@ -373,11 +486,11 @@ public class SubscriptionServiceTests
     }
 
     [Fact]
-    public async Task Apply_RunsInsideTransactionWithAccountLock()
+    public async Task Apply_RunsInsideTransactionWithAccountLockBeforeUserLock()
     {
         await _sut.ApplyPaidTransactionAsync(PaidTransaction(ReadingPlanId), Plan(ReadingPlanId), Now);
 
-        Assert.Equal(["begin", $"lock:{UserId}", "commit"], _store.Calls);
+        Assert.Equal(["begin", "lock:-1000000001", $"lock:{UserId}", "commit"], _store.Calls);
     }
 
     [Fact]

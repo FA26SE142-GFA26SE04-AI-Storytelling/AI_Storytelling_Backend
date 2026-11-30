@@ -3,6 +3,9 @@ using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.Payments.Interfaces;
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
+using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
+using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -17,18 +20,26 @@ public class SubscriptionService : ISubscriptionService
     private readonly ITokenQuotaService _tokenQuotaService;
     private readonly INotificationService _notificationService;
     private readonly ILogger<SubscriptionService> _logger;
+    private readonly IPlanBenefitService _planBenefits;
+    private readonly IPlanUsageService _planUsage;
 
     public SubscriptionService(
         IUnitOfWork unitOfWork,
         ITokenQuotaService tokenQuotaService,
         INotificationService notificationService,
-        ILogger<SubscriptionService> logger)
+        ILogger<SubscriptionService> logger,
+        IPlanBenefitService? planBenefits = null,
+        IPlanUsageService? planUsage = null)
     {
         _unitOfWork = unitOfWork;
         _tokenQuotaService = tokenQuotaService;
         _notificationService = notificationService;
         _logger = logger;
+        _planBenefits = planBenefits ?? new PlanBenefitService(unitOfWork, new PlanSettingsProvider(unitOfWork));
+        _planUsage = planUsage ?? new PlanUsageService(unitOfWork);
     }
+
+    internal static int AccountLockKey(int userId) => -(1_000_000_000 + userId);
 
     public async Task<UserSubscription?> GetActiveAsync(
         int userId, DateTime now, CancellationToken cancellationToken = default) =>
@@ -44,7 +55,9 @@ public class SubscriptionService : ISubscriptionService
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
-            // Khoá theo tài khoản: webhook và mark-paid cùng đến cho một giao dịch chỉ áp gói một lần.
+            // Lấy khóa tài khoản trước để dùng chung thứ tự khóa với luồng mở truyện.
+            await _unitOfWork.AcquireTransactionLockAsync(AccountLockKey(userId), cancellationToken);
+            // Khoá userId: webhook và mark-paid cùng đến cho một giao dịch chỉ áp gói một lần.
             await _unitOfWork.AcquireTransactionLockAsync(userId, cancellationToken);
 
             if (!await IsAlreadyAppliedAsync(transaction.Id, cancellationToken))
@@ -151,6 +164,67 @@ public class SubscriptionService : ISubscriptionService
         }
     }
 
+    public async Task<bool> ActivateNextCycleIfLibraryExhaustedAsync(
+        int userId, DateTime now, CancellationToken cancellationToken = default)
+    {
+        await _unitOfWork.AcquireTransactionLockAsync(AccountLockKey(userId), cancellationToken);
+
+        var repo = _unitOfWork.Repository<UserSubscription>();
+        var current = await repo.FirstOrDefaultAsync(
+            item => item.UserId == userId && item.Status == SubscriptionStatus.Active
+                    && item.StartAt <= now && item.EndAt > now,
+            cancellationToken: cancellationToken);
+        if (current == null)
+        {
+            return false;
+        }
+
+        var benefits = await _planBenefits.GetForUserAsync(userId, cancellationToken);
+        if (benefits.NewLibraryStoriesPeriod != PlanBenefitsDto.CyclePeriod
+            || benefits.WeeklyNewLibraryStories is not int limit
+            || benefits.PlanId != current.PlanId
+            || benefits.NewLibraryStoriesPeriodStart != current.StartAt
+            || benefits.NewLibraryStoriesResetsAt != current.EndAt
+            || await _planUsage.CountLibraryUsageAsync(userId, benefits, cancellationToken) < limit)
+        {
+            return false;
+        }
+
+        var scheduled = (await repo.FindAsync(
+                item => item.UserId == userId && item.Status == SubscriptionStatus.Scheduled,
+                cancellationToken: cancellationToken))
+            .OrderBy(item => item.StartAt)
+            .ToList();
+        if (scheduled.Count == 0)
+        {
+            return false;
+        }
+
+        var next = scheduled[0];
+        current.Status = SubscriptionStatus.Superseded;
+        current.UpdatedAt = now;
+        repo.Update(current);
+
+        next.Status = SubscriptionStatus.Active;
+        next.StartAt = now;
+        next.EndAt = now.AddMonths(1);
+        next.UpdatedAt = now;
+        repo.Update(next);
+        ShiftScheduledCycles(repo, scheduled.Skip(1), next.EndAt, now);
+
+        var payment = await _unitOfWork.Repository<PaymentTransaction>().GetByIdAsync(next.PaymentId, cancellationToken);
+        var plan = await _unitOfWork.Repository<SubscriptionPlan>().GetByIdAsync(next.PlanId, cancellationToken);
+        await _tokenQuotaService.GrantAsync(
+            userId, CreditSource.Cycle, payment?.AiCredits ?? plan?.AiCredits ?? 0, next.EndAt, next.PaymentId,
+            cancellationToken: cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation(
+            "Activated next subscription cycle for user {UserId}, replacing {OldCycleId} with {NewCycleId} at {ActivatedAt}.",
+            userId, current.Id, next.Id, now);
+        return true;
+    }
+
     public async Task<int> SweepAsync(DateTime now, CancellationToken cancellationToken = default)
     {
         var due = await _unitOfWork.Repository<UserSubscription>().FindAsync(
@@ -209,6 +283,12 @@ public class SubscriptionService : ISubscriptionService
             // Gia hạn sớm hoặc hạ gói: nối ngay sau dòng cuối chuỗi, lượt cấp khi chu kỳ đó bắt đầu.
             var chainEnd = scheduled.Select(item => item.EndAt).Append(current.EndAt).Max();
             await repo.AddAsync(NewSubscription(transaction, plan, SubscriptionStatus.Scheduled, chainEnd), cancellationToken);
+            if (plan.PlanType == PlanType.Reading)
+            {
+                // Flush the new row within this transaction so activation can query the full schedule.
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                await ActivateNextCycleIfLibraryExhaustedAsync(userId, now, cancellationToken);
+            }
             return;
         }
 
@@ -247,7 +327,12 @@ public class SubscriptionService : ISubscriptionService
         }
 
         // Các chu kỳ đã gia hạn sớm không bị mất: dời nối tiếp sau chu kỳ mới.
-        var cursor = started.EndAt;
+        ShiftScheduledCycles(repo, scheduled, started.EndAt, now);
+    }
+
+    private static void ShiftScheduledCycles(
+        IGenericRepository<UserSubscription> repo, IEnumerable<UserSubscription> scheduled, DateTime cursor, DateTime now)
+    {
         foreach (var item in scheduled)
         {
             item.StartAt = cursor;

@@ -128,7 +128,8 @@ không còn được đọc. Admin cấp / điều chỉnh lượt cho từng t�
 |---|---|---|
 | Gói Đọc / Gói Sáng tạo | Chưa có gói hoặc gói đã hết | Chu kỳ mới 1 tháng từ lúc Paid; Gói Sáng tạo cấp 4 lượt |
 | Gói Sáng tạo | Đang có Gói Đọc | Nâng gói ngay: chu kỳ mới 1 tháng, 4 lượt; ngày Gói Đọc còn lại không quy đổi; lượt Add-on còn dư chuyển sang chu kỳ mới |
-| Các trường hợp khác khi đang có gói | Gia hạn sớm, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
+| Gói Đọc | Đang có Gói Đọc **đã hết lượt đọc thư viện** của chu kỳ | Kích hoạt ngay (mục 4.1): chu kỳ cũ `Superseded`, chu kỳ vừa mua chạy 1 tháng từ lúc Paid với hạn mức của giao dịch mới |
+| Các trường hợp khác khi đang có gói | Gia hạn sớm khi còn lượt, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
 | Add-on | Đang có gói | +2 lượt, hết hạn cùng ngày kết thúc chu kỳ |
 | Add-on | Gói vừa hết lúc tiền về | +2 lượt, dùng trong 1 tháng từ lúc Paid |
 
@@ -143,6 +144,26 @@ Worker `SubscriptionCycleWorker` chạy mỗi 15 phút (`Payments:SubscriptionCy
 - Chu kỳ đã gia hạn sớm đến ngày bắt đầu → kích hoạt; Gói Sáng tạo được cấp 4 lượt mới.
 - Gói còn không quá 3 ngày và chưa gia hạn → thông báo `SubscriptionExpiring` (type 32), mỗi chu kỳ một lần.
   Payload: `{ "subscriptionId": 12, "planName": "Gói Sáng tạo", "endAt": "2026-12-10T03:00:00Z" }`.
+
+### 4.1 Kích hoạt sớm khi hết lượt đọc thư viện (bổ sung 30/11/2026)
+
+Khi chu kỳ `Active` có giới hạn lượt đọc thư viện theo chu kỳ (Gói Đọc) **đã dùng hết lượt**, gồm cả hạn mức riêng do Admin
+đặt, và tài khoản **có chu kỳ `Scheduled`** đã thanh toán, thì chu kỳ chờ sớm nhất được kích hoạt ngay:
+
+- chu kỳ đang chạy chuyển `Superseded`;
+- chu kỳ chờ chuyển `Active`, `startAt` = lúc kích hoạt, `endAt` = lúc kích hoạt + 1 tháng; lượt đọc thư viện đếm lại từ 0
+  theo hạn mức của giao dịch đó;
+- các chu kỳ chờ còn lại dời nối tiếp; lượt AI của chu kỳ được cấp một lần.
+
+Hệ thống xét ở hai thời điểm:
+
+1. Khi giao dịch gia hạn Gói Đọc chuyển Paid (mục 3).
+2. Khi trẻ gọi `POST /child/reading/sessions` mở truyện thư viện mà vừa chạm giới hạn. Nếu kích hoạt được, phiên đọc
+   được tạo bình thường thay vì trả 403. Nhờ vậy, chu kỳ đã mua trước khi có luật này cũng tự kích hoạt ở lần mở truyện
+   kế tiếp.
+
+Chu kỳ còn lượt thì không kích hoạt: gia hạn sớm vẫn nối sau, không mất ngày. Gói Sáng tạo không giới hạn lượt nên không
+áp dụng. Thao tác dùng khóa tài khoản chung với luồng mở truyện và luồng thanh toán, nên không kích hoạt hai lần.
 
 Thông báo `PaymentConfirmed` (type 17) không đổi.
 

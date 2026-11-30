@@ -1,9 +1,14 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.ChildRoadmaps;
 using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.Payments.Interfaces;
+using StoryPlatform.Application.Features.Payments.Services;
+using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
@@ -47,14 +52,16 @@ public sealed class ChildReadingLibraryLimitTests
         _plans.Seed(new UserAccount { Id = OwnerId, Role = UserRole.User });
     }
 
-    private ChildReadingService CreateService(IPlanBenefitService benefits, IPlanUsageService usage, TimeProvider? clock = null)
+    private ChildReadingService CreateService(IPlanBenefitService benefits, IPlanUsageService usage, TimeProvider? clock = null,
+        ISubscriptionService? subscriptions = null)
     {
         var eligibility = new Mock<IChildRoadmapEligibility>();
         eligibility.Setup(e => e.EvaluateAsync(It.IsAny<ChildProfile>(), It.IsAny<Story?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ChildRoadmapSkipReason?)null);
         return new ChildReadingService(_h.UnitOfWork.Object, eligibility.Object,
             new Mock<IChildRoadmapProgressRecorder>().Object, new Mock<IChildRewardService>().Object,
-            planBenefits: benefits, planUsage: usage, eventHooks: _eventHooks.Object, clock: clock);
+            planBenefits: benefits, planUsage: usage, eventHooks: _eventHooks.Object, clock: clock,
+            subscriptions: subscriptions);
     }
 
     private void WeeklyLimit(int? limit) => _benefits
@@ -115,6 +122,68 @@ public sealed class ChildReadingLibraryLimitTests
                 Status = SessionStatus.Completed, StartedAt = startedAt
             });
         }
+    }
+
+    [Fact]
+    public async Task Start_LibraryExhausted_WithScheduledCycle_ActivatesAndOpens()
+    {
+        AddCycle(CycleStart, CycleEnd);
+        AddCycle(CycleEnd, CycleEnd.AddMonths(1), SubscriptionStatus.Scheduled);
+        AddFirstOpens(24, CycleStart);
+        var (service, benefits, usage) = CreateServiceWithActivation();
+
+        var opened = await service.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey,
+            new StartReadingRequestDto { StoryId = LibraryStory });
+
+        Assert.False(opened.Resumed);
+        Assert.Equal(new[] { SubscriptionStatus.Superseded, SubscriptionStatus.Active },
+            _plans.Items<UserSubscription>().Select(cycle => cycle.Status));
+        var currentBenefits = await benefits.GetForUserAsync(OwnerId);
+        Assert.Equal(Now, currentBenefits.NewLibraryStoriesPeriodStart);
+        Assert.Equal(1, await usage.CountLibraryUsageAsync(OwnerId, currentBenefits));
+    }
+
+    [Fact]
+    public async Task Start_LibraryExhausted_WithoutScheduledCycle_StillBlocked()
+    {
+        AddCycle(CycleStart, CycleEnd);
+        AddFirstOpens(24, CycleStart);
+        var (service, _, _) = CreateServiceWithActivation();
+
+        var error = await Assert.ThrowsAsync<ForbiddenException>(() =>
+            service.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey,
+                new StartReadingRequestDto { StoryId = LibraryStory }));
+
+        Assert.Equal(string.Format(ChildReadingService.CycleLibraryLimitMessageFormat, 24,
+            VietnamTime.LocalDate(CycleEnd)), error.Message);
+        Assert.Equal(24, _h.Sessions.Count);
+    }
+
+    [Fact]
+    public async Task Start_LibraryNotExhausted_DoesNotActivate()
+    {
+        AddCycle(CycleStart, CycleEnd);
+        AddCycle(CycleEnd, CycleEnd.AddMonths(1), SubscriptionStatus.Scheduled);
+        AddFirstOpens(23, CycleStart);
+        var (service, _, _) = CreateServiceWithActivation();
+
+        await service.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey,
+            new StartReadingRequestDto { StoryId = LibraryStory });
+
+        Assert.Equal(new[] { SubscriptionStatus.Active, SubscriptionStatus.Scheduled },
+            _plans.Items<UserSubscription>().Select(cycle => cycle.Status));
+        Assert.Empty(_plans.Calls);
+        Assert.Equal(24, _h.Sessions.Count);
+    }
+
+    private (ChildReadingService Service, PlanBenefitService Benefits, PlanUsageService Usage) CreateServiceWithActivation()
+    {
+        var clock = new ManualTimeProvider(Now);
+        var benefits = new PlanBenefitService(_plans, new PlanSettingsProvider(_plans), clock);
+        var usage = new PlanUsageService(_h.UnitOfWork.Object);
+        var subscriptions = new SubscriptionService(_plans, new TokenQuotaService(_plans),
+            Mock.Of<INotificationService>(), NullLogger<SubscriptionService>.Instance, benefits, usage);
+        return (CreateService(benefits, usage, clock, subscriptions), benefits, usage);
     }
 
     [Fact]

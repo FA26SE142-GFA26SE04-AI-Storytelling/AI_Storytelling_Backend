@@ -1,7 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using StoryPlatform.Application.Common.Security;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -100,6 +102,75 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
         Assert.Equal(("Reading", "Reading"), (plan.GetProperty("planType").GetString(), next.GetProperty("planType").GetString()));
         Assert.Equal(plan.GetProperty("endAt").GetDateTime(), next.GetProperty("startAt").GetDateTime());
         Assert.Equal(0, quota.GetProperty("totalRemaining").GetInt32());
+    }
+
+    [Fact]
+    public async Task Child_WhenReadingCycleExhausted_OpensLibraryStoryUsingScheduledCycle()
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var creator = await factory.AddUserAsync(UserRole.ContentCreator);
+        var child = await ApiSeed.ChildAsync(factory, parent.Id);
+        using var parentClient = factory.ClientFor(parent);
+        await SendWebhookAsync(await CreatePendingAsync(parentClient, ReadingPlanId), 49000, "FT-READ-OPEN-1");
+        await SendWebhookAsync(await CreatePendingAsync(parentClient, ReadingPlanId), 49000, "FT-READ-OPEN-2");
+
+        const string qrCode = "qr-reading-cycle-renewal";
+        var storyId = await factory.WithDbAsync(async db =>
+        {
+            var active = await db.UserSubscriptions.SingleAsync(cycle =>
+                cycle.UserId == parent.Id && cycle.Status == SubscriptionStatus.Active);
+            var payment = await db.PaymentTransactions.SingleAsync(item => item.Id == active.PaymentId);
+            payment.NewLibraryStoriesLimit = 1;
+            payment.LibraryLimitRule = LibraryLimitRule.Opens;
+            var credential = new ChildAccessCredential
+            {
+                ChildProfileId = child.Id, CreatedByUserId = parent.Id, AvatarId = "avatar-fox",
+                EasyLoginSecretHash = TokenHasher.Hash(qrCode), EasyLoginCreatedAt = DateTime.UtcNow
+            };
+            var story = new Story
+            {
+                AuthorUserId = creator.Id, Scope = StoryScope.Creator, Source = StorySource.Manual,
+                Status = StoryStatus.Ready, IsPublished = true, PublishedAt = DateTime.UtcNow,
+                OutputMode = StoryOutputMode.ReadingMediaOnly, Title = "Truyện thư viện", AgeBand = "6-8", Language = "vi"
+            };
+            db.ChildAccessCredentials.Add(credential);
+            db.Stories.Add(story);
+            await db.SaveChangesAsync();
+
+            var version = new StoryVersion
+            {
+                StoryId = story.Id, VersionNo = 1, IsCurrent = true, Title = story.Title, Content = "Nội dung đọc."
+            };
+            version.AuthoringMetadata.StoryId = story.Id;
+            db.StoryVersions.Add(version);
+            await db.SaveChangesAsync();
+            db.ReadingSessions.Add(new ReadingSession
+            {
+                ChildProfileId = child.Id, StoryId = story.Id, StoryVersionId = version.Id,
+                ChildAccessCredentialId = credential.Id, Status = SessionStatus.Completed,
+                StartedAt = active.StartAt, CompletedAt = DateTime.UtcNow
+            });
+            return story.Id;
+        });
+
+        using var childClient = factory.CreateClient();
+        var login = await childClient.PostAsJsonAsync("/api/v1/ChildAccessCredential/easylogin/login", new { secret = qrCode });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var data = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        childClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            data.GetProperty("accessToken").GetString());
+
+        var response = await childClient.PostAsJsonAsync("/api/v1/child/reading/sessions", new { storyId });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await factory.WithDbAsync(async db =>
+        {
+            var cycles = await db.UserSubscriptions.Where(cycle => cycle.UserId == parent.Id)
+                .OrderBy(cycle => cycle.Id).ToListAsync();
+            Assert.Equal(new[] { SubscriptionStatus.Superseded, SubscriptionStatus.Active }, cycles.Select(cycle => cycle.Status));
+            Assert.Equal(1, await db.ReadingSessions.CountAsync(session =>
+                session.ChildProfileId == child.Id && session.StartedAt >= cycles[1].StartAt));
+        });
     }
 
     [Fact]

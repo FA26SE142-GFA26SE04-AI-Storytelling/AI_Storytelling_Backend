@@ -1,8 +1,12 @@
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
+
 namespace StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 
 /// <summary>Đếm mức đã dùng của các quyền lợi có giới hạn theo tuần, ngày hoặc chu kỳ.</summary>
 public interface IPlanUsageService
 {
+    Task<int> CountLibraryUsageAsync(int ownerUserId, PlanBenefitsDto benefits, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Số truyện thư viện công khai (truyện Creator) mà các hồ sơ trẻ của tài khoản mở lần đầu trong tuần hiện tại.
     /// Đọc lại truyện đã mở trước đó không tính; phiên mở qua gói truyện gia đình không tính.

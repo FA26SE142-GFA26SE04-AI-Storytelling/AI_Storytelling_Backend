@@ -23,6 +23,10 @@ public interface ISubscriptionService
     /// </summary>
     Task AdvanceCyclesAsync(int userId, DateTime now, CancellationToken cancellationToken = default);
 
+    /// <summary>Kích hoạt chu kỳ chờ khi hết lượt thư viện, trong giao dịch của nơi gọi.</summary>
+    Task<bool> ActivateNextCycleIfLibraryExhaustedAsync(
+        int userId, DateTime now, CancellationToken cancellationToken = default);
+
     /// <summary>Chuyển chu kỳ cho mọi tài khoản đến hạn rồi gửi nhắc gia hạn. Trả số tài khoản đã chuyển chu kỳ.</summary>
     Task<int> SweepAsync(DateTime now, CancellationToken cancellationToken = default);
 }

@@ -40,35 +40,37 @@ public sealed class PlanSettingsServiceTests
         Assert.Equal((30, 10, 2, 5, 60, 1, 1, (int?)7), (settings.ReadingFundPercent, settings.CreativeFundPercent,
             settings.CreatorMonthlyAiCredits, settings.CreatorMonthlySubmitCredits, settings.MinimumReadSeconds,
             settings.TrialAiCredits, settings.FreeMaxChildProfiles, settings.FreeWeeklyNewLibraryStories));
-        Assert.Equal((3, 10), (settings.ValidReadsPerStoryPerChildPerDay, settings.ValidReadsPerChildPerDay));
+        AssertValidReadLimits((3, 10, 200), settings);
     }
 
     [Fact]
     public async Task Update_ValidReadLimits_AreSavedAndReturned()
     {
-        var request = ValidReadLimitsRequest(4, 7);
+        var request = ValidReadLimitsRequest(4, 7, 50);
 
-        AssertValidReadLimits((4, 7), await _sut.UpdateAsync(AdminId, request));
-        AssertValidReadLimits((4, 7), await _sut.GetAsync());
+        AssertValidReadLimits((4, 7, 50), await _sut.UpdateAsync(AdminId, request));
+        AssertValidReadLimits((4, 7, 50), await _sut.GetAsync());
     }
 
     [Fact]
     public async Task Update_ValidReadLimitsOmitted_KeepsStoredValues()
     {
-        await _sut.UpdateAsync(AdminId, ValidReadLimitsRequest(4, 7));
+        await _sut.UpdateAsync(AdminId, ValidReadLimitsRequest(4, 7, 50));
 
-        AssertValidReadLimits((4, 7), await _sut.UpdateAsync(AdminId, Defaults()));
-        AssertValidReadLimits((4, 7), await _sut.GetAsync());
+        AssertValidReadLimits((4, 7, 50), await _sut.UpdateAsync(AdminId, Defaults()));
+        AssertValidReadLimits((4, 7, 50), await _sut.GetAsync());
     }
 
     [Theory]
-    [InlineData(0, null, "Số lượt mỗi truyện của một trẻ mỗi ngày phải từ 1 đến 10.")]
-    [InlineData(11, null, "Số lượt mỗi truyện của một trẻ mỗi ngày phải từ 1 đến 10.")]
-    [InlineData(null, 0, "Số lượt mỗi trẻ mỗi ngày phải từ 1 đến 100.")]
-    [InlineData(null, 101, "Số lượt mỗi trẻ mỗi ngày phải từ 1 đến 100.")]
-    public async Task Update_ValidReadLimitOutOfRange_Throws(int? perStory, int? perChild, string message)
+    [InlineData(0, null, null, "Số lượt mỗi truyện của một trẻ mỗi ngày phải từ 1 đến 10.")]
+    [InlineData(11, null, null, "Số lượt mỗi truyện của một trẻ mỗi ngày phải từ 1 đến 10.")]
+    [InlineData(null, 0, null, "Số lượt mỗi trẻ mỗi ngày phải từ 1 đến 100.")]
+    [InlineData(null, 101, null, "Số lượt mỗi trẻ mỗi ngày phải từ 1 đến 100.")]
+    [InlineData(null, null, 0, "Số lượt mỗi gia đình mỗi tháng phải từ 1 đến 3000.")]
+    [InlineData(null, null, 3001, "Số lượt mỗi gia đình mỗi tháng phải từ 1 đến 3000.")]
+    public async Task Update_ValidReadLimitOutOfRange_Throws(int? perStory, int? perChild, int? perFamily, string message)
     {
-        var request = ValidReadLimitsRequest(perStory, perChild);
+        var request = ValidReadLimitsRequest(perStory, perChild, perFamily);
 
         var exception = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
 
@@ -76,35 +78,29 @@ public sealed class PlanSettingsServiceTests
     }
 
     [Theory]
-    [InlineData(1, 1)]
-    [InlineData(10, 100)]
-    [InlineData(10, 1)]
-    public async Task Update_ValidReadLimitAtBoundary_Saves(int perStory, int perChild)
+    [InlineData(1, 1, 1)]
+    [InlineData(10, 100, 3000)]
+    [InlineData(10, 1, 1)]
+    public async Task Update_ValidReadLimitAtBoundary_Saves(int perStory, int perChild, int perFamily)
     {
-        await _sut.UpdateAsync(AdminId, ValidReadLimitsRequest(perStory, perChild));
+        await _sut.UpdateAsync(AdminId, ValidReadLimitsRequest(perStory, perChild, perFamily));
 
-        var settings = await _sut.GetAsync();
-        Assert.Equal((perStory, perChild), (settings.ValidReadsPerStoryPerChildPerDay, settings.ValidReadsPerChildPerDay));
+        AssertValidReadLimits((perStory, perChild, perFamily), await _sut.GetAsync());
     }
 
-    [Fact]
-    public void Dto_DoesNotExposeFamilyMonthlyLimit()
-    {
-        Assert.Null(typeof(PlanSettingsDto).GetProperty("ValidReadsPerFamilyPerMonth"));
-        Assert.Null(typeof(UpdatePlanSettingsRequestDto).GetProperty("ValidReadsPerFamilyPerMonth"));
-    }
-
-    private static UpdatePlanSettingsRequestDto ValidReadLimitsRequest(int? perStory, int? perChild)
+    private static UpdatePlanSettingsRequestDto ValidReadLimitsRequest(int? perStory, int? perChild, int? perFamily)
     {
         var request = Defaults();
         request.ValidReadsPerStoryPerChildPerDay = perStory;
         request.ValidReadsPerChildPerDay = perChild;
+        request.ValidReadsPerFamilyPerMonth = perFamily;
         return request;
     }
 
-    private static void AssertValidReadLimits((int PerStory, int PerChild) expected, PlanSettingsDto settings)
+    private static void AssertValidReadLimits((int PerStory, int PerChild, int PerFamily) expected, PlanSettingsDto settings)
     {
-        Assert.Equal(expected, (settings.ValidReadsPerStoryPerChildPerDay, settings.ValidReadsPerChildPerDay));
+        Assert.Equal(expected, (settings.ValidReadsPerStoryPerChildPerDay, settings.ValidReadsPerChildPerDay,
+            settings.ValidReadsPerFamilyPerMonth));
     }
 
     [Fact]

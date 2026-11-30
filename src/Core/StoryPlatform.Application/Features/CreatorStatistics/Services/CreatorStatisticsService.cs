@@ -258,6 +258,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             MinimumReadSeconds = settings.MinimumReadSeconds,
             ValidReadsPerStoryPerChildPerDay = settings.ValidReadsPerStoryPerChildPerDay,
             ValidReadsPerChildPerDay = settings.ValidReadsPerChildPerDay,
+            ValidReadsPerFamilyPerMonth = settings.ValidReadsPerFamilyPerMonth,
             TotalValidReadsAllCreators = allValidReads,
             MyValidReads = myValidReads,
             EstimatedEarningsVnd = Share(myValidReads, fund, allValidReads),
@@ -406,17 +407,18 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     /// hơn giữa thời gian ứng dụng gửi và thời gian từ lúc bắt đầu đến lúc hoàn thành, làm tròn xuống và tối thiểu 0.
     /// Phiên phải đạt thời gian đọc tối thiểu và có PageViewed cho mọi trang của phiên bản truyện trừ trang đầu.
     /// Truyện bị gỡ vì vi phạm trong kỳ mất hết lượt của kỳ. Giữ lượt sớm nhất theo thứ tự áp giới hạn cấu hình:
-    /// mỗi truyện của mỗi trẻ mỗi ngày, rồi mỗi trẻ mỗi ngày. Ngày tính theo giờ Việt Nam.
+    /// mỗi truyện của mỗi trẻ mỗi ngày, mỗi trẻ mỗi ngày, rồi mỗi gia đình mỗi tháng. Ngày và tháng tính theo giờ
+    /// Việt Nam, kể cả khi chốt giữa tháng.
     /// </summary>
     private async Task<List<ValidRead>> GetValidReadsAsync(
         IReadOnlyList<Story> creatorStories, DateTime from, DateTime toExclusive, CancellationToken cancellationToken,
         PlanSettings? settings = null)
     {
-        var windowStart = VietnamTime.StartOfDayUtc(from);
+        var budgetStart = VietnamTime.StartOfMonthUtc(from);
         var storyById = creatorStories.ToDictionary(story => story.Id);
         var completed = await _unitOfWork.Repository<ReadingSession>().FindAsync(
             session => session.Status == SessionStatus.Completed
-                       && session.CompletedAt >= windowStart && session.CompletedAt < toExclusive,
+                       && session.CompletedAt >= budgetStart && session.CompletedAt < toExclusive,
             cancellationToken: cancellationToken);
         var ownerByChild = (await _unitOfWork.Repository<ChildProfile>().GetAllAsync(cancellationToken))
             .ToDictionary(child => child.Id, child => child.OwnerUserId);
@@ -432,7 +434,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             var readSeconds = Math.Min(session.TimeSpentSeconds, elapsedSeconds);
             if (readSeconds < settings.MinimumReadSeconds
                 || !storyById.TryGetValue(session.StoryId, out var story)
-                || !WasPublishedAt(story, completedAt, windowStart, toExclusive)
+                || !WasPublishedAt(story, completedAt, budgetStart, toExclusive)
                 || !ownerByChild.TryGetValue(session.ChildProfileId, out var ownerUserId)
                 || ownerUserId == story.AuthorUserId
                 || !plansByUser[ownerUserId].Any(plan => plan.StartAt <= completedAt && completedAt < plan.EndAt)
@@ -442,7 +444,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             }
 
             eligible.Add(new ValidRead(
-                session.Id, versionId, session.StoryId, session.ChildProfileId, completedAt,
+                session.Id, versionId, session.StoryId, session.ChildProfileId, ownerUserId, completedAt,
                 VietnamTime.LocalDate(completedAt)));
         }
 
@@ -455,7 +457,10 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             .GroupBy(read => (read.ChildProfileId, read.Day))
             .SelectMany(group => group.OrderBy(read => read.CompletedAt).ThenBy(read => read.StoryId)
                 .Take(settings.ValidReadsPerChildPerDay))
-            // Lượt trước kỳ chỉ trừ vào hạn mức của ngày Việt Nam chứa đầu kỳ.
+            .GroupBy(read => (read.OwnerUserId, Month: new DateTime(read.Day.Year, read.Day.Month, 1)))
+            .SelectMany(group => group.OrderBy(read => read.CompletedAt).ThenBy(read => read.StoryId)
+                .ThenBy(read => read.ChildProfileId).Take(settings.ValidReadsPerFamilyPerMonth))
+            // Lượt trước kỳ chỉ dùng để trừ hạn mức của tháng.
             .Where(read => read.CompletedAt >= from)
             .ToList();
     }
@@ -554,5 +559,5 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         allReads == 0 ? 0 : reads * fund / allReads;
 
     private sealed record ValidRead(
-        int SessionId, int StoryVersionId, int StoryId, int ChildProfileId, DateTime CompletedAt, DateTime Day);
+        int SessionId, int StoryVersionId, int StoryId, int ChildProfileId, int OwnerUserId, DateTime CompletedAt, DateTime Day);
 }

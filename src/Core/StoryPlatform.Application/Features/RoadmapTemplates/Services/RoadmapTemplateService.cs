@@ -9,6 +9,8 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
+using Microsoft.Extensions.Logging;
 
 namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
 
@@ -19,19 +21,28 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
     private readonly IModerationQueueService _queueService;
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly INotificationService? _notificationService;
+    private readonly INotificationRealtimePublisher? _notificationPublisher;
+    private readonly ILogger<RoadmapTemplateService>? _logger;
 
     public RoadmapTemplateService(
         IUnitOfWork unitOfWork,
         IRoadmapSubmissionChecker checker,
         IModerationQueueService queueService,
         IAuditLogWriter auditLogWriter,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        INotificationService? notificationService = null,
+        INotificationRealtimePublisher? notificationPublisher = null,
+        ILogger<RoadmapTemplateService>? logger = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
         _queueService = queueService;
         _auditLogWriter = auditLogWriter;
+        _notificationService = notificationService;
+        _notificationPublisher = notificationPublisher;
+        _logger = logger;
     }
 
     private sealed record ValidatedInput(

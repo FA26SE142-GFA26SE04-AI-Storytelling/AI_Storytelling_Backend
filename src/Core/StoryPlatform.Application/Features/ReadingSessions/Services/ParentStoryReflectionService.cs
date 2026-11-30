@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
@@ -14,10 +15,12 @@ public class ParentStoryReflectionService : IParentStoryReflectionService
     private readonly IChildProfileAccessGuard _guard;
     private readonly IMediaStorage _storage;
     private readonly IChildMediaUrlSigner? _mediaUrls;
+    private readonly ILogger<ParentStoryReflectionService>? _logger;
 
     public ParentStoryReflectionService(IUnitOfWork unitOfWork, IChildProfileAccessGuard guard, IMediaStorage storage,
-        IChildMediaUrlSigner? mediaUrls = null)
+        IChildMediaUrlSigner? mediaUrls = null, ILogger<ParentStoryReflectionService>? logger = null)
     {
+        _logger = logger;
         _unitOfWork = unitOfWork;
         _guard = guard;
         _storage = storage;
@@ -34,8 +37,7 @@ public class ParentStoryReflectionService : IParentStoryReflectionService
         result.Emotions = ChildStoryReflectionService.ToEmotionDtos(reflection.Emotions);
         result.NoteText = reflection.NoteText;
         result.NoteSentAt = reflection.NoteSentAt;
-        result.NoteAudioUrl = reflection.NoteAudioStoragePath == null ? null
-            : await _storage.GetSignedUrlAsync(reflection.NoteAudioStoragePath, StoryReflectionPolicy.ListenUrlLifetime, ct);
+        result.NoteAudioUrl = await _storage.TryGetSignedUrlAsync(reflection.NoteAudioStoragePath, StoryReflectionPolicy.ListenUrlLifetime, _logger, ct);
 
         var scene = reflection.FavoriteSceneId is int sceneId
             ? await _unitOfWork.Repository<StoryScene>().GetByIdAsync(sceneId, ct) : null;

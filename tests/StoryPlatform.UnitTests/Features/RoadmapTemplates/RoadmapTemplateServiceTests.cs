@@ -5,6 +5,8 @@ using StoryPlatform.Api.Controllers;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.Services;
 using StoryPlatform.Domain.Entities;
@@ -240,6 +242,37 @@ public class RoadmapTemplateServiceTests
         Assert.Contains((await _queue.ListAsync(OtherModerator, new ModerationQueueQueryDto())).Items,
             candidate => candidate.Id == item.Id);
         await Assert.ThrowsAsync<ForbiddenException>(() => _queue.ClaimAsync(Moderator, item.Id));
+    }
+
+    [Fact]
+    public async Task SubmitAsync_NotifiesOtherActiveModeratorsAfterQueueCommit()
+    {
+        _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
+        _h.AddUser(30, "inactive_moderator", UserRole.Moderator).Status = AccountStatus.Suspended;
+        _h.AddUser(31, "locked_moderator", UserRole.Moderator).LockedUntil = DateTime.UtcNow.AddHours(1);
+        var notice = new NotificationDto { Id = 90, Type = nameof(NotificationType.RoadmapTemplateReviewRequested) };
+        _h.Notifications.Setup(service => service.CreateStoredAsync(
+                OtherModerator, NotificationType.RoadmapTemplateReviewRequested,
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(notice);
+        var publisher = new Mock<INotificationRealtimePublisher>();
+        var sut = new RoadmapTemplateService(_h.UnitOfWork.Object,
+            new RoadmapSubmissionChecker(_h.UnitOfWork.Object), _queue, _h.Audit.Object,
+            notificationService: _h.Notifications.Object, notificationPublisher: publisher.Object);
+
+        var result = await sut.SubmitAsync(Moderator, 1);
+
+        _h.Notifications.Verify(service => service.CreateStoredAsync(
+            OtherModerator, NotificationType.RoadmapTemplateReviewRequested,
+            It.Is<string>(payload => payload.Contains($"\"itemId\":{result.ItemId}")
+                                     && payload.Contains("\"roadmapId\":1")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _h.Notifications.Verify(service => service.CreateStoredAsync(
+            It.Is<int>(id => id != OtherModerator), It.IsAny<NotificationType>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        publisher.Verify(delivery => delivery.PublishAsync(
+            OtherModerator, notice, It.IsAny<CancellationToken>()), Times.Once);
+        _h.UnitOfWork.Verify(unit => unit.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

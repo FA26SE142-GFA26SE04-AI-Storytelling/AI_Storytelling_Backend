@@ -306,6 +306,8 @@ public sealed class ChildListeningServiceAge8Tests
         Assert.Equal("Sóc", result.Speaker);
         Assert.True(result.Completed);
         Assert.Null(result.Matched);
+        Assert.Equal("Giỏi quá!", result.Feedback);
+        Assert.Equal("listen-95-i-match.mp3", result.FeedbackAudioUrl);
         var attempt = Assert.Single(_h.ListeningAttempts);
         Assert.Equal("Sóc", attempt.AnswerText);
         Assert.Null(attempt.IsMatch);

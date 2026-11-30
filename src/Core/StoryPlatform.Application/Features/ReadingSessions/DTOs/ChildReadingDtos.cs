@@ -111,6 +111,13 @@ public class ReadingInteractionDto
     public ReadingActionItemDto? ActionTarget { get; set; }
     public List<ReadingWordCardDto>? WordCards { get; set; }
     public int? SlotCount { get; set; }
+    /// <summary>TrueFalse: Id câu đang mở để bé trả lời (null khi đã xong cả hai câu). Gửi câu khác câu này sẽ bị 400.</summary>
+    public int? OpenStatementId { get; set; }
+    /// <summary>
+    /// RelationshipMap, CompareTable, ConsequenceChain, ParallelTracks: lần thử gần nhất của bé trong phiên và đúng/sai từng ô,
+    /// để mở lại giữa chừng thì khoá các ô đã đúng (đổi ô đã đúng sẽ bị 400). Null khi chưa thử.
+    /// </summary>
+    public ReadingPreviousAttemptDto? PreviousAttempt { get; set; }
     public int? TargetAge { get; set; }
     public string? MaskedName { get; set; }
     public IReadOnlyList<string?>? NameUnits { get; set; }
@@ -173,6 +180,8 @@ public class ReadingInteractionDto
     public List<ReadingInteractionOptionDto> Options { get; set; } = new();
 }
 
+public sealed record ReadingPlacementResultDto(int EdgeIndex, string? SlotKey, int CardOptionId, bool Matched);
+public sealed record ReadingPreviousAttemptDto(int AttemptCount, IReadOnlyList<ReadingPlacementResultDto> Placements);
 public sealed record ReadingVerdictDto(string Code, string Label);
 public sealed record ReadingFactDto(int Id, string Text, string? AudioUrl, string? WordTimings);
 public sealed record ReadingTrackDto(int Row, int SubjectOptionId, IReadOnlyList<ReadingTrackEventDto> Events);

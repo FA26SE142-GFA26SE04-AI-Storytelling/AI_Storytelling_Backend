@@ -53,11 +53,11 @@ public sealed class SeedDataAlignmentTests
                 @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+, \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
             .ToDictionary(m => int.Parse(m.Groups[1].Value),
                 m => (Age: int.Parse(m.Groups[2].Value), Domain: Enum.Parse<SkillDomain>(m.Groups[3].Value)));
-        Assert.Equal(7, roadmaps.Count);
+        Assert.Equal(14, roadmaps.Count);
 
         var skillRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "99_reading_roadmap_skills.sql")),
             @"\(\d+, (\d+), '(\w+)'").Select(m => (Roadmap: int.Parse(m.Groups[1].Value), Code: m.Groups[2].Value)).ToList();
-        Assert.Equal(9, skillRows.Count);
+        Assert.Equal(16, skillRows.Count);
         foreach (var (roadmapId, code) in skillRows)
         {
             var skill = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.Find(code);
@@ -67,12 +67,27 @@ public sealed class SeedDataAlignmentTests
 
         var itemRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "41_reading_roadmap_items.sql")),
             @"\(\d+, (\d+), \d+, \d+, \d+, NOW\(\) - INTERVAL '[^']*', false, (NULL|'\w+'), (NULL|'(\w+)')\)");
-        Assert.Equal(11, itemRows.Count);
+        Assert.Equal(13, itemRows.Count);
         foreach (System.Text.RegularExpressions.Match row in itemRows.Where(m => m.Groups[4].Success))
         {
             var allowed = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.TypesFor(
                 skillRows.Where(s => s.Roadmap == int.Parse(row.Groups[1].Value)).Select(s => s.Code));
             Assert.Contains(Enum.Parse<ListeningInteractionType>(row.Groups[4].Value), allowed);
+        }
+
+        var fixtureRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "41_reading_roadmap_items.sql")),
+                @"\((8|9|10|11|12|13|14),\s*(\d+),\s*([123]),\s*'(\w+)'\)")
+            .Select(m => (Roadmap: int.Parse(m.Groups[1].Value), Story: int.Parse(m.Groups[2].Value),
+                Position: int.Parse(m.Groups[3].Value), Focus: Enum.Parse<ListeningInteractionType>(m.Groups[4].Value)))
+            .ToList();
+        Assert.Equal(21, fixtureRows.Count);
+        foreach (var group in fixtureRows.GroupBy(row => row.Roadmap))
+        {
+            Assert.Equal([1, 2, 3], group.OrderBy(row => row.Position).Select(row => row.Position));
+            Assert.Equal(3, group.Select(row => row.Story).Distinct().Count());
+            var allowed = StoryPlatform.Application.Features.RoadmapTemplates.RoadmapSkillCatalog.TypesFor(
+                skillRows.Where(s => s.Roadmap == group.Key).Select(s => s.Code));
+            Assert.All(group, row => Assert.Contains(row.Focus, allowed));
         }
     }
 

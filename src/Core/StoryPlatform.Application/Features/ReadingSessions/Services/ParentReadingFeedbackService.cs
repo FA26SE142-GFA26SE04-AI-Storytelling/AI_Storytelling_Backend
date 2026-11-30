@@ -200,6 +200,9 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
                         Truth = interaction.Type == ListeningInteractionType.TrueFalse && bool.TryParse(x.AnswerText, out var truth) ? truth : null,
                         ActionTargetOptionId = interaction.Type is ListeningInteractionType.FollowAction or ListeningInteractionType.CauseEffect
                             ? ReadJson<Dictionary<string, int>>(x.AnswerText)?.GetValueOrDefault("target") : null,
+                        TargetText = interaction.Type is ListeningInteractionType.FollowAction or ListeningInteractionType.CauseEffect &&
+                            ReadJson<Dictionary<string, int>>(x.AnswerText)?.GetValueOrDefault("target") is int targetId &&
+                            options.TryGetValue(targetId, out var targetOption) ? targetOption.Text : null,
                         OrderedOptionIds = interaction.Type is ListeningInteractionType.EventOrdering or ListeningInteractionType.SentenceBuilder or
                             ListeningInteractionType.ProblemPlan or ListeningInteractionType.ConsequenceChain
                             ? ReadJson<int[]>(x.OrderedOptionIdsJson) : null
@@ -249,13 +252,20 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
         if (map is null || placements is null) return [];
         var cards = options.Values.Where(option => option.ListeningInteractionId == interaction.Id &&
             option.Role == ListeningOptionRole.Card).OrderBy(option => option.SortOrder).ToArray();
+        var nodes = options.Values.Where(option => option.ListeningInteractionId == interaction.Id &&
+            option.Role == ListeningOptionRole.Node).OrderBy(option => option.SortOrder).ToArray();
+        string? NodeName(int index) => index >= 0 && index < nodes.Length ? nodes[index].Text : null;
         return placements.Where(value => value.EdgeIndex >= 0 && value.EdgeIndex < map.Edges.Count)
             .Select(value =>
             {
                 var cardIndex = Array.FindIndex(cards, card => card.Id == value.CardOptionId);
                 return new ParentListeningPlacementDto(value.EdgeIndex, value.CardOptionId,
                     options.TryGetValue(value.CardOptionId, out var card) ? card.Text : null,
-                    cardIndex >= 0 && map.Edges[value.EdgeIndex].Accepted.Contains(cardIndex));
+                    cardIndex >= 0 && map.Edges[value.EdgeIndex].Accepted.Contains(cardIndex))
+                {
+                    FromName = NodeName(map.Edges[value.EdgeIndex].From),
+                    ToName = NodeName(map.Edges[value.EdgeIndex].To)
+                };
             }).ToArray();
     }
 

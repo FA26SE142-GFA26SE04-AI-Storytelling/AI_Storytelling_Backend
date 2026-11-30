@@ -436,7 +436,17 @@ public partial class ChildListeningService : IChildListeningService
                 result.Explanation = interaction.Explanation;
                 result.ExplanationAudioUrl = Audio(context, ListeningAudioParts.Explanation);
                 if (interaction.SourceStart is { } start && interaction.SourceEnd is { } end)
+                {
                     result.SourceSpan = new ClueSpanDto { Start = start, End = end };
+                    // Vị trí gốc tính theo cả truyện; app tô trong chữ của từng cảnh nên trả thêm cảnh và vị trí trong cảnh.
+                    var scene = context.Scenes.FirstOrDefault(value => value.TextRangeStart <= start && start < value.TextRangeEnd);
+                    if (scene is not null)
+                    {
+                        result.SourceSceneIndex = scene.SceneIndex;
+                        result.SourceSceneSpan = new ClueSpanDto
+                            { Start = start - scene.TextRangeStart, End = Math.Min(end, scene.TextRangeEnd) - scene.TextRangeStart };
+                    }
+                }
             }
         }
         else if (interaction.Type == ListeningInteractionType.StoryEditor)
@@ -445,6 +455,12 @@ public partial class ChildListeningService : IChildListeningService
             var grade = EditorSentences.Grade(context.Options.Select(option => option.IsMatch).ToArray(),
                 kept.Select(id => Array.FindIndex(context.Options.ToArray(), option => option.Id == id)).ToHashSet());
             result.TooLong = grade.TooLong;
+            if (result.CanRetry && grade.TooLong)
+            {
+                // Giữ quá nhiều câu: nhắc bỏ bớt thay vì câu "thử lại" chung.
+                result.Feedback = ListeningAudioParts.FixedLine(ListeningAudioParts.TooLong);
+                result.FeedbackAudioUrl = Audio(context, ListeningAudioParts.TooLong);
+            }
             if (revealed) result.MissingMainOptionIds = grade.MissingMain.Select(index => context.Options[index].Id).ToList();
             if (matched || revealed)
             {
@@ -487,6 +503,9 @@ public partial class ChildListeningService : IChildListeningService
         {
             result.Speaker = attempt.AnswerText;
             result.Completed = true;
+            // Lời khen đã duyệt của tương tác (kèm audio), để app không tự soạn câu khen.
+            result.Feedback = interaction.MatchFeedback;
+            result.FeedbackAudioUrl = Audio(context, ListeningAudioParts.Match);
             return result;
         }
         if (interaction.Type == ListeningInteractionType.CauseEffect) return CauseEffectResult(context, attempt, attempts, result);
@@ -672,12 +691,7 @@ public partial class ChildListeningService : IChildListeningService
     }
 
     private static ListeningInteractionOption? TrueFalseOpenOption(ListeningContext context) =>
-        ChildListeningContent.ShuffleItems(context.Session.Id, context.Interaction.Id, context.Options)
-            .FirstOrDefault(option =>
-        {
-            var attempts = context.Attempts.Where(x => x.SelectedOptionId == option.Id).ToArray();
-            return !attempts.Any(x => x.IsMatch == true) && attempts.Length < ChildListeningContent.MaxChoiceAttempts;
-        });
+        ChildListeningContent.OpenStatement(context.Session.Id, context.Interaction.Id, context.Options, context.Attempts);
 
     private static bool TrueFalseComplete(ListeningContext context) => TrueFalseOpenOption(context) is null;
 
@@ -786,6 +800,9 @@ public partial class ChildListeningService : IChildListeningService
             FeedbackAudioUrl = Audio(context, matched ? ListeningAudioParts.Match : ListeningAudioParts.NoMatch),
             Revealed = revealed
         };
+        if (attempt.OrderedOptionIdsJson is { } placedJson && JsonSerializer.Deserialize<List<int>>(placedJson) is { } placed)
+            result.OrderSlotResults = placed.Select((id, index) => new OrderSlotResultDto(index + 1, id,
+                context.Options.FirstOrDefault(x => x.Id == id)?.CorrectOrder == index + 1)).ToList();
         if (revealed)
         {
             result.CorrectOrderOptionIds = context.Options.OrderBy(x => x.CorrectOrder).Select(x => x.Id).ToList();

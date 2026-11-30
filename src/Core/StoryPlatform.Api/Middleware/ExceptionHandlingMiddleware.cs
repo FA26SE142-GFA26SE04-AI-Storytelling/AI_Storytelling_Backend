@@ -59,6 +59,18 @@ public class ExceptionHandlingMiddleware
                 _logger.LogWarning(exception, "Lỗi phân quyền 401: {Message}", message);
                 break;
 
+            case HttpRequestException or StoryPlatform.Application.Features.MediaGeneration.TransientMediaGenerationException:
+                statusCode = (int)HttpStatusCode.ServiceUnavailable;
+                message = "Dịch vụ bên ngoài tạm thời không phản hồi. Vui lòng thử lại sau.";
+                _logger.LogError(exception, "Lỗi dịch vụ ngoài 503: {Message}", exception.Message);
+                break;
+
+            case StoryPlatform.Application.Features.MediaGeneration.PermanentMediaGenerationException:
+                statusCode = (int)HttpStatusCode.BadGateway;
+                message = "Dịch vụ lưu trữ phương tiện đang gặp sự cố. Vui lòng thử lại sau.";
+                _logger.LogError(exception, "Lỗi dịch vụ ngoài 502: {Message}", exception.Message);
+                break;
+
             default:
                 statusCode = (int)HttpStatusCode.InternalServerError;
                 message = "Đã xảy ra lỗi nội bộ trên máy chủ. Vui lòng thử lại sau.";

@@ -177,20 +177,6 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
-    public async Task ValidRead_PerFamilyMonthlyLimit_FollowsAdminSetting()
-    {
-        var sut = WithValidReadLimits(perFamily: 5);
-        for (var day = 0; day < 8; day++)
-        {
-            Completed(StoryId, PaidChildId, Morning.AddDays(day));
-        }
-
-        var result = await sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
-
-        Assert.Equal(5, result.ValidReads);
-    }
-
-    [Fact]
     public async Task ValidRead_SkippingPages_DoesNotCount()
     {
         Completed(StoryId, PaidChildId, Morning, viewedPages: [3]);
@@ -236,34 +222,32 @@ public class CreatorStatisticsServiceTests
     [Fact]
     public async Task Revenue_ExposesValidReadLimits()
     {
-        var sut = WithValidReadLimits(perStory: 4, perChild: 7, perFamily: 50);
+        var sut = WithValidReadLimits(perStory: 4, perChild: 7);
 
         var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
         var json = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
         Assert.Equal(4, json.GetProperty("validReadsPerStoryPerChildPerDay").GetInt32());
         Assert.Equal(7, json.GetProperty("validReadsPerChildPerDay").GetInt32());
-        Assert.Equal(50, json.GetProperty("validReadsPerFamilyPerMonth").GetInt32());
+        Assert.False(json.TryGetProperty("validReadsPerFamilyPerMonth", out _));
     }
 
     private CreatorStatisticsService WithValidReadLimits(
         int perStory = PlanSettings.DefaultValidReadsPerStoryPerChildPerDay,
-        int perChild = PlanSettings.DefaultValidReadsPerChildPerDay,
-        int perFamily = PlanSettings.DefaultValidReadsPerFamilyPerMonth)
+        int perChild = PlanSettings.DefaultValidReadsPerChildPerDay)
     {
         _store.Seed(new PlanSettings
         {
             Id = PlanSettings.SingletonId,
             ValidReadsPerStoryPerChildPerDay = perStory,
-            ValidReadsPerChildPerDay = perChild,
-            ValidReadsPerFamilyPerMonth = perFamily
+            ValidReadsPerChildPerDay = perChild
         });
         var settings = new PlanSettingsProvider(_store);
         return new CreatorStatisticsService(_store, new RevenueStatisticsService(_store, settings), settings);
     }
 
     [Fact]
-    public async Task ValidRead_AtMostSixtyPerFamilyPerMonth_AcrossChildrenAndStories()
+    public async Task ValidRead_NoFamilyMonthlyLimit_AcrossChildrenAndStories()
     {
         Child(12, PaidParentId);
         Child(13, PaidParentId);
@@ -287,77 +271,50 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal(60, result.TotalValidReadsAllCreators);
+        Assert.Equal(120, result.TotalValidReadsAllCreators);
         Assert.All(result.Stories, story =>
-            Assert.Equal(earlyStoryIds.Contains(story.StoryId) ? 15 : 0, story.ValidReads));
+            Assert.Equal(15, story.ValidReads));
     }
 
     [Fact]
-    public async Task ValidRead_FamilyCap_IsPerFamily()
+    public async Task ValidRead_PerChildDailyLimit_UtcWindowAndVietnamDayBoundary()
     {
-        SeedDailyReads(PeriodStart.AddHours(2), 15, 4, PaidChildId, CreatorId);
-        Subscription(FreeParentId, BeforePeriod, PeriodEnd.AddDays(30));
-        Completed(StoryId, FreeChildId, Morning);
-
-        var result = await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd);
-
-        Assert.Equal(61, result.TotalValidReads);
-    }
-
-    [Fact]
-    public async Task ValidRead_FamilyCap_ResetsEachVietnamMonth()
-    {
-        SeedDailyReads(PeriodStart.AddHours(2), 15, 4, PaidChildId, CreatorId);
         var decemberStart = PeriodStart.AddMonths(1);
-        Completed(StoryId, PaidChildId, decemberStart.AddHours(2));
+        SeedDailyReads(PeriodEnd.AddHours(18), 1, 3, PaidChildId, CreatorId);
+        for (var index = 3; index < 11; index++)
+        {
+            var storyId = CreatorId * 100 + index;
+            PublishedStory(storyId, CreatorId, $"Story {storyId}");
+            Completed(storyId, PaidChildId, decemberStart.AddHours(2).AddMinutes(index));
+        }
 
-        Assert.Equal(60, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
-        Assert.Equal(1, (await _sut.GetPeriodEarningsAsync(decemberStart, decemberStart.AddDays(30))).TotalValidReads);
+        Assert.Equal(3, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+        Assert.Equal(7, (await _sut.GetPeriodEarningsAsync(decemberStart, decemberStart.AddDays(30))).TotalValidReads);
     }
 
     [Fact]
-    public async Task ValidRead_FamilyCap_UtcWindowAndVietnamMonthBoundary()
+    public async Task ValidRead_FourChildren_EachCappedAtPerChildDailyLimit()
     {
-        SeedDailyReads(PeriodStart.AddHours(2), 15, 4, PaidChildId, CreatorId);
-        Completed(StoryId, PaidChildId, PeriodEnd.AddHours(18));
-        var decemberStart = PeriodStart.AddMonths(1);
-        var decemberEnd = decemberStart.AddDays(30);
+        Child(12, PaidParentId);
+        Child(13, PaidParentId);
+        int[] childIds = [PaidChildId, SecondPaidChildId, 12, 13];
+        foreach (var childId in childIds)
+        {
+            SeedDailyReads(Morning, 1, 12, childId, CreatorId);
+        }
 
-        Assert.Equal(61, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
-        Assert.Equal(0, (await _sut.GetPeriodEarningsAsync(decemberStart, decemberEnd)).TotalValidReads);
-
-        SeedDailyReads(decemberStart.AddHours(2), 15, 4, PaidChildId, CreatorId);
-
-        Assert.Equal(59, (await _sut.GetPeriodEarningsAsync(decemberStart, decemberEnd)).TotalValidReads);
+        Assert.Equal(40, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]
-    public async Task ValidRead_FamilyCap_HoldsWhenTheMonthIsClosedInTwoPeriods()
+    public async Task ValidRead_MonthClosedInTwoPeriods_CountsEachReadOnce()
     {
         SeedDailyReads(PeriodStart.AddHours(2), 10, 4, PaidChildId, CreatorId);
         var secondPeriodStart = PeriodStart.AddDays(15);
         SeedDailyReads(secondPeriodStart.AddHours(2), 10, 4, PaidChildId, CreatorId);
 
         Assert.Equal(40, (await _sut.GetPeriodEarningsAsync(PeriodStart, secondPeriodStart.AddDays(-1))).TotalValidReads);
-        Assert.Equal(20, (await _sut.GetPeriodEarningsAsync(secondPeriodStart, PeriodEnd)).TotalValidReads);
-    }
-
-    [Fact]
-    public async Task ValidRead_FamilyCap_DoesNotDiluteOtherCreators()
-    {
-        Subscription(FreeParentId, BeforePeriod, PeriodEnd.AddDays(30));
-        SeedDailyReads(PeriodStart.AddHours(2), 30, 10, FreeChildId, OtherCreatorId);
-        for (var day = 0; day < 30; day++)
-        {
-            Completed(StoryId, PaidChildId, PeriodStart.AddDays(day).AddHours(2));
-        }
-
-        PaidRevenue(2, 49000, Morning);
-        var result = await _sut.GetRevenueAsync(OtherCreatorId, PeriodStart, PeriodEnd, null);
-
-        Assert.True(result.CreatorFundVnd > 0);
-        Assert.Equal(90, result.TotalValidReadsAllCreators);
-        Assert.Equal(60 * result.CreatorFundVnd / 90, result.EstimatedEarningsVnd);
+        Assert.Equal(40, (await _sut.GetPeriodEarningsAsync(secondPeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]

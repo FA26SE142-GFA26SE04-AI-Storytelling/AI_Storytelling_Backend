@@ -23,8 +23,7 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
                 "\"CreatorPeriodCloseDay\" BETWEEN 1 AND 28");
             table.HasCheckConstraint("CK_plan_settings_valid_read_limits",
                 $"\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerStoryPerChildPerDay} AND " +
-                $"\"ValidReadsPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerChildPerDay} AND " +
-                $"\"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerFamilyPerMonth}");
+                $"\"ValidReadsPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerChildPerDay}");
         });
 
         builder.HasKey(x => x.Id);
@@ -32,7 +31,6 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
 
         builder.Property(x => x.ValidReadsPerStoryPerChildPerDay).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerStoryPerChildPerDay);
         builder.Property(x => x.ValidReadsPerChildPerDay).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerChildPerDay);
-        builder.Property(x => x.ValidReadsPerFamilyPerMonth).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerFamilyPerMonth);
 
         // Dòng cấu hình duy nhất, giá trị mặc định theo Luồng 5 (5a).
         builder.HasData(new PlanSettings { Id = PlanSettings.SingletonId, CreatedAt = SeedCreatedAt });

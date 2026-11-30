@@ -2,6 +2,8 @@
 
 Ngày: 2026-11-29 · Trạng thái: đã triển khai (Codex), Claude đã review và chạy test; chờ chủ repo commit
 
+> Cập nhật 2026-11-30: cấu hình `ValidReadsPerFamilyPerMonth` và điều 8 đã bị bỏ. Xem `2026-11-30-remove-family-monthly-valid-read-limit-design.md`.
+
 Liên quan: `2026-11-28-family-valid-read-cap-design.md` (giới hạn 60 lượt/gia đình/tháng, thời gian đọc theo server).
 
 ## 1. Vì sao cần sửa

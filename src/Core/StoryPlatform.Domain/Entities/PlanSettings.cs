@@ -9,7 +9,6 @@ public class PlanSettings : BaseEntity
     public const int SingletonId = 1;
     public const int DefaultValidReadsPerStoryPerChildPerDay = 3;
     public const int DefaultValidReadsPerChildPerDay = 10;
-    public const int DefaultValidReadsPerFamilyPerMonth = 60;
 
     public int ReadingFundPercent { get; set; } = 30;
     public int CreativeFundPercent { get; set; } = 10;
@@ -27,7 +26,6 @@ public class PlanSettings : BaseEntity
     public int MinimumReadSeconds { get; set; } = 60;
     public int ValidReadsPerStoryPerChildPerDay { get; set; } = DefaultValidReadsPerStoryPerChildPerDay;
     public int ValidReadsPerChildPerDay { get; set; } = DefaultValidReadsPerChildPerDay;
-    public int ValidReadsPerFamilyPerMonth { get; set; } = DefaultValidReadsPerFamilyPerMonth;
     public int TrialAiCredits { get; set; } = 1;
 
     public int FreeMaxChildProfiles { get; set; } = 1;

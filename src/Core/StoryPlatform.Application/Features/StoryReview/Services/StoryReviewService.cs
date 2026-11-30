@@ -486,7 +486,33 @@ public sealed partial class StoryReviewService : IStoryReviewService
         await EnsureLearningModeAsync(userId, storyId, cancellationToken);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
+        return await BuildQuizReviewAsync(storyId, version, cancellationToken);
+    }
 
+    /// <summary>Truyện Creator đã công khai (Ready, chưa lưu trữ): tương tác + câu đố của bản hiện hành cho mọi tài khoản xem thư viện.</summary>
+    public async Task<CommunityLearningPreviewDto> GetPublishedLearningPreviewAsync(int storyId, CancellationToken cancellationToken = default)
+    {
+        var story = await _storyRepo.GetByIdAsync(storyId, cancellationToken);
+        if (story is null || story.IsDeleted || story.Scope != StoryScope.Creator || !story.IsPublished
+            || story.Status != StoryStatus.Ready || story.ArchivedAt != null)
+            throw new NotFoundException("Story", storyId);
+        var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
+            ?? throw new NotFoundException("StoryVersion");
+        if (story.OutputMode != StoryOutputMode.Learning)
+            return new CommunityLearningPreviewDto { StoryId = storyId, VersionId = version.Id };
+        var listening = await BuildListeningReviewAsync(story, version, cancellationToken);
+        var quiz = await BuildQuizReviewAsync(storyId, version, cancellationToken);
+        return new CommunityLearningPreviewDto
+        {
+            StoryId = storyId,
+            VersionId = version.Id,
+            Listening = listening.Required && listening.Items.Count > 0 ? listening : null,
+            Quiz = quiz.Items.Count > 0 ? quiz : null
+        };
+    }
+
+    private async Task<QuizReviewDto> BuildQuizReviewAsync(int storyId, StoryVersion version, CancellationToken cancellationToken)
+    {
         var allItems = await _quizRepo.FindAsync(q => q.StoryVersionId == version.Id, cancellationToken: cancellationToken);
         var items = allItems.Select(q => new DTOs.QuizItemDto
         {

@@ -31,6 +31,7 @@ public interface IStoryReviewService
     #region Quiz Review
 
     Task<QuizReviewDto> GetQuizForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default);
+    Task<CommunityLearningPreviewDto> GetPublishedLearningPreviewAsync(int storyId, CancellationToken cancellationToken = default);
     Task<QuizReviewDto> UpdateQuizAsync(int userId, int storyId, UpdateQuizRequestDto input, CancellationToken cancellationToken = default);
     Task<CreateProposalResponseDto> CreateQuizProposalAsync(int userId, int storyId, CancellationToken cancellationToken = default);
 

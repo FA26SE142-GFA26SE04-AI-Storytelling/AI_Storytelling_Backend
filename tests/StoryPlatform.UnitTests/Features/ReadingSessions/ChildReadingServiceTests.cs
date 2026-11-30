@@ -80,6 +80,68 @@ public class ChildReadingServiceTests
     }
 
     [Fact]
+    public async Task StartAsync_AfterCompletedSession_RestartsAtFirstPage()
+    {
+        var previous = _h.AddSession(SessionStatus.Completed);
+        previous.StoryVersionId = ReadingHarness.Version + 1;
+        var deleted = _h.AddSession(SessionStatus.Abandoned);
+        deleted.IsDeleted = true;
+        deleted.StartedAt = previous.StartedAt.AddMinutes(1);
+        _h.Progress.Add(new ReadingProgress
+            { Id = 1, ChildProfileId = ReadingHarness.Child, StoryId = ReadingHarness.Story, LastPageRead = 5 });
+
+        var result = await _sut.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey, Start());
+
+        Assert.False(result.Resumed);
+        Assert.NotEqual(previous.Id, result.SessionId);
+        Assert.Equal(1, result.LastPage);
+        var progress = Assert.Single(_h.Progress);
+        Assert.Equal(1, progress.LastPageRead);
+        Assert.NotNull(progress.UpdatedAt);
+    }
+
+    [Theory]
+    [InlineData(SessionStatus.Abandoned)]
+    [InlineData(SessionStatus.Reading)]
+    public async Task StartAsync_AfterAbandonedSession_KeepsLastPage(SessionStatus previousStatus)
+    {
+        var older = _h.AddSession(SessionStatus.Completed);
+        var latest = _h.AddSession(previousStatus);
+        latest.StartedAt = DateTime.UtcNow.AddDays(-1);
+        older.StartedAt = latest.StartedAt.AddMinutes(-10);
+        _h.Progress.Add(new ReadingProgress
+            { Id = 1, ChildProfileId = ReadingHarness.Child, StoryId = ReadingHarness.Story, LastPageRead = 4 });
+
+        var result = await _sut.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey, Start());
+
+        Assert.False(result.Resumed);
+        Assert.NotEqual(latest.Id, result.SessionId);
+        Assert.Equal(SessionStatus.Abandoned, latest.Status);
+        Assert.Equal(4, result.LastPage);
+        Assert.Equal(4, Assert.Single(_h.Progress).LastPageRead);
+    }
+
+    [Fact]
+    public async Task StartAsync_ResumingOpenSession_KeepsProgressAfterEarlierCompletion()
+    {
+        var previous = _h.AddSession(SessionStatus.Completed);
+        var open = _h.AddSession(SessionStatus.Reading);
+        open.StartedAt = DateTime.UtcNow;
+        previous.StartedAt = open.StartedAt.AddDays(-1);
+        _h.Progress.Add(new ReadingProgress
+            { Id = 1, ChildProfileId = ReadingHarness.Child, StoryId = ReadingHarness.Story, LastPageRead = 3 });
+
+        var result = await _sut.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey, Start());
+
+        Assert.True(result.Resumed);
+        Assert.Equal(open.Id, result.SessionId);
+        Assert.Equal(3, result.LastPage);
+        var progress = Assert.Single(_h.Progress);
+        Assert.Equal(3, progress.LastPageRead);
+        Assert.Null(progress.UpdatedAt);
+    }
+
+    [Fact]
     public async Task StartAsync_SupervisorHandoff_CopiesEntrySourceAndProgressFlags()
     {
         var childSession = _h.ChildSessions.Single();

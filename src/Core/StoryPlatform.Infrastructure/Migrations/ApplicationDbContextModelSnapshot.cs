@@ -4149,6 +4149,21 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("ValidReadsPerChildPerDay")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(10);
+
+                    b.Property<int>("ValidReadsPerFamilyPerMonth")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(60);
+
+                    b.Property<int>("ValidReadsPerStoryPerChildPerDay")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(3);
+
                     b.HasKey("Id");
 
                     b.ToTable("plan_settings", null, t =>
@@ -4160,6 +4175,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_plan_settings_min_payout", "\"MinimumPayoutVnd\" BETWEEN 0 AND 1000000000");
 
                             t.HasCheckConstraint("CK_plan_settings_min_read_seconds", "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
+
+                            t.HasCheckConstraint("CK_plan_settings_valid_read_limits", "\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND 10 AND \"ValidReadsPerChildPerDay\" BETWEEN 1 AND 100 AND \"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND 3000");
                         });
 
                     b.HasData(
@@ -4188,7 +4205,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                             PartnerMonthlySubmitCredits = 10,
                             PartnerWritingAssistPerDay = 40,
                             ReadingFundPercent = 30,
-                            TrialAiCredits = 1
+                            TrialAiCredits = 1,
+                            ValidReadsPerChildPerDay = 10,
+                            ValidReadsPerFamilyPerMonth = 60,
+                            ValidReadsPerStoryPerChildPerDay = 3
                         });
                 });
 

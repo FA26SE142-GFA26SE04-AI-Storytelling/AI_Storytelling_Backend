@@ -306,6 +306,9 @@ Trả tổng của kỳ và `stories[]`, mỗi truyện gồm:
 | `creatorFundVnd` | Quỹ Creator của kỳ, đúng bằng số ở thống kê doanh thu của Admin (mục 6.1) |
 | `readingFundRate`, `creativeFundRate` | 0.30 và 0.10 |
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
+| `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
+| `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
+| `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 60) |
 | `totalValidReadsAllCreators` | Tổng lượt đọc hợp lệ của mọi Creator trong kỳ |
 | `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi |
 | `estimatedEarningsVnd` | `myValidReads × creatorFundVnd ÷ totalValidReadsAllCreators`, làm tròn xuống đến đồng |
@@ -325,13 +328,22 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
    nhỏ hơn giữa thời gian ứng dụng gửi và thời gian từ lúc mở đến lúc hoàn thành phiên. Thời gian thực tế được
    làm tròn xuống và tính là 0 nếu phiên hoàn thành trước lúc bắt đầu.
 5. Trẻ không phải con của chính Creator.
-6. Mỗi trẻ tối đa 1 lượt cho mỗi truyện mỗi ngày, và tối đa 10 lượt mỗi ngày trên mọi truyện. "Ngày" ở đây tính theo
-   giờ Việt Nam.
+6. Mỗi trẻ tối đa `validReadsPerStoryPerChildPerDay` lượt cho mỗi truyện mỗi ngày (mặc định 3, giữ các lượt hoàn
+   thành sớm nhất, nên đọc lại truyện yêu thích trong ngày vẫn được tính), và tối đa `validReadsPerChildPerDay` lượt
+   mỗi ngày trên mọi truyện (mặc định 10). "Ngày" ở đây tính theo giờ Việt Nam. Admin đổi được ở mục 10.2.
 7. Truyện bị gỡ vì vi phạm trong kỳ mất toàn bộ lượt đọc hợp lệ của kỳ đó; truyện bị gỡ sau kỳ vẫn giữ lượt của kỳ.
-8. Sau giới hạn theo trẻ ở điều 6, mỗi tài khoản phụ huynh được tính tối đa 60 lượt mỗi tháng dương lịch theo
-   giờ Việt Nam, gộp mọi hồ sơ trẻ và mọi truyện. Giữ các lượt hoàn thành sớm nhất. Nếu trùng thời điểm, ưu tiên
-   mã truyện nhỏ hơn rồi mã hồ sơ trẻ nhỏ hơn. Khi chốt giữa tháng, các lượt đã dùng từ đầu tháng vẫn trừ vào
-   hạn mức và chỉ các lượt hoàn thành trong kỳ mới được tính vào kỳ đó.
+8. Sau giới hạn theo trẻ ở điều 6, mỗi tài khoản phụ huynh được tính tối đa `validReadsPerFamilyPerMonth` lượt
+   (mặc định 60) mỗi tháng dương lịch theo giờ Việt Nam, gộp mọi hồ sơ trẻ và mọi truyện. Giữ các lượt hoàn thành
+   sớm nhất. Nếu trùng thời điểm, ưu tiên mã truyện nhỏ hơn rồi mã hồ sơ trẻ nhỏ hơn. Khi chốt giữa tháng, các lượt
+   đã dùng từ đầu tháng vẫn trừ vào hạn mức và chỉ các lượt hoàn thành trong kỳ mới được tính vào kỳ đó.
+9. **Đọc hết truyện.** Trong cùng phiên, trẻ đã xem mọi trang của phiên bản truyện trừ trang đầu, căn cứ vào sự kiện
+   `PageViewed` ghi khi lưu tiến độ (`PUT .../progress`). Trang đầu không bắt buộc vì nó hiện ngay khi mở truyện mà
+   không có lần lưu tiến độ. Truyện 1 trang chỉ cần phiên `Completed`. Phiên không có `StoryVersionId` không được tính.
+
+Đổi cấu hình ở mục 10.2 áp dụng cho mọi kỳ chưa chốt, kể cả các ngày trước lúc đổi; kỳ đã chốt không thay đổi.
+
+Liên quan: khi trẻ mở lại một truyện mà phiên gần nhất đã `Completed`, `POST /child/reading/sessions` trả
+`lastPage = 1` để trẻ đọc lại từ đầu. Phiên gần nhất đang dở (kể cả bị đóng do qua ngày) thì giữ trang đang dở.
 
 ## 8. Gói Creator, hạn mức tháng và lượt gửi duyệt của Content Creator (Luồng 2, 2f, bổ sung 11/11/2026)
 
@@ -462,6 +474,9 @@ và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không gi�
 | `creatorMonthlyAiCredits`, `creatorMonthlySubmitCredits` | 2, 5 | Hạn mức tháng của Creator |
 | `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức Creator đối tác (chỉ lưu) |
 | `minimumReadSeconds` | 60 | Thời gian đọc tối thiểu của lượt đọc hợp lệ (1–3600) |
+| `validReadsPerStoryPerChildPerDay` | 3 | Lượt hợp lệ tối đa mỗi truyện của một trẻ mỗi ngày (1–10). Bỏ trống thì giữ giá trị cũ |
+| `validReadsPerChildPerDay` | 10 | Lượt hợp lệ tối đa của một trẻ mỗi ngày (1–100). Bỏ trống thì giữ giá trị cũ |
+| `validReadsPerFamilyPerMonth` | 60 | Lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (1–3000). Bỏ trống thì giữ giá trị cũ |
 | `trialAiCredits` | 1 | Lượt AI dùng thử |
 | `freeMaxChildProfiles` | 1 | Mức Miễn phí: số hồ sơ trẻ (≥ 1) |
 | `freeWeeklyNewLibraryStories` | 7 | Hạn mức lượt đọc thư viện mỗi tuần của mức Miễn phí (null = không giới hạn) |

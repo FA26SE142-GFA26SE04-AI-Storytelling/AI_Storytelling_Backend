@@ -1,6 +1,7 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Communication;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
@@ -27,17 +28,21 @@ public class CreatorApplicationService : ICreatorApplicationService
     private readonly IEmailSender _emailSender;
 
     private readonly IAccessPolicy _accessPolicy;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] AdminRoles = ["Administrator"];
 
     public CreatorApplicationService(
         IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, INotificationService notificationService,
         IEmailSender emailSender,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
         _emailSender = emailSender;
+        _activityPublisher = activityPublisher;
     }
 
     public async Task<CreatorApplicationDto> GetMineAsync(int applicantUserId, CancellationToken cancellationToken = default)
@@ -99,6 +104,14 @@ public class CreatorApplicationService : ICreatorApplicationService
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             _unitOfWork.DiscardTrackedChanges();
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                AdminRoles,
+                new RealtimeActivityEvent(RealtimeTopics.AdminTodo, "creator_application_resubmitted", application.Id, null, null, applicantUserId),
+                cancellationToken);
         }
 
         return MapToDto(application, applicant, reviewer: null);
@@ -247,6 +260,17 @@ public class CreatorApplicationService : ICreatorApplicationService
             cancellationToken);
         await _emailSender.SendCreatorApplicationResultEmailAsync(
             applicant.Email, applicant.FullName, rejectionReason, cancellationToken);
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                AdminRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.AdminTodo,
+                    approve ? "creator_application_approved" : "creator_application_rejected",
+                    application.Id, null, null, admin.Id),
+                cancellationToken);
+        }
 
         return MapToDto(application, applicant, admin);
     }

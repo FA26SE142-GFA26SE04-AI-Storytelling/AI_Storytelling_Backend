@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Application.Features.Events.Interfaces;
@@ -20,11 +21,17 @@ public partial class EventManagementService : IEventManagementService
 {
     private readonly IUnitOfWork _uow;
     private readonly IAuditLogWriter _audit;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
-    public EventManagementService(IUnitOfWork uow, IAuditLogWriter audit)
+    public EventManagementService(
+        IUnitOfWork uow,
+        IAuditLogWriter audit,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _uow = uow;
         _audit = audit;
+        _activityPublisher = activityPublisher;
     }
 
     public async Task<IReadOnlyList<EventSummaryDto>> ListEventsAsync(bool includeDrafts, CancellationToken ct = default, int? moderatorId = null)
@@ -343,7 +350,7 @@ public partial class EventManagementService : IEventManagementService
 
             await _audit.LogAsync(actorUserId, "EventSubmittedForApproval", nameof(Event), ev.Id, null, new { ev.Status }, ct);
             return MapSummary(ev);
-        }, ct);
+        }, ct, _ => PublishEventActivityAsync(eventId, "submitted_for_approval", actorUserId, toAuthenticated: false, ct));
 
     public Task<EventSummaryDto> DecideApprovalAsync(int adminUserId, int eventId, EventApprovalDecisionDto request, CancellationToken ct = default)
         => InTransactionAsync(eventId, async () =>
@@ -364,7 +371,7 @@ public partial class EventManagementService : IEventManagementService
 
             await _audit.LogAsync(adminUserId, request.Approved ? "EventApproved" : "EventApprovalRejected", nameof(Event), ev.Id, null, new { request.Approved, request.Note }, ct);
             return MapSummary(ev);
-        }, ct);
+        }, ct, _ => PublishEventActivityAsync(eventId, request.Approved ? "approved" : "approval_rejected", adminUserId, toAuthenticated: false, ct));
 
     public Task<EventSummaryDto> PublishEventAsync(int actorUserId, int eventId, CancellationToken ct = default)
         => InTransactionAsync(eventId, async () =>
@@ -384,7 +391,7 @@ public partial class EventManagementService : IEventManagementService
 
             await _audit.LogAsync(actorUserId, "EventPublished", nameof(Event), ev.Id, null, new { ev.PublishedAt }, ct);
             return MapSummary(ev);
-        }, ct);
+        }, ct, _ => PublishEventActivityAsync(eventId, "published", actorUserId, toAuthenticated: true, ct));
 
     public async Task<IReadOnlyList<EventTaskStoryOptionDto>> ListTaskFilterStoriesAsync(int eventId, CancellationToken ct = default)
     {
@@ -410,7 +417,8 @@ public partial class EventManagementService : IEventManagementService
     }
 
     public Task<int> SeedFallbackStoriesAsync(int actorUserId, int eventId, SeedEventStoriesRequestDto request, CancellationToken ct = default) =>
-        InTransactionAsync(eventId, () => SeedFallbackStoriesLockedAsync(actorUserId, eventId, request, ct), ct);
+        InTransactionAsync(eventId, () => SeedFallbackStoriesLockedAsync(actorUserId, eventId, request, ct), ct,
+            added => added > 0 ? PublishEventActivityAsync(eventId, "stories_updated", actorUserId, toAuthenticated: true, ct) : Task.CompletedTask);
 
     private async Task<int> SeedFallbackStoriesLockedAsync(int actorUserId, int eventId, SeedEventStoriesRequestDto request, CancellationToken ct)
     {
@@ -564,10 +572,11 @@ public partial class EventManagementService : IEventManagementService
             await _audit.LogAsync(adminUserId, "EventDraftDeleted", nameof(Event), eventId, null,
                 new { ev.Title, ev.ConfigVersion }, ct);
             return true;
-        }, ct);
+        }, ct, _ => PublishEventActivityAsync(eventId, "draft_deleted", adminUserId, toAuthenticated: false, ct));
 
     public Task<EventSummaryDto> CloseEventAsync(int actorUserId, int eventId, CancellationToken ct = default) =>
-        InTransactionAsync(eventId, () => CloseEventLockedAsync(actorUserId, eventId, ct), ct);
+        InTransactionAsync(eventId, () => CloseEventLockedAsync(actorUserId, eventId, ct), ct,
+            _ => PublishEventActivityAsync(eventId, "closed", actorUserId, toAuthenticated: true, ct));
 
     private async Task<EventSummaryDto> CloseEventLockedAsync(int actorUserId, int eventId, CancellationToken ct)
     {

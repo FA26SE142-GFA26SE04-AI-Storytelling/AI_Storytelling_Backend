@@ -733,7 +733,7 @@ public partial class EventRewardService
 
             var activityMap = activityList.ToDictionary(a => a.Id);
             return (IReadOnlyList<EventAwardSlotDto>)await EventAwardEnricher.MapForOperatorsAsync(_uow, eventId, awards, activityMap, ct);
-        }, ct);
+        }, ct, _ => PublishRewardActivityAsync(eventId, "awards_confirmed", moderatorUserId, toAuthenticated: false, includeAdminTodo: true, ct));
 
     private static EventActivity? ResolveSourceActivity(EventAward award, IReadOnlyList<EventActivity> activities)
     {

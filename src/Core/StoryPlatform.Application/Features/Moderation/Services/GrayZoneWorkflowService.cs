@@ -1,6 +1,7 @@
 using StoryPlatform.Application.Features.ParentAuthoring;
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
@@ -21,9 +22,10 @@ public sealed record GrayZoneReviewDto(int ItemId, int StoryVersionId, int Versi
 
 /// <summary>Uses existing version/item jsonb columns. Never starts generation or calls a provider under a lock.</summary>
 public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter audit, INotificationService? notifications = null,
-    IAccessPolicy? accessPolicy = null)
+    IAccessPolicy? accessPolicy = null, IRealtimeActivityPublisher? activityPublisher = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public static GrayZoneAssessment? ReadAssessment(StoryVersion version)
     {
@@ -137,6 +139,13 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                 }
             }
             await uow.CommitTransactionAsync(ct);
+            if (wait && activityPublisher != null)
+            {
+                await activityPublisher.PublishToRolesAsync(
+                    StaffRoles,
+                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "flagged", null, storyId, nameof(ModerationItemType.GrayZoneStory), null),
+                    ct);
+            }
             return wait;
         }
         catch { await uow.RollbackTransactionAsync(CancellationToken.None); throw; }
@@ -188,11 +197,14 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
         if (request.Decision is not ("Clear" or "Block") || string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Length > 2000)
             throw new BadRequestException("GRAY_ZONE_DECISION_INVALID");
         var initial = await RequireClaimAsync(userId, id, ct);
+        var clearAction = request.Decision == "Clear" ? "cleared" : "blocked";
+        int? authorUserId = null;
         await uow.BeginTransactionAsync(ct);
         try
         {
             await uow.AcquireTransactionLockAsync(initial.StoryId!.Value, ct);
             var item = await RequireClaimAsync(userId, id, ct);
+            authorUserId = item.CreatedByUserId;
             // Attach the original concurrency value before incrementing a detached read.
             uow.Repository<ModerationItem>().Update(item);
             if (item.RowVersion != request.RowVersion) throw new ConflictException("STALE_MODERATION_ITEM");
@@ -201,7 +213,9 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                 await ParentPackageModeration.DecideAsync(uow, item, request.Decision == "Clear", userId, request.Reason.Trim(), ct);
                 await audit.LogAsync(userId, "ParentPackageGrayZone" + request.Decision, nameof(ModerationItem), id, null,
                     new { item.ParentStoryPackageId, reason = request.Reason.Trim() }, ct);
-                await uow.SaveChangesAsync(ct); await uow.CommitTransactionAsync(ct); return;
+                await uow.SaveChangesAsync(ct); await uow.CommitTransactionAsync(ct);
+                await PublishDecisionAsync();
+                return;
             }
             var checkpoint = TryReadCheckpoint(item.Flags)
                 ?? throw new ConflictException("MODERATION_CHECKPOINT_MISSING");
@@ -210,6 +224,7 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             if (story is null || story.IsDeleted || story.Scope != StoryScope.Parent || story.Status == StoryStatus.Rejected
                 || version is null || version.StoryId != story.Id || ReadAssessment(version)?.Fingerprint != checkpoint.Fingerprint)
                 throw new ConflictException("MODERATION_SOURCE_CHANGED");
+            authorUserId ??= story.AuthorUserId;
             StoryGenerationJob? job = null;
             if (checkpoint.JobId.HasValue)
             {
@@ -264,8 +279,26 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                         categories = clear ? Array.Empty<string>() : ReadAssessment(version)!.Findings.Select(x => x.Category).Distinct().ToArray()
                     }, Json), ct);
             await uow.CommitTransactionAsync(ct);
+            await PublishDecisionAsync();
         }
         catch { await uow.RollbackTransactionAsync(CancellationToken.None); throw; }
+
+        async Task PublishDecisionAsync()
+        {
+            if (activityPublisher == null) return;
+            const string itemType = nameof(ModerationItemType.GrayZoneStory);
+            await activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, clearAction, id, initial.StoryId, itemType, userId),
+                ct);
+            if (authorUserId is > 0)
+            {
+                await activityPublisher.PublishToUserAsync(
+                    authorUserId.Value,
+                    new RealtimeActivityEvent(RealtimeTopics.CreatorStories, clearAction, id, initial.StoryId, itemType, userId),
+                    ct);
+            }
+        }
     }
 
     private static GrayZoneCheckpoint? TryReadCheckpoint(string? flags)

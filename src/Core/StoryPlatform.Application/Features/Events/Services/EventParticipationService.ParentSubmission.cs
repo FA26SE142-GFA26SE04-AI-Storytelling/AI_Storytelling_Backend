@@ -63,7 +63,7 @@ public partial class EventParticipationService
             await _uow.SaveChangesAsync(ct);
             await _audit.LogAsync(userId, "ParentEventStorySubmitted", nameof(EventSubmission), submission.Id, null, new { eventId }, ct);
             return MapSubmission(submission, Array.Empty<EventEvaluation>());
-        }, ct);
+        }, ct, s => PublishEventActivityAsync(eventId, "parent_submission_created", userId, toAuthenticated: false, storyId: s.StoryId, ct: ct));
 
     public Task<EventSubmissionDto> ReviewParentStoryAsync(int userId, int eventId, int submissionId, ReviewParentEventSubmissionDto request, CancellationToken ct = default) =>
         InEventResultTransactionAsync(eventId, async () =>
@@ -110,7 +110,7 @@ public partial class EventParticipationService
             await _uow.SaveChangesAsync(ct);
             await _audit.LogAsync(userId, "ParentEventStoryReviewed", nameof(EventSubmission), submissionId, null, new { request.Approved }, ct);
             return MapSubmission(submission, Array.Empty<EventEvaluation>());
-        }, ct);
+        }, ct, s => PublishEventActivityAsync(eventId, "parent_submission_reviewed", userId, toAuthenticated: request.Approved, storyId: s.StoryId, ct: ct));
 
     private async Task<Event> RequirePublishedCampaignAsync(int eventId, CancellationToken ct)
     {

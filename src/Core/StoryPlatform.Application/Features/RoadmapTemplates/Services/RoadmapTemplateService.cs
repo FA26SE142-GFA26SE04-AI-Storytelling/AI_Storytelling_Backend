@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
@@ -24,6 +25,8 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
     private readonly INotificationService? _notificationService;
     private readonly INotificationRealtimePublisher? _notificationPublisher;
     private readonly ILogger<RoadmapTemplateService>? _logger;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public RoadmapTemplateService(
         IUnitOfWork unitOfWork,
@@ -33,7 +36,8 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         IAccessPolicy? accessPolicy = null,
         INotificationService? notificationService = null,
         INotificationRealtimePublisher? notificationPublisher = null,
-        ILogger<RoadmapTemplateService>? logger = null)
+        ILogger<RoadmapTemplateService>? logger = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
@@ -43,6 +47,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         _notificationService = notificationService;
         _notificationPublisher = notificationPublisher;
         _logger = logger;
+        _activityPublisher = activityPublisher;
     }
 
     private sealed record ValidatedInput(

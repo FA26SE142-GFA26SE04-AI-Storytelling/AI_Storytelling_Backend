@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Domain.Entities;
@@ -156,6 +157,13 @@ public partial class RoadmapTemplateService
                 note = reason
             },
             cancellationToken: cancellationToken);
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToAuthenticatedAsync(
+                new RealtimeActivityEvent(RealtimeTopics.Roadmaps, "archived", roadmap.Id, null, null, actorUserId),
+                cancellationToken);
+        }
 
         return await BuildDetailAsync(roadmap, actor, cancellationToken);
     }

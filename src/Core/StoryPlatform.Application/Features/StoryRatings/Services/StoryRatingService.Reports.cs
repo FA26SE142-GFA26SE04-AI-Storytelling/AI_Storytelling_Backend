@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports;
 using StoryPlatform.Application.Features.StoryRatings.DTOs;
@@ -81,10 +82,12 @@ public partial class StoryRatingService
             throw new ConflictException("Bạn đã báo cáo đánh giá này.");
         }
 
+        int? queuedItemId = null;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
             var item = await EnsureOpenItemAsync(rating, SourceReport, null, cancellationToken);
+            queuedItemId = item.Id;
             var report = new StoryRatingReport
             {
                 StoryRatingId = rating.Id,
@@ -107,6 +110,14 @@ public partial class StoryRatingService
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "reported", queuedItemId, rating.StoryId, nameof(ModerationItemType.StoryRating), userId),
+                cancellationToken);
         }
 
         return new StoryRatingReportResultDto { RatingId = rating.Id };

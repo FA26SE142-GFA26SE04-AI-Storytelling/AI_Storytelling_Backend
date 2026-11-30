@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
@@ -21,19 +22,23 @@ public partial class ContentReportReviewService : IContentReportReviewService
     private readonly INotificationService _notificationService;
     private readonly IStoryArchiveConsequences _archiveConsequences;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public ContentReportReviewService(
         IUnitOfWork unitOfWork,
         IAuditLogWriter auditLogWriter,
         INotificationService notificationService,
         IStoryArchiveConsequences archiveConsequences,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
         _archiveConsequences = archiveConsequences;
+        _activityPublisher = activityPublisher;
     }
 
     private sealed record ReportContext(

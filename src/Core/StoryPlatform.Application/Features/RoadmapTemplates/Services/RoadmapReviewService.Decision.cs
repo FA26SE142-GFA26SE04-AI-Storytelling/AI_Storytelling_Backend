@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Domain.Entities;
@@ -89,6 +90,19 @@ public partial class RoadmapReviewService
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "approved", item.Id, null,
+                    nameof(ModerationItemType.RoadmapTemplateReview), actor.Id),
+                cancellationToken);
+            await _activityPublisher.PublishToAuthenticatedAsync(
+                new RealtimeActivityEvent(RealtimeTopics.Roadmaps, "published", roadmap.Id, null, null, actor.Id),
+                cancellationToken);
         }
 
         return new RoadmapReviewDecisionResultDto
@@ -265,6 +279,16 @@ public partial class RoadmapReviewService
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, decisionKey, item.Id, null,
+                    nameof(ModerationItemType.RoadmapTemplateReview), context.Actor.Id),
+                cancellationToken);
         }
 
         return new RoadmapReviewDecisionResultDto

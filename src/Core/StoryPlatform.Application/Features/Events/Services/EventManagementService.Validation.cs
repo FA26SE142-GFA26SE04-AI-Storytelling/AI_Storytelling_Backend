@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Domain.Entities;
@@ -12,7 +13,11 @@ namespace StoryPlatform.Application.Features.Events.Services;
 
 public partial class EventManagementService
 {
-    private async Task<T> InTransactionAsync<T>(int? eventId, Func<Task<T>> action, CancellationToken ct)
+    private async Task<T> InTransactionAsync<T>(
+        int? eventId,
+        Func<Task<T>> action,
+        CancellationToken ct,
+        Func<T, Task>? afterCommit = null)
     {
         await _uow.BeginTransactionAsync(ct);
         try
@@ -20,6 +25,10 @@ public partial class EventManagementService
             if (eventId.HasValue) await _uow.AcquireEventLockAsync(eventId.Value, ct);
             var result = await action();
             await _uow.CommitTransactionAsync(ct);
+            if (afterCommit != null)
+            {
+                await afterCommit(result);
+            }
             return result;
         }
         catch
@@ -28,6 +37,20 @@ public partial class EventManagementService
             _uow.DiscardTrackedChanges();
             throw;
         }
+    }
+
+    private Task PublishEventActivityAsync(
+        int? eventId,
+        string action,
+        int? actorUserId,
+        bool toAuthenticated,
+        CancellationToken ct)
+    {
+        if (_activityPublisher == null) return Task.CompletedTask;
+        var evt = new RealtimeActivityEvent(RealtimeTopics.Events, action, eventId, null, null, actorUserId);
+        return toAuthenticated
+            ? _activityPublisher.PublishToAuthenticatedAsync(evt, ct)
+            : _activityPublisher.PublishToRolesAsync(StaffRoles, evt, ct);
     }
 
     private Task<IReadOnlyList<SubscriptionPlan>> GetCreatorRewardPlansAsync(CancellationToken ct) =>

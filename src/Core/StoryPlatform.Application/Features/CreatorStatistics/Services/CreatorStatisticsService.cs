@@ -473,8 +473,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             return [];
         }
 
-        var versionIds = eligible.Select(read => read.StoryVersionId).Distinct().ToArray();
-        var sessionIds = eligible.Select(read => read.SessionId).ToArray();
+        var versionIds = eligible.Select(read => read.StoryVersionId).Distinct().ToList();
+        var sessionIds = eligible.Select(read => read.SessionId).ToList();
         var scenes = await _unitOfWork.Repository<StoryScene>().FindAsync(
             scene => !scene.IsDeleted && versionIds.Contains(scene.StoryVersionId), cancellationToken: cancellationToken);
         var pageViews = await _unitOfWork.Repository<TelemetryLog>().FindAsync(

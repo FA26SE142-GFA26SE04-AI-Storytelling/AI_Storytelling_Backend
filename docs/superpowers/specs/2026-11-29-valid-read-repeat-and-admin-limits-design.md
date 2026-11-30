@@ -235,6 +235,13 @@ Viết test trước, chạy cho thấy fail, rồi mới sửa code.
 `ValidRead_SameChildSameStorySameDay_CountsOnce_ButAgainTheNextDay` (3 → 4) và `ValidRead_DayIsTheVietnamDay_NotTheUtcDay` (1 → 2).
 Hai test này kiểm cách **gom theo ngày** (ngày Việt Nam, ngày hôm sau có hạn mức mới), không kiểm con số 1. Cách sửa: giữ nguyên tên test và assert, chỉ đổi **dữ liệu**. Hai test dựng service với `PlanSettings { Id = PlanSettings.SingletonId, ValidReadsPerStoryPerChildPerDay = 1 }` qua `PlanSettingsProvider`, giống test `MinimumReadSeconds`, và thêm comment "cấu hình 1 lượt/truyện/ngày để kiểm ranh giới ngày". Hành vi mặc định 3 lượt đã có test riêng `ValidRead_RepeatReadsOfSameStorySameDay_CountUpToDefaultThree`.
 
+**Quyết định sau CI (2026-11-30).** Integration test `tests/StoryPlatform.IntegrationTests/Api/CreatorStatisticsApiTests.cs` → `Creator_SeesOwnReadingAndEstimatedEarnings_ButNotAnotherCreators` hỏng (`validReads` 1 → 0). Có hai nguyên nhân, cả hai đều do luật mới chứ không phải lỗi code:
+
+1. Phiên đọc trong dữ liệu không có `StoryVersionId` và không có `PageViewed`, nên quy tắc 9 (đọc hết) loại hết. Cách sửa (chỉ đổi **dữ liệu**): mỗi truyện có một `StoryVersion` với 2 `StoryScene` (`SceneIndex` 0, 1). Mỗi phiên `Completed` gán `StoryVersionId` của truyện đó và có một `TelemetryLog` `PageViewed` với payload `{"page":2}`.
+2. Dữ liệu cố ý tạo 2 phiên trùng (cùng trẻ, cùng truyện, cùng ngày) để kiểm luật cũ "1 lượt/truyện/ngày". Luật mới cho tối đa 3, nên trùng lặp này nay được tính. Integration test này là test luồng HTTP, không phải test giới hạn (giới hạn đã có unit test). Vì vậy đổi **kỳ vọng** theo luật mới và sửa comment: truyện của Creator kia có 3 lượt; tổng 4 lượt; quỹ 10.000 đ nên phần của Creator đang xem là 1/4 = 2.500 đ, của Creator kia là 3/4 = 7.500 đ. Dòng `reading` của Creator đang xem giữ nguyên `(storyId, 2, 1, 1, 1, 0.5)`.
+
+Bài học: lần sau phải chạy `tests/StoryPlatform.IntegrationTests` cục bộ trước khi báo xong (bộ này chạy được không cần DB thật, CI dùng nó).
+
 ### 7.2 `tests/StoryPlatform.UnitTests/Features/PlanBenefits/PlanSettingsServiceTests.cs`
 
 - Lưu và đọc lại 3 trường mới.

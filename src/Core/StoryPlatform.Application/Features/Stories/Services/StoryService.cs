@@ -362,6 +362,7 @@ public class StoryService : IStoryService
         }
 
         story.IsPublished = true;
+        story.PublishedAt ??= DateTime.UtcNow;
         storyRepo.Update(story);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -386,6 +387,7 @@ public class StoryService : IStoryService
         dto.OutputMode = StoryPlatform.Application.Common.StoryOutputModeContract.Format(story.OutputMode);
         dto.Status = story.Status.ToString();
         dto.IsPublished = story.IsPublished;
+        dto.PublishedAt = story.PublishedAt;
         dto.AuthorUserId = story.AuthorUserId;
         dto.AuthorName = story.Author?.FullName ?? story.Author?.Username;
         dto.CreatedAt = story.CreatedAt;

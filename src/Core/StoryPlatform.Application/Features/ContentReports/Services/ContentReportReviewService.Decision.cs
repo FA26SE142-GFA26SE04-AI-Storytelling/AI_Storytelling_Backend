@@ -1,4 +1,5 @@
 using System.Text.Json;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
@@ -155,6 +156,30 @@ public partial class ContentReportReviewService
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            var action = archiveReason.HasValue ? "archived" : "dismissed";
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, action, item.Id, story.Id,
+                    nameof(ModerationItemType.ContentReport), context.Actor.Id),
+                cancellationToken);
+            if (archiveNow)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_archived", story.Id, story.Id, null, context.Actor.Id),
+                    cancellationToken);
+                if (story.Scope == StoryScope.Creator)
+                {
+                    await _activityPublisher.PublishToUserAsync(
+                        story.AuthorUserId,
+                        new RealtimeActivityEvent(RealtimeTopics.CreatorStories, "story_archived", item.Id, story.Id, nameof(ModerationItemType.ContentReport), context.Actor.Id),
+                        cancellationToken);
+                }
+            }
         }
 
         return new ContentReportDecisionResultDto

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
@@ -27,17 +28,21 @@ public partial class StoryRatingService : IStoryRatingService
     private readonly IModerationQueueService _queue;
     private readonly INotificationService _notifications;
     private readonly IAuditLogWriter _audit;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public StoryRatingService(
         IUnitOfWork unitOfWork,
         IModerationQueueService queue,
         INotificationService notifications,
-        IAuditLogWriter audit)
+        IAuditLogWriter audit,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _unitOfWork = unitOfWork;
         _queue = queue;
         _notifications = notifications;
         _audit = audit;
+        _activityPublisher = activityPublisher;
     }
 
     public async Task<StoryRatingListDto> GetForStoryAsync(
@@ -139,6 +144,23 @@ public partial class StoryRatingService : IStoryRatingService
             throw;
         }
 
+        if (_activityPublisher != null)
+        {
+            if (rating.Status == StoryRatingStatus.PendingModeration)
+            {
+                await _activityPublisher.PublishToRolesAsync(
+                    StaffRoles,
+                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "flagged", null, storyId, nameof(ModerationItemType.StoryRating), parentUserId),
+                    cancellationToken);
+            }
+            else
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "rating_updated", rating.Id, storyId, null, parentUserId),
+                    cancellationToken);
+            }
+        }
+
         return MapMine(rating, parent);
     }
 
@@ -170,6 +192,24 @@ public partial class StoryRatingService : IStoryRatingService
             beforeState: new { status = before.ToString() },
             afterState: new { deleted = true, closedItemId = item?.Id },
             cancellationToken: cancellationToken);
+
+        if (_activityPublisher != null)
+        {
+            if (item != null)
+            {
+                await _activityPublisher.PublishToRolesAsync(
+                    StaffRoles,
+                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "closed", item.Id, storyId, nameof(ModerationItemType.StoryRating), parentUserId),
+                    cancellationToken);
+            }
+            if (before == StoryRatingStatus.Published)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "rating_deleted", rating.Id, storyId, null, parentUserId),
+                    cancellationToken);
+            }
+        }
+
         return true;
     }
 

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
@@ -20,8 +21,10 @@ namespace StoryPlatform.Application.Features.Moderation.Services;
 public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueService queue, IAuditLogWriter audit,
     IGrayZoneEvaluator? moderation = null, INotificationService? notifications = null,
     INotificationRealtimePublisher? publisher = null, ILogger<CreatorPublicationService>? logger = null,
-    IEventIntegrationHooks? eventHooks = null, IAccessPolicy? accessPolicy = null) : ICreatorPublicationService
+    IEventIntegrationHooks? eventHooks = null, IAccessPolicy? accessPolicy = null,
+    IRealtimeActivityPublisher? activityPublisher = null) : ICreatorPublicationService
 {
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
     public async Task<CreatorPublicationStatus> GetStatusAsync(int userId, int storyId, CancellationToken ct = default)
     {
         var story = await AuthorizeCreator(userId, storyId, ct);
@@ -56,8 +59,9 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         };
     }
 
-    public Task<CreatorPublicationResult> RequestRemovalAsync(int userId, int storyId, CreatorRemovalRequest input, CancellationToken ct = default) =>
-        Locked(storyId, async () =>
+    public async Task<CreatorPublicationResult> RequestRemovalAsync(int userId, int storyId, CreatorRemovalRequest input, CancellationToken ct = default)
+    {
+        var result = await Locked(storyId, async () =>
         {
             var story = await AuthorizeCreator(userId, storyId, ct);
             if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000) throw new BadRequestException("REMOVAL_REASON_REQUIRED");
@@ -75,6 +79,22 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             return Result(story, version.Id, item.Id, "Pending");
         }, ct);
 
+        if (activityPublisher != null)
+        {
+            const string itemType = nameof(ModerationItemType.PublicStoryRemoval);
+            await activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "removal_requested", result.ItemId, storyId, itemType, userId),
+                ct);
+            await activityPublisher.PublishToUserAsync(
+                userId,
+                new RealtimeActivityEvent(RealtimeTopics.CreatorStories, "removal_requested", result.ItemId, storyId, itemType, userId),
+                ct);
+        }
+
+        return result;
+    }
+
     public async Task<CreatorPublicationResult> DecideRemovalAsync(int userId, int itemId, RemovalDecisionRequest input, CancellationToken ct = default)
     {
         var initial = await uow.Repository<ModerationItem>().FirstOrDefaultAsync(x => x.Id == itemId, cancellationToken: ct)
@@ -85,6 +105,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         await queue.OpenAsync(userId, itemId, ct);
         NotificationDto? notice = null;
         int recipientId = 0;
+        int authorUserId = 0;
         var result = await Locked(initial.StoryId.Value, async () =>
         {
             var item = await uow.Repository<ModerationItem>().FirstOrDefaultAsync(x => x.Id == itemId, cancellationToken: ct)
@@ -98,6 +119,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000) throw new BadRequestException("DECISION_REASON_REQUIRED");
             var story = await uow.Repository<Story>().GetByIdAsync(item.StoryId!.Value, ct)
                 ?? throw new NotFoundException("Story");
+            authorUserId = story.AuthorUserId;
             var version = await Current(story.Id, ct);
             if (!story.IsPublished || version.Id != item.StoryVersionId) throw new ConflictException("STALE_PUBLISHED_VERSION");
             item.Status = input.Approve ? ModerationItemStatus.Approved : ModerationItemStatus.Rejected;
@@ -131,6 +153,28 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             timeout.CancelAfter(TimeSpan.FromSeconds(5));
             try { await publisher.PublishAsync(recipientId, notice, timeout.Token); }
             catch (Exception ex) { logger?.LogWarning(ex, "Removal decision notification stored but realtime failed for item {ItemId}", itemId); }
+        }
+        if (activityPublisher != null)
+        {
+            const string itemType = nameof(ModerationItemType.PublicStoryRemoval);
+            var action = input.Approve ? "removal_approved" : "removal_rejected";
+            await activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, action, itemId, initial.StoryId, itemType, userId),
+                ct);
+            if (authorUserId > 0)
+            {
+                await activityPublisher.PublishToUserAsync(
+                    authorUserId,
+                    new RealtimeActivityEvent(RealtimeTopics.CreatorStories, action, itemId, initial.StoryId, itemType, userId),
+                    ct);
+            }
+            if (input.Approve)
+            {
+                await activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_unpublished", initial.StoryId, initial.StoryId, null, userId),
+                    ct);
+            }
         }
         return result;
     }

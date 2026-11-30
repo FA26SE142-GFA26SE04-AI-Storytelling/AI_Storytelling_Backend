@@ -1,12 +1,39 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using StoryPlatform.Api.Extensions;
 
 namespace StoryPlatform.Api.Hubs;
 
 /// <summary>
-/// Hub đẩy thông báo theo thời gian thực tới người dùng đã xác thực.
+/// Hub đẩy thông báo và tín hiệu cập nhật hoạt động theo thời gian thực tới người dùng đã xác thực.
 /// </summary>
 [Authorize]
 public class NotificationHub : Hub
 {
+    public const string AdultsGroup = "adults";
+
+    public static string RoleGroup(string role) => $"role:{role}";
+
+    public override async Task OnConnectedAsync()
+    {
+        var tokenType = Context.User?.FindFirst("token_type")?.Value;
+        if (!string.Equals(tokenType, ServiceExtensions.ChildTokenType, StringComparison.OrdinalIgnoreCase))
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, AdultsGroup);
+
+            var roles = (Context.User?.Claims ?? [])
+                .Where(c => c.Type == ClaimTypes.Role || string.Equals(c.Type, "role", StringComparison.OrdinalIgnoreCase))
+                .Select(c => c.Value?.Trim())
+                .Where(v => !string.IsNullOrEmpty(v))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var role in roles)
+            {
+                await Groups.AddToGroupAsync(Context.ConnectionId, RoleGroup(role!));
+            }
+        }
+
+        await base.OnConnectedAsync();
+    }
 }

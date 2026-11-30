@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
@@ -21,19 +22,23 @@ public partial class RoadmapReviewService : IRoadmapReviewService
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly INotificationService _notificationService;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public RoadmapReviewService(
         IUnitOfWork unitOfWork,
         IRoadmapSubmissionChecker checker,
         IAuditLogWriter auditLogWriter,
         INotificationService notificationService,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
+        _activityPublisher = activityPublisher;
     }
 
     private sealed record ReviewContext(

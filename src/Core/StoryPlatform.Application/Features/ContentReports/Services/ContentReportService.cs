@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
@@ -23,19 +24,23 @@ public class ContentReportService : IContentReportService
     private readonly IModerationQueueService _queueService;
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly INotificationService _notificationService;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public ContentReportService(
         IUnitOfWork unitOfWork,
         IReportableStoryResolver storyResolver,
         IModerationQueueService queueService,
         IAuditLogWriter auditLogWriter,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _unitOfWork = unitOfWork;
         _storyResolver = storyResolver;
         _queueService = queueService;
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
+        _activityPublisher = activityPublisher;
     }
 
     public async Task<ContentReportResultDto> CreateAsync(
@@ -66,6 +71,7 @@ public class ContentReportService : IContentReportService
         }
 
         ContentReport created;
+        ModerationItem queued;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -83,7 +89,7 @@ public class ContentReportService : IContentReportService
             await reportRepository.AddAsync(created, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var item = await _queueService.EnqueueAsync(new EnqueueModerationItemCommand
+            queued = await _queueService.EnqueueAsync(new EnqueueModerationItemCommand
             {
                 ItemType = ModerationItemType.ContentReport,
                 StoryId = reportable.Story.Id,
@@ -107,13 +113,23 @@ public class ContentReportService : IContentReportService
                 },
                 cancellationToken: cancellationToken);
 
-            await NotifyStaffAsync(created, item, null, cancellationToken);
+            await NotifyStaffAsync(created, queued, null, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "created", queued.Id, created.StoryId,
+                    nameof(ModerationItemType.ContentReport), reporter.Id),
+                cancellationToken);
         }
 
         return new ContentReportResultDto
@@ -190,6 +206,7 @@ public class ContentReportService : IContentReportService
         var displayedVersion = await ReportedContentBuilder.FindDisplayedVersionAsync(
             _unitOfWork, story, cancellationToken);
         ContentReport created;
+        ModerationItem queued;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -208,7 +225,7 @@ public class ContentReportService : IContentReportService
             await reportRepository.AddAsync(created, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            var item = await _queueService.EnqueueAsync(new EnqueueModerationItemCommand
+            queued = await _queueService.EnqueueAsync(new EnqueueModerationItemCommand
             {
                 ItemType = ModerationItemType.ContentReport,
                 StoryId = story.Id,
@@ -231,13 +248,23 @@ public class ContentReportService : IContentReportService
                 },
                 cancellationToken: cancellationToken);
 
-            await NotifyStaffAsync(created, item, moderator.Id, cancellationToken);
+            await NotifyStaffAsync(created, queued, moderator.Id, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "review_item_created", queued.Id, created.StoryId,
+                    nameof(ModerationItemType.ContentReport), moderator.Id),
+                cancellationToken);
         }
 
         return new ContentReportResultDto

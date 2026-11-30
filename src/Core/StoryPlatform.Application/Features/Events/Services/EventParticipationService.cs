@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
@@ -29,19 +30,23 @@ public partial class EventParticipationService : IEventParticipationService
     private readonly IReadingSlotService? _readingSlots;
     private readonly INotificationService? _notifications;
     private readonly IPublicStorySubmissionService? _publicSubmission;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public EventParticipationService(
         IUnitOfWork uow,
         IAuditLogWriter audit,
         IReadingSlotService? readingSlots = null,
         INotificationService? notifications = null,
-        IPublicStorySubmissionService? publicSubmission = null)
+        IPublicStorySubmissionService? publicSubmission = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _uow = uow;
         _audit = audit;
         _readingSlots = readingSlots;
         _notifications = notifications;
         _publicSubmission = publicSubmission;
+        _activityPublisher = activityPublisher;
     }
 
     public async Task<EventParticipationDto> RegisterAsync(int userId, int eventId, RegisterEventRequestDto request, CancellationToken ct = default)
@@ -165,6 +170,7 @@ public partial class EventParticipationService : IEventParticipationService
             await _uow.SaveChangesAsync(ct);
             await _audit.LogAsync(userId, "EventRegistered", nameof(EventParticipation), participation.Id, null, new { eventId, track.TrackType }, ct);
             await _uow.CommitTransactionAsync(ct);
+            await PublishEventActivityAsync(eventId, "registered", userId, toAuthenticated: false, ct: ct);
             return MapParticipation(participation, track.TrackType, safetyWarning);
         }
         catch
@@ -184,6 +190,7 @@ public partial class EventParticipationService : IEventParticipationService
             await _uow.AcquireTransactionLockAsync(request.StoryId, ct);
             var result = await SubmitCreatorStoryLockedAsync(creatorUserId, eventId, request, ct);
             await _uow.CommitTransactionAsync(ct);
+            await PublishEventSubmissionActivityAsync(eventId, result, creatorUserId, ct);
             return result;
         }
         catch
@@ -470,7 +477,7 @@ public partial class EventParticipationService : IEventParticipationService
                 ?? throw new NotFoundException(nameof(Event), eventId);
             await EventModeratorAccess.RequireOperatorAsync(_uow, campaign, actorUserId, ct);
             return await VerifyEventParticipationsCoreLockedAsync(actorUserId, eventId, ct);
-        }, ct);
+        }, ct, _ => PublishEventActivityAsync(eventId, "participations_verified", actorUserId, toAuthenticated: false, ct: ct));
 
     internal async Task<int> VerifyEventParticipationsCoreLockedAsync(int? actorUserId, int eventId, CancellationToken ct)
     {
@@ -605,7 +612,8 @@ public partial class EventParticipationService : IEventParticipationService
     }
 
     public Task<EventAppealDto> CreateAppealAsync(int userId, int eventId, CreateAppealRequestDto request, CancellationToken ct = default) =>
-        InEventResultTransactionAsync(eventId, () => CreateAppealLockedAsync(userId, eventId, request, ct), ct);
+        InEventResultTransactionAsync(eventId, () => CreateAppealLockedAsync(userId, eventId, request, ct), ct,
+            _ => PublishEventActivityAsync(eventId, "appeal_created", userId, toAuthenticated: false, ct: ct));
 
     private async Task<EventAppealDto> CreateAppealLockedAsync(int userId, int eventId, CreateAppealRequestDto request, CancellationToken ct)
     {
@@ -726,7 +734,8 @@ public partial class EventParticipationService : IEventParticipationService
         var appeal = await _uow.Repository<EventAppeal>().FirstOrDefaultAsync(a => a.Id == appealId, cancellationToken: ct)
             ?? throw new NotFoundException(nameof(EventAppeal), appealId);
         var (dto, notifyEventTitle) = await InEventResultTransactionAsync(appeal.EventId,
-            () => DecideAppealLockedAsync(actorUserId, appealId, request, ct), ct);
+            () => DecideAppealLockedAsync(actorUserId, appealId, request, ct), ct,
+            _ => PublishEventActivityAsync(appeal.EventId, "appeal_decided", actorUserId, toAuthenticated: true, ct: ct));
 
         if (notifyEventTitle != null && _notifications != null)
         {
@@ -1166,6 +1175,7 @@ public partial class EventParticipationService : IEventParticipationService
 
             await _audit.LogAsync(parentUserId, "EventVoteCast", nameof(EventVote), existing.Id, null, new { eventId, request.StoryId, request.Stars }, ct);
             await _uow.CommitTransactionAsync(ct);
+            await PublishEventActivityAsync(eventId, "vote_cast", parentUserId, toAuthenticated: false, storyId: request.StoryId, ct: ct);
             return MapVote(existing);
         }
         catch
@@ -1276,6 +1286,7 @@ public partial class EventParticipationService : IEventParticipationService
 
             await _audit.LogAsync(moderatorUserId, "EventVoteDisqualified", nameof(EventVote), vote.Id, null, new { vote.EventId, vote.DisqualifiedReason }, ct);
             await _uow.CommitTransactionAsync(ct);
+            await PublishEventActivityAsync(vote.EventId, "vote_disqualified", moderatorUserId, toAuthenticated: false, storyId: vote.StoryId, ct: ct);
             return MapVote(vote);
         }
         catch
@@ -1416,7 +1427,11 @@ public partial class EventParticipationService : IEventParticipationService
             throw new ConflictException("Kết quả sự kiện đã chốt.");
     }
 
-    private async Task<T> InEventResultTransactionAsync<T>(int eventId, Func<Task<T>> action, CancellationToken ct)
+    private async Task<T> InEventResultTransactionAsync<T>(
+        int eventId,
+        Func<Task<T>> action,
+        CancellationToken ct,
+        Func<T, Task>? afterCommit = null)
     {
         await _uow.BeginTransactionAsync(ct);
         try
@@ -1424,6 +1439,10 @@ public partial class EventParticipationService : IEventParticipationService
             await _uow.AcquireEventLockAsync(eventId, ct);
             var result = await action();
             await _uow.CommitTransactionAsync(ct);
+            if (afterCommit != null)
+            {
+                await afterCommit(result);
+            }
             return result;
         }
         catch
@@ -1431,6 +1450,40 @@ public partial class EventParticipationService : IEventParticipationService
             await _uow.RollbackTransactionAsync(CancellationToken.None);
             _uow.DiscardTrackedChanges();
             throw;
+        }
+    }
+
+    private Task PublishEventActivityAsync(
+        int eventId,
+        string action,
+        int? actorUserId,
+        bool toAuthenticated,
+        int? storyId = null,
+        CancellationToken ct = default)
+    {
+        if (_activityPublisher == null) return Task.CompletedTask;
+        var evt = new RealtimeActivityEvent(RealtimeTopics.Events, action, eventId, storyId, null, actorUserId);
+        return toAuthenticated
+            ? _activityPublisher.PublishToAuthenticatedAsync(evt, ct)
+            : _activityPublisher.PublishToRolesAsync(StaffRoles, evt, ct);
+    }
+
+    private async Task PublishEventSubmissionActivityAsync(
+        int eventId,
+        EventSubmissionDto submission,
+        int actorUserId,
+        CancellationToken ct)
+    {
+        if (_activityPublisher == null) return;
+        await PublishEventActivityAsync(eventId, "submission_created", actorUserId, toAuthenticated: false, storyId: submission.StoryId, ct: ct);
+        if (submission.Status == EventSubmissionStatus.PendingReview)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "submitted", null, submission.StoryId,
+                    nameof(ModerationItemType.PublicStoryReview), actorUserId),
+                ct);
         }
     }
 

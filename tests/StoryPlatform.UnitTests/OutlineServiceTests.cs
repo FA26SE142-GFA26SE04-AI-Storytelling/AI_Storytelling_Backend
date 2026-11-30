@@ -235,6 +235,36 @@ public sealed class OutlineServiceTests
     }
 
     [Fact]
+    public async Task Regenerate_passes_previous_outline_to_ai_and_creates_ai_regenerated_v2()
+    {
+        var store = Seed();
+        var aiClient = new SequencedOutlineAIClient();
+        var service = Service(store, aiClient);
+
+        Assert.True(await service.ProcessNextAsync());
+        Assert.Null(aiClient.Requests[0].PreviousTitle);
+        Assert.Null(aiClient.Requests[0].PreviousOutline);
+
+        var queued = await service.RegenerateAsync(1, 1, 1, new RegenerateOutlineRequestDto { OperationKey = "regen-outline-001" });
+        Assert.Equal("regenerate_outline", queued.ActiveOperation);
+        Assert.Equal("pending", queued.ActiveJobStatus);
+        Assert.Equal((1, 3, 2), (queued.Regeneration!.Used, queued.Regeneration.Limit, queued.Regeneration.Remaining));
+
+        Assert.True(await service.ProcessNextAsync());
+
+        Assert.Equal(2, aiClient.Requests.Count);
+        Assert.Equal("Cáo nhỏ tốt bụng", aiClient.Requests[1].PreviousTitle);
+        Assert.Equal(new StoryOutlineDto("Mở đầu", "Phát triển", "Kết thúc"), aiClient.Requests[1].PreviousOutline);
+
+        var versions = store.Items<StoryVersion>().OrderBy(v => v.VersionNo).ToArray();
+        Assert.Equal(2, versions.Length);
+        Assert.False(versions[0].IsCurrent);
+        Assert.True(versions[1].IsCurrent);
+        Assert.Equal(VersionEditType.AiRegenerated, versions[1].EditType);
+        Assert.Equal("Thỏ trắng dũng cảm", versions[1].Title);
+    }
+
+    [Fact]
     public async Task Failed_initial_outline_can_be_retried_idempotently()
     {
         var unitOfWork = Seed();
@@ -368,6 +398,31 @@ public sealed class OutlineServiceTests
             StartedAt = DateTime.UtcNow
         });
         return unitOfWork;
+    }
+
+    private sealed class SequencedOutlineAIClient : IAIStoryGenerationClient
+    {
+        public List<GenerateOutlineRequest> Requests { get; } = [];
+
+        public Task<GenerateOutlineResponse> GenerateOutlineAsync(GenerateOutlineRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            var isRegen = request.PreviousOutline is not null;
+            return Task.FromResult(new GenerateOutlineResponse
+            {
+                RequestId = request.RequestId,
+                GenerationId = isRegen ? "generation-2" : "generation-1",
+                Title = isRegen ? "Thỏ trắng dũng cảm" : "Cáo nhỏ tốt bụng",
+                Outline = isRegen
+                    ? new StoryOutlineDto("Mở đầu mới", "Phát triển mới", "Kết thúc mới")
+                    : new StoryOutlineDto("Mở đầu", "Phát triển", "Kết thúc"),
+                Metadata = new GenerationMetadataDto { ModelProvider = "test", Model = "test", AttemptCount = 1 }
+            });
+        }
+
+        public Task<GenerateStoryResponse> GenerateStoryAsync(GenerateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RefineStoryResponse> RefineStoryAsync(RefineStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<EvaluateStoryResponse> EvaluateStoryAsync(EvaluateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
     private sealed class FakeAIClient : IAIStoryGenerationClient

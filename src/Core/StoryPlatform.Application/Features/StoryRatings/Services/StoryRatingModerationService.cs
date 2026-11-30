@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
@@ -24,15 +25,19 @@ public class StoryRatingModerationService : IStoryRatingModerationService
     private readonly INotificationService _notifications;
     private readonly IAuditLogWriter _audit;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public StoryRatingModerationService(
         IUnitOfWork unitOfWork, INotificationService notifications, IAuditLogWriter audit,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _notifications = notifications;
         _audit = audit;
+        _activityPublisher = activityPublisher;
     }
 
     private sealed record Context(UserAccount Actor, ModerationItem Item, StoryRating Rating, Story Story);
@@ -178,6 +183,22 @@ public class StoryRatingModerationService : IStoryRatingModerationService
         {
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, hide ? "hidden" : "approved", item.Id, story.Id,
+                    nameof(ModerationItemType.StoryRating), actor.Id),
+                cancellationToken);
+            if (hide || wasPending)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "rating_updated", rating.Id, story.Id, null, actor.Id),
+                    cancellationToken);
+            }
         }
 
         return new StoryRatingDecisionResultDto

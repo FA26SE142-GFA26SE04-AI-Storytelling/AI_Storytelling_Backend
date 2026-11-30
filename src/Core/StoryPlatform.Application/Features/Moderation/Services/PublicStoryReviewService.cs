@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
@@ -26,6 +27,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
     private readonly ITokenQuotaService? _tokenQuotaService;
     private readonly IAccessPolicy _accessPolicy;
     private readonly ILogger<PublicStoryReviewService>? _logger;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     /// <summary>Đường dẫn media trong gói duyệt sống 1 giờ; mỗi lần mở lại gói hoặc sau mỗi thao tác sẽ được ký lại.</summary>
     private static readonly TimeSpan ReviewMediaUrlLifetime = TimeSpan.FromHours(1);
@@ -37,7 +40,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         IMediaStorage? mediaStorage = null,
         ITokenQuotaService? tokenQuotaService = null,
         IAccessPolicy? accessPolicy = null,
-        ILogger<PublicStoryReviewService>? logger = null)
+        ILogger<PublicStoryReviewService>? logger = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _logger = logger;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
@@ -46,6 +50,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         _notificationService = notificationService;
         _mediaStorage = mediaStorage;
         _tokenQuotaService = tokenQuotaService;
+        _activityPublisher = activityPublisher;
     }
 
     private sealed record ReviewContext(UserAccount Actor, ModerationItem Item, Story Story, StoryVersion Version);

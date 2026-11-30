@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Application.Features.Moderation;
@@ -57,5 +58,18 @@ public partial class EventManagementService
                     new { previousModeratorId, moderatorId, assistantModeratorIds = assistants.OrderBy(id => id).ToArray() }, ct);
             }
             return await BuildDetailAsync(campaign, ct, adminUserId, UserRole.Administrator);
-        }, ct);
+        }, ct, async _ =>
+        {
+            if (_activityPublisher == null) return;
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.Events, "moderators_updated", eventId, null, null, adminUserId),
+                ct);
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "event_moderators_updated", eventId, null,
+                    nameof(ModerationItemType.PublicStoryReview), adminUserId),
+                ct);
+        });
 }

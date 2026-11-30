@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
@@ -20,26 +21,41 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly IGrayZoneEvaluator? _moderation;
     private readonly ITokenQuotaService? _tokenQuotaService;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public PublicStorySubmissionService(
         IUnitOfWork unitOfWork,
         IModerationQueueService queueService,
         IMediaReadinessService mediaReadinessService,
         IAuditLogWriter auditLogWriter, IGrayZoneEvaluator? moderation = null,
-        ITokenQuotaService? tokenQuotaService = null)
+        ITokenQuotaService? tokenQuotaService = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _unitOfWork = unitOfWork;
         _queueService = queueService;
         _mediaReadinessService = mediaReadinessService;
         _auditLogWriter = auditLogWriter; _moderation = moderation;
         _tokenQuotaService = tokenQuotaService;
+        _activityPublisher = activityPublisher;
     }
 
-    public Task<PublicStorySubmissionResultDto> SubmitAsync(int actorUserId, SubmitPublicStoryRequestDto request, CancellationToken cancellationToken = default) =>
-        WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota: false, eventId: null, cancellationToken), cancellationToken);
+    public async Task<PublicStorySubmissionResultDto> SubmitAsync(int actorUserId, SubmitPublicStoryRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var result = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota: false, eventId: null, cancellationToken), cancellationToken);
+        await PublishSubmissionActivityAsync("submitted", result, actorUserId, cancellationToken);
+        return result;
+    }
 
-    public Task<PublicStorySubmissionResultDto> SubmitForEventAsync(int actorUserId, SubmitPublicStoryRequestDto request, bool waiveSubmitQuota, int eventId, CancellationToken cancellationToken = default) =>
-        WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota, eventId, cancellationToken), cancellationToken);
+    public async Task<PublicStorySubmissionResultDto> SubmitForEventAsync(int actorUserId, SubmitPublicStoryRequestDto request, bool waiveSubmitQuota, int eventId, CancellationToken cancellationToken = default)
+    {
+        var result = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota, eventId, cancellationToken), cancellationToken);
+        if (!_unitOfWork.HasActiveTransaction)
+        {
+            await PublishSubmissionActivityAsync("submitted", result, actorUserId, cancellationToken);
+        }
+        return result;
+    }
 
     private async Task<PublicStorySubmissionResultDto> SubmitLockedAsync(
         int actorUserId,
@@ -202,7 +218,27 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         var item = await _unitOfWork.Repository<ModerationItem>().FirstOrDefaultAsync(x => x.Id == itemId, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("ModerationItem", itemId);
         if (!item.StoryId.HasValue) throw new BadRequestException("STORY_REQUIRED");
-        return await WithStoryLockAsync(item.StoryId.Value, () => WithdrawLockedAsync(actorUserId, itemId, cancellationToken), cancellationToken);
+        var result = await WithStoryLockAsync(item.StoryId.Value, () => WithdrawLockedAsync(actorUserId, itemId, cancellationToken), cancellationToken);
+        await PublishSubmissionActivityAsync("withdrawn", result, actorUserId, cancellationToken);
+        return result;
+    }
+
+    private async Task PublishSubmissionActivityAsync(
+        string action,
+        PublicStorySubmissionResultDto result,
+        int actorUserId,
+        CancellationToken cancellationToken)
+    {
+        if (_activityPublisher == null) return;
+        const string itemType = nameof(ModerationItemType.PublicStoryReview);
+        await _activityPublisher.PublishToRolesAsync(
+            StaffRoles,
+            new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, action, result.ItemId, result.StoryId, itemType, actorUserId),
+            cancellationToken);
+        await _activityPublisher.PublishToUserAsync(
+            actorUserId,
+            new RealtimeActivityEvent(RealtimeTopics.CreatorStories, action, result.ItemId, result.StoryId, itemType, actorUserId),
+            cancellationToken);
     }
 
     private async Task<PublicStorySubmissionResultDto> WithdrawLockedAsync(

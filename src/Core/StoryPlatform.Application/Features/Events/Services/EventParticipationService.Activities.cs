@@ -138,6 +138,7 @@ public partial class EventParticipationService
         await _uow.SaveChangesAsync(ct);
         await _audit.LogAsync(user.Id, "EventActivityRegistered", nameof(EventParticipation), participation.Id, null, new { ev.Id, act.ActivityType }, ct);
         await _uow.CommitTransactionAsync(ct);
+        await PublishEventActivityAsync(ev.Id, "registered", user.Id, toAuthenticated: false, ct: ct);
         return MapActivityParticipation(participation, act.ActivityType, user.Role, safetyWarning);
     }
 
@@ -151,6 +152,7 @@ public partial class EventParticipationService
             await _uow.AcquireTransactionLockAsync(request.StoryId, ct);
             var result = await SubmitActivityStoryLockedAsync(userId, eventId, request, ct);
             await _uow.CommitTransactionAsync(ct);
+            await PublishEventSubmissionActivityAsync(eventId, result, userId, ct);
             return result;
         }
         catch
@@ -680,6 +682,7 @@ public partial class EventParticipationService
 
         await _audit.LogAsync(parentUserId, "EventVoteCast", nameof(EventVote), existing.Id, null, new { ev.Id, request.StoryId, request.Stars }, ct);
         await _uow.CommitTransactionAsync(ct);
+        await PublishEventActivityAsync(ev.Id, "vote_cast", parentUserId, toAuthenticated: false, storyId: request.StoryId, ct: ct);
         return MapVote(existing);
     }
 

@@ -449,6 +449,10 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
 
         var aiRequest = new GenerateOutlineRequest
         {
+            PreviousTitle = job.Operation == GenerationJobOperation.RegenerateOutline && baseVersion is not null ? baseVersion.Title : null,
+            PreviousOutline = job.Operation == GenerationJobOperation.RegenerateOutline && baseVersion is not null
+                ? new StoryOutlineDto(baseVersion.OutlineOpening ?? string.Empty, baseVersion.OutlineDevelopment ?? string.Empty, baseVersion.OutlineEnding ?? string.Empty)
+                : null,
             RequestId = $"outline-job-{job.Id}",
             AgeBand = context.AgeBand,
             ReadingLevel = context.ReadingLevel.ToString(),
@@ -532,17 +536,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var created = NewVersion(story.Id, versions.Select(item => item.VersionNo).DefaultIfEmpty().Max() + 1,
             job.Operation == GenerationJobOperation.GenerateOutline ? VersionEditType.Initial : VersionEditType.AiRegenerated,
             null, result.Title, result.Outline.Opening, result.Outline.Development, result.Outline.Ending);
-        story.Title = created.Title;
-        story.Status = StoryStatus.OutlineReview;
-        job.StoryVersion = created;
-        job.Stage = JobStage.OutlineGenerated;
-        job.Status = GenerationJobStatus.Completed;
-        job.CompletedAt = DateTime.UtcNow;
-        job.LeaseExpiresAt = null;
-        job.AttemptNo = result.Metadata.AttemptCount;
-        job.ErrorCode = null;
-        job.FallbackMessage = null;
-        job.GenerationMetadataJson = JsonSerializer.Serialize(result.Metadata, JsonOptions);
+        var metadataJson = JsonSerializer.Serialize(result.Metadata, JsonOptions);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -553,6 +547,17 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                 _unitOfWork.Repository<StoryVersion>().Update(current);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
             }
+            story.Title = created.Title;
+            story.Status = StoryStatus.OutlineReview;
+            job.StoryVersion = created;
+            job.Stage = JobStage.OutlineGenerated;
+            job.Status = GenerationJobStatus.Completed;
+            job.CompletedAt = DateTime.UtcNow;
+            job.LeaseExpiresAt = null;
+            job.AttemptNo = result.Metadata.AttemptCount;
+            job.ErrorCode = null;
+            job.FallbackMessage = null;
+            job.GenerationMetadataJson = metadataJson;
             await _unitOfWork.Repository<StoryVersion>().AddAsync(created, cancellationToken);
             _unitOfWork.Repository<Story>().Update(story);
             _unitOfWork.Repository<StoryGenerationJob>().Update(job);
@@ -561,7 +566,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         }
         catch
         {
-            await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            _unitOfWork.DiscardTrackedChanges();
             throw;
         }
     }

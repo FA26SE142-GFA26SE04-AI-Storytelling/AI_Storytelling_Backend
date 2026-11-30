@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
@@ -148,6 +149,16 @@ public partial class RoadmapTemplateService
             }
         }
 
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "submitted", queued.Id, null,
+                    nameof(ModerationItemType.RoadmapTemplateReview), actorUserId),
+                cancellationToken);
+        }
+
         return new RoadmapSubmitResultDto
         {
             RoadmapId = roadmap.Id,
@@ -214,6 +225,16 @@ public partial class RoadmapTemplateService
                 moderationItemId = item.Id
             },
             cancellationToken: cancellationToken);
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "withdrawn", item.Id, null,
+                    nameof(ModerationItemType.RoadmapTemplateReview), actorUserId),
+                cancellationToken);
+        }
 
         return new RoadmapSubmitResultDto
         {

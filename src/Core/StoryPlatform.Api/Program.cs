@@ -7,6 +7,7 @@ using StoryPlatform.Api.Hubs;
 using StoryPlatform.Api.Middleware;
 using StoryPlatform.Api.Realtime;
 using StoryPlatform.Application;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Infrastructure;
@@ -63,6 +64,7 @@ builder.Services.AddHealthChecks()
 // 6. SignalR cho thông báo real-time
 builder.Services.AddSignalR();
 builder.Services.AddScoped<INotificationRealtimePublisher, SignalRNotificationPublisher>();
+builder.Services.AddScoped<IRealtimeActivityPublisher, SignalRActivityPublisher>();
 
 var app = builder.Build();
 

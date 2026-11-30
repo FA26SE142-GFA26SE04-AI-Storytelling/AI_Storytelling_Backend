@@ -1,4 +1,5 @@
 using System.Text.Json;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
@@ -313,6 +314,15 @@ public partial class PublicStoryReviewService
                         _unitOfWork, _auditLogWriter, context.Actor.Id, item, access.DenialReason!, cancellationToken);
                     await _unitOfWork.CommitTransactionAsync(cancellationToken);
                     releasedDueToAccessChange = true;
+                    if (_activityPublisher != null)
+                    {
+                        await _activityPublisher.PublishToRolesAsync(
+                            StaffRoles,
+                            new RealtimeActivityEvent(
+                                RealtimeTopics.ModerationQueue, "released", item.Id, story.Id,
+                                nameof(ModerationItemType.PublicStoryReview), context.Actor.Id),
+                            cancellationToken);
+                    }
                     throw new ForbiddenException(access.DenialReason!);
                 }
             }
@@ -389,6 +399,34 @@ public partial class PublicStoryReviewService
                 await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             }
             throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            const string itemType = nameof(ModerationItemType.PublicStoryReview);
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, decisionKey, item.Id, story.Id, itemType, context.Actor.Id),
+                cancellationToken);
+            await _activityPublisher.PublishToUserAsync(
+                story.AuthorUserId,
+                new RealtimeActivityEvent(RealtimeTopics.CreatorStories, decisionKey, item.Id, story.Id, itemType, context.Actor.Id),
+                cancellationToken);
+            if (publish)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_published", story.Id, story.Id, null, context.Actor.Id),
+                    cancellationToken);
+            }
+            if (hasEventRepos && await _unitOfWork.Repository<EventSubmission>().ExistsAsync(
+                    s => !s.IsDeleted && s.StoryId == story.Id
+                         && (s.LockedStoryVersionId == version.Id || s.CurrentStoryVersionId == version.Id),
+                    cancellationToken))
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.Events, "submission_reviewed", item.Id, story.Id, null, context.Actor.Id),
+                    cancellationToken);
+            }
         }
 
         return new PublicReviewDecisionResultDto

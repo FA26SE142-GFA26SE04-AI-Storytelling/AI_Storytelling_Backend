@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using System.Linq.Expressions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Common.Exceptions;
@@ -22,15 +23,19 @@ public class ModerationQueueService : IModerationQueueService
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly IStoryUsageImpactReader? _storyImpactReader;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public ModerationQueueService(
         IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, IStoryUsageImpactReader? storyImpactReader = null,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _unitOfWork = unitOfWork;
         _auditLogWriter = auditLogWriter;
         _storyImpactReader = storyImpactReader;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
+        _activityPublisher = activityPublisher;
     }
 
     public async Task<ModerationItem> EnqueueAsync(
@@ -321,6 +326,25 @@ public class ModerationQueueService : IModerationQueueService
         claimed.StoryImpact = await ReadStoryImpactAsync(item, cancellationToken);
         claimed.EventSubmissions = await EventSubmissionModerationAccess.LoadLinkedForItemAsync(
             _unitOfWork, item, now, cancellationToken);
+
+        if (_activityPublisher != null)
+        {
+            var itemTypeName = item.ItemType.ToString();
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "claimed", item.Id, item.StoryId, itemTypeName, actor.Id),
+                cancellationToken);
+            if (item.StoryId.HasValue
+                && item.CreatedByUserId.HasValue
+                && item.ItemType is ModerationItemType.PublicStoryReview or ModerationItemType.PublicStoryRemoval)
+            {
+                await _activityPublisher.PublishToUserAsync(
+                    item.CreatedByUserId.Value,
+                    new RealtimeActivityEvent(RealtimeTopics.CreatorStories, "claimed", item.Id, item.StoryId, itemTypeName, actor.Id),
+                    cancellationToken);
+            }
+        }
+
         return claimed;
     }
 

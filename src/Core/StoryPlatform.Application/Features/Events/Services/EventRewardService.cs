@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Time;
@@ -27,10 +28,14 @@ public partial class EventRewardService : IEventRewardService
 
     private readonly IRewardRecipientProtector? _recipientProtector;
     private readonly ILogger<EventRewardService>? _logger;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
+    private static readonly string[] AdminRoles = ["Administrator"];
 
     public EventRewardService(IUnitOfWork uow, IAuditLogWriter audit, INotificationService? notifications = null,
         IRewardRecipientProtector? recipientProtector = null, ILogger<EventRewardService>? logger = null,
-        INotificationRealtimePublisher? notificationPublisher = null)
+        INotificationRealtimePublisher? notificationPublisher = null,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
         _uow = uow;
         _audit = audit;
@@ -38,6 +43,7 @@ public partial class EventRewardService : IEventRewardService
         _notificationPublisher = notificationPublisher;
         _recipientProtector = recipientProtector;
         _logger = logger;
+        _activityPublisher = activityPublisher;
     }
 
     public async Task EvaluateSubmissionAsync(int evaluatorUserId, int submissionId, EvaluateSubmissionRequestDto request, CancellationToken ct = default)
@@ -120,7 +126,7 @@ public partial class EventRewardService : IEventRewardService
                 new { Count = awards.Count(a => a.Status == EventAwardStatus.AwardProposed && a.ParticipationId.HasValue) }, ct);
             var activityMap = activities.ToDictionary(a => a.Id);
             return (IReadOnlyList<EventAwardSlotDto>)await EventAwardEnricher.MapForOperatorsAsync(_uow, eventId, awards, activityMap, ct);
-        }, ct);
+        }, ct, _ => PublishRewardActivityAsync(eventId, "awards_proposed", moderatorUserId, toAuthenticated: false, includeAdminTodo: true, ct));
 
     private async Task AssignProposedAwardsAsync(
         Event ev, IReadOnlyList<EventTrack> tracks, EventLeaderboardDto? leaderboard, CancellationToken ct)
@@ -212,7 +218,11 @@ public partial class EventRewardService : IEventRewardService
             .ThenBy(p => p.Id).Select(p => p.Id).ToList();
     }
 
-    private async Task<T> InEventTransactionAsync<T>(int eventId, Func<Task<T>> action, CancellationToken ct)
+    private async Task<T> InEventTransactionAsync<T>(
+        int eventId,
+        Func<Task<T>> action,
+        CancellationToken ct,
+        Func<T, Task>? afterCommit = null)
     {
         await _uow.BeginTransactionAsync(ct);
         try
@@ -220,6 +230,10 @@ public partial class EventRewardService : IEventRewardService
             await _uow.AcquireEventLockAsync(eventId, ct);
             var result = await action();
             await _uow.CommitTransactionAsync(ct);
+            if (afterCommit != null)
+            {
+                await afterCommit(result);
+            }
             return result;
         }
         catch
@@ -230,10 +244,35 @@ public partial class EventRewardService : IEventRewardService
         }
     }
 
+    private async Task PublishRewardActivityAsync(
+        int eventId,
+        string action,
+        int? actorUserId,
+        bool toAuthenticated,
+        bool includeAdminTodo,
+        CancellationToken ct)
+    {
+        if (_activityPublisher == null) return;
+        var evt = new RealtimeActivityEvent(RealtimeTopics.Events, action, eventId, null, null, actorUserId);
+        if (toAuthenticated)
+            await _activityPublisher.PublishToAuthenticatedAsync(evt, ct);
+        else
+            await _activityPublisher.PublishToRolesAsync(StaffRoles, evt, ct);
+
+        if (includeAdminTodo)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                AdminRoles,
+                new RealtimeActivityEvent(RealtimeTopics.AdminTodo, action, eventId, null, null, actorUserId),
+                ct);
+        }
+    }
+
     public async Task<IReadOnlyList<EventAwardSlotDto>> ApproveAwardsAsync(int adminUserId, int eventId, CancellationToken ct = default)
     {
         var (awards, isActivityBased, notices) = await InEventTransactionAsync(
-            eventId, () => ApproveAwardsLockedAsync(adminUserId, eventId, ct), ct);
+            eventId, () => ApproveAwardsLockedAsync(adminUserId, eventId, ct), ct,
+            _ => PublishRewardActivityAsync(eventId, "awards_approved", adminUserId, toAuthenticated: true, includeAdminTodo: true, ct));
         if (isActivityBased)
         {
             await EventNotificationDelivery.PublishAsync(_notificationPublisher, notices, _logger);
@@ -509,7 +548,8 @@ public partial class EventRewardService : IEventRewardService
         var award = await _uow.Repository<EventAward>().FirstOrDefaultAsync(
             a => a.Id == awardId, cancellationToken: ct)
             ?? throw new NotFoundException(nameof(EventAward), awardId);
-        return await InEventTransactionAsync(award.EventId, () => ClaimRewardLockedAsync(userId, awardId, request, ct), ct);
+        return await InEventTransactionAsync(award.EventId, () => ClaimRewardLockedAsync(userId, awardId, request, ct), ct,
+            _ => PublishRewardActivityAsync(award.EventId, "award_claimed", userId, toAuthenticated: false, includeAdminTodo: true, ct));
     }
 
     private async Task<EventAwardSlotDto> ClaimRewardLockedAsync(int userId, int awardId, ClaimRewardRequestDto request, CancellationToken ct)
@@ -821,7 +861,8 @@ public partial class EventRewardService : IEventRewardService
     {
         var award = await _uow.Repository<EventAward>().FirstOrDefaultAsync(a => a.Id == awardId, cancellationToken: ct)
             ?? throw new NotFoundException(nameof(EventAward), awardId);
-        return await InEventTransactionAsync(award.EventId, () => UpdateFulfillmentLockedAsync(operatorUserId, awardId, request, ct), ct);
+        return await InEventTransactionAsync(award.EventId, () => UpdateFulfillmentLockedAsync(operatorUserId, awardId, request, ct), ct,
+            _ => PublishRewardActivityAsync(award.EventId, "award_fulfillment_updated", operatorUserId, toAuthenticated: true, includeAdminTodo: true, ct));
     }
 
     private async Task<EventAwardSlotDto> UpdateFulfillmentLockedAsync(int operatorUserId, int awardId, FulfillRewardRequestDto request, CancellationToken ct)

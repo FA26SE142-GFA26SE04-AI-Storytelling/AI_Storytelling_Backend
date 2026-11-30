@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
@@ -13,9 +14,12 @@ public class ParentReadAloudRecordingService : IParentReadAloudRecordingService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IChildProfileAccessGuard _guard;
     private readonly IMediaStorage _storage;
+    private readonly ILogger<ParentReadAloudRecordingService>? _logger;
 
-    public ParentReadAloudRecordingService(IUnitOfWork unitOfWork, IChildProfileAccessGuard guard, IMediaStorage storage)
+    public ParentReadAloudRecordingService(IUnitOfWork unitOfWork, IChildProfileAccessGuard guard, IMediaStorage storage,
+        ILogger<ParentReadAloudRecordingService>? logger = null)
     {
+        _logger = logger;
         _unitOfWork = unitOfWork;
         _guard = guard;
         _storage = storage;
@@ -64,7 +68,7 @@ public class ParentReadAloudRecordingService : IParentReadAloudRecordingService
                 SkippedCount = row.SkippedCount,
                 TotalCount = row.TotalCount,
                 GoodPercent = QuizRunCalculator.Percent(row.GoodCount, row.TotalCount),
-                AudioUrl = await _storage.GetSignedUrlAsync(row.AudioStoragePath, ReadAloudPolicy.ListenUrlLifetime, ct),
+                AudioUrl = await _storage.TryGetSignedUrlAsync(row.AudioStoragePath, ReadAloudPolicy.ListenUrlLifetime, _logger, ct),
                 RecordedAt = row.RecordedAt
             });
         }

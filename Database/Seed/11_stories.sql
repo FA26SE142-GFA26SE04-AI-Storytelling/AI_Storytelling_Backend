@@ -1,4 +1,4 @@
--- 11. stories (23: 14 Parent, 9 Creator)
+-- 11. stories (29: 14 Parent, 15 Creator)
 -- Creator: Id 11 = manual V2, Id 12 = imported text V1; author is creator_demo (Id 13).
 -- WF-L5A fixtures: Id 11 = first submit/withdraw; Id 13 = creator resubmit;
 -- Id 14 = recent pending resubmission for moderator queue/history/compare;
@@ -121,4 +121,32 @@ INSERT INTO stories (
 )
 VALUES
     (903, 'Lan và Minh đưa giỏ qua suối', 'Bộ tương tác nghe riêng tuổi 10, chờ duyệt', E'Sáng sớm, Lan đến bến trước Minh. Sau Lan, Minh mang giỏ tre tới bến. Cuối cùng, Lan và Minh đếm ba tấm ván. Lan mặc áo đỏ. Minh mặc áo xanh. Lan và Minh đều đội mũ, đều thích giúp bạn.\n\nLan cần đưa giỏ qua suối. Minh chỉ có ba tấm ván và một cuộn dây. Lan gọi người lớn giúp. Minh đứng chờ trên bờ. Lan và Minh muốn giữ giỏ khô.\n\nLan lấy dây trong giỏ. Minh mang ván tới bờ. Lan nhờ bác thợ kiểm tra dây. Minh nhờ bác thợ kiểm tra ván. Lan và Minh nghe lời bác thợ.\n\nLan đặt tấm ván xuống nước. Minh kéo dây giữ ván. Nhờ dây giữ, tấm ván đứng yên. Lan đặt giỏ lên ván vững. Lan và Minh thấy giỏ vẫn khô.\n\nLan kéo giỏ về bờ. Minh đỡ giỏ bằng hai tay. Lan và Minh cùng mang giỏ tới nhà. Lan cảm ơn bác thợ. Minh cất dây gọn gàng.\n\nLan và Minh vui vì biết chờ người lớn và cùng nhau giải quyết khó khăn.', NULL, 'Tình bạn', 'Chờ người lớn và cùng nhau giải quyết khó khăn', 'vi', '9-10', 4, 'level_4', 'ContentReview', 'Ai', false, NULL, NULL, 3, 4, NOW() - INTERVAL '1 day', false, 'Parent', 'Learning', 1, 1, md5('seed-parent-story-903'), 'reading', 10)
+ON CONFLICT ("Id") DO NOTHING;
+
+-- Roadmap authoring demo: public Creator candidates for ages 9 and 10.
+-- These are explicit copies of the listening fixtures, with separate story/version IDs.
+-- They exercise selection, phases, focus readiness, review and parent copy; no paid media is fabricated.
+INSERT INTO stories (
+    "Id", "Title", "Description", "Content", "CoverImageUrl", "Genre", "MoralLesson",
+    "Language", "AgeBand", "ReadingLevel", "VocabularyLevel", "Status", "Source",
+    "IsPublished", "ChildVisibleAt", "PublishedAt", "AuthorUserId", "ChildProfileId",
+    "CreatedAt", "IsDeleted", "Scope", "OutputMode", "AudienceRevision",
+    "AuthoringLastVersionNo", "AuthoringRevisionToken", "ExperienceMode", "ListeningTargetAge"
+)
+SELECT fixture.id, fixture.title,
+       'Dữ liệu mẫu tạo lộ trình: bản sao truyện tương tác theo tuổi ' || fixture.age,
+       source."Content", NULL, source."Genre", source."MoralLesson",
+       'vi', '9-10', 4, 'level_4', 'Ready', 'Manual',
+       true, NOW() - INTERVAL '4 days', NOW() - INTERVAL '4 days', 13, NULL,
+       NOW() - INTERVAL '5 days', false, 'Creator', 'Learning', 1,
+       1, md5('roadmap-authoring-story-' || fixture.id), 'reading', fixture.age
+FROM (VALUES
+    (2000, 902, 9, 'Ba bạn chăm vườn · mẫu lộ trình 9A'),
+    (2001, 902, 9, 'Ba bạn chăm vườn · mẫu lộ trình 9B'),
+    (2002, 902, 9, 'Ba bạn chăm vườn · mẫu lộ trình 9C'),
+    (2003, 903, 10, 'Lan và Minh qua suối · mẫu lộ trình 10A'),
+    (2004, 903, 10, 'Lan và Minh qua suối · mẫu lộ trình 10B'),
+    (2005, 903, 10, 'Lan và Minh qua suối · mẫu lộ trình 10C')
+) AS fixture(id, source_id, age, title)
+JOIN stories AS source ON source."Id" = fixture.source_id
 ON CONFLICT ("Id") DO NOTHING;

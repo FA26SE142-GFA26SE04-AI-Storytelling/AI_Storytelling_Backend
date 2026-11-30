@@ -25,6 +25,6 @@ public class ParentReadAloudRecordingDto
     public int TotalCount { get; set; }
     public decimal GoodPercent { get; set; }
     /// <summary>Link nghe, hết hạn sau 15 phút.</summary>
-    public string AudioUrl { get; set; } = string.Empty;
+    public string? AudioUrl { get; set; }
     public DateTime RecordedAt { get; set; }
 }

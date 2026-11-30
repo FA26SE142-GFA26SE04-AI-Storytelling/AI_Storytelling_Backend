@@ -62,5 +62,7 @@ public enum NotificationType
     /// <summary>Suất giải thưởng bị thu hồi trong thời gian khiếu nại kèm lý do.</summary>
     EventAwardRevoked = 44,
     /// <summary>Đơn khiếu nại sự kiện đã được Moderator chấp nhận.</summary>
-    EventAppealAccepted = 45
+    EventAppealAccepted = 45,
+    /// <summary>Một lộ trình mẫu mới được gửi vào hàng chờ duyệt của Moderator.</summary>
+    RoadmapTemplateReviewRequested = 46
 }

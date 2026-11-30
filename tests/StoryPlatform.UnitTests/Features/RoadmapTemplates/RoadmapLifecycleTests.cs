@@ -28,7 +28,7 @@ public class RoadmapLifecycleTests
     }
 
     private ReadingRoadmap Published(int id = 2, int createdBy = OtherModerator) =>
-        _h.AddRoadmap(id, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Published, createdBy, 10, 11);
+        _h.AddSkillReadyRoadmap(id, RoadmapTemplateStatus.Published, createdBy);
 
     private void Suspend(int userId) =>
         _h.Users.Single(user => user.Id == userId).Status = AccountStatus.Suspended;
@@ -60,8 +60,15 @@ public class RoadmapLifecycleTests
         Assert.Equal("Mô tả gốc", clone.Description);
         Assert.Equal(5, clone.ReadingLevelMax);
         Assert.Equal(4, clone.DefaultDaysPerStory);
-        Assert.Equal(new[] { 10, 11 }, copied.Select(item => item.StoryId));
+        Assert.Equal(new[] { 10, 11, 13 }, copied.Select(item => item.StoryId));
         Assert.Equal(3, copied[1].Days);
+        Assert.Equal(7, clone.TargetAge);
+        Assert.Equal(SkillDomain.Thinking, clone.Domain);
+        Assert.Equal(["Sequencing"],
+            _h.RoadmapSkills.Where(skill => skill.ReadingRoadmapId == clone.Id).Select(skill => skill.SkillCode));
+        Assert.Equal(
+            [RoadmapPhase.Familiarize, RoadmapPhase.Practice, RoadmapPhase.Apply], copied.Select(item => item.Phase!.Value));
+        Assert.All(copied, item => Assert.Equal(ListeningInteractionType.EventOrdering, item.FocusInteractionType));
         Assert.Equal(RoadmapTemplateStatus.Published, source.Status);
         _h.Audit.Verify(writer => writer.LogAsync(
             Moderator, "RoadmapTemplateCloned", nameof(ReadingRoadmap), clone.Id,
@@ -135,7 +142,7 @@ public class RoadmapLifecycleTests
         Assert.Equal(Moderator, roadmap.ArchivedByUserId);
         Assert.Equal("Chủ đề không còn dùng", roadmap.ArchiveNote);
         Assert.Equal(publishedAt, roadmap.PublishedAt);
-        Assert.Equal(2, _h.RoadmapItems.Count(item => item.ReadingRoadmapId == 2));
+        Assert.Equal(3, _h.RoadmapItems.Count(item => item.ReadingRoadmapId == 2));
         Assert.Equal("Archived", detail.Status);
         _h.Audit.Verify(writer => writer.LogAsync(
             Moderator, "RoadmapTemplateArchived", nameof(ReadingRoadmap), 2,
@@ -211,8 +218,7 @@ public class RoadmapLifecycleTests
     [Fact]
     public async Task SubmitAsync_CloneOfOrphanDraftArchivesSourceInSameTransaction()
     {
-        var source = _h.AddRoadmap(
-            2, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, OtherModerator, 10, 11);
+        var source = _h.AddSkillReadyRoadmap(2, RoadmapTemplateStatus.Draft, OtherModerator);
         Suspend(OtherModerator);
         var cloneId = (await _sut.CloneAsync(Moderator, 2)).RoadmapId;
 
@@ -222,7 +228,7 @@ public class RoadmapLifecycleTests
         Assert.Equal(RoadmapTemplateStatus.Archived, source.Status);
         Assert.Equal(RoadmapArchiveReason.ReplacedByClone, source.ArchivedReason);
         Assert.Equal(Moderator, source.ArchivedByUserId);
-        Assert.Equal(2, _h.RoadmapItems.Count(item => item.ReadingRoadmapId == source.Id));
+        Assert.Equal(3, _h.RoadmapItems.Count(item => item.ReadingRoadmapId == source.Id));
         _h.Audit.Verify(writer => writer.LogAsync(
             Moderator, "RoadmapTemplateArchived", nameof(ReadingRoadmap), source.Id,
             It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -243,8 +249,7 @@ public class RoadmapLifecycleTests
     [Fact]
     public async Task SubmitAsync_FailingChecksLeavesOrphanSourceDraft()
     {
-        var source = _h.AddRoadmap(
-            2, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, OtherModerator, 10, 11);
+        var source = _h.AddSkillReadyRoadmap(2, RoadmapTemplateStatus.Draft, OtherModerator);
         Suspend(OtherModerator);
         var cloneId = (await _sut.CloneAsync(Moderator, 2)).RoadmapId;
         _h.Stories.Single(story => story.Id == 11).IsPublished = false;

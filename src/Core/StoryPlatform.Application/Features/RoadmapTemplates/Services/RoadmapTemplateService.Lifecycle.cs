@@ -57,10 +57,14 @@ public partial class RoadmapTemplateService
             ReadingLevelMin = source.ReadingLevelMin,
             ReadingLevelMax = source.ReadingLevelMax,
             DefaultDaysPerStory = source.DefaultDaysPerStory,
+            TargetAge = source.TargetAge,
+            Domain = source.Domain,
+            OutcomeGoal = source.OutcomeGoal,
             Status = RoadmapTemplateStatus.Draft,
             CreatedByUserId = actor.Id,
             ClonedFromId = source.Id
         };
+        var sourceSkills = await LoadSkillCodesAsync(source.Id, cancellationToken);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -76,10 +80,17 @@ public partial class RoadmapTemplateService
                         ReadingRoadmapId = clone.Id,
                         StoryId = item.StoryId,
                         Position = item.Position,
-                        Days = item.Days
+                        Days = item.Days,
+                        Phase = item.Phase,
+                        FocusInteractionType = item.FocusInteractionType
                     }),
                     cancellationToken);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+
+            if (sourceSkills.Count > 0)
+            {
+                await ReplaceSkillsAsync(clone.Id, sourceSkills, cancellationToken);
             }
 
             await _auditLogWriter.LogAsync(

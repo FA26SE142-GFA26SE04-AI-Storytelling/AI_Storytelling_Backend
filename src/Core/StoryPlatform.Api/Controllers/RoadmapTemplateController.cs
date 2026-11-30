@@ -26,6 +26,14 @@ public class RoadmapTemplateController : BaseApiController
         return HandleResult(result, "Lấy danh sách bộ truyện mẫu thành công.");
     }
 
+    [HttpGet("skills")]
+    public async Task<ActionResult<ApiResponse<RoadmapSkillCatalogDto>>> GetSkills(
+        [FromQuery] int age, CancellationToken cancellationToken)
+    {
+        var result = await _roadmapService.GetSkillsAsync(GetCurrentUserId(), age, cancellationToken);
+        return HandleResult(result, "Lấy danh mục kỹ năng thành công.");
+    }
+
     [HttpGet("{id:int}")]
     public async Task<ActionResult<ApiResponse<RoadmapDetailDto>>> Get(
         int id, CancellationToken cancellationToken)

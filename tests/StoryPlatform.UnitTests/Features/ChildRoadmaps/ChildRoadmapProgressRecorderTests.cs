@@ -47,6 +47,34 @@ public class ChildRoadmapProgressRecorderTests
     private ChildRoadmapItem Item(int id) => _h.Items.Single(item => item.Id == id);
 
     [Fact]
+    public async Task CompletingTheLastStepOfAnEnrollment_CompletesTheEnrollment_WithoutNeedingAScore()
+    {
+        _h.AddEnrollment(1, Child, 1, ChildRoadmapEnrollmentStatus.InProgress, DateTime.UtcNow.AddDays(-1));
+        _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Open).EnrollmentId = 1;
+        Session(10);
+
+        await _sut.RecordSessionCompletedAsync(1, false);
+
+        var enrollment = Assert.Single(_h.Enrollments);
+        Assert.Equal(ChildRoadmapEnrollmentStatus.Completed, enrollment.Status);
+        Assert.NotNull(enrollment.CompletedAt);
+    }
+
+    [Fact]
+    public async Task CompletingOneStep_KeepsTheEnrollmentInProgressWhileAnotherStepRemains()
+    {
+        _h.AddEnrollment(1, Child, 1);
+        _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Open).EnrollmentId = 1;
+        _h.AddItem(2, Child, 11, ChildRoadmapItemStatus.Waiting).EnrollmentId = 1;
+        Session(10);
+
+        await _sut.RecordSessionCompletedAsync(1, false);
+
+        Assert.Equal(ChildRoadmapEnrollmentStatus.InProgress, Assert.Single(_h.Enrollments).Status);
+        Assert.Equal(ChildRoadmapItemStatus.Open, _h.Items.Single(item => item.Id == 2).Status);
+    }
+
+    [Fact]
     public async Task CompletedSession_CompletesAndLinksOpenStepThenOpensNext()
     {
         _h.AddItem(1, Child, 10, ChildRoadmapItemStatus.Open);

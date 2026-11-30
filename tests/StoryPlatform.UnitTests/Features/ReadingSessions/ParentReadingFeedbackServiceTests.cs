@@ -66,6 +66,9 @@ public class ParentReadingFeedbackServiceTests
             SortOrder = 3, Role = ListeningOptionRole.Card, Text = "tin tưởng" });
         _h.ListeningOptions.Add(new ListeningInteractionOption { Id = 931, ListeningInteractionId = 93,
             Text = "Mai tưới hoa." });
+        foreach (var (id, order, name) in new[] { (924, 1, "Mai"), (925, 2, "Nam"), (926, 3, "Lan") })
+            _h.ListeningOptions.Add(new ListeningInteractionOption { Id = id, ListeningInteractionId = 92,
+                SortOrder = order, Role = ListeningOptionRole.Node, Text = name });
         _h.ListeningAttempts.Add(new ListeningInteractionAttempt { Id = 1, ReadingSessionId = session.Id,
             ListeningInteractionId = 91, SelectedOptionId = 911,
             AnswerText = """{"verdict":"reasonable","freeText":"Con đồng ý."}""" });
@@ -83,7 +86,10 @@ public class ParentReadingFeedbackServiceTests
         Assert.Equal("Mai muốn giúp bạn", trial.ReasonText);
         Assert.Equal("Con đồng ý.", trial.FreeText);
         Assert.True(trial.HasFreeVoice);
-        Assert.True(Assert.Single(Assert.Single(items, item => item.InteractionId == 92).Placements).Matched);
+        var edge = Assert.Single(Assert.Single(items, item => item.InteractionId == 92).Placements);
+        Assert.True(edge.Matched);
+        Assert.Equal("Mai", edge.FromName);
+        Assert.Equal("Nam", edge.ToName);
         Assert.Equal(["Mai tưới hoa."], Assert.Single(items, item => item.InteractionId == 93).KeptSentences);
     }
 
@@ -215,6 +221,8 @@ public class ParentReadingFeedbackServiceTests
         var session = Done(DateTime.UtcNow);
         _h.ListeningInteractions.Add(Age8Interaction(92, ListeningInteractionType.CauseEffect));
         _h.ListeningOptions.Add(new ListeningInteractionOption { Id = 920, ListeningInteractionId = 92, Text = "Thỏ trú dưới gốc cây", Role = ListeningOptionRole.Item });
+        _h.ListeningOptions.Add(new ListeningInteractionOption { Id = 923, ListeningInteractionId = 92, Text = "Vì trời mưa", Role = ListeningOptionRole.Target });
+        _h.ListeningOptions.Add(new ListeningInteractionOption { Id = 925, ListeningInteractionId = 92, Text = "Vì trời nắng", Role = ListeningOptionRole.Target });
         _h.ListeningAttempts.Add(new ListeningInteractionAttempt
         {
             Id = 1, ReadingSessionId = session.Id, ListeningInteractionId = 92, SelectedOptionId = 920, IsMatch = false,
@@ -231,6 +239,7 @@ public class ParentReadingFeedbackServiceTests
         Assert.Equal(2, feedback.ChoiceCount);
         Assert.Equal([(920, 925, false), (920, 923, true)], feedback.Choices.Select(c => (c.SelectedOptionId!.Value, c.ActionTargetOptionId!.Value, c.IsMatch!.Value)));
         Assert.Equal("Thỏ trú dưới gốc cây", feedback.Choices[0].AnswerText);
+        Assert.Equal(["Vì trời nắng", "Vì trời mưa"], feedback.Choices.Select(c => c.TargetText));
     }
 
     [Theory]

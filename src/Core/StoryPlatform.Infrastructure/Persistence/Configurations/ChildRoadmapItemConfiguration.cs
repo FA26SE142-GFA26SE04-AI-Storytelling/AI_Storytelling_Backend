@@ -21,6 +21,10 @@ public class ChildRoadmapItemConfiguration : IEntityTypeConfiguration<ChildRoadm
             .HasDefaultValue(ChildRoadmapItemSource.Manual)
             .HasSentinel(ChildRoadmapItemSource.Manual);
         builder.Property(x => x.Note).HasMaxLength(500);
+        builder.Property(x => x.Phase).HasConversion<string>().HasMaxLength(30);
+        builder.Property(x => x.FocusInteractionType).HasConversion<string>().HasMaxLength(40);
+        builder.HasOne(x => x.Enrollment).WithMany().HasForeignKey(x => x.EnrollmentId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.EnrollmentId);
 
         builder.HasOne(x => x.ChildProfile).WithMany().HasForeignKey(x => x.ChildProfileId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.Story).WithMany().HasForeignKey(x => x.StoryId).OnDelete(DeleteBehavior.Restrict);

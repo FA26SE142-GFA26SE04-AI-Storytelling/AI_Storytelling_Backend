@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.ReadingSessions.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -55,8 +56,11 @@ public static class ChildListeningContent
             // Manh mối phải còn nằm trong đoạn (người duyệt có thể đã sửa đoạn); nếu không thì ẩn thay vì tô sai chỗ.
             if (interaction.Type == ListeningInteractionType.InferenceQuestion && (string.IsNullOrWhiteSpace(interaction.SourceQuote) ||
                 ClueSpans.Find(interaction.SourceQuote, own.Where(x => x.Role == ListeningOptionRole.Clue).Select(x => x.Text).ToArray()) is null)) continue;
-            result[interaction.StorySceneId!.Value] = new SceneInteraction(
-                ToDto(sessionId, interaction, own, scenes, beats, assets, modelAudio), IsAttempted(interaction, sessionAttempts, own));
+            var dto = ToDto(sessionId, interaction, own, scenes, beats, assets, modelAudio);
+            var tries = sessionAttempts.Where(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted).OrderBy(x => x.Id).ToList();
+            if (interaction.Type == ListeningInteractionType.TrueFalse) dto.OpenStatementId = OpenStatement(sessionId, interaction.Id, own, tries)?.Id;
+            dto.PreviousAttempt = ChildListeningService.PreviousAttemptFor(interaction, own, tries);
+            result[interaction.StorySceneId!.Value] = new SceneInteraction(dto, IsAttempted(interaction, sessionAttempts, own));
         }
 
         return result;
@@ -103,6 +107,15 @@ public static class ChildListeningContent
         if (interaction.Type != ListeningInteractionType.EventOrdering) return mine.Count > 0;
         return mine.Any(x => x.IsMatch == true) || mine.Count(x => x.IsMatch == false) >= RevealAfterWrongOrdersFor(interaction.TargetAge);
     }
+
+    /// <summary>Đúng/sai: câu bé đang phải trả lời (theo thứ tự xáo của phiên); null khi cả hai câu đã xong.</summary>
+    public static ListeningInteractionOption? OpenStatement(int sessionId, int interactionId,
+        IReadOnlyList<ListeningInteractionOption> options, IReadOnlyList<ListeningInteractionAttempt> attempts) =>
+        ShuffleItems(sessionId, interactionId, options).FirstOrDefault(option =>
+        {
+            var tries = attempts.Where(x => x.SelectedOptionId == option.Id).ToArray();
+            return !tries.Any(x => x.IsMatch == true) && tries.Length < MaxChoiceAttempts;
+        });
 
     public static bool AllowsRetry(ListeningInteraction interaction) =>
         interaction.Type is ListeningInteractionType.CharacterLetter or ListeningInteractionType.WhoSaidIt or

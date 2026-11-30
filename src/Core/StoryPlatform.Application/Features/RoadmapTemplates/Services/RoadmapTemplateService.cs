@@ -9,6 +9,8 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
+using Microsoft.Extensions.Logging;
 
 namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
 
@@ -19,19 +21,28 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
     private readonly IModerationQueueService _queueService;
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly INotificationService? _notificationService;
+    private readonly INotificationRealtimePublisher? _notificationPublisher;
+    private readonly ILogger<RoadmapTemplateService>? _logger;
 
     public RoadmapTemplateService(
         IUnitOfWork unitOfWork,
         IRoadmapSubmissionChecker checker,
         IModerationQueueService queueService,
         IAuditLogWriter auditLogWriter,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        INotificationService? notificationService = null,
+        INotificationRealtimePublisher? notificationPublisher = null,
+        ILogger<RoadmapTemplateService>? logger = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
         _queueService = queueService;
         _auditLogWriter = auditLogWriter;
+        _notificationService = notificationService;
+        _notificationPublisher = notificationPublisher;
+        _logger = logger;
     }
 
     private sealed record ValidatedInput(
@@ -41,7 +52,11 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         int MainCategoryId,
         int ReadingLevelMin,
         int ReadingLevelMax,
-        int DefaultDaysPerStory);
+        int DefaultDaysPerStory,
+        int TargetAge,
+        SkillDomain Domain,
+        IReadOnlyList<string> SkillCodes,
+        string? OutcomeGoal);
 
     public async Task<RoadmapDetailDto> CreateAsync(
         int actorUserId, SaveRoadmapRequestDto request, CancellationToken cancellationToken = default)
@@ -57,11 +72,15 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             ReadingLevelMin = input.ReadingLevelMin,
             ReadingLevelMax = input.ReadingLevelMax,
             DefaultDaysPerStory = input.DefaultDaysPerStory,
+            TargetAge = input.TargetAge,
+            Domain = input.Domain,
+            OutcomeGoal = input.OutcomeGoal,
             Status = RoadmapTemplateStatus.Draft,
             CreatedByUserId = actor.Id
         };
         await _unitOfWork.Repository<ReadingRoadmap>().AddAsync(roadmap, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await ReplaceSkillsAsync(roadmap.Id, input.SkillCodes, cancellationToken);
         await _auditLogWriter.LogAsync(
             actor.Id, "RoadmapTemplateCreated", nameof(ReadingRoadmap), roadmap.Id,
             beforeState: null,
@@ -69,7 +88,10 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             {
                 name = roadmap.Name,
                 ageBand = roadmap.AgeBand.ToString(),
-                mainCategoryId = roadmap.MainCategoryId
+                mainCategoryId = roadmap.MainCategoryId,
+                targetAge = roadmap.TargetAge,
+                domain = roadmap.Domain?.ToString(),
+                skills = input.SkillCodes
             },
             cancellationToken: cancellationToken);
         return await BuildDetailAsync(roadmap, actor, cancellationToken);
@@ -90,7 +112,10 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             ageBand = roadmap.AgeBand.ToString(),
             mainCategoryId = roadmap.MainCategoryId,
             readingLevelMin = roadmap.ReadingLevelMin,
-            readingLevelMax = roadmap.ReadingLevelMax
+            readingLevelMax = roadmap.ReadingLevelMax,
+            targetAge = roadmap.TargetAge,
+            domain = roadmap.Domain?.ToString(),
+            skills = await LoadSkillCodesAsync(roadmap.Id, cancellationToken)
         };
 
         roadmap.Name = input.Name;
@@ -100,8 +125,12 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         roadmap.ReadingLevelMin = input.ReadingLevelMin;
         roadmap.ReadingLevelMax = input.ReadingLevelMax;
         roadmap.DefaultDaysPerStory = input.DefaultDaysPerStory;
+        roadmap.TargetAge = input.TargetAge;
+        roadmap.Domain = input.Domain;
+        roadmap.OutcomeGoal = input.OutcomeGoal;
         _unitOfWork.Repository<ReadingRoadmap>().Update(roadmap);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await ReplaceSkillsAsync(roadmap.Id, input.SkillCodes, cancellationToken);
         await _auditLogWriter.LogAsync(
             actor.Id, "RoadmapTemplateUpdated", nameof(ReadingRoadmap), roadmap.Id,
             beforeState: before,
@@ -111,7 +140,10 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
                 ageBand = roadmap.AgeBand.ToString(),
                 mainCategoryId = roadmap.MainCategoryId,
                 readingLevelMin = roadmap.ReadingLevelMin,
-                readingLevelMax = roadmap.ReadingLevelMax
+                readingLevelMax = roadmap.ReadingLevelMax,
+                targetAge = roadmap.TargetAge,
+                domain = roadmap.Domain?.ToString(),
+                skills = input.SkillCodes
             },
             cancellationToken: cancellationToken);
         return await BuildDetailAsync(roadmap, actor, cancellationToken);
@@ -186,6 +218,10 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             ReadingLevelMin = roadmap.ReadingLevelMin,
             ReadingLevelMax = roadmap.ReadingLevelMax,
             DefaultDaysPerStory = roadmap.DefaultDaysPerStory,
+            TargetAge = roadmap.TargetAge,
+            Domain = RoadmapSkillDtos.DomainOrNull(roadmap.Domain),
+            OutcomeGoal = roadmap.OutcomeGoal,
+            Skills = RoadmapSkillDtos.ForCodes(await LoadSkillCodesAsync(roadmap.Id, cancellationToken)),
             Status = roadmap.Status.ToString(),
             CreatedByUserId = roadmap.CreatedByUserId,
             CreatedByName = creator == null ? null : DisplayName(creator),
@@ -193,15 +229,9 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             SubmittedAt = roadmap.SubmittedAt,
             PublishedAt = roadmap.PublishedAt,
             ClonedFromId = roadmap.ClonedFromId,
-            Stories = await RoadmapStoryLoader.LoadAsync(_unitOfWork, items, cancellationToken),
-            Checks = checks.Select(check => new RoadmapCheckDto
-            {
-                Code = check.Code,
-                Passed = check.Passed,
-                Message = check.Message,
-                RelatedRoadmapId = check.RelatedRoadmapId
-            }).ToList(),
-            CanSubmit = roadmap.Status == RoadmapTemplateStatus.Draft && checks.All(check => check.Passed),
+            Stories = await RoadmapStoryLoader.LoadAsync(_unitOfWork, items, roadmap.TargetAge, cancellationToken),
+            Checks = checks.Select(RoadmapCheckMapping.ToDto).ToList(),
+            CanSubmit = roadmap.Status == RoadmapTemplateStatus.Draft && RoadmapCheckMapping.AllBlockingPassed(checks),
             LastReview = await LoadLastReviewAsync(roadmap, actor, cancellationToken),
             NeedsUpdate = retired.ContainsKey(roadmap.Id),
             RetiredStoryIds = retired.TryGetValue(roadmap.Id, out var retiredIds)
@@ -271,8 +301,19 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             throw new BadRequestException($"Mô tả tối đa {RoadmapTemplatePolicy.MaxDescriptionLength} ký tự.");
         }
 
-        var ageBand = RoadmapAge.Parse(request.AgeBand)
-                      ?? throw new BadRequestException("Phải chọn độ tuổi mục tiêu (6-8 hoặc 9-10).");
+        if (request.TargetAge is not int age
+            || age < RoadmapSkillCatalog.MinAge || age > RoadmapSkillCatalog.MaxAge)
+        {
+            throw new BadRequestException("Phải chọn tuổi mục tiêu từ 6 đến 10.");
+        }
+
+        var ageBand = RoadmapSkillCatalog.BandFor(age);
+        var sentBand = RoadmapAge.Parse(request.AgeBand);
+        if (sentBand.HasValue && sentBand.Value != ageBand)
+        {
+            throw new BadRequestException("Độ tuổi không khớp tuổi mục tiêu.");
+        }
+
         var category = await _unitOfWork.Repository<ContentCategory>()
             .GetByIdAsync(request.MainCategoryId, cancellationToken);
         if (category == null || category.IsDeleted || !category.IsActive)
@@ -297,9 +338,81 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
                 + $"{RoadmapTemplatePolicy.MaxDays}.");
         }
 
+        if (!RoadmapSkillCatalog.TryParseDomain(request.Domain, out var domain)
+            || !RoadmapSkillCatalog.DomainsForAge(age).Contains(domain))
+        {
+            throw new BadRequestException($"Lĩnh vực không có kỹ năng cho bé {age} tuổi.");
+        }
+
+        var codes = (request.SkillCodes ?? new List<string>())
+            .Select(code => code?.Trim() ?? string.Empty)
+            .Where(code => code.Length > 0).Distinct().ToList();
+        if (codes.Count == 0)
+        {
+            throw new BadRequestException("Phải chọn ít nhất một kỹ năng mục tiêu.");
+        }
+
+        var wrong = codes
+            .Where(code => RoadmapSkillCatalog.Find(code) is not { } skill || skill.Age != age || skill.Domain != domain)
+            .ToList();
+        if (wrong.Count > 0)
+        {
+            throw new BadRequestException(
+                $"Kỹ năng không thuộc tuổi {age} và lĩnh vực {domain}: {string.Join(", ", wrong)}.");
+        }
+
+        var outcome = string.IsNullOrWhiteSpace(request.OutcomeGoal) ? null : request.OutcomeGoal.Trim();
+        if (outcome?.Length > RoadmapTemplatePolicy.MaxOutcomeGoalLength)
+        {
+            throw new BadRequestException(
+                $"Mục tiêu đầu ra tối đa {RoadmapTemplatePolicy.MaxOutcomeGoalLength} ký tự.");
+        }
+
         return new ValidatedInput(
             name, description, ageBand, category.Id, request.ReadingLevelMin,
-            request.ReadingLevelMax, request.DefaultDaysPerStory);
+            request.ReadingLevelMax, request.DefaultDaysPerStory, age, domain, codes, outcome);
+    }
+
+    private async Task ReplaceSkillsAsync(int roadmapId, IReadOnlyList<string> codes, CancellationToken ct)
+    {
+        var repository = _unitOfWork.Repository<ReadingRoadmapSkill>();
+        var existing = await repository.FindAsync(skill => skill.ReadingRoadmapId == roadmapId, cancellationToken: ct);
+        if (existing.Count > 0)
+        {
+            repository.DeleteRange(existing);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }
+
+        await repository.AddRangeAsync(
+            codes.Select(code => new ReadingRoadmapSkill { ReadingRoadmapId = roadmapId, SkillCode = code }), ct);
+        await _unitOfWork.SaveChangesAsync(ct);
+    }
+
+    private async Task<List<string>> LoadSkillCodesAsync(int roadmapId, CancellationToken ct) =>
+        (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+            skill => skill.ReadingRoadmapId == roadmapId && !skill.IsDeleted, cancellationToken: ct))
+        .Select(skill => skill.SkillCode).ToList();
+
+    public async Task<RoadmapSkillCatalogDto> GetSkillsAsync(
+        int actorUserId, int age, CancellationToken cancellationToken = default)
+    {
+        await RequireStaffAsync(actorUserId, cancellationToken);
+        if (age < RoadmapSkillCatalog.MinAge || age > RoadmapSkillCatalog.MaxAge)
+        {
+            throw new BadRequestException("Tuổi phải từ 6 đến 10.");
+        }
+
+        var skills = RoadmapSkillCatalog.ForAge(age);
+        return new RoadmapSkillCatalogDto
+        {
+            Age = age,
+            Domains = RoadmapSkillCatalog.DomainsForAge(age).Select(domain =>
+            {
+                var dto = RoadmapSkillDtos.Domain(domain);
+                dto.Skills = skills.Where(skill => skill.Domain == domain).Select(RoadmapSkillDtos.From).ToList();
+                return dto;
+            }).ToList()
+        };
     }
 
     /// <summary>Soạn bộ truyện mẫu: Moderator; Administrator chỉ khi không còn Moderator hoạt động (Luồng 5).</summary>

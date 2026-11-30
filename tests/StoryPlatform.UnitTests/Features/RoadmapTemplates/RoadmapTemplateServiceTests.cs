@@ -5,6 +5,8 @@ using StoryPlatform.Api.Controllers;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.Services;
 using StoryPlatform.Domain.Entities;
@@ -40,7 +42,11 @@ public class RoadmapTemplateServiceTests
         MainCategoryId = 5,
         ReadingLevelMin = 1,
         ReadingLevelMax = 3,
-        DefaultDaysPerStory = 2
+        DefaultDaysPerStory = 2,
+        TargetAge = 7,
+        Domain = "Thinking",
+        SkillCodes = ["Sequencing"],
+        OutcomeGoal = "Bé kể lại truyện đúng trình tự"
     };
 
     [Fact]
@@ -56,7 +62,7 @@ public class RoadmapTemplateServiceTests
         Assert.Equal("6-8", result.AgeBand);
         Assert.True(result.IsMine);
         Assert.False(result.CanSubmit);
-        Assert.Equal(6, result.Checks.Count);
+        Assert.Equal(11, result.Checks.Count);
         _h.Audit.Verify(audit => audit.LogAsync(
             Moderator, "RoadmapTemplateCreated", nameof(ReadingRoadmap), roadmap.Id,
             null, It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -99,12 +105,16 @@ public class RoadmapTemplateServiceTests
         var request = ValidRequest();
         request.Name = "Bộ mới";
         request.AgeBand = "9-10";
+        request.TargetAge = 9;
+        request.SkillCodes = ["Inconsistency"];
         request.MainCategoryId = 6;
 
         var result = await _sut.UpdateAsync(Moderator, 1, request);
 
         Assert.Equal("Bộ mới", result.Name);
         Assert.Equal("9-10", result.AgeBand);
+        Assert.Equal(9, result.TargetAge);
+        Assert.Equal(["Inconsistency"], result.Skills.Select(skill => skill.Code));
         Assert.Equal(6, result.MainCategory!.Id);
     }
 
@@ -216,8 +226,7 @@ public class RoadmapTemplateServiceTests
     [Fact]
     public async Task SubmitAsync_ValidRoadmap_QueuesLowPriorityItemAndHidesItFromCreator()
     {
-        var roadmap = _h.AddRoadmap(
-            1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, 10, 11);
+        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
         var before = DateTime.UtcNow;
 
         var result = await _sut.SubmitAsync(Moderator, 1);
@@ -236,17 +245,45 @@ public class RoadmapTemplateServiceTests
     }
 
     [Fact]
+    public async Task SubmitAsync_NotifiesOtherActiveModeratorsAfterQueueCommit()
+    {
+        _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
+        _h.AddUser(30, "inactive_moderator", UserRole.Moderator).Status = AccountStatus.Suspended;
+        _h.AddUser(31, "locked_moderator", UserRole.Moderator).LockedUntil = DateTime.UtcNow.AddHours(1);
+        var notice = new NotificationDto { Id = 90, Type = nameof(NotificationType.RoadmapTemplateReviewRequested) };
+        _h.Notifications.Setup(service => service.CreateStoredAsync(
+                OtherModerator, NotificationType.RoadmapTemplateReviewRequested,
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(notice);
+        var publisher = new Mock<INotificationRealtimePublisher>();
+        var sut = new RoadmapTemplateService(_h.UnitOfWork.Object,
+            new RoadmapSubmissionChecker(_h.UnitOfWork.Object), _queue, _h.Audit.Object,
+            notificationService: _h.Notifications.Object, notificationPublisher: publisher.Object);
+
+        var result = await sut.SubmitAsync(Moderator, 1);
+
+        _h.Notifications.Verify(service => service.CreateStoredAsync(
+            OtherModerator, NotificationType.RoadmapTemplateReviewRequested,
+            It.Is<string>(payload => payload.Contains($"\"itemId\":{result.ItemId}")
+                                     && payload.Contains("\"roadmapId\":1")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _h.Notifications.Verify(service => service.CreateStoredAsync(
+            It.Is<int>(id => id != OtherModerator), It.IsAny<NotificationType>(),
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        publisher.Verify(delivery => delivery.PublishAsync(
+            OtherModerator, notice, It.IsAny<CancellationToken>()), Times.Once);
+        _h.UnitOfWork.Verify(unit => unit.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task SubmitAsync_FailingChecksAndExistingOpenItem_DoNotChangeRoadmap()
     {
-        var roadmap = _h.AddRoadmap(
-            1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator);
-        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(Moderator, 1));
-        Assert.Equal(RoadmapTemplateStatus.Draft, roadmap.Status);
+        var empty = _h.AddRoadmap(
+            2, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator);
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(Moderator, 2));
+        Assert.Equal(RoadmapTemplateStatus.Draft, empty.Status);
 
-        _h.RoadmapItems.Add(new ReadingRoadmapItem
-        {
-            Id = 100, ReadingRoadmapId = 1, StoryId = 10, Position = 1
-        });
+        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
         _h.Items.Add(new ModerationItem
         {
             Id = 40,
@@ -262,8 +299,7 @@ public class RoadmapTemplateServiceTests
     [Fact]
     public async Task SubmitAsync_AuditFailure_RollsBackTransaction()
     {
-        _h.AddRoadmap(
-            1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, 10, 11);
+        _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
         _h.Audit.Setup(audit => audit.LogAsync(
                 It.IsAny<int?>(), "RoadmapTemplateSubmitted", It.IsAny<string>(), It.IsAny<int>(),
                 It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
@@ -354,6 +390,226 @@ public class RoadmapTemplateServiceTests
             RoadmapHarness.ParentId, new RoadmapListQueryDto { Group = RoadmapListGroup.Published }));
     }
 
+    private static SaveRoadmapRequestDto SkillRequest(
+        int? age = 8, string? domain = "Thinking", params string[] skills) => new()
+    {
+        Name = "Thám tử nhí",
+        MainCategoryId = 5,
+        ReadingLevelMin = 1,
+        ReadingLevelMax = 3,
+        DefaultDaysPerStory = 2,
+        TargetAge = age,
+        Domain = domain,
+        SkillCodes = skills.Length == 0 ? ["Inference", "CauseEffect"] : skills.ToList(),
+        OutcomeGoal = "  Bé tìm được manh mối  "
+    };
+
+    [Fact]
+    public async Task CreateAsync_SkillRoadmap_SavesAgeDomainSkillsGoalAndDerivesBand()
+    {
+        var dto = await _sut.CreateAsync(Moderator, SkillRequest());
+
+        var saved = _h.Roadmaps.Single(roadmap => roadmap.Id == dto.Id);
+        Assert.Equal(8, saved.TargetAge);
+        Assert.Equal(SkillDomain.Thinking, saved.Domain);
+        Assert.Equal(AgeBand.Age_6_8, saved.AgeBand);
+        Assert.Equal("Bé tìm được manh mối", saved.OutcomeGoal);
+        Assert.Equal(["CauseEffect", "Inference"],
+            _h.RoadmapSkills.Where(skill => skill.ReadingRoadmapId == dto.Id).Select(skill => skill.SkillCode).Order());
+        Assert.Equal("6-8", dto.AgeBand);
+        Assert.Equal(["Inference", "CauseEffect"], dto.Skills.Select(skill => skill.Code));
+        Assert.Equal("Thinking", dto.Domain!.Code);
+        Assert.Equal("Tư duy và suy luận", dto.Domain.Name);
+    }
+
+    [Theory]
+    [InlineData(null, "Thinking", "Inference", "Phải chọn tuổi mục tiêu từ 6 đến 10.")]
+    [InlineData(5, "Thinking", "Inference", "Phải chọn tuổi mục tiêu từ 6 đến 10.")]
+    [InlineData(11, "Thinking", "Inference", "Phải chọn tuổi mục tiêu từ 6 đến 10.")]
+    [InlineData(6, "ProblemSolving", "Inference", "Lĩnh vực không có kỹ năng cho bé 6 tuổi.")]
+    [InlineData(8, "Bogus", "Inference", "Lĩnh vực không có kỹ năng cho bé 8 tuổi.")]
+    [InlineData(8, "Thinking,Language", "Inference", "Lĩnh vực không có kỹ năng cho bé 8 tuổi.")]
+    [InlineData(8, null, "Inference", "Lĩnh vực không có kỹ năng cho bé 8 tuổi.")]
+    [InlineData(8, "Thinking", "Logic", "Kỹ năng không thuộc tuổi 8 và lĩnh vực Thinking: Logic.")]
+    [InlineData(8, "Thinking", "CharacterThought",
+        "Kỹ năng không thuộc tuổi 8 và lĩnh vực Thinking: CharacterThought.")]
+    [InlineData(8, "Thinking", "NoSuchSkill", "Kỹ năng không thuộc tuổi 8 và lĩnh vực Thinking: NoSuchSkill.")]
+    public async Task CreateAsync_InvalidSkillInput_Returns400WithExactMessage(
+        int? age, string? domain, string skill, string message)
+    {
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.CreateAsync(Moderator, SkillRequest(age, domain, skill)));
+
+        Assert.Equal(message, ex.Message);
+        Assert.Empty(_h.Roadmaps);
+    }
+
+    [Fact]
+    public async Task CreateAsync_NoSkills_Returns400()
+    {
+        var request = SkillRequest();
+        request.SkillCodes = [" ", ""];
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
+
+        Assert.Equal("Phải chọn ít nhất một kỹ năng mục tiêu.", ex.Message);
+    }
+
+    [Fact]
+    public async Task CreateAsync_AgeBandDisagreesWithTargetAge_Returns400()
+    {
+        var request = SkillRequest();
+        request.AgeBand = "9-10";
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
+
+        Assert.Equal("Độ tuổi không khớp tuổi mục tiêu.", ex.Message);
+    }
+
+    [Fact]
+    public async Task CreateAsync_OutcomeGoalOver500Characters_Returns400_And500IsAccepted()
+    {
+        var request = SkillRequest();
+        request.OutcomeGoal = new string('a', 501);
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
+        Assert.Equal("Mục tiêu đầu ra tối đa 500 ký tự.", ex.Message);
+
+        request.OutcomeGoal = new string('a', 500);
+        Assert.Equal(500, (await _sut.CreateAsync(Moderator, request)).OutcomeGoal!.Length);
+    }
+
+    [Fact]
+    public async Task UpdateAsync_ReplacesSkillsAndDeduplicatesCodes()
+    {
+        var created = await _sut.CreateAsync(Moderator, SkillRequest());
+
+        await _sut.UpdateAsync(Moderator, created.Id, SkillRequest(8, "Thinking", "MainIdea", "MainIdea"));
+
+        Assert.Equal(["MainIdea"],
+            _h.RoadmapSkills.Where(skill => skill.ReadingRoadmapId == created.Id).Select(skill => skill.SkillCode));
+    }
+
+    [Fact]
+    public async Task GetSkillsAsync_Age8_GroupsSkillsByDomain_AndRejectsOutOfRangeAge()
+    {
+        var dto = await _sut.GetSkillsAsync(Moderator, 8);
+
+        Assert.Equal(8, dto.Age);
+        Assert.Equal(["Language", "Thinking", "SocialEmotional"], dto.Domains.Select(domain => domain.Code));
+        Assert.Equal(["Inference", "CauseEffect", "MainIdea"], dto.Domains[1].Skills.Select(skill => skill.Code));
+        Assert.Equal("A", dto.Domains[1].Skills[0].ScoringMode);
+        Assert.Equal(["InferenceQuestion"], dto.Domains[1].Skills[0].InteractionTypes);
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.GetSkillsAsync(Moderator, 5));
+        Assert.Equal("Tuổi phải từ 6 đến 10.", ex.Message);
+        await Assert.ThrowsAsync<ForbiddenException>(() => _sut.GetSkillsAsync(RoadmapHarness.ParentId, 8));
+    }
+
+    private ReadingRoadmap SkillDraft() => _h.AddRoadmap(
+        1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, [],
+        8, SkillDomain.Thinking, ["Inference", "CauseEffect"]);
+
+    [Fact]
+    public async Task SetItemsAsync_SavesPhaseAndFocus_AndReportsFocusReady()
+    {
+        SkillDraft();
+        _h.AddReadyInteraction(10, ListeningInteractionType.InferenceQuestion, 8);
+
+        var dto = await _sut.SetItemsAsync(Moderator, 1, new SetRoadmapItemsRequestDto
+        {
+            Items =
+            [
+                new RoadmapItemInputDto
+                {
+                    StoryId = 10, Phase = "Familiarize", FocusInteractionType = "InferenceQuestion"
+                },
+                new RoadmapItemInputDto { StoryId = 11 }
+            ]
+        });
+
+        var saved = _h.RoadmapItems.Where(item => item.ReadingRoadmapId == 1).OrderBy(item => item.Position).ToList();
+        Assert.Equal(RoadmapPhase.Familiarize, saved[0].Phase);
+        Assert.Equal(ListeningInteractionType.InferenceQuestion, saved[0].FocusInteractionType);
+        Assert.Null(saved[1].Phase);
+        Assert.Null(saved[1].FocusInteractionType);
+        Assert.True(dto.Stories[0].FocusReady);
+        Assert.Equal("Familiarize", dto.Stories[0].Phase);
+        Assert.False(dto.Stories[1].FocusReady);
+    }
+
+    [Fact]
+    public async Task SetItemsAsync_BadPhaseOrFocusOutsideRoadmapSkills_Returns400()
+    {
+        SkillDraft();
+
+        var bad = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetItemsAsync(Moderator, 1,
+            new SetRoadmapItemsRequestDto { Items = [new RoadmapItemInputDto { StoryId = 10, Phase = "Later" }] }));
+        Assert.Equal("Giai đoạn hoặc tương tác trọng tâm không hợp lệ: 10.", bad.Message);
+
+        var notAType = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetItemsAsync(Moderator, 1,
+            new SetRoadmapItemsRequestDto
+                { Items = [new RoadmapItemInputDto { StoryId = 10, FocusInteractionType = "7" }] }));
+        Assert.Equal("Giai đoạn hoặc tương tác trọng tâm không hợp lệ: 10.", notAType.Message);
+
+        var outside = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetItemsAsync(Moderator, 1,
+            new SetRoadmapItemsRequestDto
+                { Items = [new RoadmapItemInputDto { StoryId = 10, FocusInteractionType = "TrueFalse" }] }));
+        Assert.Equal("Tương tác trọng tâm không thuộc kỹ năng của bộ: 10.", outside.Message);
+        Assert.Empty(_h.RoadmapItems);
+    }
+
+    [Fact]
+    public async Task ListCandidatesAsync_WithTargetAge_ReturnsReadyTypesAndFiltersByType()
+    {
+        _h.AddReadyInteraction(10, ListeningInteractionType.InferenceQuestion, 8);
+        _h.AddReadyInteraction(11, ListeningInteractionType.SceneTitle, 8);
+        _h.AddReadyInteraction(11, ListeningInteractionType.CauseEffect, 7);
+
+        var all = await _sut.ListCandidatesAsync(Moderator, new CandidateQueryDto { TargetAge = 8 });
+        Assert.Equal(["InferenceQuestion"], all.Items.Single(candidate => candidate.StoryId == 10).ReadyInteractionTypes);
+        Assert.Equal(["SceneTitle"], all.Items.Single(candidate => candidate.StoryId == 11).ReadyInteractionTypes);
+        Assert.DoesNotContain(all.Items, candidate => candidate.StoryId == 12);
+
+        var filtered = await _sut.ListCandidatesAsync(Moderator,
+            new CandidateQueryDto { TargetAge = 8, InteractionType = "SceneTitle" });
+        Assert.Equal([11], filtered.Items.Select(candidate => candidate.StoryId));
+        Assert.Equal(1, filtered.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListCandidatesAsync_InvalidAgeOrType_Returns400()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.ListCandidatesAsync(Moderator, new CandidateQueryDto { TargetAge = 12 }));
+        var needsAge = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.ListCandidatesAsync(Moderator, new CandidateQueryDto { InteractionType = "SceneTitle" }));
+        Assert.Equal("Phải chọn tuổi mục tiêu để lọc theo loại tương tác.", needsAge.Message);
+        var badType = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.ListCandidatesAsync(Moderator, new CandidateQueryDto { TargetAge = 8, InteractionType = "Nope" }));
+        Assert.Equal("Loại tương tác không hợp lệ.", badType.Message);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_StoryWithoutReadyFocusInteraction_IsBlockedWithTheStoryIds()
+    {
+        _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
+        _h.Interactions.RemoveAll(x => x.StoryVersionId == 13);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(Moderator, 1));
+
+        Assert.Contains("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: 13.", ex.Message);
+    }
+
+    [Fact]
+    public async Task GetAsync_SkillReadyRoadmap_CanSubmitDespiteEvidenceWarning()
+    {
+        _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, Moderator);
+
+        var dto = await _sut.GetAsync(Moderator, 1);
+
+        Assert.True(dto.CanSubmit);
+        Assert.Contains(dto.Checks, check => check.Code == "enough_evidence" && check.IsWarning && !check.Passed);
+    }
+
     [Fact]
     public void Controller_IsRestrictedToStaffAndWriteEndpointsRequireTemplateAuthors()
     {
@@ -366,7 +622,8 @@ public class RoadmapTemplateServiceTests
         Assert.Equal("Moderator,Administrator", authorize!.GrantedRoles());
         Assert.Equal(new[]
         {
-            "Archive", "Clone", "Create", "Get", "List", "ListCandidates", "SetItems", "Submit", "Update",
+            "Archive", "Clone", "Create", "Get", "GetSkills", "List", "ListCandidates", "SetItems", "Submit",
+            "Update",
             "Withdraw"
         }, methods.Select(method => method.Name));
         Assert.All(methods.Where(method => method.Name is

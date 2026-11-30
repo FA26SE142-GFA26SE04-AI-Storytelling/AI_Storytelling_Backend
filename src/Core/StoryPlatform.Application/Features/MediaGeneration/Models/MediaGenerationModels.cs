@@ -88,6 +88,8 @@ public sealed record MediaGenerationProgress(
     public int? ConfirmedByUserId { get; init; }
     public DateTime? ConfirmedAt { get; init; }
     public IReadOnlyList<MediaGenerationIssue> Issues { get; init; } = [];
+    public IReadOnlyList<ListeningMediaIssue> ListeningIssues { get; init; } = [];
+    public string? FailureMessage { get; init; }
     public string MediaMode { get; init; } = "auto";
     /// <summary>Số ảnh / số lần audio đã sinh lại và giới hạn của truyện; frontend khoá nút khi Remaining = 0.</summary>
     public StoryPlatform.Application.Features.PlanBenefits.DTOs.RegenerationCounterDto? ImageRegeneration { get; init; }
@@ -98,6 +100,9 @@ public sealed record MediaGenerationProgress(
 /// <summary>Current package diagnostics only; no provider response, prompt or storage URL.</summary>
 public sealed record MediaGenerationIssue(int SceneId, int SceneIndex, int AssetId, string Type,
     int TargetId, int ItemNumber, string Status, string ErrorCode, int AttemptCount, DateTime? NextRetryAt);
+
+public sealed record ListeningMediaIssue(int InteractionId, string InteractionType, int? SceneIndex,
+    int AssetId, int? OptionId, string? AudioPartKey, string Status, string ErrorCode, string Message);
 
 public sealed record MediaReadinessResult(
     bool IsReady,

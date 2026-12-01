@@ -132,6 +132,34 @@ public sealed class ListeningInteractionRulesAge7Tests
     // ---- Làm theo hành động nhân vật ----
     [Fact] public void FollowAction_Valid() => Assert.Empty(Codes(Base(T.FollowAction), Ctx(T.FollowAction)));
 
+    private static ListeningOptionDraft FollowResult() =>
+        new() { Text = "cửa hang có bác Gấu", ImageDescription = "Cửa hang có bác Gấu đứng trong rừng", Role = ListeningOptionRole.Result };
+
+    // Dữ liệu mẫu chung đã có sẵn một ảnh kết quả; bỏ nó đi để mỗi test tự đặt số ảnh kết quả mình cần.
+    private static ListeningOptionDraft[] WithoutResult(ListeningInteractionDraft item) =>
+        item.Options.Where(o => o.Role != ListeningOptionRole.Result).ToArray();
+
+    [Fact]
+    public void FollowAction_WithOneResultPicture_Valid()
+    {
+        var item = Base(T.FollowAction);
+        Assert.Empty(Codes(item with { Options = [.. WithoutResult(item), FollowResult()] }, Ctx(T.FollowAction)));
+    }
+
+    [Fact]
+    public void FollowAction_TwoResultPictures_Rejected()
+    {
+        var item = Base(T.FollowAction);
+        Assert.Contains("OPTION_COUNT_INVALID", Codes(item with { Options = [.. WithoutResult(item), FollowResult(), FollowResult() with { Text = "cửa hang có bụi cây" }] }, Ctx(T.FollowAction)));
+    }
+
+    [Fact]
+    public void FollowAction_ResultMarkedCorrect_Rejected()
+    {
+        var item = Base(T.FollowAction);
+        Assert.Contains("MATCH_RULE_INVALID", Codes(item with { Options = [.. WithoutResult(item), FollowResult() with { IsMatch = true }] }, Ctx(T.FollowAction)));
+    }
+
     [Fact]
     public void FollowAction_NoTarget_Rejected()
     {

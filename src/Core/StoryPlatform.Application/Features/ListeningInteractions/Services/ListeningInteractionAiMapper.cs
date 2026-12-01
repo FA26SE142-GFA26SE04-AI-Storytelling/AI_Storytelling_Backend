@@ -136,7 +136,8 @@ public static class ListeningInteractionAiMapper
             Options = (x.Items ?? []).Select(s => new ListeningOptionDraft
             { Text = s.Name, IsMatch = s.IsCorrect, ImageDescription = s.ImageDescription, Role = ListeningOptionRole.Item })
                 .Concat(x.Target is null ? [] : [new ListeningOptionDraft
-                { Text = x.Target.Name, ImageDescription = x.Target.ImageDescription, Role = ListeningOptionRole.Target }]).ToArray()
+                { Text = x.Target.Name, ImageDescription = x.Target.ImageDescription, Role = ListeningOptionRole.Target }])
+                .Concat(FollowActionResult(x)).ToArray()
         }).ToArray(),
         ListeningInteractionType.SentenceBuilder => (response.SentenceBuilders ?? []).Select(x => new ListeningInteractionDraft
         {
@@ -255,6 +256,18 @@ public static class ListeningInteractionAiMapper
     };
 
     // Chỉ nhận đúng tên kiểu ("Emotion"), không nhận số; sai thì để null cho rules báo SCHEMA_INVALID.
+    /// <summary>Ảnh kết quả của Làm theo lời (đích đã có đúng vật); không có mô tả thì không tạo, bé thấy cách hiện cũ.</summary>
+    private static IEnumerable<ListeningOptionDraft> FollowActionResult(FollowActionItemDto item)
+    {
+        var description = item.Target?.ResultImageDescription;
+        var correct = (item.Items ?? []).FirstOrDefault(s => s.IsCorrect);
+        if (item.Target is null || correct is null || string.IsNullOrWhiteSpace(description)) yield break;
+        yield return new ListeningOptionDraft
+        {
+            Text = $"{item.Target.Name} có {correct.Name}", ImageDescription = description.Trim(), Role = ListeningOptionRole.Result
+        };
+    }
+
     private static CheckpointKind? ParseKind(string? kind) =>
         Enum.GetValues<CheckpointKind>().Cast<CheckpointKind?>()
             .FirstOrDefault(k => string.Equals(k.ToString(), kind, StringComparison.OrdinalIgnoreCase));

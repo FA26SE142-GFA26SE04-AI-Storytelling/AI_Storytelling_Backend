@@ -23,7 +23,7 @@ public sealed partial class StoryReviewService
     public async Task<ListeningReviewDto> GetListeningForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default)
     {
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
-        var dto = ToListeningReviewDto(storyId, version.Id, await InspectListeningAsync(story, version, cancellationToken));
+        var dto = await BuildListeningReviewAsync(story, version, cancellationToken);
         var packageReviewed = await _unitOfWork.Repository<StoryAuthoringOperation>().ExistsAsync(
             x => x.StoryId == storyId && x.StoryVersionId == version.Id && x.Kind == "package-confirm", cancellationToken);
         return dto with { Reviewed = dto.Reviewed || packageReviewed };
@@ -160,7 +160,16 @@ public sealed partial class StoryReviewService
         await _listening.RetireMediaAsync([interaction.Id], options.Select(x => x.Id).ToArray(), cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         _reviewCompletionStore?.ClearListeningReviewed(storyId, version.Id);
-        return ToListeningReviewDto(storyId, version.Id, await InspectListeningAsync(story, version, cancellationToken));
+        return await BuildListeningReviewAsync(story, version, cancellationToken);
+    }
+
+    private async Task<ListeningReviewDto> BuildListeningReviewAsync(Story story, StoryVersion version, CancellationToken ct)
+    {
+        var state = await InspectListeningAsync(story, version, ct);
+        // Một lần tra cảnh cho cả bản, tránh N+1 khi gắn SceneIndex vào từng tương tác.
+        var sceneIndexes = (await _unitOfWork.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct))
+            .ToDictionary(x => x.Id, x => x.SceneIndex);
+        return ToListeningReviewDto(story.Id, version.Id, state, sceneIndexes);
     }
 
     private static JsonElement? ReviewLayout(string? json)
@@ -270,7 +279,8 @@ public sealed partial class StoryReviewService
         return new(true, scopes.FirstOrDefault(), new(items, issues), null) { Scopes = scopes };
     }
 
-    private ListeningReviewDto ToListeningReviewDto(int storyId, int versionId, ListeningReviewState state) => new()
+    private ListeningReviewDto ToListeningReviewDto(
+        int storyId, int versionId, ListeningReviewState state, IReadOnlyDictionary<int, int> sceneIndexes) => new()
     {
         StoryId = storyId,
         VersionId = versionId,
@@ -280,9 +290,9 @@ public sealed partial class StoryReviewService
                 .Select(s => $"Tuổi {s.TargetAge}: {s.Plan.ShortfallReason}")) : null,
         Reviewed = _reviewCompletionStore?.IsListeningReviewed(storyId, versionId) ?? false,
         Plan = state.Scopes.SelectMany(s => s.Plan.Items.Select(p => new ListeningPlanItemDto { TargetAge = s.TargetAge, Type = p.Type.ToString(), Count = p.Count, Zones = p.Zones })).ToList(),
-        Items = state.Inspection?.Items.OrderBy(x => x.Interaction.TargetAge).Select(ToListeningItemDto).ToList() ?? [],
+        Items = state.Inspection?.Items.OrderBy(x => x.Interaction.TargetAge).Select(x => ToListeningItemDto(x, sceneIndexes)).ToList() ?? [],
         AgeSets = state.Inspection?.Items.Where(x => x.Interaction.TargetAge.HasValue).GroupBy(x => x.Interaction.TargetAge!.Value)
-            .OrderBy(x => x.Key).Select(g => new ListeningAgeSetReviewDto(g.Key, g.Select(ToListeningItemDto).ToList())).ToList() ?? [],
+            .OrderBy(x => x.Key).Select(g => new ListeningAgeSetReviewDto(g.Key, g.Select(x => ToListeningItemDto(x, sceneIndexes)).ToList())).ToList() ?? [],
         Issues = ListeningIssues(state).ToList()
     };
 
@@ -292,9 +302,12 @@ public sealed partial class StoryReviewService
             : state.Inspection?.Issues.Select(i => new ListeningIssueDto
                 { Code = i.Code, Type = i.Type?.ToString(), ItemIndex = i.ItemIndex, Field = i.Field }) ?? [];
 
-    internal static ListeningInteractionReviewDto ToListeningItemDto(ListeningSavedItem item) => new()
+    internal static ListeningInteractionReviewDto ToListeningItemDto(
+        ListeningSavedItem item, IReadOnlyDictionary<int, int>? sceneIndexes = null) => new()
     {
         Id = item.Interaction.Id,
+        SceneIndex = sceneIndexes is not null && item.Interaction.StorySceneId is { } sceneId
+            && sceneIndexes.TryGetValue(sceneId, out var sceneIndex) ? sceneIndex : null,
         TargetAge = item.Interaction.TargetAge,
         BlankIndex = item.Interaction.BlankIndex,
         Type = item.Interaction.Type.ToString(),

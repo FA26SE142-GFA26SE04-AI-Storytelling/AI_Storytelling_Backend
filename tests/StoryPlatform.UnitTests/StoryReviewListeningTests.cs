@@ -311,6 +311,38 @@ public sealed class StoryReviewListeningTests
         Assert.Equal(StoryStatus.ContentReview, uow.Items<Story>().Single().Status);
     }
 
+    [Fact]
+    public async Task PublishedLearningPreview_NotPublishedCreatorStory_IsNotFound()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        var story = uow.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.Status = StoryStatus.Ready;
+        story.IsPublished = false;
+        await Assert.ThrowsAsync<NotFoundException>(() => Build(uow).Service.GetPublishedLearningPreviewAsync(1));
+    }
+
+    [Fact]
+    public async Task PublishedLearningPreview_PublishedLearningStory_ReturnsQuizAndListeningWithSceneIndex()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        var story = uow.Items<Story>().Single();
+        CreatorGenerationTestContext.Configure(story, uow.Items<StoryGenerationRequest>().Single());
+        story.Status = StoryStatus.Ready;
+        story.IsPublished = true;
+        uow.Seed(new StoryScene { Id = 1, StoryVersionId = 1, SceneIndex = 3 });
+        var first = uow.Items<ListeningInteraction>().First(x => !x.IsDeleted && x.TargetAge != null);
+        first.StorySceneId = 1;
+
+        var dto = await Build(uow).Service.GetPublishedLearningPreviewAsync(1);
+
+        Assert.NotNull(dto.Quiz);
+        Assert.Equal(3, dto.Quiz!.Items.Count);
+        Assert.NotNull(dto.Listening);
+        Assert.Equal(3, dto.Listening!.Items.Single(x => x.Id == first.Id).SceneIndex);
+    }
+
     private static (StoryReviewService Service, InMemoryReviewCompletionStore Store, InMemoryProposalCache Cache) Build(
         StoryReviewServiceTests.FakeUnitOfWork uow)
     {

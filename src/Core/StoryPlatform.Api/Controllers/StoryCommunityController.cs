@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.StoryReview.DTOs;
+using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Application.Features.Stories.DTOs;
 using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Api.Authorization;
@@ -18,10 +20,13 @@ public class StoryCommunityController : BaseApiController
     private readonly IStoryService _storyService;
     private readonly IMediaGenerationService _mediaService;
 
-    public StoryCommunityController(IStoryService storyService, IMediaGenerationService mediaService)
+    private readonly IStoryReviewService _reviewService;
+
+    public StoryCommunityController(IStoryService storyService, IMediaGenerationService mediaService, IStoryReviewService reviewService)
     {
         _storyService = storyService;
         _mediaService = mediaService;
+        _reviewService = reviewService;
     }
 
     /// <summary>Danh sách truyện Creator đã công khai, có lọc, phân trang và lượt xem/yêu thích; orderBy = views | favorites.</summary>
@@ -50,5 +55,14 @@ public class StoryCommunityController : BaseApiController
     {
         var package = await _mediaService.GetPublishedCreatorPackageAsync(id, cancellationToken);
         return HandleResult(package, "Lấy tranh và giọng đọc thành công.");
+    }
+
+    /// <summary>Tương tác lúc nghe và câu đố (chỉ đọc) của một truyện Creator đã công khai.</summary>
+    [HttpGet("{id:int}/learning")]
+    public async Task<ActionResult<ApiResponse<CommunityLearningPreviewDto>>> GetStoryLearning(
+        int id, CancellationToken cancellationToken)
+    {
+        var preview = await _reviewService.GetPublishedLearningPreviewAsync(id, cancellationToken);
+        return HandleResult(preview, "Lấy tương tác và câu đố thành công.");
     }
 }

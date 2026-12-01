@@ -395,7 +395,7 @@ public sealed class CreatorManualLearningService(
         var items = inspection.Items
             .Where(x => x.Interaction.TargetAge == targetAge)
             .OrderBy(x => x.Interaction.AnchorOffset)
-            .Select(StoryReviewService.ToListeningItemDto)
+            .Select(item => StoryReviewService.ToListeningItemDto(item))
             .ToList();
         var issues = inspection.Issues.Select(i => new ListeningIssueDto
         {

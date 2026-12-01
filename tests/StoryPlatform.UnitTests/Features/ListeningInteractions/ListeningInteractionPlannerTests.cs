@@ -87,6 +87,34 @@ public sealed class ListeningInteractionPlannerTests
     }
 
     [Fact]
+    public void Age8_ReadingAlongPrefersTheBlockWithAtLeastFourDialogueLines()
+    {
+        var story = new StoryBlockParser().Parse(string.Join("\n\n", new[]
+        {
+            "Minh mang chậu đậu ra sân.",
+            "Lan chạy sang xem cây.",
+            "Lan hỏi: “Cậu tưới chưa?” Minh đáp: “Mình quên rồi.”",
+            "Nhưng Minh mải chơi nên đất khô nứt.",
+            "Lan hỏi: “Cây sao thế?” Minh đáp: “Cây khát nước.” Lan nói: “Mình tưới ngay nhé.” Minh gật: “Cảm ơn cậu nhiều.”",
+            "Hai bạn tưới nước thật chậm.",
+            "Chiều đến lá đậu ngẩng lên."
+        }));
+        var plan = ListeningInteractionPlanner.Create(8, story);
+        var reading = plan.Items.Single(x => x.Type == T.AlternateReading).Zones.Single();
+        var fourLines = story.Single(b => ListeningInteractionPlanner.DialogueLineCount(b.Text) >= 4).BlockId;
+        Assert.Contains(fourLines, reading);
+        Assert.Equal(4, ListeningInteractionPlanner.DialogueLineCount(story.Single(b => b.BlockId == fourLines).Text));
+    }
+
+    [Fact]
+    public void Age8_ReadingAlongStillWorksWhenNoBlockHasFourDialogueLines()
+    {
+        var plan = ListeningInteractionPlanner.Create(8, Story(6));
+        var reading = plan.Items.Single(x => x.Type == T.AlternateReading).Zones.Single();
+        Assert.Contains(reading[0], plan.DialogueBlockIds);
+    }
+
+    [Fact]
     public void Age10_OneJourney_AdviceExplainsTwoJourneysAndShortStoryAdviceNamesSixParagraphs()
     {
         var plan = ListeningInteractionPlanner.Create(10, Story(6));

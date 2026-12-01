@@ -95,7 +95,7 @@ public sealed class ChildListeningServiceAge8Tests
         Assert.Equal(3, first.ClueSpans!.Count);
         Assert.Null(first.CorrectOptionId);
         Assert.Null(first.Explanation);
-        Assert.Equal("Nhìn kỹ lại nhé.", first.Feedback);
+        Assert.Equal("Em hãy nhìn kĩ lại nhé.", first.Feedback);
         Assert.DoesNotContain("sai", first.Feedback!, StringComparison.OrdinalIgnoreCase);
 
         var second = await Submit(91, new() { OptionId = 910 });

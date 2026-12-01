@@ -29,7 +29,7 @@ public sealed class ListeningAudioPartsTests
             TargetAge = 7, Prompt = "Tìm bác Gấu", MatchFeedback = "Con tìm giỏi quá!" };
         var parts = ListeningAudioParts.For(interaction, []);
         Assert.Contains(parts, x => x.PartKey == ListeningAudioParts.Prompt);
-        Assert.Contains(parts, x => x.PartKey == ListeningAudioParts.RetryLookClose && x.Text == "Nhìn kỹ lại nhé.");
+        Assert.Contains(parts, x => x.PartKey == ListeningAudioParts.RetryLookClose && x.Text == "Em hãy nhìn kĩ lại nhé.");
     }
 
     [Fact]

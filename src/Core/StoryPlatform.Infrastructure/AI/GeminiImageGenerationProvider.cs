@@ -169,11 +169,17 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         return message;
     }
 
+    // Tránh tranh bị nhân đôi nhân vật hoặc đồ vật (hai chú vịt, hai chiếc diều…) khi truyện chỉ có một.
+    internal const string SingleSubjectPolicy =
+        "Draw every named character and every important object exactly ONCE. Never duplicate, clone, mirror or add look-alike copies of a character or object, " +
+        "and add no extra characters or animals that are not in the description. Show several of the same thing only when the description explicitly says so.";
+
     private static string BuildPrompt(SceneSpecification spec, ImageGenerationOptions options)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Child-friendly storybook illustration. Avoid any unsafe content for children aged 6-12.");
         sb.AppendLine(IllustrationTextPolicy.Instruction);
+        sb.AppendLine(SingleSubjectPolicy);
         sb.AppendLine($"People policy: {options.PersonGeneration}. Do not depict children in unsafe, sexualized, or exploitative situations.");
         sb.AppendLine("--- Story media context: preserve character appearance, style and safety across all beats ---");
         sb.AppendLine(ProviderMediaContextSerializer.Serialize(spec.MediaContext));
@@ -199,6 +205,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         }
         sb.AppendLine("--- Mandatory final image constraint ---");
         sb.AppendLine(IllustrationTextPolicy.Instruction);
+        sb.AppendLine(SingleSubjectPolicy);
         return sb.ToString();
     }
 

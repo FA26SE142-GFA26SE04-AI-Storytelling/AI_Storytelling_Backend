@@ -42,7 +42,7 @@ public static class ListeningAudioParts
         RetryLook => "Bé nhìn lại tranh nhé.",
         RetryArrow => "Đi theo mũi tên nhé.",
         Unclear => "Mình nghe chưa rõ, mình đọc lại nhé.",
-        RetryLookClose => "Nhìn kỹ lại nhé.",
+        RetryLookClose => "Em hãy nhìn kĩ lại nhé.",
         RetryHear => "Nghe lạ quá, mình thử lại nhé.",
         RetryTry => "Bé thử lại nhé.",
         TooLong => "Đoạn còn dài quá, mình bỏ bớt một câu nữa nhé.",

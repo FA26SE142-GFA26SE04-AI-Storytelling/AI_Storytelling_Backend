@@ -42,6 +42,8 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
         var pageSize = Math.Clamp(query.PageSize, 1, ChildReadingPolicy.MaxPageSize);
 
         var age = RoadmapAge.ToText(child.AgeBand);
+        // Cả bé và truyện đều có tuổi cụ thể thì so theo tuổi; thiếu một bên thì so theo nhóm tuổi.
+        int? childAge = child.Age;
         var source = query.Source?.Trim().ToLowerInvariant();
         var search = query.Search?.Trim().ToLowerInvariant();
         var wantMine = source != LibrarySource;
@@ -66,9 +68,9 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
             story => !story.IsDeleted
                      && story.Status == StoryStatus.Ready
                      && story.ArchivedAt == null
-                     && (story.AgeBand == age || selectedIds.Contains(story.Id))
                      && ((wantMine && ((story.Scope == StoryScope.Parent && story.ChildProfileId == childProfileId) || selectedIds.Contains(story.Id)))
-                         || (wantLibrary && story.Scope == StoryScope.Creator && story.IsPublished && story.AgeBand == age))
+                         || (wantLibrary && story.Scope == StoryScope.Creator && story.IsPublished
+                             && (childAge != null && story.TargetAge != null ? story.TargetAge == childAge : story.AgeBand == age)))
                      && (search == null || search == string.Empty
                          || (story.Title != null && story.Title.ToLower().Contains(search))),
             orderBy: stories => stories.OrderByDescending(story => story.CreatedAt).ThenByDescending(story => story.Id),

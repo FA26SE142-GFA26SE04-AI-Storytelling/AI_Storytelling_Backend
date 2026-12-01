@@ -192,9 +192,10 @@ public partial class ChildRoadmapService : IChildRoadmapService
         ChildProfile target, Story story, CancellationToken cancellationToken)
     {
         var warnings = new List<string>();
-        if (story.AgeBand != StoryPlatform.Application.Features.RoadmapTemplates.RoadmapAge.ToText(target.AgeBand))
+        if (!StoryPlatform.Application.Features.RoadmapTemplates.RoadmapAge.Matches(story, target))
         {
-            warnings.Add($"Truyện dành cho nhóm {story.AgeBand} tuổi, khác nhóm tuổi của bé. Đã giao theo lựa chọn của phụ huynh.");
+            var storyAge = story.TargetAge.HasValue && target.Age.HasValue ? $"{story.TargetAge} tuổi" : $"nhóm {story.AgeBand} tuổi";
+            warnings.Add($"Truyện dành cho {storyAge}, khác độ tuổi của bé. Đã giao theo lựa chọn của phụ huynh.");
         }
         if (story.Scope == StoryScope.Parent
             && story.ChildProfileId.HasValue

@@ -2961,6 +2961,16 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<bool?>("IsMatch")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsRedo")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsSuperseded")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<int>("ListeningInteractionId")
                         .HasColumnType("integer");
 
@@ -5469,6 +5479,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<int?>("TargetAge")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Title")
                         .HasMaxLength(200)

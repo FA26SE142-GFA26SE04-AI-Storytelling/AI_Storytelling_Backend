@@ -190,6 +190,41 @@ public sealed class ChildListeningContentTests
         Assert.DoesNotContain("IsMatch", Json(dto));
     }
 
+    private ListeningInteraction FollowActionWithResult()
+    {
+        var interaction = Add7(33, ListeningInteractionType.FollowAction, 1, x => { x.Prompt = "Bé giúp Thỏ nhé"; x.CharacterName = "Thỏ"; });
+        Option(330, 33, 1, "bác Gấu", isMatch: true);
+        Option(331, 33, 2, "bụi cây");
+        Option(332, 33, 3, "cửa hang");
+        Option(333, 33, 4, "cửa hang có bác Gấu");
+        _h.ListeningOptions.Single(x => x.Id == 330).Role = ListeningOptionRole.Item;
+        _h.ListeningOptions.Single(x => x.Id == 331).Role = ListeningOptionRole.Item;
+        _h.ListeningOptions.Single(x => x.Id == 332).Role = ListeningOptionRole.Target;
+        _h.ListeningOptions.Single(x => x.Id == 333).Role = ListeningOptionRole.Result;
+        _h.AddListeningMedia(interaction);
+        return interaction;
+    }
+
+    [Fact]
+    public async Task Age7FollowAction_ReturnsTheResultPicture_AndKeepsItOutOfTheItems()
+    {
+        FollowActionWithResult();
+        var dto = (await Content()).Scenes[1].Interaction!;
+        Assert.Equal(["bác Gấu", "bụi cây"], dto.ActionItems!.Select(x => x.Name));
+        Assert.Equal("cửa hang", dto.ActionTarget!.Name);
+        Assert.Equal("picture-333.png", dto.ActionResultImageUrl);
+    }
+
+    [Fact]
+    public async Task Age7FollowAction_StillShownWithoutAResultPicture()
+    {
+        FollowActionWithResult();
+        _h.Assets.RemoveAll(x => x.Type == MediaType.ListeningImage && x.ListeningInteractionOptionId == 333);
+        var dto = (await Content()).Scenes[1].Interaction!;
+        Assert.Equal("cửa hang", dto.ActionTarget!.Name);
+        Assert.Null(dto.ActionResultImageUrl);
+    }
+
     [Fact]
     public async Task Age7FollowAction_HiddenWhenAnyCardPictureIsMissing()
     {

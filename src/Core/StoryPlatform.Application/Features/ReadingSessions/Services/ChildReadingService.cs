@@ -448,7 +448,7 @@ public class ChildReadingService : IChildReadingService
                 option => interactionIds.Contains(option.ListeningInteractionId) && !option.IsDeleted, cancellationToken: ct);
         IReadOnlyList<ListeningInteractionAttempt> attempts = interactionIds.Count == 0 ? [] :
             await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
-                attempt => attempt.ReadingSessionId == sessionId && !attempt.IsDeleted, cancellationToken: ct);
+                attempt => attempt.ReadingSessionId == sessionId && !attempt.IsDeleted && !attempt.IsSuperseded, cancellationToken: ct);
         var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);
         if (profile is null || profile.IsDeleted) throw new NotFoundException("Hồ sơ trẻ", childProfileId);
         var childAge = ListeningAgeSets.AgeFor(profile.Age);

@@ -138,6 +138,14 @@ public sealed class ChildReadingController : ControllerBase
         return Ok(ApiResponse<ListeningAttemptResultDto>.Ok(result));
     }
 
+    /// <summary>Bé nghe lại cảnh và muốn làm lại tương tác: mở một vòng làm mới, giữ lịch sử, vòng mới không tính điểm.</summary>
+    [HttpPost("sessions/{sessionId:int}/listening/{interactionId:int}/replay")]
+    public async Task<IActionResult> ReplayListening(int sessionId, int interactionId, CancellationToken ct)
+    {
+        await _listening.ReplayAsync(ChildId, sessionId, interactionId, ct);
+        return NoContent();
+    }
+
     /// <summary>Ghi bước đọc âm/vẽ của tương tác chữ cái.</summary>
     [HttpPatch("sessions/{sessionId:int}/listening/{interactionId:int}/steps")]
     public async Task<IActionResult> SaveListeningSteps(int sessionId, int interactionId,

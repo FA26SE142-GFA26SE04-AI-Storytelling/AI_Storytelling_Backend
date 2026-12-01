@@ -47,6 +47,28 @@ public class ChildStoryBrowseServiceTests
     }
 
     [Fact]
+    public async Task SearchAsync_LibraryStory_MatchesTheChildsSpecificAge_NotJustTheBand()
+    {
+        AddCreatorStory(21, "Đúng tuổi").TargetAge = 6;
+        AddCreatorStory(22, "Tuổi khác cùng nhóm").TargetAge = 8;
+        AddCreatorStory(23, "Chưa có tuổi cụ thể");
+
+        var page = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto { Source = "library" });
+
+        Assert.Equal(new[] { 21, 23 }, page.Items.Select(i => i.StoryId).OrderBy(id => id));
+    }
+
+    [Fact]
+    public async Task SearchAsync_OwnStoryOfAnotherAge_StaysListed()
+    {
+        _h.Stories.Single(x => x.Id == 10).TargetAge = 5;
+
+        var page = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto { Source = "mine" });
+
+        Assert.Contains(page.Items, i => i.StoryId == 10);
+    }
+
+    [Fact]
     public async Task SearchAsync_HidesAnotherChildsPrivateStory()
     {
         _h.Stories.Add(new Story

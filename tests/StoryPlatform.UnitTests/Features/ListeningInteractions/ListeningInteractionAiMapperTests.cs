@@ -32,6 +32,36 @@ public sealed class ListeningInteractionAiMapperTests
         Assert.Equal([1, 2, 3], draft.Options.Select(x => x.CorrectOrder));
     }
 
+    private static StoryPlatform.Contracts.AI.Responses.GenerateListeningInteractionResponse FollowActionResponse(string? resultImage) => new()
+    {
+        FollowActions = [new StoryPlatform.Contracts.AI.Models.FollowActionItemDto
+        {
+            AfterBlockId = "P4", CharacterName = "Thỏ", Question = "Bé giúp Thỏ nhé",
+            Items = [new("bác Gấu", true, "Bác Gấu"), new("bụi cây", false, "Bụi cây")],
+            Target = new("cửa hang", "Cửa hang", resultImage)
+        }]
+    };
+
+    [Fact]
+    public void FollowAction_WithAResultDescription_AddsAResultPictureOption()
+    {
+        var draft = Assert.Single(ListeningInteractionAiMapper.ToDrafts(FollowActionResponse("Cửa hang có bác Gấu đứng trước"), T.FollowAction));
+        var result = Assert.Single(draft.Options, option => option.Role == ListeningOptionRole.Result);
+        Assert.Equal("Cửa hang có bác Gấu đứng trước", result.ImageDescription);
+        Assert.Equal("cửa hang có bác Gấu", result.Text);
+        Assert.False(result.IsMatch);
+        Assert.Equal(1, draft.Options.Count(option => option.Role == ListeningOptionRole.Target));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void FollowAction_WithoutAResultDescription_HasNoResultOption(string? description)
+    {
+        var draft = Assert.Single(ListeningInteractionAiMapper.ToDrafts(FollowActionResponse(description), T.FollowAction));
+        Assert.DoesNotContain(draft.Options, option => option.Role == ListeningOptionRole.Result);
+    }
+
     [Fact]
     public void Age7Fixture_PassesAllRules()
     {
@@ -46,6 +76,27 @@ public sealed class ListeningInteractionAiMapperTests
             var errors = mapped.Errors.Concat(ListeningInteractionRules.Validate(mapped.Items, context)).ToArray();
             Assert.True(errors.Length == 0, $"{item.Type}: {string.Join(';', errors.Select(x => $"{x.Code}@{x.Field}"))}");
         }
+    }
+
+    [Fact]
+    public void SentenceBuilder_request_lists_only_heard_verbatim_sentences_of_three_to_eight_words()
+    {
+        var request = ListeningInteractionAiMapper.BuildRequest("age7", T.SentenceBuilder, 1, AgeBand.Age_6_8, "vi",
+            "Story", "Lesson", S.Blocks, ["P2"], [], [["P2", "P3"]], [], [], targetAge: 7);
+
+        // P2 có hai câu thoại (bỏ vì có ngoặc kép); P3 chỉ có câu 12 chữ; P4 trở đi chưa nghe tới vùng này.
+        Assert.Equal(
+            [("P1", "Thỏ con đi lạc vào rừng."), ("P1", "Trời bắt đầu tối."), ("P2", "Thỏ nghe tiếng sột soạt sau bụi cây.")],
+            request.AllowedSentences.Select(x => (x.BlockId, x.Text)));
+        Assert.All(request.AllowedSentences, x =>
+        {
+            Assert.InRange(ListeningInteractionRules.CountWords(x.Text), 3, ListeningInteractionRules.SentenceMaxWords);
+            Assert.Contains(x.Text, S.Block(x.BlockId).Text);
+        });
+
+        var other = ListeningInteractionAiMapper.BuildRequest("age7", T.TrueFalse, 1, AgeBand.Age_6_8, "vi",
+            "Story", "Lesson", S.Blocks, [], [], [["P2"]], [], [], targetAge: 7);
+        Assert.Empty(other.AllowedSentences);
     }
 
     [Fact]

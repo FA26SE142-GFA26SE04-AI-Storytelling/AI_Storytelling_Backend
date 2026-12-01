@@ -8,6 +8,39 @@ namespace StoryPlatform.UnitTests;
 public sealed partial class MediaGenerationServiceTests
 {
     [Fact]
+    public async Task Progress_identifies_failed_listening_audio_by_interaction_and_part()
+    {
+        var store = Seed();
+        var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var scene = store.Items<StoryScene>().First();
+        store.Seed(new ListeningInteraction
+        {
+            Id = 72, StoryVersionId = 10, StorySceneId = scene.Id,
+            Type = ListeningInteractionType.RelationshipMap, TargetAge = 9
+        });
+        store.Seed(new MediaAsset
+        {
+            Id = 900, StoryVersionId = 10, ListeningInteractionId = 72,
+            AudioPartKey = "relation:0", Type = MediaType.ListeningAudio,
+            Status = MediaStatus.Failed, IsCurrent = true,
+            LastValidationReason = "MEDIA_STORAGE_UPLOAD_INVALID"
+        });
+
+        var progress = await service.GetProgressAsync(1, 1);
+
+        var issue = Assert.Single(progress.ListeningIssues);
+        Assert.Equal(72, issue.InteractionId);
+        Assert.Equal("RelationshipMap", issue.InteractionType);
+        Assert.Equal(scene.SceneIndex, issue.SceneIndex);
+        Assert.Equal("relation:0", issue.AudioPartKey);
+        Assert.Equal("MEDIA_STORAGE_UPLOAD_INVALID", issue.ErrorCode);
+        Assert.Contains("Sơ đồ quan hệ nhân vật", issue.Message);
+        Assert.Contains("giải thích mối quan hệ 1", issue.Message);
+        Assert.Equal(issue.Message, progress.FailureMessage);
+    }
+
+    [Fact]
     public async Task Progress_identifies_failed_image_and_audio_by_scene_and_item_number()
     {
         var store = Seed();

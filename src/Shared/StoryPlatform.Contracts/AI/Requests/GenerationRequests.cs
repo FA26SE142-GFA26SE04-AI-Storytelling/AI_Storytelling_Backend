@@ -139,6 +139,8 @@ public sealed record GenerateListeningInteractionRequest
     public IReadOnlyList<string> DialogueBlockIds { get; init; } = [];
     /// <summary>AllowedBlockIds[i] = blocks item i may be placed after (empty for event ordering).</summary>
     public IReadOnlyList<IReadOnlyList<string>> AllowedBlockIds { get; init; } = [];
+    /// <summary>SentenceBuilder only: verbatim sentences the item must choose from; empty for other types.</summary>
+    public IReadOnlyList<ListeningSentenceDto> AllowedSentences { get; init; } = [];
     public IReadOnlyList<ListeningPreviousErrorDto> PreviousErrors { get; init; } = [];
 }
 

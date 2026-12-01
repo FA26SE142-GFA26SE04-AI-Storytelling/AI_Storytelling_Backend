@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -19,6 +20,12 @@ public sealed record PublicVersionSnapshot(
     IReadOnlyList<ListeningInteraction> Listening,
     IReadOnlyList<ListeningInteractionOption> ListeningOptions)
 {
+    /// <summary>Tuổi đã ghim của truyện Creator tự viết ở chế độ học tập (chỉ tương tác của tuổi này được duyệt/so sánh); null với truyện khác.</summary>
+    public static int? ManualListeningAge(Story? story) =>
+        story is { Scope: StoryScope.Creator, Source: StorySource.Manual, OutputMode: StoryOutputMode.Learning } ||
+        CreatorManualListeningService.UsesLegacyListening(story)
+            ? story?.ListeningTargetAge : null;
+
     public static async Task<PublicVersionSnapshot> LoadAsync(
         IUnitOfWork unitOfWork,
         StoryVersion version,
@@ -43,9 +50,13 @@ public sealed record PublicVersionSnapshot(
         var vocabulary = (await unitOfWork.Repository<StoryVocabulary>().FindAsync(
                 word => word.StoryVersionId == versionId, cancellationToken: cancellationToken))
             .OrderBy(word => word.Id).ToList();
+        var story = await unitOfWork.Repository<Story>().FirstOrDefaultAsync(
+            x => x.Id == version.StoryId, cancellationToken: cancellationToken);
+        var manualAge = ManualListeningAge(story);
         // Bỏ các dòng đã xoá mềm khi dựng nội dung để duyệt.
         var listening = (await unitOfWork.Repository<ListeningInteraction>().FindAsync(
-                interaction => interaction.StoryVersionId == versionId && !interaction.IsDeleted,
+                interaction => interaction.StoryVersionId == versionId && !interaction.IsDeleted &&
+                    (manualAge == null || interaction.TargetAge == manualAge),
                 cancellationToken: cancellationToken))
             .OrderBy(interaction => interaction.AnchorOffset).ToList();
         var listeningIds = listening.Select(interaction => interaction.Id).ToList();

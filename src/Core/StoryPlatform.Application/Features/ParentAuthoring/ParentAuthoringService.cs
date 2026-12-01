@@ -109,6 +109,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             var age = child is null ? request.AgeBand ?? story.AgeBand : child.AgeBand == AgeBand.Age_9_10 ? "9-10" : "6-8";
             if (age is not ("6-8" or "9-10")) throw new BadRequestException("AGE_BAND_INVALID");
             if (story.AgeBand != age) { story.AgeBand = age; story.AudienceRevision++; }
+            if (child is not null) story.TargetAge = child.Age;
             story.WritingPurpose = request.Purpose ?? story.WritingPurpose;
             if ((await CurrentAsync(id, ct))?.MediaState.MediaPackageRevision > 0) story.Status = StoryStatus.Draft;
             story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");

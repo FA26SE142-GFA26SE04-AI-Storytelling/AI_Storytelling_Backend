@@ -81,6 +81,9 @@ public sealed record ListeningStoryInfoDto
 
 public sealed record ListeningBlockDto(string BlockId, string Text);
 
+/// <summary>Câu nguyên văn Core cho phép AI chọn (ghép câu): đã nghe tới vùng neo và nằm trong giới hạn chữ.</summary>
+public sealed record ListeningSentenceDto(string BlockId, string Text);
+
 /// <summary>Only the error codes of the previous attempt are sent back, never the generated text.</summary>
 public sealed record ListeningPreviousErrorDto(string Code, int? ItemIndex, string? Field);
 
@@ -209,7 +212,7 @@ public sealed record TrueFalseItemDto
 }
 
 public sealed record FollowActionItemOptionDto(string Name, bool IsCorrect, string ImageDescription);
-public sealed record FollowActionTargetDto(string Name, string ImageDescription);
+public sealed record FollowActionTargetDto(string Name, string ImageDescription, string? ResultImageDescription = null);
 public sealed record FollowActionItemDto
 {
     public string? AfterBlockId { get; init; }

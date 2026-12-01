@@ -104,6 +104,27 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task ProcessNext_RelationshipAudio_UsesStorageSafePathAndPreservesPartKey()
+    {
+        var uow = Seed();
+        uow.Seed(new ListeningInteraction
+        {
+            Id = 72, StoryVersionId = 10, TargetAge = 9, Type = ListeningInteractionType.RelationshipMap,
+            AnchorOffset = FirstBlockEnd, MatchFeedback = "Đúng rồi!",
+            RelationsJson = """{"edges":[{"from":0,"to":1,"accepted":[0],"evidence":"An giúp Bình.","explanation":"An giúp Bình."}]}"""
+        });
+        var storage = new RecordingMediaStorage();
+
+        Assert.True((await Create(uow, storage: storage).RunPackageAsync()).Success);
+
+        var relationAudio = uow.Items<MediaAsset>().Single(x => x.AudioPartKey == "relation:0");
+        Assert.Equal(MediaStatus.Ready, relationAudio.Status);
+        Assert.Contains(storage.UploadedPaths, path =>
+            path.Contains("/listening-72-i-relation-0-asset-", StringComparison.Ordinal) &&
+            !path.Contains(':'));
+    }
+
+    [Fact]
     public async Task ProcessNext_LiteralCheckpoint_GeneratesPictureForEveryOption()
     {
         var uow = Seed();
@@ -256,6 +277,25 @@ public sealed partial class MediaGenerationServiceTests
         uow.Items<Story>().Single().ListeningTargetAge = 6;
         uow.Items<ListeningInteraction>().Single(x => x.Id == 70).TargetAge = 6;
         Assert.Empty((await new MediaReadinessService(uow).CheckAsync(10, null)).MissingListeningMedia);
+    }
+
+    [Fact]
+    public async Task Readiness_RequiresListeningMediaForCreatorManualStory()
+    {
+        var uow = Seed();
+        Assert.True((await Create(uow).RunPackageAsync()).Success);
+        var story = uow.Items<Story>().Single();
+        story.Source = StorySource.Manual;
+        story.Scope = StoryScope.Creator;
+        story.ExperienceMode = "listening";
+        story.AgeBand = "6-8";
+        story.ListeningTargetAge = 6;
+
+        var result = await new MediaReadinessService(uow).CheckAsync(10, null);
+
+        Assert.False(result.IsReady);
+        Assert.Contains("age:6:listening-set", result.MissingListeningMedia);
+        Assert.DoesNotContain("age:7:listening-set", result.MissingListeningMedia);
     }
 
     [Fact]

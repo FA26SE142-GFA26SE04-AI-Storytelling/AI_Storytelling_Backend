@@ -55,9 +55,10 @@ public static partial class ListeningInteractionRules
     {
         var items = item.Options.Where(o => o.Role == ListeningOptionRole.Item).ToArray();
         var targets = item.Options.Where(o => o.Role == ListeningOptionRole.Target).ToArray();
-        if (targets.Length != 1 || items.Length is < 2 or > 3 || item.Options.Any(o => o.Role == ListeningOptionRole.None) || HasDuplicateText(item))
+        var results = item.Options.Where(o => o.Role == ListeningOptionRole.Result).ToArray();
+        if (targets.Length != 1 || items.Length is < 2 or > 3 || results.Length > 1 || item.Options.Any(o => o.Role == ListeningOptionRole.None) || HasDuplicateText(item))
             errors.Add(new("OPTION_COUNT_INVALID", index, "options"));
-        if (items.Count(o => o.IsMatch) != 1 || targets.Any(o => o.IsMatch)) errors.Add(new("MATCH_RULE_INVALID", index, "options"));
+        if (items.Count(o => o.IsMatch) != 1 || targets.Any(o => o.IsMatch) || results.Any(o => o.IsMatch)) errors.Add(new("MATCH_RULE_INVALID", index, "options"));
         for (var j = 0; j < item.Options.Count; j++)
             if (string.IsNullOrWhiteSpace(item.Options[j].ImageDescription)) errors.Add(new("SCHEMA_INVALID", index, $"options[{j}].imageDescription"));
         if (string.IsNullOrWhiteSpace(item.CharacterName) || !AppearsBefore(context.Content, item.CharacterName, item.AnchorOffset))

@@ -394,6 +394,9 @@
   "ChildReadingController.SaveFreeAnswer#POST sessions/{sessionId:int}/free-answer/{interactionId:int}": [
     "child"
   ],
+  "ChildReadingController.ReplayListening#POST sessions/{sessionId:int}/listening/{interactionId:int}/replay": [
+    "child"
+  ],
   "ChildReadingController.SaveListeningSteps#PATCH sessions/{sessionId:int}/listening/{interactionId:int}/steps": [
     "child"
   ],
@@ -672,12 +675,30 @@
     "Moderator",
     "User"
   ],
+  "CreatorAuthoringController.GenerateLearningListening#POST {storyId:int}/manual/learning/listening/{type}/generate": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.GenerateLearningQuiz#POST {storyId:int}/manual/learning/quiz/generate": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.GenerateLearningVocabulary#POST {storyId:int}/manual/learning/vocabulary/generate": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.GenerateListening#POST {storyId:int}/manual/listening/{type}": [
+    "ContentCreator"
+  ],
   "CreatorAuthoringController.Get#GET {storyId:int}": [
     "Administrator",
     "ContentCreator",
     "CreatorApplicant",
     "Moderator",
     "User"
+  ],
+  "CreatorAuthoringController.GetLearningPackage#GET {storyId:int}/manual/learning": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.ListeningStatus#GET {storyId:int}/manual/listening": [
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Mine#GET ": [
     "Administrator",
@@ -713,6 +734,15 @@
     "CreatorApplicant",
     "Moderator",
     "User"
+  ],
+  "CreatorAuthoringController.UpdateLearningQuiz#PUT {storyId:int}/manual/learning/quiz": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.UpdateLearningVocabulary#PUT {storyId:int}/manual/learning/vocabulary": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.UpdateTargetAge#PUT {storyId:int}/target-age": [
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Version#GET {storyId:int}/content/versions/{versionId:int}": [
     "Administrator",

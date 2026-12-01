@@ -352,6 +352,8 @@ public static class ChildListeningContent
                 ImageUrl = ListeningMediaRequirements.FindImage(assets, target.Id)?.Url,
                 AudioUrl = ListeningMediaRequirements.FindAudio(assets, interaction.Id, target.Id, ListeningAudioParts.Text)?.Url
             };
+            var result = own.FirstOrDefault(option => option.Role == ListeningOptionRole.Result);
+            if (result is not null) dto.ActionResultImageUrl = ListeningMediaRequirements.FindImage(assets, result.Id)?.Url;
             return dto;
         }
         if (interaction.Type == ListeningInteractionType.SentenceBuilder)

@@ -97,6 +97,10 @@ public sealed class VertexAIGeminiClient : ILlmClient
         if (schemaName is "story_content" or "refined_story_content" or "content_safety" ||
             schemaName.StartsWith("listening_", StringComparison.Ordinal))
             config.HttpOptions.RetryOptions = new HttpRetryOptions { Attempts = 1 };
+        // Unbounded thinking made story writing take 35-90s+ (5k-12k thought tokens) and exhaust Core's
+        // per-call budget (90s content/refine, 30s safety). Low thinking keeps these calls well inside it.
+        if (schemaName is "story_content" or "refined_story_content" or "content_safety")
+            config.ThinkingConfig = new ThinkingConfig { ThinkingLevel = ThinkingLevel.Low };
         if (IsSensitiveSchema(schemaName))
         {
             // SDK defaults to five attempts. Core owns the overall deadline; a retry is an explicit new operation.

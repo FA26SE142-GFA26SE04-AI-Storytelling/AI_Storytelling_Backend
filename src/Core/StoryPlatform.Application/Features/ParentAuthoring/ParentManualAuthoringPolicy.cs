@@ -41,6 +41,7 @@ public sealed class ParentManualAuthoringPolicy(IUnitOfWork uow, IChildProfileAc
         story.WritingPurpose = context.Purpose ?? "free";
         if (string.IsNullOrWhiteSpace(story.Title)) story.Title = "Truyện của gia đình";
         if (child is null) return;
+        story.TargetAge = child.Age;
         var age = child.AgeBand == AgeBand.Age_9_10 ? "9-10" : "6-8";
         if (story.Language != child.Language || story.AgeBand != age)
             throw new BadRequestException("CHILD_CONTEXT_MISMATCH");

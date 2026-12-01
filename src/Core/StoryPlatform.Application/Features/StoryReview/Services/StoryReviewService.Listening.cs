@@ -302,10 +302,12 @@ public sealed partial class StoryReviewService
             : state.Inspection?.Issues.Select(i => new ListeningIssueDto
                 { Code = i.Code, Type = i.Type?.ToString(), ItemIndex = i.ItemIndex, Field = i.Field }) ?? [];
 
-    private static ListeningInteractionReviewDto ToListeningItemDto(ListeningSavedItem item, IReadOnlyDictionary<int, int> sceneIndexes) => new()
+    internal static ListeningInteractionReviewDto ToListeningItemDto(
+        ListeningSavedItem item, IReadOnlyDictionary<int, int>? sceneIndexes = null) => new()
     {
         Id = item.Interaction.Id,
-        SceneIndex = item.Interaction.StorySceneId is { } sceneId && sceneIndexes.TryGetValue(sceneId, out var sceneIndex) ? sceneIndex : null,
+        SceneIndex = sceneIndexes is not null && item.Interaction.StorySceneId is { } sceneId
+            && sceneIndexes.TryGetValue(sceneId, out var sceneIndex) ? sceneIndex : null,
         TargetAge = item.Interaction.TargetAge,
         BlankIndex = item.Interaction.BlankIndex,
         Type = item.Interaction.Type.ToString(),

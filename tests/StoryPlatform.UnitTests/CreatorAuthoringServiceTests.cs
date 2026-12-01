@@ -20,6 +20,142 @@ namespace StoryPlatform.UnitTests;
 public sealed class CreatorAuthoringServiceTests
 {
     [Theory]
+    [InlineData(7, 2, "learning", "6-8", StoryOutputMode.Learning)]
+    [InlineData(10, 4, "learning", "9-10", StoryOutputMode.Learning)]
+    [InlineData(6, 1, "reading_media_only", "6-8", StoryOutputMode.ReadingMediaOnly)]
+    public async Task CreateDraft_DerivesAgeBandAndPersistsAgeLevelAndOutputMode(
+        int age, int readingLevel, string outputMode, string expectedBand, StoryOutputMode expectedMode)
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        {
+            AgeBand = string.Empty,
+            Age = age,
+            ReadingLevel = readingLevel,
+            OutputMode = outputMode,
+            ExperienceMode = "combined"
+        });
+        Assert.Equal(expectedBand, draft.AgeBand);
+        Assert.Equal(age, draft.Age);
+        Assert.Equal(readingLevel, draft.ReadingLevel);
+        Assert.Equal(outputMode, draft.OutputMode);
+        var entity = Assert.Single(store.Items<Story>());
+        Assert.Equal(age, entity.ListeningTargetAge);
+        Assert.Equal(readingLevel, entity.ReadingLevel);
+        Assert.Equal(expectedMode, entity.OutputMode);
+    }
+
+    [Theory]
+    [InlineData("6-8", 9, "learning", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("9-10", 8, "learning", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("6-8", null, "learning", "MANUAL_AGE_REQUIRED")]
+    public async Task CreateDraft_RejectsInvalidAgeOrMissingAgeForLearning(
+        string band, int? age, string outputMode, string code)
+    {
+        var store = new Store();
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => store.Service.CreateDraftAsync(1,
+            NewDraft(Guid.NewGuid().ToString()) with { AgeBand = band, Age = age, OutputMode = outputMode }));
+        Assert.Equal(code, error.Message);
+        Assert.Empty(store.Items<Story>());
+    }
+
+    [Theory]
+    [InlineData("6-8", 7, "listening", 7)]
+    [InlineData("9-10", 10, "combined", 10)]
+    [InlineData("6-8", null, "reading", null)]
+    public async Task CreateDraft_PinsAgeForListeningModes(string band, int? age, string mode, int? expected)
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = band, Age = age, ExperienceMode = mode });
+        Assert.Equal(expected, draft.Age);
+        Assert.Equal(expected, Assert.Single(store.Items<Story>()).ListeningTargetAge);
+    }
+
+    [Fact]
+    public async Task CreateDraft_ReadingMode_StillStoresTheSpecificTargetAge()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 7, ExperienceMode = "reading" });
+        var story = Assert.Single(store.Items<Story>());
+        Assert.Equal(7, story.TargetAge);
+        Assert.Null(story.ListeningTargetAge);
+        Assert.Equal(7, draft.Age);
+    }
+
+    [Fact]
+    public async Task UpdateTargetAge_NarrowsInsideTheApprovedBand()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 6, ExperienceMode = "reading" });
+        store.Items<Story>().Single().TargetAge = null;
+
+        var updated = await store.Service.UpdateTargetAgeAsync(1, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = 8 });
+
+        Assert.Equal(8, updated.Age);
+        var story = Assert.Single(store.Items<Story>());
+        Assert.Equal(8, story.TargetAge);
+        Assert.Equal("6-8", story.AgeBand);
+    }
+
+    [Theory]
+    [InlineData("6-8", 9)]
+    [InlineData("9-10", 8)]
+    public async Task UpdateTargetAge_RejectsAgeOutsideTheBand(string band, int age)
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = band, Age = band == "6-8" ? 6 : 10, ExperienceMode = "reading" });
+        var before = store.Items<Story>().Single().TargetAge;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            store.Service.UpdateTargetAgeAsync(1, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = age }));
+
+        Assert.Equal("CREATOR_AUDIENCE_INVALID", error.Message);
+        Assert.Equal(before, store.Items<Story>().Single().TargetAge);
+    }
+
+    [Fact]
+    public async Task UpdateTargetAge_IsLockedWhenTheStoryHasItsOwnListeningAge()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 7, ExperienceMode = "listening" });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            store.Service.UpdateTargetAgeAsync(1, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = 8 }));
+
+        Assert.Equal("TARGET_AGE_LOCKED", error.Message);
+        Assert.Equal(7, store.Items<Story>().Single().TargetAge);
+    }
+
+    [Fact]
+    public async Task UpdateTargetAge_OfAnotherCreatorsStory_IsNotFound()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 7, ExperienceMode = "reading" });
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            store.Service.UpdateTargetAgeAsync(2, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = 8 }));
+    }
+
+    [Theory]
+    [InlineData("6-8", 9, "listening", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("9-10", 8, "combined", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("6-8", null, "listening", "MANUAL_AGE_REQUIRED")]
+    public async Task CreateDraft_RejectsBadAge(string band, int? age, string mode, string code)
+    {
+        var store = new Store();
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => store.Service.CreateDraftAsync(1,
+            NewDraft(Guid.NewGuid().ToString()) with { AgeBand = band, Age = age, ExperienceMode = mode }));
+        Assert.Equal(code, error.Message);
+        Assert.Empty(store.Items<Story>());
+    }
+
+    [Theory]
     [InlineData(GenerationJobStatus.Pending)]
     [InlineData(GenerationJobStatus.Processing)]
     public async Task ManualPhase5BlocksSaveImportAndRestoreUntilJobTerminates(GenerationJobStatus status)

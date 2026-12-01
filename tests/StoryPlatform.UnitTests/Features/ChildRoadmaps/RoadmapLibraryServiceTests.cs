@@ -347,7 +347,13 @@ public class RoadmapLibraryServiceTests
     {
         Published();
         var story = _h.Stories.Single(existing => existing.Id == 10);
-        if (problem == "wrong-age") story.AgeBand = "9-10";
+        if (problem == "wrong-age")
+        {
+            story.AgeBand = "9-10";
+            // Truyện riêng của chính bé không bị lọc tuổi, nên đổi thành truyện thư viện.
+            story.Scope = StoryScope.Creator;
+            story.ChildProfileId = null;
+        }
         if (problem == "too-long")
         {
             _h.AddPolicy(Child, 100);

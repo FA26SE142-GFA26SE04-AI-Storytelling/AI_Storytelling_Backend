@@ -175,6 +175,33 @@ public sealed class ChildListeningServiceTests
     }
 
     [Fact]
+    public async Task Replay_OpensANewRoundKeepsHistoryAndMarksTheRedoAttempts()
+    {
+        PictureSearchSet();
+        var first = await Submit(7, new() { X = 0.5, Y = 0.6 });
+        Assert.True(first.Completed);
+        // Đã xong thì gửi lại trả kết quả cũ, không ghi thêm lượt.
+        await Submit(7, new() { X = 0.5, Y = 0.6 });
+        Assert.Single(_h.ListeningAttempts);
+
+        await _sut.ReplayAsync(ReadingHarness.Child, _session.Id, 7);
+        var original = Assert.Single(_h.ListeningAttempts);
+        Assert.True(original.IsSuperseded);
+        Assert.False(original.IsRedo);
+
+        var again = await Submit(7, new() { X = 0.5, Y = 0.6 });
+        Assert.True(again.Completed);
+        Assert.Equal(2, _h.ListeningAttempts.Count);
+        var redo = _h.ListeningAttempts.Last();
+        Assert.True(redo.IsRedo);
+        Assert.False(redo.IsSuperseded);
+
+        // Vòng mới cũng chỉ ghi một lần.
+        await Submit(7, new() { X = 0.5, Y = 0.6 });
+        Assert.Equal(2, _h.ListeningAttempts.Count);
+    }
+
+    [Fact]
     public async Task Age7PictureSearch_TapJustOutsideBox_UsesTouchPadding()
     {
         PictureSearchSet();

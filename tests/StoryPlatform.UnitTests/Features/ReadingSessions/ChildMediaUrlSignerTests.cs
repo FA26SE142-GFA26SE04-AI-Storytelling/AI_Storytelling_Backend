@@ -95,6 +95,37 @@ public class ChildMediaUrlSignerTests
         Assert.Equal("https://signed/908/praise.wav", content.ReadAloudPractice.PraiseAudioUrl);
     }
 
+    [Fact]
+    public async Task Signs_age_9_cards_nodes_lines_and_scene_pictures()
+    {
+        var card = (string path) => new ReadingInteractionOptionDto { AudioUrl = path };
+        var interaction = new ReadingInteractionDto
+        {
+            EditSentences = [card("908/edit.wav")],
+            Reasons = [card("908/reason.wav")],
+            Outcomes = [card("908/outcome.wav")],
+            Cards = [card("908/relation.wav")],
+            Nodes = [new ReadingMapNodeDto(1, "Na", "908/node.png", "908/node.wav")],
+            Lines = [new ReadingLineDto { AudioUrl = "908/line.wav" }],
+            Effects = [new ReadingPairCardDto { AudioUrl = "908/effect.wav" }],
+            Causes = [new ReadingPairCardDto { AudioUrl = "908/cause.wav" }],
+            SceneImageUrl = "908/scene-picture.png"
+        };
+        var content = new ReadingContentDto { Scenes = [new ReadingSceneDto { Interaction = interaction }] };
+
+        await ((Application.Features.ReadingSessions.Interfaces.IChildMediaUrlSigner)_sut).SignAsync(content, CancellationToken.None);
+
+        Assert.Equal("https://signed/908/edit.wav", interaction.EditSentences![0].AudioUrl);
+        Assert.Equal("https://signed/908/reason.wav", interaction.Reasons![0].AudioUrl);
+        Assert.Equal("https://signed/908/outcome.wav", interaction.Outcomes![0].AudioUrl);
+        Assert.Equal("https://signed/908/relation.wav", interaction.Cards![0].AudioUrl);
+        Assert.Equal(("https://signed/908/node.png", "https://signed/908/node.wav"), (interaction.Nodes![0].ImageUrl, interaction.Nodes[0].AudioUrl));
+        Assert.Equal("https://signed/908/line.wav", interaction.Lines![0].AudioUrl);
+        Assert.Equal("https://signed/908/effect.wav", interaction.Effects![0].AudioUrl);
+        Assert.Equal("https://signed/908/cause.wav", interaction.Causes![0].AudioUrl);
+        Assert.Equal("https://signed/908/scene-picture.png", interaction.SceneImageUrl);
+    }
+
     [Theory]
     [InlineData("908/practice.wav")]
     [InlineData("908/praise.wav")]

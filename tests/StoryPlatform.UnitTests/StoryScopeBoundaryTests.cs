@@ -99,6 +99,30 @@ public sealed class StoryScopeBoundaryTests
     }
 
     [Fact]
+    public async Task StoryList_FiltersBySpecificAge_AndKeepsSameBandStoriesWithoutAge()
+    {
+        var rows = new[]
+        {
+            new Story { Id = 1, AuthorUserId = 7, Scope = StoryScope.Parent, AgeBand = "6-8", TargetAge = 7 },
+            new Story { Id = 2, AuthorUserId = 7, Scope = StoryScope.Parent, AgeBand = "6-8", TargetAge = 8 },
+            new Story { Id = 3, AuthorUserId = 7, Scope = StoryScope.Parent, AgeBand = "6-8", TargetAge = null },
+            new Story { Id = 4, AuthorUserId = 7, Scope = StoryScope.Parent, AgeBand = "9-10", TargetAge = null },
+        };
+
+        var result = await Service(PagedStoryRepo(rows)).GetStoriesAsync(new StoryFilterRequestDto { TargetAge = 7 });
+
+        Assert.Equal(new[] { 1, 3 }, result.Items.Select(item => item.Id).OrderBy(id => id));
+        Assert.Equal(7, result.Items.Single(item => item.Id == 1).TargetAge);
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(11)]
+    public async Task StoryList_RejectsAgeOutsideSixToTen(int age) =>
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            Service(PagedStoryRepo()).GetStoriesAsync(new StoryFilterRequestDto { TargetAge = age }));
+
+    [Fact]
     public async Task CommunityList_WithCache_SameFilterServedFromCache()
     {
         var cache = new InMemoryAppCache();

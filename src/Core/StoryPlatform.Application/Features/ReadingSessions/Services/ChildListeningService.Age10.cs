@@ -33,7 +33,8 @@ public partial class ChildListeningService
         var attempt = new ListeningInteractionAttempt
         {
             ReadingSessionId = context.Session.Id, ChildProfileId = context.Session.ChildProfileId,
-            ListeningInteractionId = interaction.Id, AttemptedAt = DateTime.UtcNow
+            ListeningInteractionId = interaction.Id, AttemptedAt = DateTime.UtcNow,
+            IsRedo = context.HasEarlierRound
         };
         if (interaction.Type == ListeningInteractionType.LogicPuzzle)
         {

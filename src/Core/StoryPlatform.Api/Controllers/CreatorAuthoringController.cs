@@ -4,8 +4,13 @@ using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.CreatorAuthoring.Interfaces;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Api.Authorization;
 using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Domain.Enums;
+using Microsoft.AspNetCore.RateLimiting;
+using StoryPlatform.Api.Extensions;
 
 namespace StoryPlatform.Api.Controllers;
 
@@ -13,6 +18,24 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/creator/stories")]
 public sealed class CreatorAuthoringController(ICreatorAuthoringService service) : BaseApiController
 {
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("{storyId:int}/manual/listening")]
+    public async Task<ActionResult<ApiResponse<ManualListeningStatusDto>>> ListeningStatus(int storyId,
+        [FromServices] CreatorManualListeningService listening, CancellationToken ct) =>
+        Ok(ApiResponse<ManualListeningStatusDto>.Ok(await listening.GetStatusAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/listening/{type}")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<ManualListeningStatusDto>>> GenerateListening(int storyId, string type,
+        [FromServices] CreatorManualListeningService listening, CancellationToken ct)
+    {
+        if (!Enum.TryParse<ListeningInteractionType>(type, true, out var parsed) || !Enum.IsDefined(parsed))
+            throw new BadRequestException("LISTENING_TYPE_INVALID");
+        return Ok(ApiResponse<ManualListeningStatusDto>.Ok(
+            await listening.GenerateAsync(GetCurrentUserId(), storyId, parsed, ct)));
+    }
+
     /// <summary>Chốt bản thủ công và xếp hàng Phase 5 ảnh/audio; không duyệt công khai.</summary>
     [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/confirm-content")]
@@ -39,9 +62,58 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> Get(int storyId, CancellationToken ct) =>
         Ok(ApiResponse<CreatorDraftDto>.Ok(await service.GetDraftAsync(GetCurrentUserId(), storyId, ct)));
 
+    /// <summary>Đặt tuổi cụ thể của truyện; chỉ trong nhóm tuổi đã duyệt, không đổi nhóm tuổi.</summary>
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPut("{storyId:int}/target-age")]
+    public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> UpdateTargetAge(int storyId, UpdateCreatorTargetAgeRequest request, CancellationToken ct) =>
+        Ok(ApiResponse<CreatorDraftDto>.Ok(await service.UpdateTargetAgeAsync(GetCurrentUserId(), storyId, request, ct)));
+
     [HttpPost("{storyId:int}/manual/versions")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Save(int storyId, SaveCreatorContentRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.SaveContentAsync(GetCurrentUserId(), storyId, request, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("{storyId:int}/manual/learning")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GetLearningPackage(
+        int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GetPackageAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/learning/vocabulary/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningVocabulary(
+        int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateVocabularyAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPut("{storyId:int}/manual/learning/vocabulary")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> UpdateLearningVocabulary(
+        int storyId, UpdateManualVocabularyRequestDto request, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.UpdateVocabularyAsync(GetCurrentUserId(), storyId, request, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/learning/quiz/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningQuiz(
+        int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateQuizAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPut("{storyId:int}/manual/learning/quiz")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> UpdateLearningQuiz(
+        int storyId, UpdateManualQuizRequestDto request, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.UpdateQuizAsync(GetCurrentUserId(), storyId, request, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/learning/listening/{type}/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningListening(
+        int storyId, string type, [FromServices] CreatorManualLearningService learning, CancellationToken ct)
+    {
+        if (!Enum.TryParse<ListeningInteractionType>(type, true, out var parsed) || !Enum.IsDefined(parsed))
+            throw new BadRequestException("LISTENING_TYPE_INVALID");
+        return Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateListeningAsync(GetCurrentUserId(), storyId, parsed, ct)));
+    }
 
     [HttpGet("{storyId:int}/content/versions")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<CreatorVersionDto>>>> Versions(int storyId, CancellationToken ct) =>

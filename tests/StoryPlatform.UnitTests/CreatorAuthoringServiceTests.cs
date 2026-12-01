@@ -60,6 +60,32 @@ public sealed class CreatorAuthoringServiceTests
     }
 
     [Theory]
+    [InlineData("6-8", 7, "listening", 7)]
+    [InlineData("9-10", 10, "combined", 10)]
+    [InlineData("6-8", null, "reading", null)]
+    public async Task CreateDraft_PinsAgeForListeningModes(string band, int? age, string mode, int? expected)
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = band, Age = age, ExperienceMode = mode });
+        Assert.Equal(expected, draft.Age);
+        Assert.Equal(expected, Assert.Single(store.Items<Story>()).ListeningTargetAge);
+    }
+
+    [Theory]
+    [InlineData("6-8", 9, "listening", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("9-10", 8, "combined", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("6-8", null, "listening", "MANUAL_AGE_REQUIRED")]
+    public async Task CreateDraft_RejectsBadAge(string band, int? age, string mode, string code)
+    {
+        var store = new Store();
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => store.Service.CreateDraftAsync(1,
+            NewDraft(Guid.NewGuid().ToString()) with { AgeBand = band, Age = age, ExperienceMode = mode }));
+        Assert.Equal(code, error.Message);
+        Assert.Empty(store.Items<Story>());
+    }
+
+    [Theory]
     [InlineData(GenerationJobStatus.Pending)]
     [InlineData(GenerationJobStatus.Processing)]
     public async Task ManualPhase5BlocksSaveImportAndRestoreUntilJobTerminates(GenerationJobStatus status)

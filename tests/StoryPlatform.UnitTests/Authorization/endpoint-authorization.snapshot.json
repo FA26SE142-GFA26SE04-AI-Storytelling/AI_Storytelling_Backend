@@ -379,6 +379,9 @@
   "ChildReadingController.SaveFreeAnswer#POST sessions/{sessionId:int}/free-answer/{interactionId:int}": [
     "child"
   ],
+  "ChildReadingController.ReplayListening#POST sessions/{sessionId:int}/listening/{interactionId:int}/replay": [
+    "child"
+  ],
   "ChildReadingController.SaveListeningSteps#PATCH sessions/{sessionId:int}/listening/{interactionId:int}/steps": [
     "child"
   ],
@@ -666,6 +669,9 @@
   "CreatorAuthoringController.GenerateLearningVocabulary#POST {storyId:int}/manual/learning/vocabulary/generate": [
     "ContentCreator"
   ],
+  "CreatorAuthoringController.GenerateListening#POST {storyId:int}/manual/listening/{type}": [
+    "ContentCreator"
+  ],
   "CreatorAuthoringController.Get#GET {storyId:int}": [
     "Administrator",
     "ContentCreator",
@@ -674,6 +680,9 @@
     "User"
   ],
   "CreatorAuthoringController.GetLearningPackage#GET {storyId:int}/manual/learning": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.ListeningStatus#GET {storyId:int}/manual/listening": [
     "ContentCreator"
   ],
   "CreatorAuthoringController.Mine#GET ": [

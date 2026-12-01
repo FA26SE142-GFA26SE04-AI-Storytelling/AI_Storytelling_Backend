@@ -131,6 +131,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                       ?? throw new NotFoundException("StoryVersion", versionId);
         var confirmed = MediaPackageConfirmation.IsConfirmed(version);
         var regeneration = await StoryRegenerationLimits.GetUsageAsync(_unitOfWork, _planSettings, storyId, cancellationToken);
+        var listeningIssues = await GetListeningMediaIssuesAsync(job, version.MediaState.MediaPackageRevision, cancellationToken);
         return new MediaGenerationProgress(
             storyId, versionId, story.Status.ToString(), job.Status.ToString(), readiness.SceneCount,
             readiness.ReadyIllustrations, readiness.ReadyAudio,
@@ -149,6 +150,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             ConfirmedByUserId = version.MediaState.MediaConfirmedByUserId,
             ConfirmedAt = version.MediaState.MediaConfirmedAt,
             Issues = readiness.IsReady ? [] : await GetMediaIssuesAsync(job, version.MediaState.MediaPackageRevision, cancellationToken),
+            ListeningIssues = listeningIssues,
+            FailureMessage = listeningIssues.FirstOrDefault()?.Message,
             Images = await BranchProgressAsync(job, MediaType.Illustration, readiness.RequiredIllustrations, readiness.ReadyIllustrations, cancellationToken),
             Audio = await BranchProgressAsync(job, MediaType.TtsAudio, readiness.ReadyAudio + readiness.MissingAudioSegmentIds.Count, readiness.ReadyAudio, cancellationToken)
         };

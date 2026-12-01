@@ -18,6 +18,20 @@ namespace StoryPlatform.UnitTests;
 public sealed class CreatorManualMediaTests
 {
     [Fact]
+    public async Task Confirm_LegacyListeningStoryWithoutInteractions_IsRejectedBeforeMediaJob()
+    {
+        var (store, service, _) = Setup();
+        var story = store.Items<Story>().Single();
+        story.ExperienceMode = "listening";
+        story.ListeningTargetAge = 6;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.ConfirmAsync(1, 1, new(10, "rev1")));
+
+        Assert.Equal("MANUAL_LISTENING_REQUIRED", error.Message);
+        Assert.DoesNotContain(store.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+    }
+
+    [Fact]
     public async Task Confirm_LearningStoryWithoutLearningService_IsRejectedBeforeMediaJob()
     {
         var (store, service, _) = Setup();

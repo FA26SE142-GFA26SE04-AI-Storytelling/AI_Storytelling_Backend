@@ -8,6 +8,18 @@ Chỉ tài khoản `ContentCreator`, đúng tác giả, đang Active, truyện s
 
 ## 1. Xác nhận nội dung và lấy các vị trí
 
+Với truyện tự viết có `experienceMode=listening` hoặc `combined`, `POST /api/v1/creator/stories/manual`
+phải gửi thêm `age` trong nhóm tuổi đã chọn: `6-8` nhận 6/7/8, `9-10` nhận 9/10.
+Truyện chỉ đọc và bản nháp cũ không có tuổi giữ nguyên luồng cũ.
+
+Sau khi lưu phiên bản nội dung, gọi `GET /api/v1/creator/stories/{storyId}/manual/listening`
+để lấy `{ storyId, versionId, age, types: [{ type, done }], complete, shortfallReason }`.
+Gọi `POST /api/v1/creator/stories/{storyId}/manual/listening/{type}` cho từng loại chưa sinh,
+theo thứ tự `types` trả về. Mỗi lệnh sinh một loại và trả trạng thái mới. Khi `shortfallReason`
+có giá trị, hãy bổ sung đoạn/nhân vật rồi lưu phiên bản mới. Chỉ chốt khi `complete=true`;
+nếu thiếu bộ tương tác, confirm-content trả `409 MANUAL_LISTENING_REQUIRED`.
+Nội dung tương tác đi qua kiểm tra chất lượng, sinh media và duyệt công khai như truyện Creator khác.
+
 `POST /api/v1/creator/stories/{storyId}/manual/confirm-content`
 
 ```json

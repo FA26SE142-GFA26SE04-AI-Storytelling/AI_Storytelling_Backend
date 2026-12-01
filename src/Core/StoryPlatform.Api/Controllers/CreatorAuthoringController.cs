@@ -9,6 +9,8 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Api.Authorization;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Domain.Enums;
+using Microsoft.AspNetCore.RateLimiting;
+using StoryPlatform.Api.Extensions;
 
 namespace StoryPlatform.Api.Controllers;
 
@@ -16,6 +18,24 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/creator/stories")]
 public sealed class CreatorAuthoringController(ICreatorAuthoringService service) : BaseApiController
 {
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("{storyId:int}/manual/listening")]
+    public async Task<ActionResult<ApiResponse<ManualListeningStatusDto>>> ListeningStatus(int storyId,
+        [FromServices] CreatorManualListeningService listening, CancellationToken ct) =>
+        Ok(ApiResponse<ManualListeningStatusDto>.Ok(await listening.GetStatusAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/listening/{type}")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<ManualListeningStatusDto>>> GenerateListening(int storyId, string type,
+        [FromServices] CreatorManualListeningService listening, CancellationToken ct)
+    {
+        if (!Enum.TryParse<ListeningInteractionType>(type, true, out var parsed) || !Enum.IsDefined(parsed))
+            throw new BadRequestException("LISTENING_TYPE_INVALID");
+        return Ok(ApiResponse<ManualListeningStatusDto>.Ok(
+            await listening.GenerateAsync(GetCurrentUserId(), storyId, parsed, ct)));
+    }
+
     /// <summary>Chốt bản thủ công và xếp hàng Phase 5 ảnh/audio; không duyệt công khai.</summary>
     [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/confirm-content")]
@@ -54,6 +74,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
 
     [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/learning/vocabulary/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningVocabulary(
         int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
         Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateVocabularyAsync(GetCurrentUserId(), storyId, ct)));
@@ -66,6 +87,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
 
     [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/learning/quiz/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningQuiz(
         int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
         Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateQuizAsync(GetCurrentUserId(), storyId, ct)));
@@ -78,6 +100,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
 
     [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/learning/listening/{type}/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningListening(
         int storyId, string type, [FromServices] CreatorManualLearningService learning, CancellationToken ct)
     {

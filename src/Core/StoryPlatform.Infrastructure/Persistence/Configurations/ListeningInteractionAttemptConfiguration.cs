@@ -14,6 +14,8 @@ public class ListeningInteractionAttemptConfiguration : IEntityTypeConfiguration
 
         builder.Property(x => x.AnswerText).HasMaxLength(200);
         builder.Property(x => x.OrderedOptionIdsJson).HasMaxLength(200);
+        builder.Property(x => x.IsSuperseded).HasDefaultValue(false);
+        builder.Property(x => x.IsRedo).HasDefaultValue(false);
 
         builder.HasOne(x => x.ReadingSession)
             .WithMany()

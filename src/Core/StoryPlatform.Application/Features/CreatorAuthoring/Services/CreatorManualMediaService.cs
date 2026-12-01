@@ -26,7 +26,8 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
     IGrayZoneEvaluator evaluator, IMediaContextBuilder contexts, IAuditLogWriter audit, CreatorAuthoringOptions options,
     StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
         StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
-        CreatorManualLearningService? learning = null)
+        CreatorManualLearningService? learning = null,
+        CreatorManualListeningService? listening = null)
 {
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity =
         aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(uow);
@@ -156,9 +157,16 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
 
     private async Task EnsureLearningReadyAsync(int userId, Story story, StoryVersion version, CancellationToken ct)
     {
-        if (story.OutputMode != StoryOutputMode.Learning) return;
-        if (learning is null) throw new ConflictException("MANUAL_LEARNING_REQUIRED");
-        await learning.EnsureReadyForMediaAsync(userId, story, version, ct);
+        if (story.OutputMode == StoryOutputMode.Learning)
+        {
+            if (learning is null) throw new ConflictException("MANUAL_LEARNING_REQUIRED");
+            await learning.EnsureReadyForMediaAsync(userId, story, version, ct);
+        }
+        else if (CreatorManualListeningService.UsesLegacyListening(story) &&
+            (listening is null || !(await listening.GetStatusAsync(userId, story.Id, ct)).Complete))
+        {
+            throw new ConflictException("MANUAL_LISTENING_REQUIRED");
+        }
     }
 
     private Task<StoryGenerationJob?> JobAsync(int storyId, int versionId, CancellationToken ct) =>

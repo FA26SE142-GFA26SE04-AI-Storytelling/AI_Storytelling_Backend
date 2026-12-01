@@ -78,5 +78,8 @@ public sealed record CreatorVersionDto(int VersionId, int StoryId, int VersionNo
     StoryPlatform.Application.Features.CreatorAssistance.DTOs.AssistanceProvenance? Assistance = null);
 
 public sealed record CreatorContentSavedDto(CreatorDraftDto Story, CreatorVersionDto Version);
+public sealed record ManualListeningTypeDto(string Type, bool Done);
+public sealed record ManualListeningStatusDto(int StoryId, int VersionId, int Age,
+    IReadOnlyList<ManualListeningTypeDto> Types, bool Complete, string? ShortfallReason = null);
 public sealed record CreatorImportPreviewDto(string PreviewToken, int StoryId, string Content,
     string InputMethod, string? FileName, string SourceHash, DateTime ExpiresAt);

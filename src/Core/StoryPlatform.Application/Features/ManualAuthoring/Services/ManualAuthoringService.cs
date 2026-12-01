@@ -63,12 +63,15 @@ public partial class ManualAuthoringService
                 throw new BadRequestException("Ngôn ngữ hoặc nhóm tuổi không được hỗ trợ.");
             if (request.ExperienceMode is not ("reading" or "listening" or "combined"))
                 throw new BadRequestException("Chế độ trải nghiệm không hợp lệ.");
-            var outputMode = _policy.Scope == StoryScope.Creator && !string.IsNullOrWhiteSpace(request.OutputMode)
+            var isCreator = _policy.Scope == StoryScope.Creator;
+            var hasExplicitOutputMode = isCreator && !string.IsNullOrWhiteSpace(request.OutputMode);
+            var legacyListening = isCreator && !hasExplicitOutputMode && request.ExperienceMode != "reading";
+            var outputMode = hasExplicitOutputMode
                 ? StoryOutputModeContract.Parse(request.OutputMode)
                 : StoryOutputMode.ReadingMediaOnly;
             if (request.ReadingLevel is int requestedLevel && requestedLevel is < 1 or > 5)
                 throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
-            if (_policy.Scope == StoryScope.Creator && outputMode == StoryOutputMode.Learning && request.Age is null)
+            if ((outputMode == StoryOutputMode.Learning || legacyListening) && request.Age is null)
                 throw new BadRequestException("MANUAL_AGE_REQUIRED");
             var readingLevel = request.ReadingLevel ?? (request.Age is int resolvedAge
                 ? Math.Clamp(resolvedAge - 5, 1, 5)
@@ -85,8 +88,8 @@ public partial class ManualAuthoringService
                 Genre = Limited(request.Genre, 50, "Thể loại"),
                 Language = language,
                 AgeBand = ageBand,
-                ListeningTargetAge = _policy.Scope == StoryScope.Creator ? request.Age : null,
-                ReadingLevel = _policy.Scope == StoryScope.Creator ? readingLevel : null,
+                ListeningTargetAge = hasExplicitOutputMode || legacyListening ? request.Age : null,
+                ReadingLevel = hasExplicitOutputMode ? readingLevel : null,
                 ExperienceMode = request.ExperienceMode,
                 OutputMode = outputMode,
                 Status = StoryStatus.Draft,

@@ -85,6 +85,11 @@ public static class ChildMediaUrlSigning
             .Concat(interactions.SelectMany(interaction => interaction.Tracks ?? []).SelectMany(track => track.Events).Select(entry => entry.AudioUrl))
             .Concat(interactions.SelectMany(interaction => interaction.Options)
                 .SelectMany(option => new[] { option.ImageUrl, option.AudioUrl, option.FeedbackAudioUrl }))
+            .Concat(interactions.SelectMany(AgeCards).SelectMany(option => new[] { option.ImageUrl, option.AudioUrl, option.FeedbackAudioUrl }))
+            .Concat(interactions.SelectMany(interaction => interaction.Nodes ?? []).SelectMany(node => new[] { node.ImageUrl, node.AudioUrl }))
+            .Concat(interactions.SelectMany(interaction => interaction.Lines ?? []).Select(line => line.AudioUrl))
+            .Concat(interactions.SelectMany(interaction => (interaction.Effects ?? []).Concat(interaction.Causes ?? [])).Select(card => card.AudioUrl))
+            .Concat(interactions.Select(interaction => interaction.SceneImageUrl))
             .Concat(new[] { content.ReadAloudPractice?.AudioUrl, content.ReadAloudPractice?.PraiseAudioUrl });
         var url = await signer.SignAsync(paths, ct);
 
@@ -131,12 +136,16 @@ public static class ChildMediaUrlSigning
                 .Select(pair => (pair.Key, Url: url(pair.Value)))
                 .Where(pair => pair.Url is not null)
                 .ToDictionary(pair => pair.Key, pair => pair.Url!);
-            foreach (var option in interaction.Options)
+            foreach (var option in interaction.Options.Concat(AgeCards(interaction)))
             {
                 option.ImageUrl = url(option.ImageUrl);
                 option.AudioUrl = url(option.AudioUrl);
                 option.FeedbackAudioUrl = url(option.FeedbackAudioUrl);
             }
+            interaction.Nodes = interaction.Nodes?.Select(node => node with { ImageUrl = url(node.ImageUrl), AudioUrl = url(node.AudioUrl) }).ToArray();
+            foreach (var line in interaction.Lines ?? []) line.AudioUrl = url(line.AudioUrl);
+            foreach (var card in (interaction.Effects ?? []).Concat(interaction.Causes ?? [])) card.AudioUrl = url(card.AudioUrl);
+            interaction.SceneImageUrl = url(interaction.SceneImageUrl);
         }
         if (content.ReadAloudPractice is { } practice)
         {
@@ -146,6 +155,10 @@ public static class ChildMediaUrlSigning
                 content.ReadAloudPractice = null;
         }
     }
+
+    /// <summary>Thẻ chữ có tiếng của tuổi 9 (lý do, kết quả "nếu… thì…", câu biên tập, thẻ quan hệ) nằm ngoài Options nên phải ký riêng.</summary>
+    private static IEnumerable<ReadingInteractionOptionDto> AgeCards(ReadingInteractionDto interaction) =>
+        (interaction.Reasons ?? []).Concat(interaction.Outcomes ?? []).Concat(interaction.EditSentences ?? []).Concat(interaction.Cards ?? []);
 
     /// <summary>Ký các link trong một bảng tra (khoá → đường dẫn); link không ký được bị bỏ khỏi bảng.</summary>
     public static async Task<IReadOnlyDictionary<TKey, string>> SignValuesAsync<TKey>(

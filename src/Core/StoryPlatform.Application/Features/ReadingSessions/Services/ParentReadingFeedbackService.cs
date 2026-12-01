@@ -146,7 +146,7 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
     {
         if (sessionIds.Count == 0) return new();
         var attempts = await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
-            x => sessionIds.Contains(x.ReadingSessionId) && !x.IsDeleted, cancellationToken: ct);
+            x => sessionIds.Contains(x.ReadingSessionId) && !x.IsDeleted && !x.IsRedo, cancellationToken: ct);
         var recordings = await _unitOfWork.Repository<ReadAloudRecording>().FindAsync(
             x => sessionIds.Contains(x.ReadingSessionId) && x.ListeningInteractionId != null && !x.IsDeleted, cancellationToken: ct);
         var ids = attempts.Select(x => x.ListeningInteractionId).Concat(recordings.Select(x => x.ListeningInteractionId!.Value)).Distinct().ToList();
@@ -320,7 +320,7 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
     {
         if (sessionIds.Count == 0) return new();
         var attempts = await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
-            attempt => sessionIds.Contains(attempt.ReadingSessionId) && attempt.SelectedOptionId != null && !attempt.IsDeleted,
+            attempt => sessionIds.Contains(attempt.ReadingSessionId) && attempt.SelectedOptionId != null && !attempt.IsDeleted && !attempt.IsRedo,
             cancellationToken: ct);
         if (attempts.Count == 0) return new();
 

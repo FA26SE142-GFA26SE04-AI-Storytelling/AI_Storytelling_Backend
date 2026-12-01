@@ -49,6 +49,27 @@ public sealed class ListeningInteractionAiMapperTests
     }
 
     [Fact]
+    public void SentenceBuilder_request_lists_only_heard_verbatim_sentences_of_three_to_eight_words()
+    {
+        var request = ListeningInteractionAiMapper.BuildRequest("age7", T.SentenceBuilder, 1, AgeBand.Age_6_8, "vi",
+            "Story", "Lesson", S.Blocks, ["P2"], [], [["P2", "P3"]], [], [], targetAge: 7);
+
+        // P2 có hai câu thoại (bỏ vì có ngoặc kép); P3 chỉ có câu 12 chữ; P4 trở đi chưa nghe tới vùng này.
+        Assert.Equal(
+            [("P1", "Thỏ con đi lạc vào rừng."), ("P1", "Trời bắt đầu tối."), ("P2", "Thỏ nghe tiếng sột soạt sau bụi cây.")],
+            request.AllowedSentences.Select(x => (x.BlockId, x.Text)));
+        Assert.All(request.AllowedSentences, x =>
+        {
+            Assert.InRange(ListeningInteractionRules.CountWords(x.Text), 3, ListeningInteractionRules.SentenceMaxWords);
+            Assert.Contains(x.Text, S.Block(x.BlockId).Text);
+        });
+
+        var other = ListeningInteractionAiMapper.BuildRequest("age7", T.TrueFalse, 1, AgeBand.Age_6_8, "vi",
+            "Story", "Lesson", S.Blocks, [], [], [["P2"]], [], [], targetAge: 7);
+        Assert.Empty(other.AllowedSentences);
+    }
+
+    [Fact]
     public void Age6_requests_carry_target_kind_and_allowed_letters()
     {
         var request = ListeningInteractionAiMapper.BuildRequest("age6", T.Checkpoint, 1, AgeBand.Age_6_8, "vi",

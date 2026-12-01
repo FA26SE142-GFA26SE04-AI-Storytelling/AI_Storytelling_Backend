@@ -67,6 +67,54 @@ public sealed class LearningBatchPersistenceTests
     }
 
     [Fact]
+    public async Task Listening_retry_drops_pinned_request_so_the_next_run_uses_the_current_prompt()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        connection.CreateFunction<long, int>("pg_advisory_xact_lock", _ => 0);
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(connection).Options;
+        await using var db = new CreatorManualMediaPersistenceTests.Db(options);
+        await db.Database.EnsureCreatedAsync();
+        await Seed(db);
+        var story = await db.Stories.SingleAsync();
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Ai;
+        (await db.StoryVersions.SingleAsync()).Content = "Lan chia sẻ sách với Minh.";
+        var root = await db.StoryGenerationJobs.SingleAsync();
+        root.Operation = GenerationJobOperation.GenerateVocabulary;
+        root.Status = GenerationJobStatus.Completed;
+        var pinned = new StoryPlatform.Application.Features.ListeningInteractions.Models.ListeningJobState
+        {
+            SourceFingerprint = "old", ProviderCalls = 2, ValidationFailures = 2,
+            PinnedRequest = new StoryPlatform.Contracts.AI.Requests.GenerateListeningInteractionRequest { InteractionType = "SentenceBuilder", Count = 1 },
+            PreviousErrors = [new("LENGTH_LIMIT", 0, "sentenceQuote")]
+        };
+        db.StoryGenerationJobs.Add(new()
+        {
+            Id = 2, StoryId = 1, StoryVersionId = 10, RequestedByUserId = 1,
+            Operation = GenerationJobOperation.GenerateListeningInteraction, Status = GenerationJobStatus.Failed,
+            ErrorCode = "SENTENCE_BUILDER_VALIDATION_FAILED", CompletedAt = DateTime.UtcNow,
+            GenerationMetadataJson = System.Text.Json.JsonSerializer.Serialize(pinned, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))
+        });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var service = new ContentGenerationService(new UnitOfWork(db), null!, null!, null!, null!, new(),
+            learningBatches: new Mock<ILearningBatchService>().Object);
+
+        var retry = typeof(ContentGenerationService).GetMethod("RetryLearningArtifactsAsync", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        Assert.True(await (Task<bool>)retry.Invoke(service, [1, 1, "retry-listening-repin", CancellationToken.None])!);
+
+        var job = await db.StoryGenerationJobs.AsNoTracking().SingleAsync(x => x.Id == 2);
+        Assert.Equal(GenerationJobStatus.Pending, job.Status);
+        var state = System.Text.Json.JsonSerializer.Deserialize<StoryPlatform.Application.Features.ListeningInteractions.Models.ListeningJobState>(
+            job.GenerationMetadataJson!, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+        Assert.Null(state.PinnedRequest);
+        Assert.Equal(string.Empty, state.SourceFingerprint);
+        Assert.Equal(0, state.ProviderCalls);
+        Assert.Empty(state.PreviousErrors);
+    }
+
+    [Fact]
     public async Task Coordinator_requeues_detached_failed_quiz_without_losing_original_concurrency_token()
     {
         await using var connection=new SqliteConnection("Data Source=:memory:");await connection.OpenAsync();

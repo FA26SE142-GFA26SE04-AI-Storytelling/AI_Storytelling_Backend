@@ -562,6 +562,7 @@ public class StoryPlatformCoreStackTests
         // Kho media không tự bật worker: worker cần thêm cấu hình Vertex.
         Assert.DoesNotContain("AI__MediaGeneration__WorkerEnabled", json);
         Assert.DoesNotContain("AI__Vertex__", json);
+        Assert.DoesNotContain("AI__TTS__", json);
     }
 
     [Fact]
@@ -591,6 +592,7 @@ public class StoryPlatformCoreStackTests
         Assert.Contains("\"Name\":\"AI__Vertex__ProjectId\",\"Value\":\"example-gcp-project\"", json);
         Assert.Contains("\"Name\":\"AI__Vertex__Location\",\"Value\":\"global\"", json);
         Assert.Contains("\"Name\":\"AI__TTS__EnableWordTimings\",\"Value\":\"true\"", json);
+        Assert.Contains("\"Name\":\"AI__TTS__AlignWordTimingsWithStt\",\"Value\":\"true\"", json);
         // Dùng lại service account Core đã có để gọi AI API, không cần thêm khoá mới vào secret.
         Assert.Matches("\"Name\":\"AI__Vertex__CredentialsJson\",\"ValueFrom\":(?:(?!\"Name\":).)*:AiGoogleCredentialsJson::", json);
         Assert.DoesNotContain("AI__Gemini__", json);
@@ -629,6 +631,7 @@ public class StoryPlatformCoreStackTests
         Assert.DoesNotContain("SUPABASE_", json);
         Assert.DoesNotContain("AI__MediaGeneration__", json);
         Assert.DoesNotContain("AI__Vertex__", json);
+        Assert.DoesNotContain("AI__TTS__", json);
     }
 
     private static string TestCdnPublicKey()

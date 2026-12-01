@@ -537,3 +537,6 @@ gcp-credentials*.json
 
 #git worktrees (superpowers subagent-driven-development scratch workspaces)
 .worktrees/
+
+# Claude Code: ignore the whole .claude folder (agents, settings, permissions)
+.claude/

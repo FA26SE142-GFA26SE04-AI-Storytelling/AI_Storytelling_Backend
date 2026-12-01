@@ -45,7 +45,7 @@ public class ChildRoadmapEligibility : IChildRoadmapEligibility
             return ChildRoadmapSkipReason.StoryUnavailable;
         }
 
-        if (story.AgeBand != RoadmapAge.ToText(child.AgeBand) && !parentSelected
+        if (!RoadmapAge.Matches(story, child) && !parentSelected
             && !await ParentStorySelection.ExistsAsync(_unitOfWork, child.Id, story.Id, cancellationToken))
         {
             return ChildRoadmapSkipReason.WrongAge;

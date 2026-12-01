@@ -72,6 +72,76 @@ public sealed class CreatorAuthoringServiceTests
         Assert.Equal(expected, Assert.Single(store.Items<Story>()).ListeningTargetAge);
     }
 
+    [Fact]
+    public async Task CreateDraft_ReadingMode_StillStoresTheSpecificTargetAge()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 7, ExperienceMode = "reading" });
+        var story = Assert.Single(store.Items<Story>());
+        Assert.Equal(7, story.TargetAge);
+        Assert.Null(story.ListeningTargetAge);
+        Assert.Equal(7, draft.Age);
+    }
+
+    [Fact]
+    public async Task UpdateTargetAge_NarrowsInsideTheApprovedBand()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 6, ExperienceMode = "reading" });
+        store.Items<Story>().Single().TargetAge = null;
+
+        var updated = await store.Service.UpdateTargetAgeAsync(1, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = 8 });
+
+        Assert.Equal(8, updated.Age);
+        var story = Assert.Single(store.Items<Story>());
+        Assert.Equal(8, story.TargetAge);
+        Assert.Equal("6-8", story.AgeBand);
+    }
+
+    [Theory]
+    [InlineData("6-8", 9)]
+    [InlineData("9-10", 8)]
+    public async Task UpdateTargetAge_RejectsAgeOutsideTheBand(string band, int age)
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = band, Age = band == "6-8" ? 6 : 10, ExperienceMode = "reading" });
+        var before = store.Items<Story>().Single().TargetAge;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            store.Service.UpdateTargetAgeAsync(1, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = age }));
+
+        Assert.Equal("CREATOR_AUDIENCE_INVALID", error.Message);
+        Assert.Equal(before, store.Items<Story>().Single().TargetAge);
+    }
+
+    [Fact]
+    public async Task UpdateTargetAge_IsLockedWhenTheStoryHasItsOwnListeningAge()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 7, ExperienceMode = "listening" });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            store.Service.UpdateTargetAgeAsync(1, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = 8 }));
+
+        Assert.Equal("TARGET_AGE_LOCKED", error.Message);
+        Assert.Equal(7, store.Items<Story>().Single().TargetAge);
+    }
+
+    [Fact]
+    public async Task UpdateTargetAge_OfAnotherCreatorsStory_IsNotFound()
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        { AgeBand = "6-8", Age = 7, ExperienceMode = "reading" });
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            store.Service.UpdateTargetAgeAsync(2, draft.StoryId, new UpdateCreatorTargetAgeRequest { Age = 8 }));
+    }
+
     [Theory]
     [InlineData("6-8", 9, "listening", "CREATOR_AUDIENCE_INVALID")]
     [InlineData("9-10", 8, "combined", "CREATOR_AUDIENCE_INVALID")]

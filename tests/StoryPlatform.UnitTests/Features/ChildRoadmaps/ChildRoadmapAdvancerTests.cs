@@ -157,7 +157,11 @@ public class ChildRoadmapAdvancerTests
                 _h.Tag(10, 5);
                 break;
             case "wrong-age":
-                _h.Stories.Single(story => story.Id == 10).AgeBand = "9-10";
+                var wrongAge = _h.Stories.Single(story => story.Id == 10);
+                wrongAge.AgeBand = "9-10";
+                // Truyện riêng của chính bé không bị lọc tuổi, nên đổi thành truyện thư viện.
+                wrongAge.Scope = StoryScope.Creator;
+                wrongAge.ChildProfileId = null;
                 break;
             case "too-long":
                 _h.AddPolicy(Child, 100);

@@ -89,6 +89,7 @@ public partial class ManualAuthoringService
                 Language = language,
                 AgeBand = ageBand,
                 ListeningTargetAge = hasExplicitOutputMode || legacyListening ? request.Age : null,
+                TargetAge = _policy.Scope == StoryScope.Creator ? request.Age : null,
                 ReadingLevel = hasExplicitOutputMode ? readingLevel : null,
                 ExperienceMode = request.ExperienceMode,
                 OutputMode = outputMode,
@@ -121,6 +122,28 @@ public partial class ManualAuthoringService
     {
         await RequireCreatorAsync(userId, ct);
         return await ToDraftAsync(await RequireStoryAsync(userId, storyId, ct), ct);
+    }
+
+    /// <summary>
+    /// Creator đặt/đổi tuổi cụ thể của truyện mình đã tạo. Chỉ được thu hẹp trong nhóm tuổi hiện tại (đối tượng đã được duyệt),
+    /// không đổi nhóm tuổi nên không cần duyệt lại; bị chặn khi truyện đã có bộ nghe riêng theo tuổi.
+    /// </summary>
+    public async Task<CreatorDraftDto> UpdateTargetAgeAsync(int userId, int storyId, UpdateCreatorTargetAgeRequest request, CancellationToken ct = default)
+    {
+        if (_policy.Scope != StoryScope.Creator) throw new BadRequestException("CREATOR_ONLY");
+        await RequireCreatorAsync(userId, ct);
+        var story = await RequireStoryAsync(userId, storyId, ct);
+        var inBand = story.AgeBand == "6-8" ? request.Age is >= 6 and <= 8 : story.AgeBand == "9-10" && request.Age is >= 9 and <= 10;
+        if (!inBand) throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+        if (story.ListeningTargetAge.HasValue && story.ListeningTargetAge != request.Age)
+            throw new ConflictException("TARGET_AGE_LOCKED", "TARGET_AGE_LOCKED");
+        if (story.TargetAge != request.Age)
+        {
+            story.TargetAge = request.Age;
+            _uow.Repository<Story>().Update(story);
+            await _uow.SaveChangesAsync(ct);
+        }
+        return await ToDraftAsync(story, ct);
     }
 
     public Task<CreatorContentSavedDto> SaveContentAsync(int userId, int storyId, SaveCreatorContentRequest request, CancellationToken ct = default) =>
@@ -417,7 +440,7 @@ public partial class ManualAuthoringService
                 x.CreatedAt, x.UpdatedAt, x.Source.ToString(), x.Status.ToString(), cover,
                 x.IsPublished, current?.Moderation.ReviewStatus.ToString())
             {
-                Age = x.ListeningTargetAge,
+                Age = x.TargetAge ?? x.ListeningTargetAge,
                 ReadingLevel = x.ReadingLevel,
                 OutputMode = StoryOutputModeContract.Format(x.OutputMode),
                 OpenItemId = open?.Id, OpenItemType = open?.ItemType.ToString(), OpenItemStatus = open?.Status.ToString()

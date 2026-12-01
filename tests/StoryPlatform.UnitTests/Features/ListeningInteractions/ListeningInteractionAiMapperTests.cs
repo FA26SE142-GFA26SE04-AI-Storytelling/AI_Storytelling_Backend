@@ -32,6 +32,36 @@ public sealed class ListeningInteractionAiMapperTests
         Assert.Equal([1, 2, 3], draft.Options.Select(x => x.CorrectOrder));
     }
 
+    private static StoryPlatform.Contracts.AI.Responses.GenerateListeningInteractionResponse FollowActionResponse(string? resultImage) => new()
+    {
+        FollowActions = [new StoryPlatform.Contracts.AI.Models.FollowActionItemDto
+        {
+            AfterBlockId = "P4", CharacterName = "Thỏ", Question = "Bé giúp Thỏ nhé",
+            Items = [new("bác Gấu", true, "Bác Gấu"), new("bụi cây", false, "Bụi cây")],
+            Target = new("cửa hang", "Cửa hang", resultImage)
+        }]
+    };
+
+    [Fact]
+    public void FollowAction_WithAResultDescription_AddsAResultPictureOption()
+    {
+        var draft = Assert.Single(ListeningInteractionAiMapper.ToDrafts(FollowActionResponse("Cửa hang có bác Gấu đứng trước"), T.FollowAction));
+        var result = Assert.Single(draft.Options, option => option.Role == ListeningOptionRole.Result);
+        Assert.Equal("Cửa hang có bác Gấu đứng trước", result.ImageDescription);
+        Assert.Equal("cửa hang có bác Gấu", result.Text);
+        Assert.False(result.IsMatch);
+        Assert.Equal(1, draft.Options.Count(option => option.Role == ListeningOptionRole.Target));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void FollowAction_WithoutAResultDescription_HasNoResultOption(string? description)
+    {
+        var draft = Assert.Single(ListeningInteractionAiMapper.ToDrafts(FollowActionResponse(description), T.FollowAction));
+        Assert.DoesNotContain(draft.Options, option => option.Role == ListeningOptionRole.Result);
+    }
+
     [Fact]
     public void Age7Fixture_PassesAllRules()
     {

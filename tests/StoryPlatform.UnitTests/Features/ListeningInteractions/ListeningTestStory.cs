@@ -252,7 +252,7 @@ internal static class ListeningTestStory
         ListeningInteractionType.FollowAction => new() { FollowActions = [new()
         { AfterBlockId = "P4", CharacterName = "Thỏ", Question = "Bé giúp Thỏ nhé: dắt bác Gấu về cửa hang",
             Items = [new("bác Gấu", true, "Bác Gấu nâu trong rừng"), new("bụi cây", false, "Bụi cây xanh trong rừng")],
-            Target = new("cửa hang", "Cửa hang trong rừng"), MatchFeedback = "Con kéo giỏi quá!", RetryFeedback = "Bé thử lại nhé." }] },
+            Target = new("cửa hang", "Cửa hang trong rừng", "Cửa hang trong rừng có bác Gấu đứng trước"), MatchFeedback = "Con kéo giỏi quá!", RetryFeedback = "Bé thử lại nhé." }] },
         ListeningInteractionType.EventOrdering => new() { EventOrderings = [new()
         { AfterBlockId = "P5", Events = [
             new() { Order = 1, BlockId = "P1", Text = "Thỏ đi lạc vào rừng", SourceQuote = "Thỏ con đi lạc vào rừng." },

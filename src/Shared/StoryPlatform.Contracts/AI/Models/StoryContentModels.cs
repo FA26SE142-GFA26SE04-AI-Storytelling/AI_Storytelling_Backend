@@ -212,7 +212,7 @@ public sealed record TrueFalseItemDto
 }
 
 public sealed record FollowActionItemOptionDto(string Name, bool IsCorrect, string ImageDescription);
-public sealed record FollowActionTargetDto(string Name, string ImageDescription);
+public sealed record FollowActionTargetDto(string Name, string ImageDescription, string? ResultImageDescription = null);
 public sealed record FollowActionItemDto
 {
     public string? AfterBlockId { get; init; }

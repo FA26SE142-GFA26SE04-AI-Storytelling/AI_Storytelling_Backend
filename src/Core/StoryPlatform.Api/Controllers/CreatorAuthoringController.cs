@@ -62,6 +62,12 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> Get(int storyId, CancellationToken ct) =>
         Ok(ApiResponse<CreatorDraftDto>.Ok(await service.GetDraftAsync(GetCurrentUserId(), storyId, ct)));
 
+    /// <summary>Đặt tuổi cụ thể của truyện; chỉ trong nhóm tuổi đã duyệt, không đổi nhóm tuổi.</summary>
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPut("{storyId:int}/target-age")]
+    public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> UpdateTargetAge(int storyId, UpdateCreatorTargetAgeRequest request, CancellationToken ct) =>
+        Ok(ApiResponse<CreatorDraftDto>.Ok(await service.UpdateTargetAgeAsync(GetCurrentUserId(), storyId, request, ct)));
+
     [HttpPost("{storyId:int}/manual/versions")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Save(int storyId, SaveCreatorContentRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.SaveContentAsync(GetCurrentUserId(), storyId, request, ct)));

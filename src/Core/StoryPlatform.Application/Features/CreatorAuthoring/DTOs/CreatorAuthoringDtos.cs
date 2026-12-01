@@ -21,6 +21,12 @@ public sealed record CreateCreatorDraftRequest : CreatorCommand
     [Required] public string ExperienceMode { get; init; } = "reading";
 }
 
+/// <summary>Đặt tuổi cụ thể (6–10) của truyện, chỉ trong nhóm tuổi truyện đã được duyệt.</summary>
+public sealed record UpdateCreatorTargetAgeRequest
+{
+    [Range(6, 10)] public int Age { get; init; }
+}
+
 public abstract record CreatorVersionCommand : CreatorCommand
 {
     [Required] public string RevisionToken { get; init; } = string.Empty;

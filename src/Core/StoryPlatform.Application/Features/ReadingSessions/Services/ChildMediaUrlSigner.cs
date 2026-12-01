@@ -74,6 +74,7 @@ public static class ChildMediaUrlSigning
             .Concat(interactions.SelectMany(interaction => interaction.Statements ?? []).Select(item => item.AudioUrl))
             .Concat(interactions.SelectMany(interaction => interaction.ActionItems ?? []).SelectMany(item => new[] { item.ImageUrl, item.AudioUrl }))
             .Concat(interactions.SelectMany(interaction => interaction.ActionTarget is { } target ? new[] { target.ImageUrl, target.AudioUrl } : []))
+            .Concat(interactions.Select(interaction => interaction.ActionResultImageUrl))
             .Concat(interactions.SelectMany(interaction => interaction.WordCards ?? []).Select(item => item.AudioUrl))
             .Concat(interactions.SelectMany(interaction => interaction.AudioUrls.Values))
             .Concat(interactions.SelectMany(interaction => interaction.LetterOptions ?? []).Select(option => option.SoundAudioUrl))
@@ -125,6 +126,7 @@ public static class ChildMediaUrlSigning
                 target.ImageUrl = url(target.ImageUrl);
                 target.AudioUrl = url(target.AudioUrl);
             }
+            if (interaction.ActionResultImageUrl is not null) interaction.ActionResultImageUrl = url(interaction.ActionResultImageUrl);
             foreach (var card in interaction.WordCards ?? []) card.AudioUrl = url(card.AudioUrl);
             foreach (var letter in interaction.LetterOptions ?? []) letter.SoundAudioUrl = url(letter.SoundAudioUrl);
             foreach (var speaker in interaction.Speakers ?? [])

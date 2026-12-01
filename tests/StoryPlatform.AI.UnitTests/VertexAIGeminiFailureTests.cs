@@ -43,6 +43,24 @@ public sealed class VertexAIGeminiFailureTests
         Assert.Equal(1, transport.Calls);
     }
 
+    [Theory]
+    [InlineData("story_content", "LOW")]
+    [InlineData("refined_story_content", "LOW")]
+    [InlineData("content_safety", "LOW")]
+    [InlineData("story_outline", null)]
+    public async Task Story_content_calls_cap_model_thinking_to_stay_inside_core_budget(string schemaName, string? expectedLevel)
+    {
+        using var transport = new Transport(HttpStatusCode.OK, """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{}"}]}}]}""");
+        using var sdk = CreateSdk(transport);
+        await CreateClient(sdk).GenerateStructuredAsync("test", schemaName, Schema);
+        using var wire = JsonDocument.Parse(transport.RequestBody!);
+        var config = wire.RootElement.GetProperty("generationConfig");
+        if (expectedLevel is null)
+            Assert.False(config.TryGetProperty("thinkingConfig", out _));
+        else
+            Assert.Equal(expectedLevel, config.GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
+    }
+
     [Fact]
     public void Provider_diagnostic_never_returns_arbitrary_provider_text()
     {

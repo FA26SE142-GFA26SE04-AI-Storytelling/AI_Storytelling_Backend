@@ -190,6 +190,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 throw new ConflictException("OUTPUT_MODE_LOCKED: Story draft đã có generation job.");
             story.OutputMode = outputMode;
             story.ListeningTargetAge = listeningTargetAge;
+            story.TargetAge = targetAge;
             story.AgeBand = context.AgeBand; story.ReadingLevel = context.ReadingLevel;
             story.Language = context.Language; story.VocabularyLevel = context.VocabularyLevel;
         }
@@ -204,6 +205,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 Source = StorySource.Ai,
                 OutputMode = outputMode,
                 ListeningTargetAge = listeningTargetAge,
+                TargetAge = targetAge,
                 Status = StoryStatus.Draft,
                 IsPublished = false,
                 AgeBand = context.AgeBand,

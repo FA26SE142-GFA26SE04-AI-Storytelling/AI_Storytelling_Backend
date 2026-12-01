@@ -15,6 +15,8 @@ public class Story : BaseEntity
     public string? MoralLesson { get; set; }
     public string AgeBand { get; set; } = "6-8"; // e.g., 6-8, 9-10
     public int? ListeningTargetAge { get; set; }
+    /// <summary>Tuổi cụ thể (6–10) truyện được viết cho; null thì chỉ so theo <see cref="AgeBand"/> (truyện tạo trước khi có trường này).</summary>
+    public int? TargetAge { get; set; }
     public int? ReadingLevel { get; set; }
     public string? VocabularyLevel { get; set; }
     public string Language { get; set; } = "vi";

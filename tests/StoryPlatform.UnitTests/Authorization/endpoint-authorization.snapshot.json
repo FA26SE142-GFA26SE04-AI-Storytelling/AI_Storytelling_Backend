@@ -708,6 +708,9 @@
     "Moderator",
     "User"
   ],
+  "CreatorAuthoringController.UpdateTargetAge#PUT {storyId:int}/target-age": [
+    "ContentCreator"
+  ],
   "CreatorAuthoringController.Version#GET {storyId:int}/content/versions/{versionId:int}": [
     "Administrator",
     "ContentCreator",

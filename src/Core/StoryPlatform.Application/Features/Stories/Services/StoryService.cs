@@ -47,6 +47,7 @@ public class StoryService : IStoryService
 
     public async Task<PagedResult<StoryDto>> GetStoriesAsync(StoryFilterRequestDto filter, CancellationToken cancellationToken = default)
     {
+        var (filterByAge, targetAge, targetAgeBand) = ResolveTargetAge(filter);
         // Xây dựng biểu thức điều kiện lọc động bằng Linq Expression
         Expression<Func<DomainStory, bool>> predicate = s =>
             s.Scope == StoryScope.Parent && (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == "") &&
@@ -54,6 +55,7 @@ public class StoryService : IStoryService
             (!filter.AuthorUserId.HasValue || s.AuthorUserId == filter.AuthorUserId.Value) &&
             (string.IsNullOrEmpty(filter.Genre) || s.Genre == filter.Genre) &&
             (string.IsNullOrEmpty(filter.AgeBand) || s.AgeBand == filter.AgeBand) &&
+            (!filterByAge || s.TargetAge == targetAge || (s.TargetAge == null && s.AgeBand == targetAgeBand)) &&
             (string.IsNullOrEmpty(filter.SearchTerm) || s.Title != null && s.Title.Contains(filter.SearchTerm) || s.Description != null && s.Description.Contains(filter.SearchTerm));
 
         var storyRepo = _unitOfWork.Repository<DomainStory>();
@@ -81,6 +83,14 @@ public class StoryService : IStoryService
     // tối đa 1 phút; mở truyện (GET .../media) vẫn luôn kiểm trạng thái mới nhất trong DB nên không đọc được bản đã gỡ.
     private static readonly TimeSpan CommunityCacheTtl = TimeSpan.FromMinutes(1);
 
+    private static (bool Filter, int Age, string Band) ResolveTargetAge(StoryFilterRequestDto filter)
+    {
+        if (!filter.TargetAge.HasValue) return (false, 0, string.Empty);
+        var age = filter.TargetAge.Value;
+        if (age is < 6 or > 10) throw new BadRequestException("Tuổi phải từ 6 đến 10.");
+        return (true, age, age <= 8 ? "6-8" : "9-10");
+    }
+
     public static string CommunityCacheKey(StoryFilterRequestDto filter) =>
         CommunityCacheKeyPrefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(filter))));
 
@@ -90,12 +100,14 @@ public class StoryService : IStoryService
 
     private async Task<PagedResult<CommunityStoryDto>> LoadPublishedCreatorStoriesAsync(StoryFilterRequestDto filter, CancellationToken cancellationToken)
     {
+        var (filterByAge, targetAge, targetAgeBand) = ResolveTargetAge(filter);
         // Thư viện cộng đồng: chỉ truyện Creator đã được duyệt và công khai. Không bao giờ trả bản nháp hay truyện đã lưu trữ.
         Expression<Func<DomainStory, bool>> predicate = s =>
             !s.IsDeleted && s.Scope == StoryScope.Creator && s.IsPublished && s.Status == StoryStatus.Ready && s.ArchivedAt == null &&
             (!filter.AuthorUserId.HasValue || s.AuthorUserId == filter.AuthorUserId.Value) &&
             (string.IsNullOrEmpty(filter.Genre) || s.Genre == filter.Genre) &&
             (string.IsNullOrEmpty(filter.AgeBand) || s.AgeBand == filter.AgeBand) &&
+            (!filterByAge || s.TargetAge == targetAge || (s.TargetAge == null && s.AgeBand == targetAgeBand)) &&
             (string.IsNullOrEmpty(filter.SearchTerm) || (s.Title != null && s.Title.Contains(filter.SearchTerm)) || (s.Description != null && s.Description.Contains(filter.SearchTerm)));
 
         var (items, totalCount) = await _unitOfWork.Repository<DomainStory>().GetPagedAsync(
@@ -294,7 +306,12 @@ public class StoryService : IStoryService
         if (request.Genre != null) story.Genre = request.Genre;
         if (request.Content != null && story.Source == StorySource.Ai) story.Content = request.Content;
         if (request.MoralLesson != null && story.Source == StorySource.Ai) story.MoralLesson = request.MoralLesson;
-        if (request.AgeBand != null) story.AgeBand = request.AgeBand;
+        if (request.AgeBand != null)
+        {
+            story.AgeBand = request.AgeBand;
+            // Đổi nhóm tuổi thì tuổi cụ thể cũ (nếu nằm ngoài nhóm mới) không còn đúng; bỏ đi để so theo nhóm tuổi.
+            if (story.TargetAge is int target && (target <= 8 ? "6-8" : "9-10") != request.AgeBand) story.TargetAge = null;
+        }
         if (request.Language != null) story.Language = request.Language;
 
         storyRepo.Update(story);
@@ -382,6 +399,7 @@ public class StoryService : IStoryService
         dto.Genre = story.Genre;
         dto.MoralLesson = story.MoralLesson;
         dto.AgeBand = story.AgeBand;
+        dto.TargetAge = story.TargetAge;
         dto.Language = story.Language;
         dto.Source = story.Source.ToString();
         dto.OutputMode = StoryPlatform.Application.Common.StoryOutputModeContract.Format(story.OutputMode);

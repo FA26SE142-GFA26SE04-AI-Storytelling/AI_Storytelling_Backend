@@ -14,6 +14,8 @@ public class StoryDto
     public string? Genre { get; set; }
     public string? MoralLesson { get; set; }
     public string AgeBand { get; set; } = string.Empty;
+    /// <summary>Tuổi cụ thể (6–10) truyện được viết cho; null với truyện chưa có tuổi cụ thể (chỉ có nhóm tuổi).</summary>
+    public int? TargetAge { get; set; }
     public string Language { get; set; } = "vi";
     public string Source { get; set; } = string.Empty;
     public string OutputMode { get; set; } = "learning";
@@ -80,6 +82,8 @@ public class StoryFilterRequestDto : PageRequest
 {
     public string? Genre { get; set; }
     public string? AgeBand { get; set; }
+    /// <summary>Lọc theo tuổi cụ thể 6–10: truyện đúng tuổi đó, cộng truyện chưa có tuổi cụ thể nhưng cùng nhóm tuổi.</summary>
+    public int? TargetAge { get; set; }
     public string? Status { get; set; }
     public bool? IsPublished { get; set; }
     public int? AuthorUserId { get; set; }

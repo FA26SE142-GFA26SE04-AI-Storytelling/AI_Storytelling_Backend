@@ -51,8 +51,49 @@ public class ChildRoadmapEligibilityTests
     [Fact]
     public async Task WrongAge_IsRejected()
     {
+        MakeLibraryStory();
         Story.AgeBand = "9-10";
         Assert.Equal(ChildRoadmapSkipReason.WrongAge, await _sut.EvaluateAsync(Child, Story));
+    }
+
+    // Truyện thư viện (Creator), không phải truyện riêng của bé: mới bị lọc theo tuổi.
+    private void MakeLibraryStory()
+    {
+        Story.Scope = StoryScope.Creator;
+        Story.ChildProfileId = null;
+    }
+
+    [Theory]
+    [InlineData(7, 7, true)]
+    [InlineData(7, 8, false)]
+    [InlineData(8, 7, false)]
+    [InlineData(null, 7, true)]
+    [InlineData(7, null, true)]
+    public async Task LibraryStory_MatchesBySpecificAge_WhenBothAgesKnown(int? storyAge, int? childAge, bool eligible)
+    {
+        MakeLibraryStory();
+        Story.TargetAge = storyAge;
+        Child.Age = childAge;
+        var result = await _sut.EvaluateAsync(Child, Story);
+        Assert.Equal(eligible ? null : ChildRoadmapSkipReason.WrongAge, result);
+    }
+
+    [Fact]
+    public async Task LibraryStory_WithoutSpecificAge_FallsBackToAgeBand()
+    {
+        MakeLibraryStory();
+        Story.TargetAge = null;
+        Child.Age = 7;
+        Story.AgeBand = "9-10";
+        Assert.Equal(ChildRoadmapSkipReason.WrongAge, await _sut.EvaluateAsync(Child, Story));
+    }
+
+    [Fact]
+    public async Task OwnStory_StaysReadableAfterTheChildTurnsOlder()
+    {
+        Story.TargetAge = 7;
+        Child.Age = 8;
+        Assert.Null(await _sut.EvaluateAsync(Child, Story));
     }
 
     [Fact]
@@ -91,6 +132,7 @@ public class ChildRoadmapEligibilityTests
     [Fact]
     public async Task ManualAssignment_AllowsAnotherAgeUntilRemoved()
     {
+        MakeLibraryStory();
         Story.AgeBand = "9-10";
         var item = _h.AddItem(1, Child.Id, Story.Id, ChildRoadmapItemStatus.Waiting);
         Assert.Null(await _sut.EvaluateAsync(Child, Story));

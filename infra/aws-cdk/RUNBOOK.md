@@ -27,7 +27,7 @@ pattern the old App Runner setup used.
 cdk bootstrap aws://028718096070/ap-southeast-1 --profile storyplatform
 
 # Phase 1: VPC, RDS, ECR, Secrets, IAM, OIDC, ECS cluster/task definition — no running service yet
-cdk deploy --profile storyplatform --require-approval broadcast
+cdk deploy --profile storyplatform --require-approval broadening
 
 # Push the first image, built for ARM64 (matches the task definition's RuntimePlatform)
 aws ecr get-login-password --region ap-southeast-1 --profile storyplatform | \
@@ -37,7 +37,7 @@ docker buildx build --platform linux/arm64 --file Dockerfile --target core-api \
   --push .
 
 # Phase 2: add the ECS Service now that a real image exists
-cdk deploy --profile storyplatform --context includeEcsService=true --require-approval broadcast
+cdk deploy --profile storyplatform --context includeEcsService=true --require-approval broadening
 ```
 
 After phase 2 succeeds, the flag is persisted in `cdk.json` (`"includeEcsService": true`)
@@ -139,9 +139,9 @@ For a from-scratch redeploy after a full destroy, repeat the two-phase sequence,
 overriding the persisted flag for the first deploy only:
 
 ```bash
-cdk deploy --profile storyplatform --context includeEcsService=false --require-approval broadcast
+cdk deploy --profile storyplatform --context includeEcsService=false --require-approval broadening
 # push an image (see above)
-cdk deploy --profile storyplatform --require-approval broadcast   # picks up the persisted true
+cdk deploy --profile storyplatform --require-approval broadening   # picks up the persisted true
 ```
 
 ## Alarm: no running API task

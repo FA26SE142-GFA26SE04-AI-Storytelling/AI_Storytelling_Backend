@@ -70,6 +70,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         { RecommendedTargetLength = _learningOptions.Profile(context.AgeBand, readingLevel: context.ReadingLevel).TargetWords };
     }
 
+    public async Task<AIStoryInputContextSnapshot> ResolveCreatorSnapshotAsync(int userId, string ageBand,
+        int readingLevel, string? language, CancellationToken cancellationToken = default) =>
+        (await ResolveCreatorContextAsync(userId, new(ageBand, readingLevel), null, language, cancellationToken)).Snapshot;
+
     public Task<AIStoryInputProgressDto> SubmitCreatorAsync(int userId, SubmitCreatorAIStoryInputRequestDto request,
         CancellationToken cancellationToken = default)
     {

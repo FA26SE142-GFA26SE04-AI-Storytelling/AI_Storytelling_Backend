@@ -14,6 +14,9 @@ public sealed record CreateCreatorDraftRequest : CreatorCommand
     [StringLength(1000)] public string Description { get; init; } = string.Empty;
     [Required, StringLength(10)] public string Language { get; init; } = "vi";
     [Required, StringLength(20)] public string AgeBand { get; init; } = "6-8";
+    [Range(6, 10)] public int? Age { get; init; }
+    [Range(1, 5)] public int? ReadingLevel { get; init; }
+    public string? OutputMode { get; init; }
     [StringLength(50)] public string Genre { get; init; } = string.Empty;
     [Required] public string ExperienceMode { get; init; } = "reading";
 }
@@ -60,6 +63,9 @@ public sealed record CreatorDraftDto(int StoryId, int AuthorUserId, string Title
     string Source = "Manual", string Status = "Draft", string? CoverImageUrl = null,
     bool IsPublished = false, string? ReviewStatus = null)
 {
+    public int? Age { get; init; }
+    public int? ReadingLevel { get; init; }
+    public string OutputMode { get; init; } = "reading_media_only";
     public int? OpenItemId { get; init; }
     public string? OpenItemType { get; init; }
     public string? OpenItemStatus { get; init; }

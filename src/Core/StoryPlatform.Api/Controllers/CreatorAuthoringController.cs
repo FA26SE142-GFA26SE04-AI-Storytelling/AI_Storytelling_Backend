@@ -4,8 +4,11 @@ using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.CreatorAuthoring.Interfaces;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Api.Authorization;
 using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Api.Controllers;
 
@@ -42,6 +45,46 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     [HttpPost("{storyId:int}/manual/versions")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Save(int storyId, SaveCreatorContentRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.SaveContentAsync(GetCurrentUserId(), storyId, request, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("{storyId:int}/manual/learning")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GetLearningPackage(
+        int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GetPackageAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/learning/vocabulary/generate")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningVocabulary(
+        int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateVocabularyAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPut("{storyId:int}/manual/learning/vocabulary")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> UpdateLearningVocabulary(
+        int storyId, UpdateManualVocabularyRequestDto request, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.UpdateVocabularyAsync(GetCurrentUserId(), storyId, request, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/learning/quiz/generate")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningQuiz(
+        int storyId, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateQuizAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPut("{storyId:int}/manual/learning/quiz")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> UpdateLearningQuiz(
+        int storyId, UpdateManualQuizRequestDto request, [FromServices] CreatorManualLearningService learning, CancellationToken ct) =>
+        Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.UpdateQuizAsync(GetCurrentUserId(), storyId, request, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpPost("{storyId:int}/manual/learning/listening/{type}/generate")]
+    public async Task<ActionResult<ApiResponse<ManualLearningPackageDto>>> GenerateLearningListening(
+        int storyId, string type, [FromServices] CreatorManualLearningService learning, CancellationToken ct)
+    {
+        if (!Enum.TryParse<ListeningInteractionType>(type, true, out var parsed) || !Enum.IsDefined(parsed))
+            throw new BadRequestException("LISTENING_TYPE_INVALID");
+        return Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateListeningAsync(GetCurrentUserId(), storyId, parsed, ct)));
+    }
 
     [HttpGet("{storyId:int}/content/versions")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<CreatorVersionDto>>>> Versions(int storyId, CancellationToken ct) =>

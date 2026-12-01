@@ -20,6 +20,46 @@ namespace StoryPlatform.UnitTests;
 public sealed class CreatorAuthoringServiceTests
 {
     [Theory]
+    [InlineData(7, 2, "learning", "6-8", StoryOutputMode.Learning)]
+    [InlineData(10, 4, "learning", "9-10", StoryOutputMode.Learning)]
+    [InlineData(6, 1, "reading_media_only", "6-8", StoryOutputMode.ReadingMediaOnly)]
+    public async Task CreateDraft_DerivesAgeBandAndPersistsAgeLevelAndOutputMode(
+        int age, int readingLevel, string outputMode, string expectedBand, StoryOutputMode expectedMode)
+    {
+        var store = new Store();
+        var draft = await store.Service.CreateDraftAsync(1, NewDraft(Guid.NewGuid().ToString()) with
+        {
+            AgeBand = string.Empty,
+            Age = age,
+            ReadingLevel = readingLevel,
+            OutputMode = outputMode,
+            ExperienceMode = "combined"
+        });
+        Assert.Equal(expectedBand, draft.AgeBand);
+        Assert.Equal(age, draft.Age);
+        Assert.Equal(readingLevel, draft.ReadingLevel);
+        Assert.Equal(outputMode, draft.OutputMode);
+        var entity = Assert.Single(store.Items<Story>());
+        Assert.Equal(age, entity.ListeningTargetAge);
+        Assert.Equal(readingLevel, entity.ReadingLevel);
+        Assert.Equal(expectedMode, entity.OutputMode);
+    }
+
+    [Theory]
+    [InlineData("6-8", 9, "learning", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("9-10", 8, "learning", "CREATOR_AUDIENCE_INVALID")]
+    [InlineData("6-8", null, "learning", "MANUAL_AGE_REQUIRED")]
+    public async Task CreateDraft_RejectsInvalidAgeOrMissingAgeForLearning(
+        string band, int? age, string outputMode, string code)
+    {
+        var store = new Store();
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => store.Service.CreateDraftAsync(1,
+            NewDraft(Guid.NewGuid().ToString()) with { AgeBand = band, Age = age, OutputMode = outputMode }));
+        Assert.Equal(code, error.Message);
+        Assert.Empty(store.Items<Story>());
+    }
+
+    [Theory]
     [InlineData(GenerationJobStatus.Pending)]
     [InlineData(GenerationJobStatus.Processing)]
     public async Task ManualPhase5BlocksSaveImportAndRestoreUntilJobTerminates(GenerationJobStatus status)

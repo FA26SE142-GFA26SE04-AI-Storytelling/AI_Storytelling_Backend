@@ -43,12 +43,36 @@ public partial class ManualAuthoringService
         CommandAsync(userId, 0, "create-manual", request.OperationId, context is null ? request : new { request, context }, async _ =>
         {
             var language = Limited(request.Language, 10, "Ngôn ngữ");
-            var ageBand = Limited(request.AgeBand, 20, "Nhóm tuổi");
+            string ageBand;
+            if (request.Age is int age)
+            {
+                if (age is < 6 or > 10)
+                    throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+                var expectedBand = age <= 8 ? "6-8" : "9-10";
+                if (!string.IsNullOrWhiteSpace(request.AgeBand) &&
+                    !string.Equals(request.AgeBand.Trim(), expectedBand, StringComparison.Ordinal))
+                    throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+                ageBand = expectedBand;
+            }
+            else
+            {
+                ageBand = Limited(request.AgeBand, 20, "Nhóm tuổi");
+            }
             if (!_options.SupportedLanguages.Contains(language, StringComparer.Ordinal) ||
                 !_options.SupportedAgeBands.Contains(ageBand, StringComparer.Ordinal))
                 throw new BadRequestException("Ngôn ngữ hoặc nhóm tuổi không được hỗ trợ.");
             if (request.ExperienceMode is not ("reading" or "listening" or "combined"))
                 throw new BadRequestException("Chế độ trải nghiệm không hợp lệ.");
+            var outputMode = _policy.Scope == StoryScope.Creator && !string.IsNullOrWhiteSpace(request.OutputMode)
+                ? StoryOutputModeContract.Parse(request.OutputMode)
+                : StoryOutputMode.ReadingMediaOnly;
+            if (request.ReadingLevel is int requestedLevel && requestedLevel is < 1 or > 5)
+                throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+            if (_policy.Scope == StoryScope.Creator && outputMode == StoryOutputMode.Learning && request.Age is null)
+                throw new BadRequestException("MANUAL_AGE_REQUIRED");
+            var readingLevel = request.ReadingLevel ?? (request.Age is int resolvedAge
+                ? Math.Clamp(resolvedAge - 5, 1, 5)
+                : (ageBand == "9-10" ? 4 : 2));
             var story = new Story
             {
                 Scope = _policy.Scope,
@@ -61,8 +85,10 @@ public partial class ManualAuthoringService
                 Genre = Limited(request.Genre, 50, "Thể loại"),
                 Language = language,
                 AgeBand = ageBand,
+                ListeningTargetAge = _policy.Scope == StoryScope.Creator ? request.Age : null,
+                ReadingLevel = _policy.Scope == StoryScope.Creator ? readingLevel : null,
                 ExperienceMode = request.ExperienceMode,
-                OutputMode = StoryOutputMode.ReadingMediaOnly,
+                OutputMode = outputMode,
                 Status = StoryStatus.Draft,
                 IsPublished = false
             };
@@ -388,6 +414,9 @@ public partial class ManualAuthoringService
                 x.CreatedAt, x.UpdatedAt, x.Source.ToString(), x.Status.ToString(), cover,
                 x.IsPublished, current?.Moderation.ReviewStatus.ToString())
             {
+                Age = x.ListeningTargetAge,
+                ReadingLevel = x.ReadingLevel,
+                OutputMode = StoryOutputModeContract.Format(x.OutputMode),
                 OpenItemId = open?.Id, OpenItemType = open?.ItemType.ToString(), OpenItemStatus = open?.Status.ToString()
             };
         }).ToList();

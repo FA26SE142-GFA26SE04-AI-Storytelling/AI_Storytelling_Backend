@@ -292,7 +292,7 @@ public sealed partial class StoryReviewService
             : state.Inspection?.Issues.Select(i => new ListeningIssueDto
                 { Code = i.Code, Type = i.Type?.ToString(), ItemIndex = i.ItemIndex, Field = i.Field }) ?? [];
 
-    private static ListeningInteractionReviewDto ToListeningItemDto(ListeningSavedItem item) => new()
+    internal static ListeningInteractionReviewDto ToListeningItemDto(ListeningSavedItem item) => new()
     {
         Id = item.Interaction.Id,
         TargetAge = item.Interaction.TargetAge,

@@ -94,13 +94,30 @@ public sealed partial class GrayZoneEvaluator : IGrayZoneEvaluator
         // Hard rules always win, even if the provider is unavailable.
         foreach (var part in scan.Parts)
         {
-            var pii = Email().IsMatch(part.Text) || Phone().IsMatch(part.Text);
-            var blocked = scan.BlockedTerms.Where(x => !string.IsNullOrWhiteSpace(x)).Any(term =>
-                Regex.IsMatch(part.Text, $@"(?<![\p{{L}}\p{{N}}_]){Regex.Escape(term)}(?![\p{{L}}\p{{N}}_])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant));
-            if (pii || blocked)
+            var emailMatch = Email().Match(part.Text);
+            var piiMatch = emailMatch.Success ? emailMatch : Phone().Match(part.Text);
+            if (piiMatch.Success)
                 return new(ModerationZone.HardBlock, fingerprint, scan.Phase, PolicyKey,
-                    "rule-based", "rules-v1", null, [new(part.Kind, part.Name, pii ? "pii" : "blocked_topic", "Hard rule matched")])
+                    "rule-based", "rules-v1", null, [new(part.Kind, part.Name, "pii", "Hard rule matched", part.StartOffset, part.EndOffset)
+                    {
+                        EvidenceQuote = Redact(piiMatch.Value),
+                        ContextNote = "Phát hiện thông tin cá nhân (email hoặc số điện thoại) trong nội dung."
+                    }])
                     { AgeBand = scan.AgeBand, Language = scan.Language };
+
+            foreach (var term in scan.BlockedTerms.Where(x => !string.IsNullOrWhiteSpace(x)))
+            {
+                var blockedMatch = Regex.Match(part.Text, $@"(?<![\p{{L}}\p{{N}}_]){Regex.Escape(term)}(?![\p{{L}}\p{{N}}_])",
+                    RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                if (blockedMatch.Success)
+                    return new(ModerationZone.HardBlock, fingerprint, scan.Phase, PolicyKey,
+                        "rule-based", "rules-v1", null, [new(part.Kind, part.Name, "blocked_topic", "Hard rule matched", part.StartOffset, part.EndOffset)
+                        {
+                            EvidenceQuote = blockedMatch.Value,
+                            ContextNote = $"Khớp từ khóa thuộc chủ đề bị chặn: \"{term}\"."
+                        }])
+                        { AgeBand = scan.AgeBand, Language = scan.Language };
+            }
         }
         if (!IsConfigured || _options.WarningThreshold is not { } warning || _options.BlockThreshold is not { } block
             || _options.MaximumRiskScore is not { } max || warning < 0 || block <= warning || max < block

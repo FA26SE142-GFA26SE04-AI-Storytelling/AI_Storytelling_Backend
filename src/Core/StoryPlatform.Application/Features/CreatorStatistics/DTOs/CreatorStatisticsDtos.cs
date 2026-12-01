@@ -187,3 +187,10 @@ public class AdminCreatorStatisticsRowDto
     public int ValidReads { get; set; }
     public long EstimatedEarningsVnd { get; set; }
 }
+
+public enum CreatorActivityKind { StoryCreated, View, ValidRead }
+
+public sealed record CreatorActivityEvent(int CreatorUserId, CreatorActivityKind Kind, DateTime At);
+
+public sealed record AdminCreatorActivity(
+    AdminCreatorStatisticsDto Overview, IReadOnlyList<CreatorActivityEvent> Events);

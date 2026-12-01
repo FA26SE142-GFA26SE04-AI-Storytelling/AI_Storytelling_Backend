@@ -304,6 +304,10 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     }
 
     public async Task<AdminCreatorStatisticsDto> GetAdminOverviewAsync(
+        DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default) =>
+        (await GetAdminActivityAsync(periodStart, periodEnd, cancellationToken)).Overview;
+
+    public async Task<AdminCreatorActivity> GetAdminActivityAsync(
         DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)
     {
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
@@ -358,7 +362,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             .ThenBy(row => row.CreatorUserId)
             .ToList();
 
-        return new AdminCreatorStatisticsDto
+        var overview = new AdminCreatorStatisticsDto
         {
             PeriodStart = from,
             PeriodEnd = lastDay,
@@ -376,6 +380,21 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             EstimatedEarningsVnd = rows.Sum(row => row.EstimatedEarningsVnd),
             Creators = rows
         };
+
+        var events = new List<CreatorActivityEvent>();
+        foreach (var row in rows)
+        {
+            var creatorId = row.CreatorUserId;
+            events.AddRange(storiesBy[creatorId]
+                .Where(story => story.CreatedAt >= from && story.CreatedAt < toExclusive)
+                .Select(story => new CreatorActivityEvent(creatorId, CreatorActivityKind.StoryCreated, story.CreatedAt)));
+            events.AddRange(viewsBy[creatorId]
+                .Select(session => new CreatorActivityEvent(creatorId, CreatorActivityKind.View, session.StartedAt)));
+            events.AddRange(readsBy[creatorId]
+                .Select(read => new CreatorActivityEvent(creatorId, CreatorActivityKind.ValidRead, read.CompletedAt)));
+        }
+
+        return new AdminCreatorActivity(overview, events);
     }
 
     private Task<PlanSettings> GetPlanSettingsAsync(CancellationToken cancellationToken) =>

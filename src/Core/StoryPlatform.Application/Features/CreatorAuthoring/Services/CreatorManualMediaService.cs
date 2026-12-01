@@ -25,7 +25,8 @@ public sealed record ConfirmManualContentResult(int StoryId, int VersionId, int 
 public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCheckService checks,
     IGrayZoneEvaluator evaluator, IMediaContextBuilder contexts, IAuditLogWriter audit, CreatorAuthoringOptions options,
     StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null)
+        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
+        CreatorManualListeningService? listening = null)
 {
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity =
         aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(uow);
@@ -41,6 +42,7 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
             return Result(story, prior);
         }
         Validate(story, version);
+        await EnsureListeningCompleteAsync(userId, story, ct);
         var source = Source(story, version);
         if (!checks.IsConfigured) throw new ConflictException("MODERATION_NOT_CONFIGURED");
 
@@ -66,6 +68,7 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
                 return Result(story, prior);
             }
             Validate(story, version);
+            await EnsureListeningCompleteAsync(userId, story, ct);
             var assessment = GrayZoneWorkflowService.ReadAssessment(version);
             if (Source(story, version) != source || assessment is null || assessment.Fingerprint != checkedAssessment.Fingerprint ||
                 assessment.PolicyVersion != checkedAssessment.PolicyVersion || !await evaluator.CanReuseAsync(assessment, ct))
@@ -146,6 +149,13 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
         if (version.Title.Length > 200 || version.Content.Length > options.MaximumContentCharacters ||
             !options.SupportedLanguages.Contains(story.Language) || !options.SupportedAgeBands.Contains(story.AgeBand))
             throw new BadRequestException("MANUAL_CONTENT_INVALID");
+    }
+
+    private async Task EnsureListeningCompleteAsync(int userId, Story story, CancellationToken ct)
+    {
+        if (story.ExperienceMode == "reading" || !story.ListeningTargetAge.HasValue) return;
+        if (listening is null || !(await listening.GetStatusAsync(userId, story.Id, ct)).Complete)
+            throw new ConflictException("MANUAL_LISTENING_REQUIRED");
     }
 
     private Task<StoryGenerationJob?> JobAsync(int storyId, int versionId, CancellationToken ct) =>

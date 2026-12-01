@@ -174,6 +174,7 @@ public sealed class CreatorManualMediaPersistenceTests
         uow.Setup(x => x.Repository<StoryAssistanceTask>()).Returns(real.Repository<StoryAssistanceTask>());
         uow.Setup(x => x.Repository<LearningArtifactGenerationBatch>()).Returns(real.Repository<LearningArtifactGenerationBatch>());
         uow.Setup(x => x.Repository<ParentStoryPackage>()).Returns(real.Repository<ParentStoryPackage>());
+        uow.Setup(x => x.Repository<ListeningInteraction>()).Returns(real.Repository<ListeningInteraction>());
         uow.Setup(x => x.DiscardTrackedChanges()).Callback(real.DiscardTrackedChanges);
         uow.Setup(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => real.BeginTransactionAsync(ct));
         uow.Setup(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => real.RollbackTransactionAsync(ct));

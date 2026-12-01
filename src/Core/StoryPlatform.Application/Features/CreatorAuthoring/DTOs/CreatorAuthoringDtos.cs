@@ -14,6 +14,7 @@ public sealed record CreateCreatorDraftRequest : CreatorCommand
     [StringLength(1000)] public string Description { get; init; } = string.Empty;
     [Required, StringLength(10)] public string Language { get; init; } = "vi";
     [Required, StringLength(20)] public string AgeBand { get; init; } = "6-8";
+    [Range(6, 10)] public int? Age { get; init; }
     [StringLength(50)] public string Genre { get; init; } = string.Empty;
     [Required] public string ExperienceMode { get; init; } = "reading";
 }
@@ -60,6 +61,7 @@ public sealed record CreatorDraftDto(int StoryId, int AuthorUserId, string Title
     string Source = "Manual", string Status = "Draft", string? CoverImageUrl = null,
     bool IsPublished = false, string? ReviewStatus = null)
 {
+    public int? Age { get; init; }
     public int? OpenItemId { get; init; }
     public string? OpenItemType { get; init; }
     public string? OpenItemStatus { get; init; }
@@ -72,5 +74,8 @@ public sealed record CreatorVersionDto(int VersionId, int StoryId, int VersionNo
     StoryPlatform.Application.Features.CreatorAssistance.DTOs.AssistanceProvenance? Assistance = null);
 
 public sealed record CreatorContentSavedDto(CreatorDraftDto Story, CreatorVersionDto Version);
+public sealed record ManualListeningTypeDto(string Type, bool Done);
+public sealed record ManualListeningStatusDto(int StoryId, int VersionId, int Age,
+    IReadOnlyList<ManualListeningTypeDto> Types, bool Complete, string? ShortfallReason = null);
 public sealed record CreatorImportPreviewDto(string PreviewToken, int StoryId, string Content,
     string InputMethod, string? FileName, string SourceHash, DateTime ExpiresAt);

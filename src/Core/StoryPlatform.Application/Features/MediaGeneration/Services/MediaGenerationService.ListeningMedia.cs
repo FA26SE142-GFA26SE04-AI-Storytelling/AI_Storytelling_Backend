@@ -91,7 +91,8 @@ public sealed partial class MediaGenerationService
 
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, ct);
             var owner = part.OptionId is int optionId ? $"o{optionId}" : "i";
-            var storagePath = $"{storyId}/versions/{versionId}/v{mediaContext.Revision}/listening-{interaction.Id}-{owner}-{part.PartKey}-asset-{asset.Id}-{Guid.NewGuid():N}-a{attempt + 1}{audio.SuggestedExtension}";
+            var storagePartKey = part.PartKey.Replace(':', '-');
+            var storagePath = $"{storyId}/versions/{versionId}/v{mediaContext.Revision}/listening-{interaction.Id}-{owner}-{storagePartKey}-asset-{asset.Id}-{Guid.NewGuid():N}-a{attempt + 1}{audio.SuggestedExtension}";
             asset.Url = await UploadGeneratedMediaAsync("ListeningAudioUpload", jobId, claimedToken, mediaContext.Id, asset,
                 storagePath, audio, ct);
             asset.MimeType = audio.MimeType;
@@ -108,6 +109,8 @@ public sealed partial class MediaGenerationService
         }
         catch (Exception exception) when (!ct.IsCancellationRequested && !IsStale(exception))
         {
+            asset.LastValidationReason = PublicErrorCode(exception);
+            asset.ValidationStatus = ValidationStatus.Failed;
             await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, ct);
             _logger.LogWarning(exception,
                 "Listening audio failed Story={StoryId} Version={VersionId} Interaction={InteractionId} Part={PartKey} Asset={AssetId} Attempt={Attempt}",

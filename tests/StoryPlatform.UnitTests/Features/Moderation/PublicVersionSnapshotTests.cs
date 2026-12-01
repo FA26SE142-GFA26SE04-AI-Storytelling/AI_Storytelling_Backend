@@ -57,6 +57,25 @@ public class PublicVersionSnapshotTests
     }
 
     [Fact]
+    public async Task ManualCreatorSnapshot_ContainsOnlyInteractionsForPinnedAge()
+    {
+        var story = _h.Stories.Single();
+        story.Source = StorySource.Manual;
+        story.ListeningTargetAge = 7;
+        var types = new[] { ListeningInteractionType.PictureSearch, ListeningInteractionType.TrueFalse,
+            ListeningInteractionType.SentenceBuilder, ListeningInteractionType.FollowAction,
+            ListeningInteractionType.EventOrdering };
+        for (var i = 0; i < types.Length; i++)
+            _h.AddListening(100 + i, PublicStoryReviewHarness.VersionId, types[i], i + 1, "Câu hỏi").TargetAge = 7;
+        _h.AddListening(200, PublicStoryReviewHarness.VersionId, ListeningInteractionType.ThoughtBubble, 3, "Khác tuổi").TargetAge = 8;
+
+        var snapshot = await Load(PublicStoryReviewHarness.VersionId);
+
+        Assert.Equal(types, snapshot.Listening.Select(x => x.Type));
+        Assert.All(snapshot.Listening, x => Assert.Equal(7, x.TargetAge));
+    }
+
+    [Fact]
     public async Task MediaKeys_ListReadyUrlsInOrderAndHideFailedAssetUrl()
     {
         GivenRichVersion();

@@ -6,6 +6,96 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 
 public sealed partial class MediaGenerationService
 {
+    private async Task<IReadOnlyList<ListeningMediaIssue>> GetListeningMediaIssuesAsync(
+        StoryGenerationJob parent, int revision, CancellationToken ct)
+    {
+        var interactions = await LoadListeningInteractionsAsync(parent.StoryVersionId!.Value, ct);
+        if (interactions.Count == 0) return [];
+        var interactionIds = interactions.Select(x => x.Id).ToList();
+        var assets = await _unitOfWork.Repository<MediaAsset>().FindAsync(x =>
+            x.ParentStoryPackageId == null && x.StoryVersionId == parent.StoryVersionId &&
+            x.ListeningInteractionId != null && interactionIds.Contains(x.ListeningInteractionId.Value) &&
+            x.Type == MediaType.ListeningAudio && x.IsCurrent && !x.IsDeleted &&
+            (x.RequestedPackageRevision == null || x.RequestedPackageRevision == revision) &&
+            (x.Status == MediaStatus.Failed || x.Status == MediaStatus.ManualReview), cancellationToken: ct);
+        if (assets.Count == 0) return [];
+        var scenes = await _unitOfWork.Repository<StoryScene>().FindAsync(x =>
+            x.StoryVersionId == parent.StoryVersionId && !x.IsDeleted, cancellationToken: ct);
+        var branches = await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x =>
+            x.ParentJobId == parent.Id && x.Operation == GenerationJobOperation.GenerateTts &&
+            x.MediaPackageRevision == revision && !x.IsDeleted, cancellationToken: ct);
+        var branch = branches.OrderByDescending(x => x.Id).FirstOrDefault();
+        var issues = new List<ListeningMediaIssue>();
+        foreach (var asset in assets)
+        {
+            var interaction = interactions.First(x => x.Id == asset.ListeningInteractionId);
+            var label = ListeningInteractionLabel(interaction.Type);
+            var sceneIndex = scenes.FirstOrDefault(x => x.Id == interaction.StorySceneId)?.SceneIndex;
+            var code = asset.LastValidationReason ?? branch?.ErrorCode ?? "LISTENING_AUDIO_FAILED";
+            if (code.Length > 100 || code.Any(c => !(c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')))
+                code = "LISTENING_AUDIO_FAILED";
+            var location = sceneIndex is int index ? $" ở cảnh {index}" : string.Empty;
+            var partLabel = ListeningAudioPartLabel(asset.AudioPartKey);
+            var message = $"Không thể tạo âm thanh cho tương tác “{label}”{location} (ID {interaction.Id}, phần {partLabel}). Vui lòng thử lại.";
+            issues.Add(new(interaction.Id, interaction.Type.ToString(), sceneIndex, asset.Id,
+                asset.ListeningInteractionOptionId, asset.AudioPartKey, asset.Status.ToString(), code, message));
+        }
+        return issues.OrderBy(x => x.SceneIndex).ThenBy(x => x.InteractionId).ThenBy(x => x.AudioPartKey).ToArray();
+    }
+
+    private static string ListeningAudioPartLabel(string? key)
+    {
+        if (key is null) return "chưa xác định";
+        if (key.StartsWith("relation:", StringComparison.Ordinal) &&
+            int.TryParse(key["relation:".Length..], out var relationIndex))
+            return $"giải thích mối quan hệ {relationIndex + 1}";
+        if (key.StartsWith("sentence:", StringComparison.Ordinal)) return "câu cần ghép";
+        if (key.StartsWith("track:", StringComparison.Ordinal)) return "tuyến truyện";
+        return key switch
+        {
+            "instruction" => "hướng dẫn",
+            "prompt" => "câu hỏi",
+            "text" => "nội dung",
+            "match" => "phản hồi đúng",
+            "noMatch" => "phản hồi chưa đúng",
+            "explanation" => "giải thích",
+            "feedback" => "phản hồi",
+            _ => key
+        };
+    }
+
+    private static string ListeningInteractionLabel(ListeningInteractionType type) => type switch
+    {
+        ListeningInteractionType.Checkpoint => "Câu hỏi kiểm tra",
+        ListeningInteractionType.RolePlay => "Nhập vai",
+        ListeningInteractionType.FillBlank => "Điền từ còn thiếu",
+        ListeningInteractionType.EventOrdering => "Sắp xếp sự kiện",
+        ListeningInteractionType.PicturePrediction => "Đoán tranh",
+        ListeningInteractionType.ReadAloud => "Đọc to",
+        ListeningInteractionType.CharacterLetter => "Chữ cái trong tên nhân vật",
+        ListeningInteractionType.WhoSaidIt => "Ai đã nói câu này",
+        ListeningInteractionType.PictureSearch => "Tìm trong tranh",
+        ListeningInteractionType.TrueFalse => "Đúng hay sai",
+        ListeningInteractionType.FollowAction => "Làm theo lời kể",
+        ListeningInteractionType.SentenceBuilder => "Ghép câu",
+        ListeningInteractionType.AlternateReading => "Đọc luân phiên",
+        ListeningInteractionType.InferenceQuestion => "Câu hỏi suy luận",
+        ListeningInteractionType.CauseEffect => "Nguyên nhân và kết quả",
+        ListeningInteractionType.SceneTitle => "Đặt tên cảnh",
+        ListeningInteractionType.ThoughtBubble => "Bong bóng suy nghĩ",
+        ListeningInteractionType.CharacterTrial => "Phiên tòa nhân vật",
+        ListeningInteractionType.FindWrongDetail => "Tìm chi tiết sai",
+        ListeningInteractionType.RelationshipMap => "Sơ đồ quan hệ nhân vật",
+        ListeningInteractionType.StoryEditor => "Biên tập truyện",
+        ListeningInteractionType.WhatIf => "Nếu như",
+        ListeningInteractionType.LogicPuzzle => "Câu đố logic",
+        ListeningInteractionType.CompareTable => "Bảng so sánh",
+        ListeningInteractionType.ProblemPlan => "Lập kế hoạch",
+        ListeningInteractionType.ConsequenceChain => "Chuỗi hệ quả",
+        ListeningInteractionType.ParallelTracks => "Ghép các tuyến truyện",
+        _ => "lúc nghe"
+    };
+
     private async Task<IReadOnlyList<MediaGenerationIssue>> GetMediaIssuesAsync(StoryGenerationJob parent, int revision, CancellationToken ct)
     {
         var scenes = await _unitOfWork.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == parent.StoryVersionId && !x.IsDeleted, cancellationToken: ct);

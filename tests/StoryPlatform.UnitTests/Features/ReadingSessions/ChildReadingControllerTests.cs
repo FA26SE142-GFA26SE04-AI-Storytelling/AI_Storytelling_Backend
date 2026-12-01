@@ -66,7 +66,7 @@ public class ChildReadingControllerTests
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(method => method.Name).OrderBy(name => name).ToArray();
 
-        Assert.Equal(new[] { "Complete", "GetContent", "GetDefinition", "GetSignal", "LogEvent", "ReadAloud", "ReadAloudPractice", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt" }, methods);
+        Assert.Equal(new[] { "Complete", "GetContent", "GetDefinition", "GetSignal", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt" }, methods);
     }
 
     [Fact]
@@ -94,6 +94,17 @@ public class ChildReadingControllerTests
             .SubmitListeningAttempt(22, 7, request, default);
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         Assert.Same(expected, Assert.IsType<ApiResponse<ListeningAttemptResultDto>>(ok.Value).Data);
+    }
+
+    [Fact]
+    public async Task ReplayListening_ForwardsSessionAndChildIdentity()
+    {
+        Assert.Equal("sessions/{sessionId:int}/listening/{interactionId:int}/replay",
+            typeof(ChildReadingController).GetMethod("ReplayListening")!.GetCustomAttribute<HttpPostAttribute>()!.Template);
+        _listening.Setup(l => l.ReplayAsync(100, 22, 7, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        var result = await Controller(new Claim(ClaimTypes.NameIdentifier, "100")).ReplayListening(22, 7, default);
+        Assert.IsType<NoContentResult>(result);
+        _listening.Verify(l => l.ReplayAsync(100, 22, 7, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

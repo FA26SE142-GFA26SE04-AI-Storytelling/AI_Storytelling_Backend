@@ -530,6 +530,7 @@ Nguồn: [StoryRatingModerationService](../src/Core/StoryPlatform.Application/Fe
 - **Danh mục:** GET list/detail → POST tạo → PUT sửa → DELETE theo guard; defaultBlockedAgeBands ảnh hưởng preset.
 - **Quota:** GET/POST /TokenQuota/config, scope System/Personal/Child; không gửi User tự chế. Quota trẻ GET /TokenQuota/child/{id} theo quyền.
 - **Báo cáo:** POST /BusinessReport/generate → /{reportId}/publish → GET latest-published. Generate/publish chỉ Admin; latest cho người lớn xác thực.
+- **Thống kê (AD2):** 5 API GET /AdminStatistics/{revenue|users|content|creators|credits}, mỗi tab một lần gọi. Xem AD2.
 - **Đối soát:** GET /Payment/mismatched → xác minh → POST /transactions/{id}/mark-paid. Local badge không chứng minh đã đối soát.
 - **Kiểm duyệt:** MO1–MO10 theo guard từng luồng; không bỏ cấm tự duyệt/eligibility. Admin không được suy có quyền tạo/sửa RoadmapTemplate hoặc tạo PublishedContentReview review-item khi action chỉ cho Moderator. Admin không xử lý report nội dung (ContentReportReview 403) và không claim mục ContentReport.
 - **Hướng dẫn sáng tác:** MO10; Administrator và Moderator cùng quản lý bản nháp và phát hành bộ hướng dẫn cho Parent.
@@ -541,6 +542,50 @@ Rubric phiên bản đã có controller thật (AD1), cần nối frontend đún
 Chỉ Administrator gọi POST /api/v1/moderation/rubrics/{id}/activate với revision hiện hành của Draft. Backend validate snapshot, chuyển Active trước sang Retired rồi kích hoạt bản mới trong transaction; không sửa trực tiếp bộ đang Active. Tải lại /active sau phản hồi; RUBRIC_ACTIVE_REQUIRED nghĩa không có đúng một bộ active hợp lệ, không tự chọn bộ mới nhất ở frontend.
 
 Administrator không xử lý report nội dung: ContentReportReview chỉ cho Moderator, và Admin không claim được mục ContentReport kể cả khi không còn Moderator. Quyền Administrator không tự thay thế yêu cầu claim/noself-review trong các loại moderation khác.
+
+### AD2. Thống kê theo kỳ có bộ lọc
+
+**Quyền:** quyền `report.business.view`. Không có quyền thì nhận 403, chưa đăng nhập thì nhận 401. Spec: `docs/superpowers/specs/2026-12-01-admin-statistics-design.md`.
+
+| Tab | Route | Bộ lọc riêng (query, mảng gửi lặp tên) |
+|---|---|---|
+| Doanh thu | GET /api/v1/AdminStatistics/revenue | `planIds`, `planTypes`, `statuses`, `confirmation` (All/Auto/Manual) |
+| Người dùng | GET /api/v1/AdminStatistics/users | `accountStatuses`, `purchase` (All/Buyer/NonBuyer) |
+| Nội dung | GET /api/v1/AdminStatistics/content | `storyStatuses` (Draft/InReview/Approved/Rejected), `categoryIds`, `sources`, `scopes` |
+| Nhà sáng tạo | GET /api/v1/AdminStatistics/creators | `tiers` (Standard/Partner), `statuses`, `search`, `sortBy`, `sortDir`, `pageIndex`, `pageSize` (≤ 100) |
+| Lượt AI | GET /api/v1/AdminStatistics/credits | `sources` (CreditSource) |
+
+**Tham số chung**
+
+- `from` và `to`: dạng `yyyy-MM-dd`, theo ngày UTC, tính cả ngày `to`.
+- `groupBy`: `day`, `week` hoặc `month`. Không gửi thì tự chọn theo độ dài kỳ: tối đa 31 ngày → `day`, tối đa 182 ngày → `week`, dài hơn → `month`.
+- `compare`: `true` để lấy thêm số kỳ trước. Kỳ trước là đoạn có cùng độ dài, nằm liền trước kỳ đang xem.
+
+**Giới hạn và lỗi 400**
+
+- `to < from`: "PeriodEnd không được trước PeriodStart."
+- Kỳ dài hơn 731 ngày: "Khoảng thời gian tối đa là 2 năm."
+- Chuỗi biểu đồ quá 120 điểm: "Khoảng thời gian quá dài để xem theo đơn vị này, hãy chọn tuần hoặc tháng."
+
+**Response**
+
+Mọi tab có chung các trường sau:
+
+- `period`, `previousPeriod`: ngày `to` là ngày cuối kỳ, tính cả ngày đó.
+- `groupBy`
+- `summary`: map tên chỉ số → `{ value, previous, changePercent }`.
+  - `changePercent` là null khi kỳ trước bằng 0. Frontend hiện "mới".
+  - `activeCreators` và `favorites` của tab Nhà sáng tạo luôn có `previous` null.
+- `series`: mỗi điểm là `{ bucketStart, bucketEnd, values }`. Trả đủ mọi điểm, kể cả điểm có giá trị 0.
+
+Tab Doanh thu và tab Nội dung trả thêm `planOptions` / `categoryOptions` dạng `{ id, name, type, isActive }`. Frontend dùng danh sách này để dựng ô lọc, không cần quyền gọi API gói hay API danh mục.
+
+**Lưu ý khi tích hợp**
+
+- Mỗi lần đổi bộ lọc chỉ gọi một API. Huỷ request cũ khi có request mới.
+- Khi `statuses` của tab Doanh thu không có `Paid`, doanh thu trả 0 kèm `revenueExcludedByStatusFilter: true`.
+- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai.
+- Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 
 <a id="he-thong"></a>
 ## 12. API dùng chung và hệ thống

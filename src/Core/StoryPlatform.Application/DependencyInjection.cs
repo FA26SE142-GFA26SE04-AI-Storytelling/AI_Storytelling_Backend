@@ -205,6 +205,7 @@ public static class DependencyInjection
             Features.CreatorApplications.Services.CreatorApplicationService>();
         services.AddScoped<IBusinessReportService, BusinessReportService>();
         services.AddScoped<IRevenueStatisticsService, RevenueStatisticsService>();
+        services.AddScoped<Features.AdminStatistics.Interfaces.IAdminStatisticsService, Features.AdminStatistics.Services.AdminStatisticsService>();
         services.AddScoped<IUserAccountStatisticsService, UserAccountStatisticsService>();
         services.AddScoped<StoryPlatform.Application.Features.CreatorStatistics.Interfaces.ICreatorStatisticsService, StoryPlatform.Application.Features.CreatorStatistics.Services.CreatorStatisticsService>();
         services.AddScoped<IPaymentService, PaymentService>();

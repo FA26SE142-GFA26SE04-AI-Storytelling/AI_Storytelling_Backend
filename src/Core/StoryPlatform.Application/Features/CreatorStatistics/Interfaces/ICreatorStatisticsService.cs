@@ -38,4 +38,7 @@ public interface ICreatorStatisticsService
     /// <summary>Thống kê Creator cho Administrator (Luồng 5, 5e): tổng hợp của kỳ và từng Creator.</summary>
     Task<AdminCreatorStatisticsDto> GetAdminOverviewAsync(
         DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
+
+    Task<AdminCreatorActivity> GetAdminActivityAsync(
+        DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default);
 }

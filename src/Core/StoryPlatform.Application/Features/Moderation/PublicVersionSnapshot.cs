@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -19,9 +20,11 @@ public sealed record PublicVersionSnapshot(
     IReadOnlyList<ListeningInteraction> Listening,
     IReadOnlyList<ListeningInteractionOption> ListeningOptions)
 {
-    /// <summary>Tuổi đã ghim của truyện Creator tự viết (chỉ tương tác của tuổi này được duyệt/so sánh); null với truyện khác.</summary>
+    /// <summary>Tuổi đã ghim của truyện Creator tự viết ở chế độ học tập (chỉ tương tác của tuổi này được duyệt/so sánh); null với truyện khác.</summary>
     public static int? ManualListeningAge(Story? story) =>
-        story is { Scope: StoryScope.Creator, Source: StorySource.Manual, ListeningTargetAge: not null } ? story.ListeningTargetAge : null;
+        story is { Scope: StoryScope.Creator, Source: StorySource.Manual, OutputMode: StoryOutputMode.Learning } ||
+        CreatorManualListeningService.UsesLegacyListening(story)
+            ? story?.ListeningTargetAge : null;
 
     public static async Task<PublicVersionSnapshot> LoadAsync(
         IUnitOfWork unitOfWork,

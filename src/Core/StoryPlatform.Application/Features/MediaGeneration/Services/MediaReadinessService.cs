@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
@@ -68,8 +69,10 @@ public sealed class MediaReadinessService : IMediaReadinessService
     {
         var version = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(storyVersionId, ct);
         var story = version is null ? null : await _unitOfWork.Repository<Story>().GetByIdAsync(version.StoryId, ct);
-        var eligible = story is { Source: StorySource.Ai, OutputMode: StoryOutputMode.Learning } ||
-            story is { Source: StorySource.Manual, Scope: StoryScope.Creator, ListeningTargetAge: not null };
+        var eligible = CreatorManualListeningService.UsesLegacyListening(story) ||
+            story is { OutputMode: StoryOutputMode.Learning } &&
+            (story.Source == StorySource.Ai ||
+             story is { Source: StorySource.Manual, Scope: StoryScope.Creator, ListeningTargetAge: not null });
         var ages = eligible && ListeningInteractionGenerator.HasPlan(version?.Content, ListeningInteractionGenerator.ToAgeBand(story!.AgeBand))
             ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story!.AgeBand), story.ListeningTargetAge).ToList() : [];
         var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(

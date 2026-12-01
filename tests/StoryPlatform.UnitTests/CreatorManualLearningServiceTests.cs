@@ -1,0 +1,247 @@
+using Moq;
+using StoryPlatform.Application.Abstractions.AI;
+using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AIStoryInput.Interfaces;
+using StoryPlatform.Application.Features.AIStoryInput.Models;
+using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.StoryReview.DTOs;
+using StoryPlatform.Application.Features.TokenQuota.Interfaces;
+using StoryPlatform.Contracts.AI.Models;
+using StoryPlatform.Contracts.AI.Requests;
+using StoryPlatform.Contracts.AI.Responses;
+using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.ListeningInteractions;
+using Xunit;
+
+namespace StoryPlatform.UnitTests;
+
+public sealed class CreatorManualLearningServiceTests
+{
+    private static (StoryReviewServiceTests.FakeUnitOfWork Uow, CreatorManualLearningService Service,
+        Mock<IAIStoryGenerationClient> Ai) Setup(
+        ITokenQuotaService? quota = null,
+        IAccountAiActivityService? activity = null,
+        int age = 6)
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        var story = uow.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Manual;
+        story.ChildProfileId = null;
+        story.Status = StoryStatus.Draft;
+        story.OutputMode = StoryOutputMode.Learning;
+        story.AgeBand = age <= 8 ? "6-8" : "9-10";
+        story.ListeningTargetAge = age;
+        story.ReadingLevel = Math.Clamp(age - 5, 1, 5);
+        foreach (var v in uow.Items<StoryVocabulary>().ToList()) uow.Repository<StoryVocabulary>().Delete(v);
+        foreach (var q in uow.Items<QuizItem>().ToList()) uow.Repository<QuizItem>().Delete(q);
+        uow.Items<UserAccount>().Single(x => x.Id == story.AuthorUserId).Role = UserRole.ContentCreator;
+
+        var input = new Mock<IAIStoryInputService>();
+        input.Setup(x => x.ResolveCreatorSnapshotAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AIStoryInputContextSnapshot(null, story.AgeBand, story.ReadingLevel ?? 2,
+                $"level_{story.ReadingLevel ?? 2}", "vi", 1000, "always_manual", [], [], [], []));
+
+        var ai = ListeningTestStory.AiClient();
+        ai.Setup(x => x.GenerateVocabularyAsync(It.IsAny<GenerateVocabularyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GenerateVocabularyResponse
+            {
+                Items =
+                [
+                    new("Thỏ", "Bạn thỏ nhỏ"),
+                    new("rừng", "Nơi có nhiều cây"),
+                    new("sột soạt", "Tiếng lá cây khẽ kêu"),
+                    new("bụi cây", "Lùm cây thấp"),
+                    new("bác Gấu", "Người bạn lớn tốt bụng")
+                ]
+            });
+        ai.Setup(x => x.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GenerateQuizResponse
+            {
+                Items =
+                [
+                    new() { Type = "multiple_choice", Question = "Ai giúp Thỏ tìm đường về?", CorrectAnswer = "Bác Gấu", Options = ["Bác Gấu", "Sóc", "Cáo"] },
+                    new() { Type = "true_false", Question = "Thỏ đi lạc vào rừng khi trời tối.", CorrectAnswer = "true", Options = ["Đúng", "Sai"] },
+                    new() { Type = "multiple_choice", Question = "Thỏ gặp bác Gấu ở đâu?", CorrectAnswer = "Gần bụi cây", Options = ["Gần bụi cây", "Bên bờ suối", "Trên núi"] }
+                ]
+            });
+
+        return (uow, new CreatorManualLearningService(uow, ai.Object,
+            new ListeningInteractionGenerator(uow, ai.Object), input.Object, quota, activity), ai);
+    }
+
+    [Fact]
+    public async Task Generate_FullPackage_HoldsCreditOnceAndPassesEnsureReady()
+    {
+        var quota = new Mock<ITokenQuotaService>();
+        var holds = 0;
+        quota.Setup(x => x.HoldStoryCreditOnceAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => Interlocked.Increment(ref holds) == 1);
+        var activity = new Mock<IAccountAiActivityService>();
+        var (uow, service, _) = Setup(quota.Object, activity.Object);
+        var story = uow.Items<Story>().Single();
+        var version = uow.Items<StoryVersion>().Single(x => x.IsCurrent);
+
+        var afterVocab = await service.GenerateVocabularyAsync(story.AuthorUserId, story.Id);
+        Assert.True(afterVocab.Vocabulary.Valid);
+        Assert.False(afterVocab.ReadyToConfirm);
+
+        var afterQuiz = await service.GenerateQuizAsync(story.AuthorUserId, story.Id);
+        Assert.True(afterQuiz.Quiz.Valid);
+        Assert.False(afterQuiz.ReadyToConfirm);
+
+        ManualLearningPackageDto? pkg = afterQuiz;
+        foreach (var item in pkg.Listening.Plan)
+            pkg = await service.GenerateListeningAsync(story.AuthorUserId, story.Id,
+                Enum.Parse<ListeningInteractionType>(item.Type));
+
+        Assert.True(pkg!.Listening.Complete);
+        Assert.True(pkg.ReadyToConfirm);
+        Assert.Empty(pkg.BlockingIssues);
+        await service.EnsureReadyForMediaAsync(story.AuthorUserId, story, version);
+        quota.Verify(x => x.HoldStoryCreditOnceAsync(story.Id, It.IsAny<CancellationToken>()), Times.Exactly(7));
+        quota.Verify(x => x.ReleaseStoryCreditAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GenerateVocabulary_FirstCallFails_ReleasesCreditAndReconciles()
+    {
+        var quota = new Mock<ITokenQuotaService>();
+        quota.Setup(x => x.HoldStoryCreditOnceAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var activity = new Mock<IAccountAiActivityService>();
+        var (uow, service, ai) = Setup(quota.Object, activity.Object);
+        var story = uow.Items<Story>().Single();
+        ai.Setup(x => x.GenerateVocabularyAsync(It.IsAny<GenerateVocabularyRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("AI_UNAVAILABLE"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GenerateVocabularyAsync(story.AuthorUserId, story.Id));
+        quota.Verify(x => x.ReleaseStoryCreditAsync(story.Id, CancellationToken.None), Times.Once);
+        activity.Verify(x => x.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, CancellationToken.None), Times.Once);
+    }
+
+    [Fact]
+    public async Task GenerateVocabulary_StoryConfirmedBeforeAiReturns_LeavesLearningAndMediaCreditIntact()
+    {
+        var quota = new Mock<ITokenQuotaService>();
+        quota.Setup(x => x.HoldStoryCreditOnceAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var (uow, service, ai) = Setup(quota.Object);
+        var story = uow.Items<Story>().Single();
+        ai.Setup(x => x.GenerateVocabularyAsync(It.IsAny<GenerateVocabularyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() =>
+            {
+                story.Status = StoryStatus.MediaProcessing;
+                return new GenerateVocabularyResponse { Items = [new("Thỏ", "Bạn thỏ nhỏ")] };
+            });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(
+            () => service.GenerateVocabularyAsync(story.AuthorUserId, story.Id));
+
+        Assert.Equal("INVALID_STORY_STATUS", error.Message);
+        Assert.Empty(uow.Items<StoryVocabulary>());
+        quota.Verify(x => x.ReleaseStoryCreditAsync(story.Id, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UpdateVocabularyAndQuiz_ValidatesAndPersistsCreatorEdits()
+    {
+        var (uow, service, _) = Setup();
+        var story = uow.Items<Story>().Single();
+        var version = uow.Items<StoryVersion>().Single(x => x.IsCurrent);
+
+        var notInStory = await Assert.ThrowsAsync<BadRequestException>(() => service.UpdateVocabularyAsync(story.AuthorUserId, story.Id,
+            new UpdateManualVocabularyRequestDto
+            {
+                VersionId = version.Id,
+                Items =
+                [
+                    new() { Term = "Không có trong truyện", Definition = "Nghĩa" }
+                ]
+            }));
+        Assert.Contains("nội dung truyện", notInStory.Message);
+
+        var updatedVocab = await service.UpdateVocabularyAsync(story.AuthorUserId, story.Id, new UpdateManualVocabularyRequestDto
+        {
+            VersionId = version.Id,
+            Items =
+            [
+                new() { Term = "Thỏ", Definition = "Bạn thỏ nhỏ" },
+                new() { Term = "rừng", Definition = "Khu rừng nhiều cây" },
+                new() { Term = "bụi cây", Definition = "Lùm cây xanh" },
+                new() { Term = "bác Gấu", Definition = "Bác gấu hiền lành" },
+                new() { Term = "Mẹ Thỏ", Definition = "Mẹ của thỏ con" }
+            ]
+        });
+        Assert.True(updatedVocab.Vocabulary.Valid);
+        Assert.Equal(5, updatedVocab.Vocabulary.Items.Count);
+
+        var shortAnswerBlocked = await Assert.ThrowsAsync<BadRequestException>(() => service.UpdateQuizAsync(story.AuthorUserId, story.Id,
+            new UpdateManualQuizRequestDto
+            {
+                VersionId = version.Id,
+                Items = [new() { Type = "ShortAnswer", Question = "Ai giúp Thỏ?", CorrectAnswer = "Bác Gấu" }]
+            }));
+        Assert.Equal("QUIZ_TYPE_NOT_ALLOWED", shortAnswerBlocked.Message);
+
+        var updatedQuiz = await service.UpdateQuizAsync(story.AuthorUserId, story.Id, new UpdateManualQuizRequestDto
+        {
+            VersionId = version.Id,
+            Items =
+            [
+                new() { Type = "MultipleChoice", Question = "Ai tìm đường giúp Thỏ?", CorrectAnswer = "Bác Gấu", Choices = ["Bác Gấu", "Sóc"] },
+                new() { Type = "TrueFalse", Question = "Trời tối làm Thỏ đi lạc?", CorrectAnswer = "true", Choices = ["Đúng", "Sai"] },
+                new() { Type = "MultipleChoice", Question = "Ai ôm Thỏ ở cửa hang?", CorrectAnswer = "Mẹ Thỏ", Choices = ["Mẹ Thỏ", "Cáo"] }
+            ]
+        });
+        Assert.True(updatedQuiz.Quiz.Valid);
+        Assert.Equal(3, updatedQuiz.Quiz.Items.Count);
+    }
+
+    [Fact]
+    public async Task GenerateListening_AllowsRegeneratingExistingType()
+    {
+        var (uow, service, ai) = Setup();
+        var story = uow.Items<Story>().Single();
+        await service.GenerateListeningAsync(story.AuthorUserId, story.Id, ListeningInteractionType.Checkpoint);
+        await service.GenerateListeningAsync(story.AuthorUserId, story.Id, ListeningInteractionType.Checkpoint);
+
+        ai.Verify(x => x.GenerateListeningInteractionAsync(
+            It.Is<GenerateListeningInteractionRequest>(r => r.InteractionType == "Checkpoint"),
+            It.IsAny<CancellationToken>()), Times.Exactly(2));
+        Assert.Single(uow.Items<ListeningInteraction>(), x => !x.IsDeleted && x.Type == ListeningInteractionType.Checkpoint);
+        Assert.Single(uow.Items<ListeningInteraction>(), x => x.IsDeleted && x.Type == ListeningInteractionType.Checkpoint);
+    }
+
+    [Fact]
+    public async Task EnsureReadyForMedia_ThrowsSpecificCodeForEachMissingSection()
+    {
+        var (uow, service, _) = Setup();
+        var story = uow.Items<Story>().Single();
+        var version = uow.Items<StoryVersion>().Single(x => x.IsCurrent);
+
+        var e1 = await Assert.ThrowsAsync<ConflictException>(() => service.EnsureReadyForMediaAsync(story.AuthorUserId, story, version));
+        Assert.Equal("MANUAL_VOCABULARY_REQUIRED", e1.Message);
+
+        await service.GenerateVocabularyAsync(story.AuthorUserId, story.Id);
+        var e2 = await Assert.ThrowsAsync<ConflictException>(() => service.EnsureReadyForMediaAsync(story.AuthorUserId, story, version));
+        Assert.Equal("MANUAL_QUIZ_REQUIRED", e2.Message);
+
+        await service.GenerateQuizAsync(story.AuthorUserId, story.Id);
+        var e3 = await Assert.ThrowsAsync<ConflictException>(() => service.EnsureReadyForMediaAsync(story.AuthorUserId, story, version));
+        Assert.Equal("MANUAL_LISTENING_REQUIRED", e3.Message);
+    }
+
+    [Fact]
+    public async Task ReadingMediaOnlyStory_RejectsLearningPackage()
+    {
+        var (uow, service, _) = Setup();
+        var story = uow.Items<Story>().Single();
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.GetPackageAsync(story.AuthorUserId, story.Id));
+        Assert.Equal("LEARNING_ARTIFACT_NOT_ENABLED", error.Message);
+    }
+}

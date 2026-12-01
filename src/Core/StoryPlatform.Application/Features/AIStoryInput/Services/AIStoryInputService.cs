@@ -894,7 +894,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
     private static void ValidateCreativeInput(AcceptedAIStoryInputSnapshot input)
     {
         if (input.TargetLength is < 0 or > 10000) throw new BadRequestException("Target Length phải từ 0 đến 10000; 0 dùng độ dài theo nhóm tuổi.");
-        if (input.Topic.Length is < 2 or > 200 || input.Lesson.Length is < 2 or > 500)
+        if (input.Topic.Length < 2 || input.Lesson.Length is < 2 or > 500)
         {
             throw new BadRequestException("Topic và Lesson là bắt buộc và phải nằm trong giới hạn cho phép.");
         }

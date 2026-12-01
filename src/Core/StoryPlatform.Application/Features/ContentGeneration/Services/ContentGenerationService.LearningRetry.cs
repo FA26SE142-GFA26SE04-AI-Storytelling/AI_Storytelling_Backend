@@ -69,6 +69,9 @@ public sealed partial class ContentGenerationService
                 var listening = ReadListeningState(resume.GenerationMetadataJson);
                 listening.ProviderCalls = listening.ValidationFailures = 0;
                 listening.PreviousErrors = [];
+                // A manual retry re-pins from the current prompt and source instead of replaying the rejected request.
+                listening.PinnedRequest = null;
+                listening.SourceFingerprint = string.Empty;
                 resume.GenerationMetadataJson = JsonSerializer.Serialize(listening, JsonOptions);
                 resume.MaxAttempts = 3;
             }

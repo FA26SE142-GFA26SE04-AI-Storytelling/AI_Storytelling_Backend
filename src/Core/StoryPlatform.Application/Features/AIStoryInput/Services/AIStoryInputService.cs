@@ -70,6 +70,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         { RecommendedTargetLength = _learningOptions.Profile(context.AgeBand, readingLevel: context.ReadingLevel).TargetWords };
     }
 
+    public async Task<AIStoryInputContextSnapshot> ResolveCreatorSnapshotAsync(int userId, string ageBand,
+        int readingLevel, string? language, CancellationToken cancellationToken = default) =>
+        (await ResolveCreatorContextAsync(userId, new(ageBand, readingLevel), null, language, cancellationToken)).Snapshot;
+
     public Task<AIStoryInputProgressDto> SubmitCreatorAsync(int userId, SubmitCreatorAIStoryInputRequestDto request,
         CancellationToken cancellationToken = default)
     {
@@ -186,6 +190,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 throw new ConflictException("OUTPUT_MODE_LOCKED: Story draft đã có generation job.");
             story.OutputMode = outputMode;
             story.ListeningTargetAge = listeningTargetAge;
+            story.TargetAge = targetAge;
             story.AgeBand = context.AgeBand; story.ReadingLevel = context.ReadingLevel;
             story.Language = context.Language; story.VocabularyLevel = context.VocabularyLevel;
         }
@@ -200,6 +205,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 Source = StorySource.Ai,
                 OutputMode = outputMode,
                 ListeningTargetAge = listeningTargetAge,
+                TargetAge = targetAge,
                 Status = StoryStatus.Draft,
                 IsPublished = false,
                 AgeBand = context.AgeBand,
@@ -888,7 +894,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
     private static void ValidateCreativeInput(AcceptedAIStoryInputSnapshot input)
     {
         if (input.TargetLength is < 0 or > 10000) throw new BadRequestException("Target Length phải từ 0 đến 10000; 0 dùng độ dài theo nhóm tuổi.");
-        if (input.Topic.Length is < 2 or > 200 || input.Lesson.Length is < 2 or > 500)
+        if (input.Topic.Length < 2 || input.Lesson.Length is < 2 or > 500)
         {
             throw new BadRequestException("Topic và Lesson là bắt buộc và phải nằm trong giới hạn cho phép.");
         }

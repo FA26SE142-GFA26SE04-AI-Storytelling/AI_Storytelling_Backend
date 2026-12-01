@@ -90,7 +90,7 @@ public class ChildReadAloudService : IChildReadAloudService
             var options = await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(
                 option => option.ListeningInteractionId == interactionId && !option.IsDeleted, cancellationToken: ct);
             var attempts = (await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
-                attempt => attempt.ReadingSessionId == session.Id && attempt.ListeningInteractionId == interactionId && !attempt.IsDeleted,
+                attempt => attempt.ReadingSessionId == session.Id && attempt.ListeningInteractionId == interactionId && !attempt.IsDeleted && !attempt.IsSuperseded,
                 cancellationToken: ct)).OrderBy(attempt => attempt.Id).ToArray();
             var matched = attempts.LastOrDefault(attempt => attempt.IsMatch == true);
             var revealed = matched is null && attempts.Length >= ChildListeningContent.MaxChoiceAttempts;
@@ -108,7 +108,7 @@ public class ChildReadAloudService : IChildReadAloudService
         {
             // Phải chọn nhân vật trước (không nhận dạng, không upload khi chưa chọn), và chỉ đọc lời của nhân vật đã chọn.
             var speakerAttempts = await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
-                attempt => attempt.ReadingSessionId == session.Id && attempt.ListeningInteractionId == interactionId && !attempt.IsDeleted,
+                attempt => attempt.ReadingSessionId == session.Id && attempt.ListeningInteractionId == interactionId && !attempt.IsDeleted && !attempt.IsSuperseded,
                 cancellationToken: ct);
             var speaker = speakerAttempts.OrderBy(attempt => attempt.Id).FirstOrDefault()?.AnswerText;
             if (string.IsNullOrWhiteSpace(speaker)) throw new ConflictException(SpeakerNotChosenCode);

@@ -271,6 +271,7 @@ public static class ListeningAudioParts
                      .OrderBy(x => x.SortOrder))
         {
             if (option.Role == ListeningOptionRole.Clue) continue;   // manh mối chỉ để tô sáng đoạn, không đọc riêng
+            if (option.Role == ListeningOptionRole.Result) continue; // ảnh kết quả của Làm theo lời chỉ để hiện, không đọc riêng
             Add(option.Id, Text, option.Text);
             if (readsFeedback && (interaction.Type != ListeningInteractionType.StoryEditor || option.IsMatch))
                 Add(option.Id, Feedback, option.Feedback);

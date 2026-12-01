@@ -35,8 +35,27 @@ public static class ListeningInteractionAiMapper
         VocabularyTerms = type is ListeningInteractionType.FillBlank or ListeningInteractionType.ReadAloud ? vocabularyTerms.ToArray() : [],
         DialogueBlockIds = type is ListeningInteractionType.RolePlay or ListeningInteractionType.WhoSaidIt or ListeningInteractionType.AlternateReading ? dialogueBlockIds.ToArray() : [],
         AllowedBlockIds = allowedBlockIds,
+        AllowedSentences = type == ListeningInteractionType.SentenceBuilder ? SentenceCandidates(blocks, allowedBlockIds) : [],
         PreviousErrors = previousErrors.Select(e => new ListeningPreviousErrorDto(e.Code, e.ItemIndex, e.Field)).ToArray()
     };
+
+    /// <summary>
+    /// Câu ghép thẻ hợp lệ: nguyên văn, 3–8 chữ, không thoại, nằm từ đầu truyện tới hết vùng neo (bé đã nghe trước điểm dừng).
+    /// AI chỉ được chọn trong danh sách này nên không phải tự cắt câu dài cho vừa giới hạn.
+    /// </summary>
+    private static IReadOnlyList<ListeningSentenceDto> SentenceCandidates(
+        IReadOnlyList<StoryTextBlock> blocks, IReadOnlyList<IReadOnlyList<string>> allowedBlockIds)
+    {
+        var zone = allowedBlockIds.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
+        var lastIndex = -1;
+        for (var i = 0; i < blocks.Count; i++)
+            if (zone.Contains(blocks[i].BlockId)) lastIndex = i;
+        return blocks.Take(lastIndex + 1)
+            .SelectMany(block => SentenceSplitter.Split(block.Text).Select(sentence => new ListeningSentenceDto(block.BlockId, sentence)))
+            .Where(x => x.Text.IndexOfAny(['"', '“', '”']) < 0 &&
+                ListeningInteractionRules.CountWords(x.Text) is >= 3 and <= ListeningInteractionRules.SentenceMaxWords)
+            .ToArray();
+    }
 
     public static IReadOnlyList<ListeningInteractionDraft> ToDrafts(GenerateListeningInteractionResponse response, ListeningInteractionType type) => type switch
     {
@@ -136,7 +155,8 @@ public static class ListeningInteractionAiMapper
             Options = (x.Items ?? []).Select(s => new ListeningOptionDraft
             { Text = s.Name, IsMatch = s.IsCorrect, ImageDescription = s.ImageDescription, Role = ListeningOptionRole.Item })
                 .Concat(x.Target is null ? [] : [new ListeningOptionDraft
-                { Text = x.Target.Name, ImageDescription = x.Target.ImageDescription, Role = ListeningOptionRole.Target }]).ToArray()
+                { Text = x.Target.Name, ImageDescription = x.Target.ImageDescription, Role = ListeningOptionRole.Target }])
+                .Concat(FollowActionResult(x)).ToArray()
         }).ToArray(),
         ListeningInteractionType.SentenceBuilder => (response.SentenceBuilders ?? []).Select(x => new ListeningInteractionDraft
         {
@@ -255,6 +275,18 @@ public static class ListeningInteractionAiMapper
     };
 
     // Chỉ nhận đúng tên kiểu ("Emotion"), không nhận số; sai thì để null cho rules báo SCHEMA_INVALID.
+    /// <summary>Ảnh kết quả của Làm theo lời (đích đã có đúng vật); không có mô tả thì không tạo, bé thấy cách hiện cũ.</summary>
+    private static IEnumerable<ListeningOptionDraft> FollowActionResult(FollowActionItemDto item)
+    {
+        var description = item.Target?.ResultImageDescription;
+        var correct = (item.Items ?? []).FirstOrDefault(s => s.IsCorrect);
+        if (item.Target is null || correct is null || string.IsNullOrWhiteSpace(description)) yield break;
+        yield return new ListeningOptionDraft
+        {
+            Text = $"{item.Target.Name} có {correct.Name}", ImageDescription = description.Trim(), Role = ListeningOptionRole.Result
+        };
+    }
+
     private static CheckpointKind? ParseKind(string? kind) =>
         Enum.GetValues<CheckpointKind>().Cast<CheckpointKind?>()
             .FirstOrDefault(k => string.Equals(k.ToString(), kind, StringComparison.OrdinalIgnoreCase));

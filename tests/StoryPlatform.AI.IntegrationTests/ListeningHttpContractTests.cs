@@ -26,6 +26,15 @@ namespace StoryPlatform.AI.IntegrationTests;
 public sealed class ListeningHttpContractTests
 {
     [Fact]
+    public void SentenceBuilder_prompt_states_core_word_limit_and_verbatim_cards()
+    {
+        var template = ListeningGenerationContract.Template("SentenceBuilder").Template;
+        Assert.Contains("at most 8 whitespace-separated units", template);
+        Assert.Contains("joined with spaces reproduce sentenceQuote", template);
+        Assert.Contains("copied exactly from one entry of allowedSentences", template);
+    }
+
+    [Fact]
     public void Age9_band_has_a_separate_type_catalog()
     {
         Assert.Equal(["CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf"],
@@ -226,7 +235,7 @@ public sealed class ListeningHttpContractTests
         {
             "PictureSearch" => """{"afterBlockId":"P1","sourceQuote":"Thỏ hỏi","targetLabel":"Thỏ","question":"Tìm Thỏ","matchFeedback":"Hay quá!","retryFeedback":"Thử lại nhé."}""",
             "TrueFalse" => """{"afterBlockId":"P1","statements":[{"text":"Thỏ hỏi","isTrue":true,"evidenceLabel":"Thỏ"},{"text":"Gấu hỏi","isTrue":false,"evidenceLabel":"Thỏ"}],"matchFeedback":"Hay quá!","retryFeedback":"Thử lại nhé."}""",
-            "FollowAction" => """{"afterBlockId":"P1","characterName":"Thỏ","question":"Bé giúp Thỏ nhé","items":[{"name":"Gấu","isCorrect":true,"imageDescription":"Gấu nâu"},{"name":"cây","isCorrect":false,"imageDescription":"Cây xanh"}],"target":{"name":"hang","imageDescription":"Hang trong rừng"},"matchFeedback":"Hay quá!","retryFeedback":"Thử lại nhé."}""",
+            "FollowAction" => """{"afterBlockId":"P1","characterName":"Thỏ","question":"Bé giúp Thỏ nhé","items":[{"name":"Gấu","isCorrect":true,"imageDescription":"Gấu nâu"},{"name":"cây","isCorrect":false,"imageDescription":"Cây xanh"}],"target":{"name":"hang","imageDescription":"Hang trong rừng","resultImageDescription":"Hang trong rừng có Gấu đứng trước"},"matchFeedback":"Hay quá!","retryFeedback":"Thử lại nhé."}""",
             "SentenceBuilder" => """{"afterBlockId":"P1","sentenceQuote":"Thỏ hỏi","cards":["Thỏ","đang","hỏi"],"acceptedOrders":[[1,2,3]],"matchFeedback":"Hay quá!","retryFeedback":"Thử lại nhé."}""",
             _ => """{"afterBlockId":"P2","events":[{"order":1,"blockId":"P1","text":"Thỏ hỏi","sourceQuote":"Thỏ hỏi"},{"order":2,"blockId":"P2","text":"Gấu giúp","sourceQuote":"Gấu giúp"},{"order":3,"blockId":"P3","text":"Thỏ về","sourceQuote":"Thỏ về"}],"matchFeedback":"Hay quá!","retryFeedback":"Thử lại nhé."}"""
         };

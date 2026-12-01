@@ -43,12 +43,39 @@ public partial class ManualAuthoringService
         CommandAsync(userId, 0, "create-manual", request.OperationId, context is null ? request : new { request, context }, async _ =>
         {
             var language = Limited(request.Language, 10, "Ngôn ngữ");
-            var ageBand = Limited(request.AgeBand, 20, "Nhóm tuổi");
+            string ageBand;
+            if (request.Age is int age)
+            {
+                if (age is < 6 or > 10)
+                    throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+                var expectedBand = age <= 8 ? "6-8" : "9-10";
+                if (!string.IsNullOrWhiteSpace(request.AgeBand) &&
+                    !string.Equals(request.AgeBand.Trim(), expectedBand, StringComparison.Ordinal))
+                    throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+                ageBand = expectedBand;
+            }
+            else
+            {
+                ageBand = Limited(request.AgeBand, 20, "Nhóm tuổi");
+            }
             if (!_options.SupportedLanguages.Contains(language, StringComparer.Ordinal) ||
                 !_options.SupportedAgeBands.Contains(ageBand, StringComparer.Ordinal))
                 throw new BadRequestException("Ngôn ngữ hoặc nhóm tuổi không được hỗ trợ.");
             if (request.ExperienceMode is not ("reading" or "listening" or "combined"))
                 throw new BadRequestException("Chế độ trải nghiệm không hợp lệ.");
+            var isCreator = _policy.Scope == StoryScope.Creator;
+            var hasExplicitOutputMode = isCreator && !string.IsNullOrWhiteSpace(request.OutputMode);
+            var legacyListening = isCreator && !hasExplicitOutputMode && request.ExperienceMode != "reading";
+            var outputMode = hasExplicitOutputMode
+                ? StoryOutputModeContract.Parse(request.OutputMode)
+                : StoryOutputMode.ReadingMediaOnly;
+            if (request.ReadingLevel is int requestedLevel && requestedLevel is < 1 or > 5)
+                throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+            if ((outputMode == StoryOutputMode.Learning || legacyListening) && request.Age is null)
+                throw new BadRequestException("MANUAL_AGE_REQUIRED");
+            var readingLevel = request.ReadingLevel ?? (request.Age is int resolvedAge
+                ? Math.Clamp(resolvedAge - 5, 1, 5)
+                : (ageBand == "9-10" ? 4 : 2));
             var story = new Story
             {
                 Scope = _policy.Scope,
@@ -61,8 +88,11 @@ public partial class ManualAuthoringService
                 Genre = Limited(request.Genre, 50, "Thể loại"),
                 Language = language,
                 AgeBand = ageBand,
+                ListeningTargetAge = hasExplicitOutputMode || legacyListening ? request.Age : null,
+                TargetAge = _policy.Scope == StoryScope.Creator ? request.Age : null,
+                ReadingLevel = hasExplicitOutputMode ? readingLevel : null,
                 ExperienceMode = request.ExperienceMode,
-                OutputMode = StoryOutputMode.ReadingMediaOnly,
+                OutputMode = outputMode,
                 Status = StoryStatus.Draft,
                 IsPublished = false
             };
@@ -92,6 +122,28 @@ public partial class ManualAuthoringService
     {
         await RequireCreatorAsync(userId, ct);
         return await ToDraftAsync(await RequireStoryAsync(userId, storyId, ct), ct);
+    }
+
+    /// <summary>
+    /// Creator đặt/đổi tuổi cụ thể của truyện mình đã tạo. Chỉ được thu hẹp trong nhóm tuổi hiện tại (đối tượng đã được duyệt),
+    /// không đổi nhóm tuổi nên không cần duyệt lại; bị chặn khi truyện đã có bộ nghe riêng theo tuổi.
+    /// </summary>
+    public async Task<CreatorDraftDto> UpdateTargetAgeAsync(int userId, int storyId, UpdateCreatorTargetAgeRequest request, CancellationToken ct = default)
+    {
+        if (_policy.Scope != StoryScope.Creator) throw new BadRequestException("CREATOR_ONLY");
+        await RequireCreatorAsync(userId, ct);
+        var story = await RequireStoryAsync(userId, storyId, ct);
+        var inBand = story.AgeBand == "6-8" ? request.Age is >= 6 and <= 8 : story.AgeBand == "9-10" && request.Age is >= 9 and <= 10;
+        if (!inBand) throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
+        if (story.ListeningTargetAge.HasValue && story.ListeningTargetAge != request.Age)
+            throw new ConflictException("TARGET_AGE_LOCKED", "TARGET_AGE_LOCKED");
+        if (story.TargetAge != request.Age)
+        {
+            story.TargetAge = request.Age;
+            _uow.Repository<Story>().Update(story);
+            await _uow.SaveChangesAsync(ct);
+        }
+        return await ToDraftAsync(story, ct);
     }
 
     public Task<CreatorContentSavedDto> SaveContentAsync(int userId, int storyId, SaveCreatorContentRequest request, CancellationToken ct = default) =>
@@ -388,6 +440,9 @@ public partial class ManualAuthoringService
                 x.CreatedAt, x.UpdatedAt, x.Source.ToString(), x.Status.ToString(), cover,
                 x.IsPublished, current?.Moderation.ReviewStatus.ToString())
             {
+                Age = x.TargetAge ?? x.ListeningTargetAge,
+                ReadingLevel = x.ReadingLevel,
+                OutputMode = StoryOutputModeContract.Format(x.OutputMode),
                 OpenItemId = open?.Id, OpenItemType = open?.ItemType.ToString(), OpenItemStatus = open?.Status.ToString()
             };
         }).ToList();

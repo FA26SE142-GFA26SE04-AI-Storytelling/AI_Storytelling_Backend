@@ -48,6 +48,29 @@ public partial class ChildListeningService : IChildListeningService
         }
     }
 
+    public async Task ReplayAsync(int childProfileId, int sessionId, int interactionId, CancellationToken ct = default)
+    {
+        var preview = await LoadAsync(childProfileId, sessionId, interactionId, ct);
+        await _unitOfWork.BeginTransactionAsync(ct);
+        try
+        {
+            await _unitOfWork.AcquireTransactionLockAsync(preview.Session.StoryId, ct);
+            var context = await LoadAsync(childProfileId, sessionId, interactionId, ct);
+            foreach (var attempt in context.Attempts)
+            {
+                attempt.IsSuperseded = true;
+                _unitOfWork.Repository<ListeningInteractionAttempt>().Update(attempt);
+            }
+            await _unitOfWork.SaveChangesAsync(ct);
+            await _unitOfWork.CommitTransactionAsync(ct);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
     public async Task SaveStepsAsync(int childProfileId, int sessionId, int interactionId,
         ListeningStepsRequestDto request, CancellationToken ct = default)
     {
@@ -77,7 +100,7 @@ public partial class ChildListeningService : IChildListeningService
 
     private sealed record ListeningContext(ReadingSession Session, ListeningInteraction Interaction,
         IReadOnlyList<ListeningInteractionOption> Options, IReadOnlyList<StoryScene> Scenes,
-        IReadOnlyList<MediaAsset> Assets, IReadOnlyList<ListeningInteractionAttempt> Attempts);
+        IReadOnlyList<MediaAsset> Assets, IReadOnlyList<ListeningInteractionAttempt> Attempts, bool HasEarlierRound = false);
 
     private async Task<ListeningAttemptResultDto> AnswerAsync(ListeningContext context,
         SubmitListeningAttemptRequestDto request, CancellationToken ct)
@@ -116,7 +139,8 @@ public partial class ChildListeningService : IChildListeningService
             ReadingSessionId = context.Session.Id,
             ChildProfileId = context.Session.ChildProfileId,
             ListeningInteractionId = interaction.Id,
-            AttemptedAt = DateTime.UtcNow
+            AttemptedAt = DateTime.UtcNow,
+            IsRedo = context.HasEarlierRound
         };
         switch (interaction.Type)
         {
@@ -879,10 +903,12 @@ public partial class ChildListeningService : IChildListeningService
 
         var scenes = await _unitOfWork.Repository<StoryScene>().FindAsync(
             value => value.StoryVersionId == versionId && !value.IsDeleted, cancellationToken: ct);
-        var attempts = (await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
+        var allAttempts = (await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
                 value => value.ReadingSessionId == sessionId && value.ListeningInteractionId == interactionId && !value.IsDeleted,
                 cancellationToken: ct))
             .OrderBy(value => value.Id).ToList();
-        return new ListeningContext(session, interaction, options, scenes, assets, attempts);
+        // Chỉ vòng hiện tại quyết định đã xong hay chưa; các vòng cũ (sau khi bé nghe lại) chỉ giữ làm lịch sử.
+        var attempts = allAttempts.Where(value => !value.IsSuperseded).ToList();
+        return new ListeningContext(session, interaction, options, scenes, assets, attempts, allAttempts.Any(value => value.IsSuperseded));
     }
 }

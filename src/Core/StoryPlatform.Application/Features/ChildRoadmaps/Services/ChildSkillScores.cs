@@ -18,7 +18,7 @@ public static class ChildSkillScores
         IUnitOfWork unitOfWork, int childProfileId, CancellationToken cancellationToken)
     {
         var attempts = await unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
-            attempt => attempt.ChildProfileId == childProfileId && !attempt.IsDeleted,
+            attempt => attempt.ChildProfileId == childProfileId && !attempt.IsDeleted && !attempt.IsRedo,
             cancellationToken: cancellationToken);
         if (attempts.Count == 0)
         {

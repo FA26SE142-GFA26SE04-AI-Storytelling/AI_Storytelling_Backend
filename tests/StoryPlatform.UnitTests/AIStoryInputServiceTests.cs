@@ -45,23 +45,33 @@ public sealed partial class AIStoryInputServiceTests
     }
 
     [Fact]
-    public void CreativeInput_TooLongTopic_ReturnsVietnameseFieldMessage()
+    public void CreativeInput_LongTopic_IsAccepted_SoParentsCanGiveRichContext()
+    {
+        var results = ValidateCreativeInput(new string('a', 5000));
+        Assert.Empty(results);
+    }
+
+    [Fact]
+    public void CreativeInput_TooShortTopic_ReturnsVietnameseFieldMessage()
+    {
+        var error = Assert.Single(ValidateCreativeInput("a"));
+        Assert.Equal("Ý tưởng câu chuyện cần ít nhất 2 ký tự.", error.ErrorMessage);
+    }
+
+    private static List<System.ComponentModel.DataAnnotations.ValidationResult> ValidateCreativeInput(string topic)
     {
         var request = new SubmitAIStoryInputRequestDto
         {
-            Topic = new string('a', 201),
+            Topic = topic,
             Lesson = "Biết chia sẻ",
             VocabularyLevel = "level_2",
             ChildProfileId = 1,
             IdempotencyKey = "idem-key-1"
         };
         var results = new List<System.ComponentModel.DataAnnotations.ValidationResult>();
-
         System.ComponentModel.DataAnnotations.Validator.TryValidateObject(
             request, new System.ComponentModel.DataAnnotations.ValidationContext(request), results, validateAllProperties: true);
-
-        var error = Assert.Single(results);
-        Assert.Equal("Ý tưởng câu chuyện từ 2 đến 200 ký tự.", error.ErrorMessage);
+        return results;
     }
 
     [Fact]

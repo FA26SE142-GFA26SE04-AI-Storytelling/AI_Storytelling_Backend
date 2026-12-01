@@ -188,6 +188,21 @@ public sealed class ListeningAudioPartsTests
     }
 
     [Fact]
+    public void FollowAction_DoesNotReadTheResultPictureAloud()
+    {
+        var interaction = new ListeningInteraction { Id = 8, Type = ListeningInteractionType.FollowAction, TargetAge = 7, Prompt = "Bé giúp Thỏ nhé" };
+        var options = new[]
+        {
+            new ListeningInteractionOption { Id = 80, ListeningInteractionId = 8, SortOrder = 1, Text = "bác Gấu", Role = ListeningOptionRole.Item, IsMatch = true },
+            new ListeningInteractionOption { Id = 81, ListeningInteractionId = 8, SortOrder = 2, Text = "cửa hang", Role = ListeningOptionRole.Target },
+            new ListeningInteractionOption { Id = 82, ListeningInteractionId = 8, SortOrder = 3, Text = "cửa hang có bác Gấu", Role = ListeningOptionRole.Result }
+        };
+        var keys = ListeningAudioParts.For(interaction, options).Select(p => $"{p.OptionId?.ToString() ?? "i"}:{p.PartKey}").ToArray();
+        Assert.Contains("81:text", keys);
+        Assert.DoesNotContain("82:text", keys);
+    }
+
+    [Fact]
     public void FollowAction_ReadsPromptCardsAndFeedback_AndNeedsPicturesForEveryCard()
     {
         var interaction = new ListeningInteraction { Id = 8, Type = ListeningInteractionType.FollowAction, TargetAge = 7,

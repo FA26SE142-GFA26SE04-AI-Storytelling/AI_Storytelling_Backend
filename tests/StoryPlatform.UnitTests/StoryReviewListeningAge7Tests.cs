@@ -55,7 +55,8 @@ public sealed class StoryReviewListeningAge7Tests
         Assert.True(search.HasValidHotspot);
         Assert.Equal((77, 0.4, 0.5), (search.Hotspot!.AssetId, search.Hotspot.X, search.Hotspot.Y));
         Assert.Equal([[1, 2, 3, 4]], items.Single(x => x.Type == "SentenceBuilder").AcceptedOrders!);
-        Assert.Equal([ListeningOptionRole.Item, ListeningOptionRole.Item, ListeningOptionRole.Target],
+        // Ảnh kết quả (Result) cũng hiện cho người duyệt để họ xem hình gộp trước khi bé thấy.
+        Assert.Equal([ListeningOptionRole.Item, ListeningOptionRole.Item, ListeningOptionRole.Target, ListeningOptionRole.Result],
             items.Single(x => x.Type == "FollowAction").Options.Select(o => o.Role));
         Assert.Empty(dto.Issues);
     }

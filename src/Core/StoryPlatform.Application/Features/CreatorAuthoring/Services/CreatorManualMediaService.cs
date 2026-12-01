@@ -25,7 +25,9 @@ public sealed record ConfirmManualContentResult(int StoryId, int VersionId, int 
 public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCheckService checks,
     IGrayZoneEvaluator evaluator, IMediaContextBuilder contexts, IAuditLogWriter audit, CreatorAuthoringOptions options,
     StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null)
+        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
+        CreatorManualLearningService? learning = null,
+        CreatorManualListeningService? listening = null)
 {
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity =
         aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(uow);
@@ -41,6 +43,7 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
             return Result(story, prior);
         }
         Validate(story, version);
+        await EnsureLearningReadyAsync(userId, story, version, ct);
         var source = Source(story, version);
         if (!checks.IsConfigured) throw new ConflictException("MODERATION_NOT_CONFIGURED");
 
@@ -66,6 +69,7 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
                 return Result(story, prior);
             }
             Validate(story, version);
+            await EnsureLearningReadyAsync(userId, story, version, ct);
             var assessment = GrayZoneWorkflowService.ReadAssessment(version);
             if (Source(story, version) != source || assessment is null || assessment.Fingerprint != checkedAssessment.Fingerprint ||
                 assessment.PolicyVersion != checkedAssessment.PolicyVersion || !await evaluator.CanReuseAsync(assessment, ct))
@@ -91,6 +95,8 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
                     story.ReadingLevel,
                     story.Genre,
                     story.MoralLesson,
+                    story.OutputMode,
+                    story.ListeningTargetAge,
                     story.AudienceRevision
                 })));
             await uow.Repository<MediaContext>().AddAsync(new MediaContext { StoryVersionId = version.Id, Revision = 1, ContextJson = contextJson }, ct);
@@ -139,13 +145,28 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
     private void Validate(Story story, StoryVersion version)
     {
         if (story.Status != StoryStatus.Draft) throw new ConflictException("INVALID_STORY_STATUS");
-        if (story.OutputMode != StoryOutputMode.ReadingMediaOnly) throw new ConflictException("OUTPUT_MODE_CONFLICT");
+        if (story.OutputMode is not (StoryOutputMode.ReadingMediaOnly or StoryOutputMode.Learning))
+            throw new ConflictException("OUTPUT_MODE_CONFLICT");
         if (string.IsNullOrWhiteSpace(version.Title) || string.IsNullOrWhiteSpace(version.Content) ||
             string.IsNullOrWhiteSpace(version.AuthoringMetadata.SourceDeclaration) || string.IsNullOrWhiteSpace(version.AuthoringMetadata.RightsDeclaration))
             throw new BadRequestException("MANUAL_CONTENT_INCOMPLETE");
         if (version.Title.Length > 200 || version.Content.Length > options.MaximumContentCharacters ||
             !options.SupportedLanguages.Contains(story.Language) || !options.SupportedAgeBands.Contains(story.AgeBand))
             throw new BadRequestException("MANUAL_CONTENT_INVALID");
+    }
+
+    private async Task EnsureLearningReadyAsync(int userId, Story story, StoryVersion version, CancellationToken ct)
+    {
+        if (story.OutputMode == StoryOutputMode.Learning)
+        {
+            if (learning is null) throw new ConflictException("MANUAL_LEARNING_REQUIRED");
+            await learning.EnsureReadyForMediaAsync(userId, story, version, ct);
+        }
+        else if (CreatorManualListeningService.UsesLegacyListening(story) &&
+            (listening is null || !(await listening.GetStatusAsync(userId, story.Id, ct)).Complete))
+        {
+            throw new ConflictException("MANUAL_LISTENING_REQUIRED");
+        }
     }
 
     private Task<StoryGenerationJob?> JobAsync(int storyId, int versionId, CancellationToken ct) =>
@@ -163,6 +184,8 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
         s.ReadingLevel,
         s.Genre,
         s.MoralLesson,
+        s.OutputMode,
+        s.ListeningTargetAge,
         s.AudienceRevision
     });
 

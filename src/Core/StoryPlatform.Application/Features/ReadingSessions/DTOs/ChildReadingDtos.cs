@@ -109,6 +109,8 @@ public class ReadingInteractionDto
     public List<ReadingStatementDto>? Statements { get; set; }
     public List<ReadingActionItemDto>? ActionItems { get; set; }
     public ReadingActionItemDto? ActionTarget { get; set; }
+    /// <summary>FollowAction: ảnh đích đã có đúng vật, hiện thay ảnh đích khi bé thả đúng; null với truyện chưa có ảnh này.</summary>
+    public string? ActionResultImageUrl { get; set; }
     public List<ReadingWordCardDto>? WordCards { get; set; }
     public int? SlotCount { get; set; }
     /// <summary>TrueFalse: Id câu đang mở để bé trả lời (null khi đã xong cả hai câu). Gửi câu khác câu này sẽ bị 400.</summary>

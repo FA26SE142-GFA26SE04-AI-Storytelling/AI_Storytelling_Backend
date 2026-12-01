@@ -10,7 +10,21 @@ using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
-public sealed record GrayZoneContentCheckDto(int StoryVersionId, string Status, bool WaitingForModeration);
+public sealed record GrayZoneCheckFindingDto(
+    string Kind,
+    string Name,
+    string CriterionCode,
+    string Reason,
+    string? EvidenceQuote = null,
+    string? ContextNote = null,
+    int? StartOffset = null,
+    int? EndOffset = null);
+
+public sealed record GrayZoneContentCheckDto(int StoryVersionId, string Status, bool WaitingForModeration)
+{
+    public decimal? RiskScore { get; init; }
+    public IReadOnlyList<GrayZoneCheckFindingDto> Findings { get; init; } = [];
+}
 
 public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvaluator evaluator,
     GrayZoneWorkflowService workflow, IChildProfileAccessGuard supervision,
@@ -70,7 +84,7 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
             ? await validity.IsCurrentAsync(story, version, scan, prior, ct)
             : prior.Fingerprint == GrayZoneEvaluator.Fingerprint(scan) && await evaluator.CanReuseAsync(prior, ct));
         if (current && story.Scope == StoryScope.Creator)
-            return new(versionId, prior!.Zone.ToString(), false);
+            return ToDto(versionId, prior!, false);
 
         GrayZoneAssessment assessment;
         if (current)
@@ -166,6 +180,21 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
 
         assessment = assessment with { AudienceRevision = story.AudienceRevision };
         var waiting = await workflow.RecordAsync(storyId, versionId, null, assessment, true, ct);
-        return new(versionId, assessment.Zone.ToString(), waiting);
+        return ToDto(versionId, assessment, waiting);
     }
+
+    private static GrayZoneContentCheckDto ToDto(int versionId, GrayZoneAssessment assessment, bool waiting) =>
+        new(versionId, assessment.Zone.ToString(), waiting)
+        {
+            RiskScore = assessment.RiskScore,
+            Findings = assessment.Findings.Select(f => new GrayZoneCheckFindingDto(
+                f.Kind,
+                f.Name,
+                f.Category,
+                f.Reason,
+                f.EvidenceQuote,
+                f.ContextNote,
+                f.StartOffset,
+                f.EndOffset)).ToArray()
+        };
 }

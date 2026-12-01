@@ -37,8 +37,20 @@ namespace StoryPlatform.UnitTests;
             Register<ListeningInteraction>(); Register<ListeningInteractionOption>();
             Uow.Setup(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>())).Returns<CancellationToken>(async ct => {
                 await _transaction.WaitAsync(ct);
-                _snapshot = _data.ToDictionary(x => x.Key, x => System.Text.Json.JsonSerializer.Deserialize(
-                    System.Text.Json.JsonSerializer.Serialize(x.Value, x.Value.GetType()), x.Value.GetType())!);
+                try
+                {
+                    // A concurrent read can initialize a repository list while a transaction is starting.
+                    lock (_data)
+                    {
+                        _snapshot = _data.ToDictionary(x => x.Key, x => System.Text.Json.JsonSerializer.Deserialize(
+                            System.Text.Json.JsonSerializer.Serialize(x.Value, x.Value.GetType()), x.Value.GetType())!);
+                    }
+                }
+                catch
+                {
+                    _transaction.Release();
+                    throw;
+                }
             });
             Uow.Setup(x => x.AcquireTransactionLockAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
             Uow.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(1);
@@ -46,7 +58,11 @@ namespace StoryPlatform.UnitTests;
             Uow.Setup(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>())).Returns(() => {
                 if (_snapshot is not null)
                 {
-                    _data.Clear(); foreach (var pair in _snapshot) _data[pair.Key] = pair.Value;
+                    lock (_data)
+                    {
+                        _data.Clear();
+                        foreach (var pair in _snapshot) _data[pair.Key] = pair.Value;
+                    }
                     _snapshot = null; _transaction.Release();
                 }
                 return Task.CompletedTask;
@@ -66,8 +82,11 @@ namespace StoryPlatform.UnitTests;
 
         public List<T> Items<T>() where T : class
         {
-            if (!_data.TryGetValue(typeof(T), out var list)) _data[typeof(T)] = list = new List<T>();
-            return (List<T>)list;
+            lock (_data)
+            {
+                if (!_data.TryGetValue(typeof(T), out var list)) _data[typeof(T)] = list = new List<T>();
+                return (List<T>)list;
+            }
         }
 
         private void Register<T>() where T : BaseEntity

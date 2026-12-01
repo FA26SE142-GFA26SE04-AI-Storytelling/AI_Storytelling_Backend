@@ -21,6 +21,16 @@ public static class RoadmapAge
 {
     public static string ToText(AgeBand ageBand) => ageBand == AgeBand.Age_6_8 ? "6-8" : "9-10";
 
+    /// <summary>
+    /// Truyện hợp độ tuổi của bé: cả hai có tuổi cụ thể thì phải bằng nhau; thiếu một bên (dữ liệu cũ) thì so theo nhóm tuổi.
+    /// Truyện riêng của chính bé (Parent, ChildProfileId khớp) không bị lọc tuổi, kể cả khi bé đã lên tuổi mới.
+    /// </summary>
+    public static bool Matches(Story story, ChildProfile child) =>
+        (story.Scope == StoryScope.Parent && story.ChildProfileId == child.Id)
+        || (story.TargetAge.HasValue && child.Age.HasValue
+            ? story.TargetAge == child.Age
+            : story.AgeBand == ToText(child.AgeBand));
+
     public static AgeBand? Parse(string? ageBand)
     {
         var trimmed = ageBand?.Trim();

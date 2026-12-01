@@ -21,7 +21,8 @@ public static class ListeningMediaRequirements
         foreach (var part in ListeningAudioParts.For(interaction, options).Where(x => x.Required))
             if (FindAudio(assets, interaction.Id, part.OptionId, part.PartKey) is null)
                 missing.Add($"{interaction.Id}:{(part.OptionId is int optionId ? $"o{optionId}" : "i")}:{part.PartKey}");
-        foreach (var option in ImageOptions(interaction, options))
+        // Ảnh kết quả (Result) của Làm theo lời chỉ là phần thêm: thiếu thì bé vẫn làm được bằng cách hiện cũ, không chặn tương tác.
+        foreach (var option in ImageOptions(interaction, options).Where(x => x.Role != ListeningOptionRole.Result))
             if (FindImage(assets, option.Id) is null)
                 missing.Add($"{interaction.Id}:o{option.Id}:image");
         if (interaction.Type == ListeningInteractionType.PictureSearch)

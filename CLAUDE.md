@@ -225,3 +225,12 @@ Cách làm:
 5. Kết quả mong đợi phải tính từ dữ liệu seed thật (`Database/Seed`) và code hiện tại; ghi rõ test phụ thuộc thứ tự / cần DB vừa seed. API kiểm tra thủ công (SQL, Swagger, tài liệu) dùng `p` bắt đầu bằng `(`.
 6. Mật khẩu chỉ ghi mật khẩu demo của seed như template; không ghi mật khẩu, token, connection string thật.
 7. Trước khi báo xong: mở file trong trình duyệt, kiểm không có lỗi console, số API / test case hiển thị đúng và vài request JSON dựng ra đúng tài khoản / URL / body.
+
+## 14. Chọn model / subagent để giảm token
+
+Trước khi bắt đầu một việc không tầm thường, xem `.claude/agents/*.md` (mỗi file có `description` + `model`) để quyết định việc nào giao cho subagent rẻ hơn thay vì tự làm bằng model chính:
+
+- Việc tốn nhiều đọc, ít suy luận (tóm tắt tài liệu, liệt kê/so sánh code, đọc log, rà vài file, đối chiếu API contract, điều tra lỗi 400/403/409/500): giao subagent phù hợp (`model: haiku`, đa số chuyển việc cho Gemini qua `agy`).
+- Việc cần thiết kế, quyết định kiến trúc, sửa logic nghiệp vụ/an toàn trẻ em, review phức tạp: giữ ở model chính.
+- Nếu không có agent nào khớp `description`, tự làm; không tạo agent mới khi chưa được duyệt (xem mục 3).
+- Các agent này viết cho cả Frontend/Mobile; chỉ dùng cái nào liên quan tới phạm vi Backend của task. Subagent chỉ đọc thì không được sửa file trong repo.

@@ -216,7 +216,7 @@ public static class ListeningGenerationContract
             "For each anchored item choose an afterBlockId in its corresponding AllowedBlockIds zone, never lastBlockId, occupied or duplicate anchors; legacy event ordering is the exception. " +
             "Questions and immediate feedback may use only information through their anchor; do not spoil later events. " +
             "Use short friendly sentences, con for the child and mình for invitations in Vietnamese. No personal-data questions, frightening content, rankings, countdowns, emojis or markdown. " +
-            "Never use sai, chưa đúng or không đúng in child-facing feedback. Age-six literal and speaker answers may receive friendly praise; do not show scores. " +
+            "Never use sai, chưa đúng or không đúng in child-facing feedback. Address the child as 'Bé' (for example 'Bé giỏi quá!'), never as 'Con'. Age-six literal and speaker answers may receive friendly praise; do not show scores. " +
             "On previousErrors regenerate ALL count items and correct those codes; do not repeat rejected output. " + rules + " Context JSON: {{context}}");
     }
 

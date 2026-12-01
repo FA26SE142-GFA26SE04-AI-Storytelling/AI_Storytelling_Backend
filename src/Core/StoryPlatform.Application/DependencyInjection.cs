@@ -85,6 +85,7 @@ public static class DependencyInjection
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageProcessor>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageReader>();
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualMediaService>();
+        services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualLearningService>();
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualListeningService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAssistanceService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.AuthoringGuideService>();

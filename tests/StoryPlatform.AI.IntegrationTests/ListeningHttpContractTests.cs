@@ -26,6 +26,15 @@ namespace StoryPlatform.AI.IntegrationTests;
 public sealed class ListeningHttpContractTests
 {
     [Fact]
+    public void SentenceBuilder_prompt_states_core_word_limit_and_verbatim_cards()
+    {
+        var template = ListeningGenerationContract.Template("SentenceBuilder").Template;
+        Assert.Contains("at most 8 whitespace-separated units", template);
+        Assert.Contains("joined with spaces reproduce sentenceQuote", template);
+        Assert.Contains("copied exactly from one entry of allowedSentences", template);
+    }
+
+    [Fact]
     public void Age9_band_has_a_separate_type_catalog()
     {
         Assert.Equal(["CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf"],

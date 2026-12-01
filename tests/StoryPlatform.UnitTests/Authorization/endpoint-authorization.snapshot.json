@@ -660,6 +660,15 @@
     "Moderator",
     "User"
   ],
+  "CreatorAuthoringController.GenerateLearningListening#POST {storyId:int}/manual/learning/listening/{type}/generate": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.GenerateLearningQuiz#POST {storyId:int}/manual/learning/quiz/generate": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.GenerateLearningVocabulary#POST {storyId:int}/manual/learning/vocabulary/generate": [
+    "ContentCreator"
+  ],
   "CreatorAuthoringController.GenerateListening#POST {storyId:int}/manual/listening/{type}": [
     "ContentCreator"
   ],
@@ -669,6 +678,9 @@
     "CreatorApplicant",
     "Moderator",
     "User"
+  ],
+  "CreatorAuthoringController.GetLearningPackage#GET {storyId:int}/manual/learning": [
+    "ContentCreator"
   ],
   "CreatorAuthoringController.ListeningStatus#GET {storyId:int}/manual/listening": [
     "ContentCreator"
@@ -707,6 +719,12 @@
     "CreatorApplicant",
     "Moderator",
     "User"
+  ],
+  "CreatorAuthoringController.UpdateLearningQuiz#PUT {storyId:int}/manual/learning/quiz": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.UpdateLearningVocabulary#PUT {storyId:int}/manual/learning/vocabulary": [
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Version#GET {storyId:int}/content/versions/{versionId:int}": [
     "Administrator",

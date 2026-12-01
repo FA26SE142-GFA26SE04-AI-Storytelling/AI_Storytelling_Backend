@@ -119,4 +119,75 @@ public sealed class GrayZoneContentCheckQueryTests
         var checkJob = Assert.Single(h.Jobs, x => x.Operation == GenerationJobOperation.GrayZoneCheck);
         Assert.Equal(GenerationJobStatus.Failed, checkJob.Status);
     }
+
+    [Fact]
+    public async Task Creator_check_returns_risk_score_and_findings_for_fresh_and_cached_gray_zone()
+    {
+        var h = new PublicStoryReviewHarness();
+        h.Items.Clear();
+        var story = h.Stories.Single();
+        var version = h.Versions.Single();
+        version.Content = "Câu mở đầu an toàn.\n\nĐoạn có từ ngữ thiếu chuẩn mực cần xem xét.";
+        story.Status = StoryStatus.Draft;
+        var scan = CreatorSafetyCheckService.CreateScan("phase3", story, version.Title, version.Content, version.Lesson, []);
+        var assessment = new GrayZoneAssessment(
+            ModerationZone.GrayZone,
+            GrayZoneEvaluator.Fingerprint(scan),
+            "phase3",
+            "rubric-v1",
+            "Vertex",
+            "gemini",
+            55m,
+            [
+                new("paragraph", "paragraph:1", "GZ03", "Ngôn từ chưa chuẩn mực với nhóm tuổi 6-8.", 21, version.Content.Length)
+                {
+                    EvidenceQuote = "từ ngữ thiếu chuẩn mực",
+                    ContextNote = "Nên thay bằng cách diễn đạt nhẹ nhàng, tích cực hơn."
+                }
+            ])
+        { AgeBand = story.AgeBand, Language = story.Language, AudienceRevision = story.AudienceRevision };
+
+        var evaluator = new Mock<IGrayZoneEvaluator>();
+        evaluator.SetupGet(x => x.IsConfigured).Returns(true);
+        evaluator.Setup(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>())).ReturnsAsync(assessment);
+        evaluator.Setup(x => x.CanReuseAsync(It.IsAny<GrayZoneAssessment>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var workflow = new GrayZoneWorkflowService(h.UnitOfWork.Object, h.Audit.Object);
+        var checks = new GrayZoneContentCheckService(h.UnitOfWork.Object, evaluator.Object, workflow, new Mock<IChildProfileAccessGuard>().Object);
+
+        var fresh = await checks.CheckAsync(story.AuthorUserId, story.Id, version.Id, default);
+        Assert.Equal("GrayZone", fresh.Status);
+        Assert.Equal(55m, fresh.RiskScore);
+        var freshFinding = Assert.Single(fresh.Findings);
+        Assert.Equal("GZ03", freshFinding.CriterionCode);
+        Assert.Equal("paragraph:1", freshFinding.Name);
+        Assert.Equal("từ ngữ thiếu chuẩn mực", freshFinding.EvidenceQuote);
+        Assert.Equal("Nên thay bằng cách diễn đạt nhẹ nhàng, tích cực hơn.", freshFinding.ContextNote);
+        Assert.Equal(21, freshFinding.StartOffset);
+
+        var cached = await checks.CheckAsync(story.AuthorUserId, story.Id, version.Id, default);
+        Assert.Equal("GrayZone", cached.Status);
+        Assert.Equal(55m, cached.RiskScore);
+        Assert.Equal("từ ngữ thiếu chuẩn mực", Assert.Single(cached.Findings).EvidenceQuote);
+        evaluator.Verify(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Evaluator_hard_rule_populates_evidence_quote_and_offsets()
+    {
+        var evaluator = new GrayZoneEvaluator(new(), [], RubricTestData.Source());
+        var text = "Mở đầu.\n\nĐoạn chứa bạo lực cần chặn.";
+        var parts = GrayZoneEvaluator.TextParts("Tiêu đề", text);
+        var scan = new GrayZoneScan("phase3", "6-8", "vi", parts, ["bạo lực"]);
+
+        var result = await evaluator.EvaluateAsync(scan, default);
+
+        Assert.Equal(ModerationZone.HardBlock, result.Zone);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("blocked_topic", finding.Category);
+        Assert.Equal("paragraph:1", finding.Name);
+        Assert.Equal("bạo lực", finding.EvidenceQuote);
+        Assert.Contains("bạo lực", finding.ContextNote);
+        Assert.NotNull(finding.StartOffset);
+        Assert.NotNull(finding.EndOffset);
+    }
 }

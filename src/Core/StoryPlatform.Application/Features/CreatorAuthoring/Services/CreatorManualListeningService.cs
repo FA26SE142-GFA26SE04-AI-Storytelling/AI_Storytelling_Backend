@@ -15,6 +15,13 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
     IAIStoryInputService input, ITokenQuotaService? tokenQuota = null,
     StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null)
 {
+    // The original listening flow did not set a reading level. The new output modes always do.
+    internal static bool UsesLegacyListening(Story? story) => story is
+    {
+        Scope: StoryScope.Creator, Source: StorySource.Manual, OutputMode: StoryOutputMode.ReadingMediaOnly,
+        ReadingLevel: null, ListeningTargetAge: not null, ExperienceMode: not "reading"
+    };
+
     public async Task<ManualListeningStatusDto> GetStatusAsync(int userId, int storyId, CancellationToken ct = default)
     {
         var (story, version, scope) = await LoadAsync(userId, storyId, ct);
@@ -43,6 +50,10 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
                         x => x.Id == version.Id && x.IsCurrent && !x.IsDeleted, cancellationToken: ct);
                     if (current is null || current.Content != version.Content)
                         throw new ConflictException("STALE_STORY_VERSION");
+                    await CreatorPublicationGuard.EnsureWritableAsync(uow, storyId, current.Id, ct, contentMutation: true);
+                    var currentStory = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == storyId, cancellationToken: ct);
+                    if (currentStory?.Status != StoryStatus.Draft)
+                        throw new ConflictException("INVALID_STORY_STATUS");
                     if (!await HasTypeAsync(version.Id, type, scope.TargetAge, ct))
                     {
                         await generator.InsertAsync(version.Id, result.Drafts, ct, targetAge: scope.TargetAge);
@@ -101,9 +112,14 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
             {
                 await uow.AcquireAccountAiActivityLockAsync(story.AuthorUserId, CancellationToken.None);
                 await uow.AcquireTransactionLockAsync(story.Id, CancellationToken.None);
-                if (tokenQuota is not null) await tokenQuota.ReleaseStoryCreditAsync(story.Id, CancellationToken.None);
-                if (aiActivity is not null) await aiActivity.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, CancellationToken.None);
-                await uow.SaveChangesAsync(CancellationToken.None);
+                var current = await uow.Repository<Story>().FirstOrDefaultAsync(
+                    x => x.Id == story.Id, cancellationToken: CancellationToken.None);
+                if (current?.Status != StoryStatus.MediaProcessing)
+                {
+                    if (tokenQuota is not null) await tokenQuota.ReleaseStoryCreditAsync(story.Id, CancellationToken.None);
+                    if (aiActivity is not null) await aiActivity.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, CancellationToken.None);
+                    await uow.SaveChangesAsync(CancellationToken.None);
+                }
                 await uow.CommitTransactionAsync(CancellationToken.None);
             }
             catch
@@ -126,7 +142,7 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
         if (story.Scope != StoryScope.Creator || story.Source != StorySource.Manual)
             throw new NotFoundException("Story", storyId);
         await MediaStoryAccess.AuthorizeCreatorAsync(uow, story, userId, ct);
-        if (story.ExperienceMode == "reading" || !ListeningAgeSets.HasOwnSet(story.ListeningTargetAge))
+        if (!UsesLegacyListening(story) || !ListeningAgeSets.HasOwnSet(story.ListeningTargetAge))
             throw new ConflictException("MANUAL_LISTENING_NOT_ENABLED");
         var version = await uow.Repository<StoryVersion>().FirstOrDefaultAsync(
             x => x.StoryId == storyId && x.IsCurrent && !x.IsDeleted, cancellationToken: ct);

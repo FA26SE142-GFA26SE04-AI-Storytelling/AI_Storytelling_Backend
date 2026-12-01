@@ -24,6 +24,8 @@ public sealed class CreatorManualListeningServiceTests
         story.Source = StorySource.Manual;
         story.ChildProfileId = null;
         story.Status = StoryStatus.Draft;
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+        story.ReadingLevel = null;
         story.ExperienceMode = "listening";
         story.ListeningTargetAge = 6;
         uow.Items<UserAccount>().Single(x => x.Id == story.AuthorUserId).Role = UserRole.ContentCreator;
@@ -35,6 +37,21 @@ public sealed class CreatorManualListeningServiceTests
         var ai = ListeningTestStory.AiClient();
         return (uow, new CreatorManualListeningService(uow,
             new ListeningInteractionGenerator(uow, ai.Object), input.Object, quota, activity), ai);
+    }
+
+    [Theory]
+    [InlineData(StoryOutputMode.ReadingMediaOnly)]
+    [InlineData(StoryOutputMode.Learning)]
+    public async Task Status_RejectsStoriesCreatedWithExplicitOutputMode(StoryOutputMode outputMode)
+    {
+        var (uow, service, _) = Setup();
+        var story = uow.Items<Story>().Single();
+        story.OutputMode = outputMode;
+        story.ReadingLevel = 2;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.GetStatusAsync(story.AuthorUserId, story.Id));
+
+        Assert.Equal("MANUAL_LISTENING_NOT_ENABLED", error.Message);
     }
 
     [Fact]

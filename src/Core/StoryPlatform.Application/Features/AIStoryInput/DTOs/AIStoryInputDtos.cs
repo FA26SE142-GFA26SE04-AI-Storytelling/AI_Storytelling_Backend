@@ -31,7 +31,7 @@ public sealed class AIStoryInputContextDto
 public class AIStoryCreativeInputDto
 {
     [Required(ErrorMessage = "Ý tưởng câu chuyện không được để trống.")]
-    [StringLength(200, MinimumLength = 2, ErrorMessage = "Ý tưởng câu chuyện từ 2 đến 200 ký tự.")]
+    [MinLength(2, ErrorMessage = "Ý tưởng câu chuyện cần ít nhất 2 ký tự.")]
     public string Topic { get; init; } = string.Empty;
 
     [StringLength(50, ErrorMessage = "Thể loại tối đa 50 ký tự.")]

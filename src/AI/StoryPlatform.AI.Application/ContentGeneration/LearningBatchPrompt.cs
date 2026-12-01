@@ -29,6 +29,8 @@ internal static class LearningBatchPrompt
         Mix multiple_choice, true_false and short_answer. For multiple_choice, correctAnswer must equal the indexed option
         and optionFeedback must contain one helpful response per option. For other types use empty options/optionFeedback;
         true_false correctAnswer must be true or false. Vocabulary quizzes use only the validated supplied vocabulary.
+        Child-facing text (question, hint, explanation, optionFeedback, definition) that speaks to the child calls the child
+        "Bé" (for example "Bé nhớ lại nhé"), never "Con". Characters inside the story may still call their own child "con".
         Avoid duplicates and excluded questions. Aim for targetCount distinct useful items. Return fewer, even zero, if
         the story lacks material; provide shortfallReason (at most 300 characters), otherwise use an empty string.
         Do not repeat or fabricate content to fill the requested count. The structured schema takes precedence.

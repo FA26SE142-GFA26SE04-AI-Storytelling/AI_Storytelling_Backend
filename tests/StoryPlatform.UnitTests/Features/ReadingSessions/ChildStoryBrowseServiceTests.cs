@@ -128,6 +128,33 @@ public class ChildStoryBrowseServiceTests
     }
 
     [Fact]
+    public async Task SearchAsync_ReadingSource_ListsUnfinishedStoriesMostRecentFirst()
+    {
+        AddCreatorStory(20, "Đọc dở cũ");
+        AddCreatorStory(21, "Đã đọc xong");
+        AddCreatorStory(22, "Đọc xong rồi mở lại");
+        AddCreatorStory(23, "Chưa mở");
+        var id = 0;
+        void Read(int storyId, int day, SessionStatus status, int childId = ReadingHarness.Child) =>
+            _h.Sessions.Add(new ReadingSession { Id = ++id, ChildProfileId = childId, StoryId = storyId,
+                Status = status, StartedAt = new DateTime(2026, 1, day) });
+        Read(20, 1, SessionStatus.Abandoned);
+        Read(10, 2, SessionStatus.Started);
+        Read(21, 3, SessionStatus.Reading);
+        Read(21, 4, SessionStatus.Completed);
+        Read(22, 5, SessionStatus.Completed);
+        Read(22, 6, SessionStatus.Started);
+        Read(23, 7, SessionStatus.Reading, ReadingHarness.OtherChild);
+
+        var page = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto { Source = "reading" });
+        var second = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto { Source = "reading", PageIndex = 2, PageSize = 1 });
+
+        Assert.Equal(new[] { 22, 10, 20 }, page.Items.Select(i => i.StoryId));
+        Assert.Equal(3, page.TotalCount);
+        Assert.Equal(10, Assert.Single(second.Items).StoryId);
+    }
+
+    [Fact]
     public async Task SearchAsync_DropsStoriesTheSafetyPolicyRejects()
     {
         _eligibility.Setup(e => e.EvaluateAsync(It.IsAny<ChildProfile>(), It.Is<Story?>(s => s!.Id == 10), It.IsAny<CancellationToken>()))

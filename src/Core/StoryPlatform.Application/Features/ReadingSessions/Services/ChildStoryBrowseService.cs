@@ -14,6 +14,7 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
 {
     private const string MineSource = "mine";
     private const string LibrarySource = "library";
+    private const string ReadingSource = "reading";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IChildRoadmapEligibility _eligibility;
@@ -60,9 +61,20 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
         // List, không phải mảng: EF Core trên .NET 10 không dịch được int[].Contains (thành ReadOnlySpan) trong biểu thức truy vấn nên trả 500.
         var selectedIds = selected.Select(item => item.StoryId).Distinct().ToList();
 
-        var (rows, total) = await _unitOfWork.Repository<Story>().GetPagedAsync(
-            pageIndex,
-            pageSize,
+        // "reading" = Đọc dở: phiên gần nhất của truyện chưa hoàn thành (kể cả truyện 1 trang); mới đọc gần đây xếp trước.
+        List<int>? readingIds = null;
+        if (source == ReadingSource)
+        {
+            var sessions = await _unitOfWork.Repository<ReadingSession>().FindAsync(session => !session.IsDeleted
+                && session.ChildProfileId == childProfileId, cancellationToken: cancellationToken);
+            readingIds = sessions.GroupBy(session => session.StoryId)
+                .Select(group => group.OrderByDescending(session => session.StartedAt).ThenByDescending(session => session.Id).First())
+                .Where(latest => latest.Status != SessionStatus.Completed)
+                .OrderByDescending(latest => latest.UpdatedAt ?? latest.StartedAt)
+                .Select(latest => latest.StoryId).ToList();
+        }
+
+        System.Linq.Expressions.Expression<Func<Story, bool>> filter =
             story => !story.IsDeleted
                      && story.Status == StoryStatus.Ready
                      && story.ArchivedAt == null
@@ -70,9 +82,26 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
                      && ((wantMine && ((story.Scope == StoryScope.Parent && story.ChildProfileId == childProfileId) || selectedIds.Contains(story.Id)))
                          || (wantLibrary && story.Scope == StoryScope.Creator && story.IsPublished && story.AgeBand == age))
                      && (search == null || search == string.Empty
-                         || (story.Title != null && story.Title.ToLower().Contains(search))),
-            orderBy: stories => stories.OrderByDescending(story => story.CreatedAt).ThenByDescending(story => story.Id),
-            cancellationToken: cancellationToken);
+                         || (story.Title != null && story.Title.ToLower().Contains(search)))
+                     && (readingIds == null || readingIds.Contains(story.Id));
+
+        IReadOnlyList<Story> rows;
+        int total;
+        if (readingIds == null)
+        {
+            (rows, total) = await _unitOfWork.Repository<Story>().GetPagedAsync(
+                pageIndex, pageSize, filter,
+                orderBy: stories => stories.OrderByDescending(story => story.CreatedAt).ThenByDescending(story => story.Id),
+                cancellationToken: cancellationToken);
+        }
+        else
+        {
+            // Thứ tự đọc gần nhất nằm ở bảng khác nên xếp và chia trang trong bộ nhớ; số truyện đọc dở của một bé nhỏ.
+            var matched = await _unitOfWork.Repository<Story>().FindAsync(filter, cancellationToken: cancellationToken);
+            total = matched.Count;
+            rows = matched.OrderBy(story => readingIds.IndexOf(story.Id))
+                .Skip((pageIndex - 1) * pageSize).Take(pageSize).ToList();
+        }
 
         var cover = _covers is null ? null : await _covers.ResolveAsync(rows.Select(row => row.CoverImageUrl), cancellationToken);
         var items = new List<ChildStoryItemDto>();

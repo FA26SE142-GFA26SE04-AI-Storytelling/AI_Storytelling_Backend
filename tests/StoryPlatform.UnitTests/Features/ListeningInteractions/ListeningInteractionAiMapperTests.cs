@@ -62,6 +62,31 @@ public sealed class ListeningInteractionAiMapperTests
         Assert.DoesNotContain(draft.Options, option => option.Role == ListeningOptionRole.Result);
     }
 
+    [Theory]
+    [InlineData("Con giỏi quá!", "Bé giỏi quá!")]
+    [InlineData("Con đã tìm ra chi tiết trong truyện! Con nghe kỹ quá.", "Bé đã tìm ra chi tiết trong truyện! Bé nghe kỹ quá.")]
+    [InlineData("Con nhận ra điều đó nhờ các chi tiết.", "Bé nhận ra điều đó nhờ các chi tiết.")]
+    [InlineData("Con thỏ chạy rất nhanh.", "Con thỏ chạy rất nhanh.")]
+    [InlineData("Con vật nhỏ này là Sóc Bông.", "Con vật nhỏ này là Sóc Bông.")]
+    [InlineData("Bé giỏi quá!", "Bé giỏi quá!")]
+    [InlineData("Hay lắm, con cố gắng giỏi quá!", "Hay lắm, bé cố gắng giỏi quá!")]
+    [InlineData("Thỏ con đã đi lạc trong rừng.", "Thỏ con đã đi lạc trong rừng.")]
+    public void ChildFeedback_AlwaysCallsTheChildBe_ButKeepsAnimalNouns(string written, string expected)
+    {
+        var response = new StoryPlatform.Contracts.AI.Responses.GenerateListeningInteractionResponse
+        {
+            SceneTitles = [new StoryPlatform.Contracts.AI.Models.SceneTitleItemDto
+            {
+                AfterBlockId = "P1", MatchFeedback = written, Explanation = written,
+                Titles = [new("Tên một", true, written), new("Tên hai", false, written), new("Tên ba", false, written)]
+            }]
+        };
+        var draft = Assert.Single(ListeningInteractionAiMapper.ToDrafts(response, T.SceneTitle));
+        Assert.Equal(expected, draft.MatchFeedback);
+        Assert.Equal(expected, draft.Explanation);
+        Assert.All(draft.Options, option => Assert.Equal(expected, option.Feedback));
+    }
+
     [Fact]
     public void Age7Fixture_PassesAllRules()
     {
@@ -162,13 +187,13 @@ public sealed class ListeningInteractionAiMapperTests
         Assert.Equal("P1", checkpoint.AnchorBlockId);
         Assert.Equal(CheckpointKind.Emotion, checkpoint.Kind);
         Assert.Equal("Trong rừng tối, con nghĩ gì về Thỏ?", checkpoint.Prompt);
-        Assert.Equal("Con nghĩ thú vị quá! Cùng nghe tiếp nhé.", checkpoint.NoMatchFeedback);
+        Assert.Equal("Bé nghĩ thú vị quá! Cùng nghe tiếp nhé.", checkpoint.NoMatchFeedback);
         Assert.True(checkpoint.Options[0].IsMatch);
 
         var rolePlay = Assert.Single(ListeningInteractionAiMapper.ToDrafts(S.AiResponse(T.RolePlay), T.RolePlay));
         Assert.Equal("Thỏ", rolePlay.CharacterName);
         Assert.Equal("Có ai ở đó không?", rolePlay.SourceQuote);
-        Assert.Equal("Con đã thử nói giống Thỏ rồi, giỏi lắm!", rolePlay.MatchFeedback);
+        Assert.Equal("Bé đã thử nói giống Thỏ rồi, giỏi lắm!", rolePlay.MatchFeedback);
 
         var fill = Assert.Single(ListeningInteractionAiMapper.ToDrafts(S.AiResponse(T.FillBlank), T.FillBlank));
         Assert.Equal(["Gấu", "bác Gấu"], fill.Options.Select(o => o.Text));
@@ -266,7 +291,7 @@ public sealed class ListeningInteractionAiMapperTests
 
         var draft = Assert.Single(ListeningInteractionAiMapper.ToDrafts(S.AiResponse(T.ReadAloud), T.ReadAloud));
         Assert.Equal(("P6", "Từ đó Thỏ luôn nhờ người lớn khi bị lạc."), (draft.SourceBlockId, draft.SourceQuote));
-        Assert.Equal("Con đọc to rõ lắm, con cố gắng giỏi quá!", draft.MatchFeedback);
+        Assert.Equal("Bé đọc to rõ lắm, bé cố gắng giỏi quá!", draft.MatchFeedback);
         Assert.Equal(string.Empty, draft.AnchorBlockId);
     }
 

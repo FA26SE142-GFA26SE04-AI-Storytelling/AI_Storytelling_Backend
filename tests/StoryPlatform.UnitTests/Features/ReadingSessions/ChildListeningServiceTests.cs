@@ -213,7 +213,7 @@ public sealed class ChildListeningServiceTests
     {
         PictureSearchSet();
         var first = await Submit(7, new() { X = 0.1, Y = 0.1 });
-        Assert.Equal("Nhìn kỹ lại nhé.", first.Feedback);
+        Assert.Equal("Em hãy nhìn kĩ lại nhé.", first.Feedback);
         var second = await Submit(7, new() { X = 0.5, Y = 0.6 });
         Assert.True(second.Matched);
         Assert.False(second.Revealed);

@@ -147,7 +147,7 @@ public partial class ContentReportReviewService
             await NotifyReporterAsync(context, reportStatus, cancellationToken);
             if (archiveNow)
             {
-                await NotifyStoryCreatorAsync(context, archiveReason!.Value, cancellationToken);
+                await NotifyStoryCreatorAsync(context, archiveReason!.Value, reason, cancellationToken);
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -209,6 +209,7 @@ public partial class ContentReportReviewService
         {
             contentReportId = context.Report.Id,
             storyId = context.Story.Id,
+            storyTitle = context.Story.Title,
             resolution = reportStatus.ToString()
         });
         await _notificationService.CreateAsync(
@@ -218,6 +219,7 @@ public partial class ContentReportReviewService
     private async Task NotifyStoryCreatorAsync(
         ReportContext context,
         ArchivedReason archiveReason,
+        string? decisionReason,
         CancellationToken cancellationToken)
     {
         var creator = await _unitOfWork.Repository<UserAccount>()
@@ -236,7 +238,9 @@ public partial class ContentReportReviewService
         var payload = JsonSerializer.Serialize(new
         {
             storyId = context.Story.Id,
-            reason = archiveReason.ToString()
+            storyTitle = context.Story.Title,
+            reason = archiveReason.ToString(),
+            detailReason = string.IsNullOrWhiteSpace(decisionReason) ? null : decisionReason.Trim()
         });
         await _notificationService.CreateAsync(creator.Id, type, payload, cancellationToken);
     }

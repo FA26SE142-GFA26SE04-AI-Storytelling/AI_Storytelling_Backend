@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Text.Json;
 using Moq;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
@@ -246,6 +247,60 @@ public class NotificationServiceTests
 
         await _sut.MarkAllAsReadAsync(1);
 
+        _unitOfWork.Verify(work => work.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ListAsync_EnrichesLegacyStoryNotificationsWithStoryTitleWithoutMutatingDb()
+    {
+        var storyRepo = new Mock<IGenericRepository<Story>>();
+        _unitOfWork.Setup(work => work.Repository<Story>()).Returns(storyRepo.Object);
+
+        var legacyReview = new Notification
+        {
+            Id = 1,
+            RecipientUserId = 7,
+            Type = NotificationType.ContentModerationResult,
+            Payload = "{\"itemId\":10,\"itemType\":\"PublicStoryReview\",\"storyId\":51,\"decision\":\"approved\"}",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-2)
+        };
+        var legacyFlagged = new Notification
+        {
+            Id = 2,
+            RecipientUserId = 7,
+            Type = NotificationType.CreatorContentFlagged,
+            Payload = "{\"storyId\":52,\"reason\":\"Inappropriate\"}",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-1)
+        };
+        var alreadyTitled = new Notification
+        {
+            Id = 3,
+            RecipientUserId = 7,
+            Type = NotificationType.ContentModerationResult,
+            Payload = "{\"storyId\":51,\"storyTitle\":\"Old Custom\"}",
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _repository.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<Notification, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Notification> { legacyReview, legacyFlagged, alreadyTitled });
+
+        storyRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<Story, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Story>
+            {
+                new() { Id = 51, Title = "Chú Mèo Dũng Cảm" },
+                new() { Id = 52, Title = "Khu Rừng Bí Mật" }
+            });
+
+        var result = await _sut.ListAsync(7);
+
+        Assert.Equal(3, result.Count);
+        Assert.Equal("Old Custom", JsonDocument.Parse(result.Single(x => x.Id == 3).Payload!).RootElement.GetProperty("storyTitle").GetString());
+        Assert.Equal("Chú Mèo Dũng Cảm", JsonDocument.Parse(result.Single(x => x.Id == 1).Payload!).RootElement.GetProperty("storyTitle").GetString());
+        Assert.Equal("Khu Rừng Bí Mật", JsonDocument.Parse(result.Single(x => x.Id == 2).Payload!).RootElement.GetProperty("storyTitle").GetString());
+
+        Assert.DoesNotContain("storyTitle", legacyReview.Payload);
         _unitOfWork.Verify(work => work.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 }

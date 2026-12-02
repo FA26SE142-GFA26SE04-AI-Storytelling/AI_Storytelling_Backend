@@ -994,7 +994,24 @@ public sealed class ContentGenerationServiceTests
         Assert.Equal(VersionEditType.Initial, versions[1].EditType);
         Assert.True(versions[2].IsCurrent);
         Assert.Equal(VersionEditType.AiRefined, versions[2].EditType);
-        Assert.Equal(new[] { "content", "safety", "refine", "safety" }, ai.Calls);
+        // Bản đầu trượt cổng độ dễ đọc nên chắc chắn phải viết lại: không gọi AI chấm an toàn cho bản đó.
+        Assert.Equal(new[] { "content", "refine", "safety" }, ai.Calls);
+    }
+
+    [Fact]
+    public async Task Last_draft_is_still_safety_checked_when_quality_never_passes()
+    {
+        var store = Seed();
+        var ai = new FakeAIClient();
+        var service = new ContentGenerationService(store, ai, new AlwaysFailReadabilityQualityEvaluator(),
+            new FakeFailureFinalizer(store), new RecordingHandoffService(store),
+            new ContentGenerationOptions { MaxContentRefinementAttempts = 2 });
+
+        Assert.True(await service.ProcessNextAsync());
+
+        // Hai bản đầu chắc chắn bị viết lại nên bỏ qua chấm an toàn; bản cuối (hết lượt viết lại) vẫn được chấm.
+        Assert.Equal(new[] { "content", "refine", "refine", "safety" }, ai.Calls);
+        Assert.Equal("CONTENT_QUALITY_NOT_MET", (await service.GetProgressAsync(1, 1)).LastErrorCode);
     }
 
     [Fact]

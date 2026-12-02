@@ -513,7 +513,12 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                         new StoryBlockParser().Parse(CanonicalStoryContent.Render(storyContent)).Count);
             }
             var quality = _qualityEvaluator.Evaluate(storyContent, ToOutline(handoff.BaseVersion), handoff.Input, handoff.Context);
-            if (quality.Safety.Passed)
+            // Bản nháp trượt cổng kiểm bằng code (độ dài, độ dễ đọc, bám dàn ý, từ vựng) và còn lượt viết lại thì chắc chắn
+            // không được dùng: bỏ qua chấm an toàn bằng AI và kiểm duyệt vùng xám để tiết kiệm thời gian. Bản có thể được
+            // promote (đã qua các cổng) và bản cuối cùng vẫn luôn được kiểm đầy đủ.
+            var refineWithoutAiChecks = quality.Safety.Passed && !quality.IsPassed &&
+                                        refinement < _maxRefinementAttempts && quality.RefinementReasons.Count > 0;
+            if (quality.Safety.Passed && !refineWithoutAiChecks)
             {
                 var semanticSafety = await _aiClient.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
                 {
@@ -558,7 +563,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 string.Join(',', new[] { quality.Length, quality.Readability, quality.Safety, quality.OutlineConsistency, quality.VocabularyCompliance }
                     .Where(x => !x.Passed).Select(x => x.ReasonCode)));
             GrayZoneAssessment? moderationResult = null;
-            if (_moderation?.IsConfigured == true && _grayZone is not null && quality.Safety.Passed)
+            if (_moderation?.IsConfigured == true && _grayZone is not null && quality.Safety.Passed && !refineWithoutAiChecks)
             {
                 var scan = new GrayZoneScan("phase3", handoff.Context.AgeBand, handoff.Context.Language,
                     GrayZoneEvaluator.TextParts(storyContent.Title, Flatten(storyContent)).Concat(

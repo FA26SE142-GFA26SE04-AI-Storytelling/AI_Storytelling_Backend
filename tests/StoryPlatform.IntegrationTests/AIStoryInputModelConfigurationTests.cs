@@ -59,4 +59,23 @@ public sealed class AIStoryInputModelConfigurationTests
                 nameof(StoryGenerationJob.Stage),
                 nameof(StoryGenerationJob.LeaseExpiresAt)]));
     }
+
+    [Fact]
+    public void Attempt_answer_text_fits_the_placements_of_a_six_card_compare_table()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql("Host=localhost;Database=model_only;Username=model_only;Password=model_only")
+            .Options;
+        using var context = new ApplicationDbContext(options);
+
+        // Cách ChildListeningService lưu bài nộp tuổi 10: JSON vị trí từng thẻ.
+        var placements = Enumerable.Range(0, 6).Select(i =>
+            new StoryPlatform.Application.Features.ReadingSessions.PlacementDto(0, 1_000_000 + i) { SlotKey = $"column:{i % 3 + 1}" });
+        var json = System.Text.Json.JsonSerializer.Serialize(placements);
+
+        var maxLength = context.Model.FindEntityType(typeof(ListeningInteractionAttempt))!
+            .FindProperty(nameof(ListeningInteractionAttempt.AnswerText))!.GetMaxLength();
+        Assert.True(json.Length > 200, "six placements used to overflow the old 200-character column");
+        Assert.True(json.Length <= maxLength, $"{json.Length} > {maxLength}");
+    }
 }

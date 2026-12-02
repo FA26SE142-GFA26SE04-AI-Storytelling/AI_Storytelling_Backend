@@ -138,7 +138,7 @@ public sealed class ContentGenerationServiceTests
         var store = RepairSource(); var source = store.Items<StoryVersion>().Single();
         var service = Service(store, new RepairAI(fail: true));
         await service.RetryAsync(1, 1, new() { RetryKey = "repair-timeout-01" });
-        Assert.True(await service.ProcessNextAsync());
+        await ProcessUntilTimeoutExhaustedAsync(store, service);
         var progress = await service.GetProgressAsync(1, 1);
         Assert.Equal("CONTENT_GENERATION_TIMEOUT", progress.LastErrorCode);
         Assert.Equal("failed_content", progress.CurrentStep);
@@ -499,10 +499,29 @@ public sealed class ContentGenerationServiceTests
             new FakeFailureFinalizer(store), new RecordingHandoffService(store),
             new ContentGenerationOptions { ContentExecutionBudgetSeconds = 6 });
         Assert.True(await service.ProcessNextAsync());
+        // Hết giờ lần đầu: job tự xếp lại, người dùng không thấy lỗi.
+        var job = store.Items<StoryGenerationJob>().Single();
+        Assert.Equal(GenerationJobStatus.Pending, job.Status);
+        Assert.Null(job.ErrorCode);
+        Assert.Null((await service.GetProgressAsync(1, 1)).LastErrorCode);
+        await ProcessUntilTimeoutExhaustedAsync(store, service);
         var progress = await service.GetProgressAsync(1, 1);
         Assert.Equal("CONTENT_GENERATION_TIMEOUT", progress.LastErrorCode);
+        Assert.Equal(job.MaxAttempts, job.AttemptNo);
         Assert.Null(progress.StableStoryVersionId);
         Assert.Single(store.Items<StoryVersion>());
+    }
+
+    private static async Task ProcessUntilTimeoutExhaustedAsync(FakeUnitOfWork store, ContentGenerationService service)
+    {
+        for (var guard = 0; guard < 10; guard++)
+        {
+            var pending = store.Items<StoryGenerationJob>().Where(x => x.Operation == GenerationJobOperation.GenerateContent &&
+                x.Status == GenerationJobStatus.Pending).ToArray();
+            if (pending.Length == 0) return;
+            foreach (var item in pending) item.NextAttemptAt = null;
+            Assert.True(await service.ProcessNextAsync());
+        }
     }
 
     [Fact]

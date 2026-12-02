@@ -13,7 +13,54 @@ namespace StoryPlatform.Api.Controllers;
 public class AdminStatisticsController(IAdminStatisticsService adminStatistics) : BaseApiController
 {
     /// <summary>
-    /// Lấy thống kê doanh thu theo kỳ, lọc theo gói, loại gói, trạng thái giao dịch và cách xác nhận thanh toán.
+    /// Lấy ngày bắt đầu có dữ liệu phụ huynh và ngày hiện tại theo UTC.
+    /// </summary>
+    [HttpGet("meta")]
+    [HasPermission(Permissions.Admin.BusinessReportView)]
+    public async Task<ActionResult<ApiResponse<StatsMetaDto>>> Meta(CancellationToken ct)
+    {
+        var result = await adminStatistics.GetMetaAsync(ct);
+        return HandleResult(result, "Lấy mốc dữ liệu thống kê thành công.");
+    }
+
+    /// <summary>
+    /// Lấy thống kê AI và an toàn theo kỳ, lọc theo phạm vi truyện.
+    /// </summary>
+    [HttpGet("ai-safety")]
+    [HasPermission(Permissions.Admin.BusinessReportView)]
+    public async Task<ActionResult<ApiResponse<AiSafetyStatsTabDto>>> AiSafety(
+        [FromQuery] AiSafetyStatsQuery query, CancellationToken ct)
+    {
+        var result = await adminStatistics.GetAiSafetyAsync(query, ct);
+        return HandleResult(result, "Lấy thống kê AI và an toàn thành công.");
+    }
+
+    /// <summary>
+    /// Lấy thống kê học tập của bé theo kỳ, lọc theo nhóm tuổi và nguồn truyện.
+    /// </summary>
+    [HttpGet("learning")]
+    [HasPermission(Permissions.Admin.BusinessReportView)]
+    public async Task<ActionResult<ApiResponse<LearningStatsTabDto>>> Learning(
+        [FromQuery] LearningStatsQuery query, CancellationToken ct)
+    {
+        var result = await adminStatistics.GetLearningAsync(query, ct);
+        return HandleResult(result, "Lấy thống kê học tập thành công.");
+    }
+
+    /// <summary>
+    /// Lấy thống kê toàn cảnh và phễu phụ huynh mới theo kỳ.
+    /// </summary>
+    [HttpGet("overview")]
+    [HasPermission(Permissions.Admin.BusinessReportView)]
+    public async Task<ActionResult<ApiResponse<OverviewStatsTabDto>>> Overview(
+        [FromQuery] AdminStatisticsQueryDto query, CancellationToken ct)
+    {
+        var result = await adminStatistics.GetOverviewAsync(query, ct);
+        return HandleResult(result, "Lấy thống kê toàn cảnh thành công.");
+    }
+
+    /// <summary>
+    /// Lấy thống kê doanh thu theo kỳ, lọc theo gói và loại gói.
     /// Trả thêm số liệu kỳ trước khi <c>compare=true</c>.
     /// </summary>
     [HttpGet("revenue")]
@@ -23,32 +70,6 @@ public class AdminStatisticsController(IAdminStatisticsService adminStatistics) 
     {
         var result = await adminStatistics.GetRevenueAsync(query, ct);
         return HandleResult(result, "Lấy thống kê doanh thu thành công.");
-    }
-
-    /// <summary>
-    /// Lấy thống kê tài khoản phụ huynh theo kỳ, lọc theo trạng thái tài khoản và tình trạng mua gói.
-    /// Trả thêm số liệu kỳ trước khi <c>compare=true</c>.
-    /// </summary>
-    [HttpGet("users")]
-    [HasPermission(Permissions.Admin.BusinessReportView)]
-    public async Task<ActionResult<ApiResponse<UsersStatsTabDto>>> Users(
-        [FromQuery] UsersStatsQuery query, CancellationToken ct)
-    {
-        var result = await adminStatistics.GetUsersAsync(query, ct);
-        return HandleResult(result, "Lấy thống kê người dùng thành công.");
-    }
-
-    /// <summary>
-    /// Lấy thống kê truyện và lượt đọc hoàn thành theo kỳ, lọc theo trạng thái, danh mục, nguồn và phạm vi truyện.
-    /// Trả thêm số liệu kỳ trước khi <c>compare=true</c>.
-    /// </summary>
-    [HttpGet("content")]
-    [HasPermission(Permissions.Admin.BusinessReportView)]
-    public async Task<ActionResult<ApiResponse<ContentStatsTabDto>>> Content(
-        [FromQuery] ContentStatsQuery query, CancellationToken ct)
-    {
-        var result = await adminStatistics.GetContentAsync(query, ct);
-        return HandleResult(result, "Lấy thống kê nội dung thành công.");
     }
 
     /// <summary>
@@ -62,18 +83,5 @@ public class AdminStatisticsController(IAdminStatisticsService adminStatistics) 
     {
         var result = await adminStatistics.GetCreatorsAsync(query, ct);
         return HandleResult(result, "Lấy thống kê nhà sáng tạo thành công.");
-    }
-
-    /// <summary>
-    /// Lấy thống kê lượt AI đã cấp, đã dùng và đã hoàn trả theo kỳ, lọc theo nguồn cấp.
-    /// Trả thêm số liệu kỳ trước khi <c>compare=true</c>.
-    /// </summary>
-    [HttpGet("credits")]
-    [HasPermission(Permissions.Admin.BusinessReportView)]
-    public async Task<ActionResult<ApiResponse<CreditsStatsTabDto>>> Credits(
-        [FromQuery] CreditsStatsQuery query, CancellationToken ct)
-    {
-        var result = await adminStatistics.GetCreditsAsync(query, ct);
-        return HandleResult(result, "Lấy thống kê lượt AI thành công.");
     }
 }

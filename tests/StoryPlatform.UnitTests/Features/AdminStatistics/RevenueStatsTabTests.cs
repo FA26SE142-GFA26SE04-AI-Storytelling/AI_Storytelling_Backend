@@ -83,48 +83,66 @@ public class RevenueStatsTabTests
     }
 
     [Fact]
-    public async Task ConfirmationManual_CountsOnlyMarkedPaid()
+    public async Task RepeatRate()
     {
-        Transaction(2, MidPeriod);
-        var manual = Transaction(3, MidPeriod);
-        _store.Seed(new AuditLog
-        {
-            ActorUserId = 9,
-            Action = "PaymentMarkedPaidManually",
-            EntityType = nameof(PaymentTransaction),
-            EntityId = manual.Id,
-            OccurredAt = MidPeriod
-        });
-        var query = Query();
-        query.Confirmation = PaymentConfirmationFilter.Manual;
+        Transaction(2, From.AddDays(-1));
+        Transaction(2, From);
+        Transaction(2, From.AddDays(1), payer: 2);
+        Transaction(2, From.AddDays(1), payer: 3);
+        Transaction(2, From.AddDays(1), payer: 4);
 
-        var manualResult = await _sut.GetRevenueAsync(query);
-        query.Confirmation = PaymentConfirmationFilter.Auto;
-        var autoResult = await _sut.GetRevenueAsync(query);
+        var result = await _sut.GetRevenueAsync(Query());
 
-        Assert.Equal(1m, manualResult.Summary["paidTransactions"].Value);
-        Assert.Equal(1m, autoResult.Summary["paidTransactions"].Value);
-        Assert.Equal(99000m, manualResult.Summary["manualPaidRevenue"].Value);
-        Assert.Equal(49000m, autoResult.Summary["revenue"].Value);
+        Assert.Equal(25.0m, result.Summary["repeatRate"].Value);
+        Assert.Equal(100m, result.Series[0].Values["repeatRate"]);
+        Assert.Equal(0m, result.Series[1].Values["repeatRate"]);
+        Assert.Equal(0m, result.Series[2].Values["repeatRate"]);
     }
 
     [Fact]
-    public async Task StatusesWithoutPaid_ZeroRevenueAndFlag()
+    public async Task Summary_DoesNotContainOperationalKeys()
     {
-        Transaction(2, MidPeriod);
-        Transaction(2, MidPeriod, status: PaymentStatus.Pending);
-        Transaction(3, MidPeriod, status: PaymentStatus.Pending);
+        var result = await _sut.GetRevenueAsync(Query());
+
+        Assert.Equal(new[]
+        {
+            "averageOrderValue", "buyingParents", "creatorFund", "paidTransactions",
+            "repeatBuyingParents", "repeatRate", "revenue"
+        }, result.Summary.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Series_HasExactKeys()
+    {
+        var result = await _sut.GetRevenueAsync(Query());
+
+        Assert.Null(result.PreviousSeries);
+        Assert.All(result.Series, AssertSeriesKeys);
+    }
+
+    [Fact]
+    public async Task PreviousSeries_WhenCompare()
+    {
         var query = Query();
-        query.Statuses = [PaymentStatus.Pending];
+        query.GroupBy = StatGroupBy.Week;
+        query.Compare = true;
+        var priorStart = From.AddDays(-30);
+        Transaction(2, priorStart.AddDays(-1));
+        Transaction(2, priorStart);
 
         var result = await _sut.GetRevenueAsync(query);
 
-        Assert.Equal(0m, result.Summary["revenue"].Value);
-        Assert.Equal(0m, result.Summary["paidTransactions"].Value);
-        Assert.Equal(2m, result.Summary["pendingTransactions"].Value);
-        Assert.True(result.RevenueExcludedByStatusFilter);
-        Assert.All(result.Series, point => Assert.Equal(0m, point.Values["revenue"]));
+        var points = Assert.IsType<List<StatSeriesPointDto>>(result.PreviousSeries);
+        Assert.Equal(priorStart, points[0].BucketStart);
+        Assert.Equal(priorStart.AddDays(2), points[0].BucketEnd);
+        Assert.Equal(100m, points[0].Values["repeatRate"]);
+        Assert.Equal(49000m, points[0].Values["averageOrderValue"]);
+        Assert.All(points, AssertSeriesKeys);
     }
+
+    private static void AssertSeriesKeys(StatSeriesPointDto point) =>
+        Assert.Equal(new[] { "averageOrderValue", "buyingParents", "paidTransactions", "repeatRate", "revenue" },
+            point.Values.Keys.Order(StringComparer.Ordinal));
 
     [Fact]
     public async Task Series_WeekBuckets_SumEqualsSummary()

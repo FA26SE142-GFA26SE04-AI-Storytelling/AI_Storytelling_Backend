@@ -22,4 +22,5 @@ public class CreatorsStatsTabDto : AdminStatisticsBaseDto
 {
     public PagedResult<AdminCreatorStatisticsRowDto> Creators { get; set; } = new();
     public List<StatBreakdownRowDto> ByTier { get; set; } = [];
+    public List<StatBreakdownRowDto> CreditsUsedBySource { get; set; } = [];
 }

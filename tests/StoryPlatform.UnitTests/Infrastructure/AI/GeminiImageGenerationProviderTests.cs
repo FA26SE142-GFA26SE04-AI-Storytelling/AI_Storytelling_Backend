@@ -131,6 +131,25 @@ public sealed class GeminiImageGenerationProviderTests
     }
 
     [Fact]
+    public async Task GenerateAsync_AsksForEachCharacterAndObjectExactlyOnce_AtTheStartAndTheEnd()
+    {
+        string? capturedBody = null;
+        var json = CreateGeminiImageResponseJson(ValidPngBytes);
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        });
+
+        await CreateProvider(handler, new ImageGenerationOptions()).GenerateAsync(CreateTestSpec());
+
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var prompt = doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Assert.Equal(2, prompt.Split(GeminiImageGenerationProvider.SingleSubjectPolicy).Length - 1);
+        Assert.True(prompt.LastIndexOf(GeminiImageGenerationProvider.SingleSubjectPolicy) > prompt.IndexOf("Mandatory final image constraint"));
+    }
+
+    [Fact]
     public async Task GenerateAsync_SerializesGeminiImageAndSafetyConfig()
     {
         string? capturedBody = null;

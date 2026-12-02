@@ -229,6 +229,11 @@ public static class ListeningInteractionPlanner
         // Không vùng nào hợp thì vẫn lấy vùng gần giữa nhất; rules sẽ báo lỗi nội dung như trước.
         IReadOnlyList<string> TakeFitting(Func<StoryTextBlock, bool> fits) => Claim(free
             .OrderBy(z => zones[z].Any(fits) ? 0 : 1).ThenBy(z => Math.Abs(z - center)).ThenBy(z => z).First());
+        // Đọc luân phiên muốn đủ 4 lượt thoại: ưu tiên vùng có đoạn thoại từ 4 câu trở lên, rồi vùng có thoại, rồi vùng gần giữa nhất.
+        IReadOnlyList<string> TakeBestDialogue() => Claim(free
+            .OrderBy(z => zones[z].Any(b => dialogue.Contains(b.BlockId) && DialogueLineCount(b.Text) >= AlternateWantedLines) ? 0
+                : zones[z].Any(b => dialogue.Contains(b.BlockId)) ? 1 : 2)
+            .ThenBy(z => Math.Abs(z - center)).ThenBy(z => z).First());
         IReadOnlyList<string> TakeEarliest() => Claim(free[0]);
         IReadOnlyList<string> TakeLatest() => Claim(free[^1]);
 
@@ -262,7 +267,7 @@ public static class ListeningInteractionPlanner
             assigned[item.Type] = [TakeEarliest()];
         // Tuổi 8: đọc luân phiên cần vùng có thoại; bong bóng suy nghĩ lấy vùng muộn nhất (cao trào cảm xúc); còn lại từ đầu truyện.
         foreach (var item in items.Where(x => x.Type == ListeningInteractionType.AlternateReading))
-            assigned[item.Type] = [TakeFitting(b => dialogue.Contains(b.BlockId))];
+            assigned[item.Type] = [TakeBestDialogue()];
         foreach (var item in items.Where(x => x.Type == ListeningInteractionType.ThoughtBubble))
             assigned[item.Type] = [TakeLatest()];
         foreach (var item in items.Where(x => x.Type is ListeningInteractionType.InferenceQuestion or ListeningInteractionType.CauseEffect
@@ -294,6 +299,13 @@ public static class ListeningInteractionPlanner
     /// <summary>Đoạn có câu thoại (ngoặc kép hoặc dòng mở đầu bằng gạch ngang), trừ đoạn cuối vì không được neo.</summary>
     public static IReadOnlyList<string> FindDialogueBlockIds(IReadOnlyList<StoryTextBlock> blocks) =>
         blocks.Take(Math.Max(0, blocks.Count - 1)).Where(b => HasDialogue(b.Text)).Select(b => b.BlockId).ToArray();
+
+    private const int AlternateWantedLines = 4;
+
+    /// <summary>Số lượt thoại trong một đoạn: mỗi cặp ngoặc kép và mỗi dòng mở đầu bằng gạch ngang tính một lượt.</summary>
+    public static int DialogueLineCount(string text) =>
+        System.Text.RegularExpressions.Regex.Matches(text, "[“\"][^”\"\n]+[”\"]").Count +
+        text.Split('\n').Count(line => line.TrimStart() is { Length: > 0 } trimmed && trimmed[0] is '-' or '–' or '—');
 
     private static bool HasDialogue(string text) =>
         text.IndexOfAny(['"', '“', '”']) >= 0 ||

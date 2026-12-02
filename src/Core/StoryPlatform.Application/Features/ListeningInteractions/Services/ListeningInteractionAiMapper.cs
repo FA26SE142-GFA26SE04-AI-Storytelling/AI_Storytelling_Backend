@@ -57,7 +57,34 @@ public static class ListeningInteractionAiMapper
             .ToArray();
     }
 
-    public static IReadOnlyList<ListeningInteractionDraft> ToDrafts(GenerateListeningInteractionResponse response, ListeningInteractionType type) => type switch
+    /// <summary>Kết quả AI đổi sang draft; lời nói với bé luôn gọi bé là "Bé" dù AI có lỡ viết "Con".</summary>
+    public static IReadOnlyList<ListeningInteractionDraft> ToDrafts(GenerateListeningInteractionResponse response, ListeningInteractionType type) =>
+        MapDrafts(response, type).Select(ChildVoice).ToArray();
+
+    // "Con" đầu câu hoặc sau dấu phẩy + một từ chỉ hành động/khen dành cho bé ("Con giỏi quá", "Con đã tìm ra") thì đổi thành "Bé".
+    // Không đụng "Con vật", "Con thỏ"… vì từ đi sau không nằm trong danh sách.
+    private static readonly System.Text.RegularExpressions.Regex LeadingCon = new(
+        @"(?<=^|[.!?…,;:]\s+)(?<c>[Cc])on (?<next>\p{L}+)", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    private static readonly HashSet<string> ChildWords = new(StringComparer.Ordinal)
+    {
+        "đã", "rất", "thật", "giỏi", "hay", "đang", "vừa", "sẽ", "biết", "hiểu", "nhận", "nhớ", "tìm", "chọn", "đoán", "nghe", "đọc",
+        "suy", "quan", "lắng", "làm", "nối", "ghép", "xếp", "kéo", "thử", "nhìn", "thấy", "cảm", "nói", "trả", "phát", "kể", "tập",
+        "chú", "dũng", "thông", "khéo", "tinh", "cẩn", "đúng", "vẫn", "cứ", "hãy", "cùng", "chưa", "không", "có", "cố", "nghĩ", "ngoan", "tuyệt", "khám", "giữ", "xem", "kiên", "vui", "mạnh", "tự", "lắng", "theo", "hỏi", "giúp"
+    };
+
+    private static string? AddressChild(string? text) => string.IsNullOrEmpty(text) ? text
+        : LeadingCon.Replace(text, match => ChildWords.Contains(match.Groups["next"].Value)
+            ? (match.Groups["c"].Value == "C" ? "Bé " : "bé ") + match.Groups["next"].Value : match.Value);
+
+    private static ListeningInteractionDraft ChildVoice(ListeningInteractionDraft draft) => draft with
+    {
+        Hint = AddressChild(draft.Hint), Explanation = AddressChild(draft.Explanation), MatchFeedback = AddressChild(draft.MatchFeedback),
+        NoMatchFeedback = AddressChild(draft.NoMatchFeedback), WaitFeedback = AddressChild(draft.WaitFeedback),
+        Options = draft.Options.Select(option => option with { Feedback = AddressChild(option.Feedback), Counterpoint = AddressChild(option.Counterpoint) }).ToArray()
+    };
+
+    private static IReadOnlyList<ListeningInteractionDraft> MapDrafts(GenerateListeningInteractionResponse response, ListeningInteractionType type) => type switch
     {
         ListeningInteractionType.Checkpoint => (response.Checkpoints ?? []).Select(x => new ListeningInteractionDraft
         {

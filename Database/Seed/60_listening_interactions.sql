@@ -50,7 +50,7 @@ INSERT INTO listening_interactions (
 )
 VALUES
     (930, 900, 'PictureSearch', 7, 44, 'Tìm Thỏ con trong tranh', 'Thỏ con', NULL, NULL,
-        'Thỏ con đi lạc vào rừng.', 0, 24, NULL, 'Bé tìm giỏi quá!', 'Nhìn kỹ lại nhé.', NOW() - INTERVAL '1 day', false),
+        'Thỏ con đi lạc vào rừng.', 0, 24, NULL, 'Bé tìm giỏi quá!', 'Em hãy nhìn kĩ lại nhé.', NOW() - INTERVAL '1 day', false),
     (931, 900, 'TrueFalse', 7, 148, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
         'Bé nghe kỹ quá!', 'Mình nghe lại nhé.', NOW() - INTERVAL '1 day', false),
     (932, 900, 'SentenceBuilder', 7, 197, NULL, NULL, NULL, '[[1,2,3,4]]',

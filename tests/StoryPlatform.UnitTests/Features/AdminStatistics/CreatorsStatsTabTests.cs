@@ -52,6 +52,72 @@ public class CreatorsStatsTabTests
     }
 
     [Fact]
+    public async Task AiCredits_PreserveV1TotalsAndSourceBreakdown()
+    {
+        SeedAiCredits();
+        var prior = From.AddDays(-1);
+        _store.Seed(new CreditLot { Source = CreditSource.Trial, Total = 8, CreatedAt = prior, CreditType = CreditType.AI });
+        var creators = await _sut.GetCreatorsAsync(new CreatorsStatsQuery { From = From, To = To, Compare = true });
+
+        Assert.Equal(5m, creators.Summary["aiCreditsGranted"].Value);
+        Assert.Equal(2m, creators.Summary["aiCreditsUsed"].Value);
+        Assert.Equal(8m, creators.Summary["aiCreditsGranted"].Previous);
+        Assert.Equal(8m, creators.PreviousSeries!.Sum(point => point.Values["aiCreditsGranted"]));
+        var source = Assert.Single(creators.CreditsUsedBySource);
+        Assert.Equal(("Trial", "Trial", 2m, (decimal?)1m), (source.Key, source.Label, source.Value, source.Share));
+    }
+
+    [Fact]
+    public async Task AiCredits_UnaffectedByTierFilter()
+    {
+        SeedAiCredits();
+
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery
+        {
+            From = From, To = To, Tiers = [CreatorTier.Partner]
+        });
+
+        Assert.Equal(5m, result.Summary["aiCreditsGranted"].Value);
+        Assert.Equal(2m, result.Summary["aiCreditsUsed"].Value);
+        Assert.Equal(5m, result.Series[0].Values["aiCreditsGranted"]);
+        Assert.Equal(2m, result.Series[1].Values["aiCreditsUsed"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Series_HasExactKeys(bool compare)
+    {
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery { From = From, To = To, Compare = compare });
+
+        Assert.All(result.Series, AssertKeys);
+        if (compare)
+        {
+            Assert.All(Assert.IsType<List<StatSeriesPointDto>>(result.PreviousSeries), AssertKeys);
+        }
+        else
+        {
+            Assert.Null(result.PreviousSeries);
+        }
+
+        static void AssertKeys(StatSeriesPointDto point) =>
+            Assert.Equal(new[] { "aiCreditsGranted", "aiCreditsUsed", "storiesCreated", "validReads", "views" },
+                point.Values.Keys.Order(StringComparer.Ordinal));
+    }
+
+    private void SeedAiCredits()
+    {
+        var lot = _store.Seed(new CreditLot
+        {
+            Source = CreditSource.Trial, Total = 5, CreatedAt = From, CreditType = CreditType.AI
+        });
+        _store.Seed(new CreditUsage
+        {
+            LotId = lot.Id, Amount = 2, CreatedAt = From.AddDays(1), Reason = CreditUsageReason.StoryRequest
+        });
+    }
+
+    [Fact]
     public async Task DefaultFilters_SummaryMatchesAdminOverview()
     {
         var monthEnd = From.AddDays(29);
@@ -71,7 +137,9 @@ public class CreatorsStatsTabTests
             ["estimatedEarnings"] = overview.EstimatedEarningsVnd,
             ["creatorFund"] = overview.CreatorFundVnd
         };
-        Assert.Equal(expected.Count, result.Summary.Count);
+        Assert.Equal(expected.Count + 2, result.Summary.Count);
+        Assert.Contains("aiCreditsGranted", result.Summary.Keys);
+        Assert.Contains("aiCreditsUsed", result.Summary.Keys);
         Assert.All(expected, metric => Assert.Equal(metric.Value, result.Summary[metric.Key].Value));
     }
 

@@ -108,8 +108,10 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         _logger = logger;
         _uploadValidator = uploadValidator;
         _aiActivity = aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(unitOfWork, _clock);
+        // An image attempt spends one provider budget on generation and a separate one on its checks.
         _jobLease = TimeSpan.FromSeconds(Math.Max(Math.Clamp(options.JobLeaseMinutes, 1, 30) * 60,
-            Math.Clamp(Math.Max(options.Images.ProviderTimeoutSeconds, options.Audio.ProviderTimeoutSeconds), 1, 600) + 180));
+            Math.Max(Math.Clamp(options.Images.ProviderTimeoutSeconds, 1, 600) * 2,
+                Math.Clamp(options.Audio.ProviderTimeoutSeconds, 1, 600)) + 180));
         _assetMaxAttempts = Math.Clamp(options.AssetMaxAttempts, 1, 5);
     }
 
@@ -787,10 +789,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 () => _imageProvider.GenerateAsync(specification, timeout.Token));
             _imageGenerationCompleted = true;
             timeout.Token.ThrowIfCancellationRequested();
-            Task<MediaEvaluationResult> Alignment() => MeasureMediaStageAsync("ImageAlignment", jobId, asset,
-                () => _alignmentEvaluator.EvaluateAsync(specification, illustration, timeout.Token));
-            Task<MediaEvaluationResult> Safety() => MeasureMediaStageAsync("ImageSafety", jobId, asset,
-                () => _safetyEvaluator.EvaluateAsync(specification, illustration, timeout.Token));
+            // The checks get their own budget so a slow generation cannot starve them, and a hung
+            // check is repeated on the same image instead of discarding an image that may pass.
+            using var evaluationTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            evaluationTimeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Images.ProviderTimeoutSeconds, 1, 600)));
+            Task<MediaEvaluationResult> Alignment() => EvaluateImageWithRetryAsync("ImageAlignment", jobId, asset,
+                token => _alignmentEvaluator.EvaluateAsync(specification, illustration, token), evaluationTimeout.Token, cancellationToken);
+            Task<MediaEvaluationResult> Safety() => EvaluateImageWithRetryAsync("ImageSafety", jobId, asset,
+                token => _safetyEvaluator.EvaluateAsync(specification, illustration, token), evaluationTimeout.Token, cancellationToken);
             var evaluationTimer = System.Diagnostics.Stopwatch.StartNew();
             MediaEvaluationResult alignment, safety;
             if (_options.ParallelImageEvaluation)
@@ -806,7 +812,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 alignment = await Alignment();
                 safety = await Safety();
             }
-            timeout.Token.ThrowIfCancellationRequested();
+            evaluationTimeout.Token.ThrowIfCancellationRequested();
             _logger.LogInformation("Media evaluation completed Story={StoryId} Task={TaskId} Asset={AssetId} Parallel={Parallel} DurationMs={DurationMs} AlignmentPassed={AlignmentPassed} SafetyPassed={SafetyPassed}",
                 storyId, _claimedImageTask?.Id, asset.Id, _options.ParallelImageEvaluation,
                 evaluationTimer.Elapsed.TotalMilliseconds, alignment.Passed, safety.Passed);
@@ -859,6 +865,42 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
 
     }
+
+    // Repeats one check on the image already generated. The check itself is never skipped:
+    // when every try fails, the failure propagates and the image is not accepted.
+    private async Task<MediaEvaluationResult> EvaluateImageWithRetryAsync(string stage, int jobId, MediaAsset asset,
+        Func<CancellationToken, Task<MediaEvaluationResult>> evaluate, CancellationToken budget, CancellationToken caller)
+    {
+        var attempts = Math.Clamp(_options.ImageEvaluationAttempts, 1, 3);
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await MeasureMediaStageAsync(stage, jobId, asset, () => evaluate(budget));
+            }
+            catch (Exception ex) when (attempt < attempts && !budget.IsCancellationRequested &&
+                EvaluationRetryDelay(ex) is { } delay)
+            {
+                _logger.LogWarning("Media evaluation retry Stage={Stage} Job={JobId} Asset={AssetId} Attempt={Attempt} Code={Code} RetryDelayMs={RetryDelayMs}",
+                    stage, jobId, asset.Id, attempt, PublicErrorCode(ex), delay.TotalMilliseconds);
+                try { await Task.Delay(delay, budget); }
+                // Out of budget before the next try: report the real check failure, not a timeout.
+                catch (OperationCanceledException) when (!caller.IsCancellationRequested)
+                { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ex); }
+            }
+        }
+    }
+
+    // Only a hung request or a short transient provider error is repeated here. An open circuit
+    // or cooldown would refuse again at once, and a long provider wait belongs to the task retry.
+    private static TimeSpan? EvaluationRetryDelay(Exception error) => error switch
+    {
+        TransientMediaGenerationException { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" } => null,
+        TransientMediaGenerationException { RetryAfter: { } after } =>
+            after <= TimeSpan.FromSeconds(10) ? (after < TimeSpan.Zero ? TimeSpan.Zero : after) : null,
+        TransientMediaGenerationException or TimeoutException or OperationCanceledException => TimeSpan.FromSeconds(1),
+        _ => null
+    };
 
     private async Task PrepareSegmentsAsync(StoryScene scene, CancellationToken cancellationToken)
     {

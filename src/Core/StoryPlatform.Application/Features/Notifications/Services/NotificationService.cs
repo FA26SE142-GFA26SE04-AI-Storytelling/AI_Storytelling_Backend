@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Notifications.DTOs;
@@ -64,9 +65,13 @@ public class NotificationService : INotificationService
             : await FindByTypesAsync(
                 currentUserId, NotificationGroups.TypesIn(group), cancellationToken);
 
-        return notifications
+        var ordered = notifications
             .OrderByDescending(notification => notification.CreatedAt)
-            .Select(MapNotification)
+            .ToList();
+
+        var titlesByStoryId = await LoadMissingStoryTitlesAsync(ordered, cancellationToken);
+        return ordered
+            .Select(notification => MapNotification(notification, titlesByStoryId))
             .ToList();
     }
 
@@ -140,17 +145,121 @@ public class NotificationService : INotificationService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
-    private static NotificationDto MapNotification(Notification notification) => new()
+    private static NotificationDto MapNotification(
+        Notification notification,
+        IReadOnlyDictionary<int, string>? storyTitles = null) => new()
     {
         Id = notification.Id,
         ChildProfileId = notification.ChildProfileId,
         Type = notification.Type.ToString(),
         Group = NotificationGroups.For(notification.Type),
-        Payload = notification.Payload,
+        Payload = EnrichStoryTitle(notification.Payload, storyTitles),
         Status = notification.Status.ToString(),
         ReadAt = notification.ReadAt,
         CreatedAt = notification.CreatedAt
     };
+
+    private async Task<IReadOnlyDictionary<int, string>> LoadMissingStoryTitlesAsync(
+        IReadOnlyList<Notification> notifications,
+        CancellationToken cancellationToken)
+    {
+        var missingIds = new List<int>();
+        var seen = new HashSet<int>();
+        foreach (var notification in notifications)
+        {
+            var storyId = ExtractMissingTitleStoryId(notification.Payload);
+            if (storyId.HasValue && seen.Add(storyId.Value))
+            {
+                missingIds.Add(storyId.Value);
+            }
+        }
+
+        if (missingIds.Count == 0)
+        {
+            return new Dictionary<int, string>();
+        }
+
+        var storyRepo = _unitOfWork.Repository<Story>();
+        if (storyRepo == null)
+        {
+            return new Dictionary<int, string>();
+        }
+
+        var stories = await storyRepo.FindAsync(
+            story => missingIds.Contains(story.Id),
+            cancellationToken: cancellationToken);
+        return stories
+            .Where(story => !string.IsNullOrWhiteSpace(story.Title))
+            .ToDictionary(story => story.Id, story => story.Title.Trim());
+    }
+
+    private static int? ExtractMissingTitleStoryId(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            if (root.TryGetProperty("storyTitle", out var titleEl)
+                && titleEl.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(titleEl.GetString()))
+            {
+                return null;
+            }
+
+            if (root.TryGetProperty("storyId", out var idEl)
+                && idEl.ValueKind == JsonValueKind.Number
+                && idEl.TryGetInt32(out var storyId)
+                && storyId > 0)
+            {
+                return storyId;
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignore malformed notification payloads.
+        }
+
+        return null;
+    }
+
+    private static string? EnrichStoryTitle(string? payload, IReadOnlyDictionary<int, string>? storyTitles)
+    {
+        if (string.IsNullOrWhiteSpace(payload) || storyTitles == null || storyTitles.Count == 0)
+        {
+            return payload;
+        }
+
+        var storyId = ExtractMissingTitleStoryId(payload);
+        if (!storyId.HasValue || !storyTitles.TryGetValue(storyId.Value, out var title) || string.IsNullOrWhiteSpace(title))
+        {
+            return payload;
+        }
+
+        try
+        {
+            if (JsonNode.Parse(payload) is JsonObject obj)
+            {
+                obj["storyTitle"] = title;
+                return obj.ToJsonString();
+            }
+        }
+        catch (JsonException)
+        {
+            // Keep original payload if node parsing fails.
+        }
+
+        return payload;
+    }
 
     private async Task<IReadOnlyList<Notification>> FindByTypesAsync(
         int currentUserId, IReadOnlyList<NotificationType> types,

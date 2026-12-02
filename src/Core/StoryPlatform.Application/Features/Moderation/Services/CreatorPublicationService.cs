@@ -29,14 +29,26 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     {
         var story = await AuthorizeCreator(userId, storyId, ct);
         var version = await Current(storyId, ct);
-        var open = (await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
+        var moderationItems = await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
+            (x.ItemType == ModerationItemType.PublicStoryReview ||
+             x.ItemType == ModerationItemType.PublicStoryRemoval ||
+             x.ItemType == ModerationItemType.ContentReport), cancellationToken: ct);
+        var open = moderationItems.Where(x =>
             (x.ItemType == ModerationItemType.PublicStoryReview || x.ItemType == ModerationItemType.PublicStoryRemoval) &&
-            (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed), cancellationToken: ct)).OrderByDescending(x => x.Id).FirstOrDefault();
-        var reviews = await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
-            x.ItemType == ModerationItemType.PublicStoryReview, cancellationToken: ct);
+            (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed)).OrderByDescending(x => x.Id).FirstOrDefault();
+        var reviews = moderationItems.Where(x => x.ItemType == ModerationItemType.PublicStoryReview).ToList();
         var latest = reviews.OrderByDescending(x => x.Id).FirstOrDefault();
         var decided = reviews.Where(x => x.DecidedAt != null && x.Status is ModerationItemStatus.Approved
                 or ModerationItemStatus.ChangesRequested or ModerationItemStatus.Rejected)
+            .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault();
+        var archivedDecision = story.ArchivedAt != null
+            ? moderationItems.Where(x => x.ItemType == ModerationItemType.ContentReport && x.Status == ModerationItemStatus.Archived)
+                .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault()
+            : null;
+        var latestDecision = archivedDecision ?? moderationItems.Where(x => x.DecidedAt != null &&
+                ((x.ItemType == ModerationItemType.PublicStoryReview && x.Status is ModerationItemStatus.Approved or ModerationItemStatus.ChangesRequested or ModerationItemStatus.Rejected) ||
+                 (x.ItemType == ModerationItemType.PublicStoryRemoval && x.Status is ModerationItemStatus.Approved or ModerationItemStatus.Rejected) ||
+                 (x.ItemType == ModerationItemType.ContentReport && x.Status == ModerationItemStatus.Archived)))
             .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault();
         var links = await uow.Repository<StoryCategory>().FindAsync(x => x.StoryId == storyId, cancellationToken: ct);
         var proposedIds = PublicStoryLabels.Parse(latest?.ProposedContentCategoryIds);
@@ -55,8 +67,38 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                     DisplayName = category.DisplayName, Group = category.Group.ToString(), Source = link.Source.ToString() }).OrderBy(x => x.ContentCategoryId).ToList(),
             LastProposedLabels = categories.Where(category => proposedIds.Contains(category.Id)).OrderBy(x => x.Id)
                 .Select(category => new PublicReviewLabelDto { ContentCategoryId = category.Id, Code = category.Code,
-                    DisplayName = category.DisplayName, Group = category.Group.ToString(), Source = TagSource.Creator.ToString() }).ToList()
+                    DisplayName = category.DisplayName, Group = category.Group.ToString(), Source = TagSource.Creator.ToString() }).ToList(),
+            IsArchived = story.ArchivedAt != null,
+            ArchivedAt = story.ArchivedAt,
+            ArchivedReason = story.ArchivedReason?.ToString(),
+            LatestDecisionType = latestDecision?.ItemType.ToString(),
+            LatestDecisionStatus = latestDecision?.Status.ToString(),
+            LatestDecisionReason = ExtractDecisionReason(latestDecision),
+            LatestDecidedAt = latestDecision?.DecidedAt,
+            ReviewFeedback = latestDecision?.ItemType == ModerationItemType.PublicStoryReview ? latestDecision.Feedback : null
         };
+    }
+
+    private static string? ExtractDecisionReason(ModerationItem? item)
+    {
+        if (item == null) return null;
+        if (!string.IsNullOrWhiteSpace(item.DecisionReason)) return item.DecisionReason.Trim();
+        if (string.IsNullOrWhiteSpace(item.Feedback)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(item.Feedback);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            foreach (var prop in new[] { "generalNote", "reason" })
+            {
+                if (doc.RootElement.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String)
+                {
+                    var text = el.GetString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(text)) return text;
+                }
+            }
+        }
+        catch (JsonException) { }
+        return null;
     }
 
     public async Task<CreatorPublicationResult> RequestRemovalAsync(int userId, int storyId, CreatorRemovalRequest input, CancellationToken ct = default)

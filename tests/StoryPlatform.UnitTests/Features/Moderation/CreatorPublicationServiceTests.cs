@@ -247,4 +247,97 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal((2, "x", 3, 4, "img"), (eventOption.CorrectOrder!.Value, eventOption.SourceQuote, eventOption.SourceStart!.Value, eventOption.SourceEnd!.Value, eventOption.ImageDescription));
         Assert.Equal(3, h.ListeningInteractions.Count(x => x.StoryVersionId == VersionId)); // bản cũ giữ nguyên
     }
+
+    [Fact]
+    public async Task PublicationStatus_ExposesArchiveReasonAndContentReportDecision()
+    {
+        var now = DateTime.UtcNow;
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Rejected;
+        h.Stories[0].ArchivedAt = now;
+        h.Stories[0].ArchivedReason = ArchivedReason.Inappropriate;
+        h.Items.Add(new ModerationItem
+        {
+            Id = 200,
+            StoryId = StoryId,
+            ItemType = ModerationItemType.ContentReport,
+            Status = ModerationItemStatus.Archived,
+            DecidedAt = now,
+            DecisionReason = "Nội dung chưa phù hợp với trẻ nhỏ"
+        });
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.True(status.IsArchived);
+        Assert.Equal(now, status.ArchivedAt);
+        Assert.Equal("Inappropriate", status.ArchivedReason);
+        Assert.Equal("ContentReport", status.LatestDecisionType);
+        Assert.Equal("Archived", status.LatestDecisionStatus);
+        Assert.Equal("Nội dung chưa phù hợp với trẻ nhỏ", status.LatestDecisionReason);
+        Assert.Equal(now, status.LatestDecidedAt);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_ExposesPublicReviewApprovalAndChangesRequestedFeedback()
+    {
+        var approvedAt = DateTime.UtcNow.AddDays(-2);
+        var rejectedAt = DateTime.UtcNow.AddHours(-1);
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        h.Items.Add(new ModerationItem
+        {
+            Id = 101,
+            StoryId = StoryId,
+            StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.Approved,
+            DecidedAt = approvedAt,
+            DecisionReason = "Đạt chuẩn"
+        });
+        h.Items.Add(new ModerationItem
+        {
+            Id = 102,
+            StoryId = StoryId,
+            StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.ChangesRequested,
+            DecidedAt = rejectedAt,
+            Feedback = "{\"generalNote\":\"Cần sửa lời thoại cảnh 2\",\"parts\":[{\"partType\":\"scene_text\",\"note\":\"Giảm độ dài câu\"}]}"
+        });
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.False(status.IsArchived);
+        Assert.Equal("PublicStoryReview", status.LatestDecisionType);
+        Assert.Equal("ChangesRequested", status.LatestDecisionStatus);
+        Assert.Equal("Cần sửa lời thoại cảnh 2", status.LatestDecisionReason);
+        Assert.Equal(rejectedAt, status.LatestDecidedAt);
+        Assert.Contains("Giảm độ dài câu", status.ReviewFeedback);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_ExposesLatestRemovalDecisionReason()
+    {
+        var decidedAt = DateTime.UtcNow;
+        h.Stories[0].IsPublished = false;
+        h.Items.Add(new ModerationItem
+        {
+            Id = 150,
+            StoryId = StoryId,
+            StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryRemoval,
+            Status = ModerationItemStatus.Approved,
+            DecidedAt = decidedAt,
+            RemovedAt = decidedAt,
+            DecisionReason = "Chấp thuận theo đề nghị tác giả"
+        });
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.Equal("PublicStoryRemoval", status.LatestDecisionType);
+        Assert.Equal("Approved", status.LatestDecisionStatus);
+        Assert.Equal("Chấp thuận theo đề nghị tác giả", status.LatestDecisionReason);
+        Assert.Equal(decidedAt, status.LatestDecidedAt);
+    }
 }

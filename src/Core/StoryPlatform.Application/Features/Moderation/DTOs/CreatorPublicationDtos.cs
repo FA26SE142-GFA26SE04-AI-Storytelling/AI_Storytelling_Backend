@@ -31,5 +31,49 @@ public sealed record CreatorPublicationStatus(int StoryId, int VersionId, bool I
     public string? LatestDecisionReason { get; init; }
     public DateTime? LatestDecidedAt { get; init; }
     public string? ReviewFeedback { get; init; }
+    public string ModerationOutcome { get; init; } = "None";
+    public List<string> ViolatedParts { get; init; } = new();
+    public int? TargetVersionId { get; init; }
+    public int? TargetVersionNo { get; init; }
+    public bool IsLocked { get; init; }
+    public bool IsTrashed { get; init; }
+    public DateTime? TrashedAt { get; init; }
+    public DateTime? RestoreDeadlineAt { get; init; }
+    public CreatorStoryAllowedActionsDto AllowedActions { get; init; } = new(false, false, false, false, false, false, false, false, false, false, false);
+    public List<CreatorApprovalHistoryDto> PriorApprovals { get; init; } = new();
+    public List<CreatorModerationDecisionHistoryDto> RemovalHistory { get; init; } = new();
 }
 public sealed record CreatorSafetyCheckDto(bool Required, string State, string? Zone);
+
+public sealed record CreatorStoryAllowedActionsDto(
+    bool CanCreateRevision,
+    bool CanViewRemovalReason,
+    bool CanEditContent,
+    bool CanEditMedia,
+    bool CanEditCover,
+    bool CanSubmitReview,
+    bool CanResumeAi,
+    bool CanReuseIdea,
+    bool HasSavedInput,
+    bool CanMoveToTrash,
+    bool CanRestoreFromTrash);
+
+public sealed record CreatorApprovalHistoryDto(
+    int ItemId,
+    int? VersionId,
+    int? VersionNo,
+    DateTime? ApprovedAt,
+    string? DecidedByName);
+
+public sealed record CreatorModerationDecisionHistoryDto(
+    int ItemId,
+    string DecisionType,
+    string Outcome,
+    string Status,
+    string? ArchivedReason,
+    string? Reason,
+    List<string> ViolatedParts,
+    int? TargetVersionId,
+    int? TargetVersionNo,
+    DateTime? DecidedAt,
+    string? DecidedByName);

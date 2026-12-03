@@ -90,6 +90,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var created = await InStoryTransactionAsync(storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             EnsureReviewState(story);
             var current = await LoadCurrentVersionAsync(storyId, versionNo, cancellationToken);
             EnsureOutlineNotApproved(current);
@@ -123,6 +124,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             EnsureReviewState(story);
             var current = await LoadCurrentVersionAsync(storyId, versionNo, cancellationToken);
             EnsureOutlineNotApproved(current);
@@ -180,6 +182,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (story.Source != StorySource.Ai || story.Status != StoryStatus.Draft ||
                 await _unitOfWork.Repository<StoryVersion>().ExistsAsync(item => item.StoryId == storyId, cancellationToken))
             {
@@ -248,6 +251,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         return await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryForApprovalAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             EnsureReviewState(story);
             var version = await LoadCurrentVersionAsync(storyId, versionNo, cancellationToken);
             if (version.Content is not null)
@@ -330,6 +334,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         return await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             EnsureReviewState(story);
             var version = await LoadCurrentVersionAsync(storyId, versionNo, cancellationToken);
             await EnsureNoActiveOutlineJobAsync(storyId, cancellationToken);

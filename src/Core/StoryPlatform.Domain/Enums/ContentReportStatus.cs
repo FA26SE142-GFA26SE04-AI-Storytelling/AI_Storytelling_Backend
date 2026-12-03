@@ -6,5 +6,6 @@ public enum ContentReportStatus
     ReviewedDismissed = 2,
     ReviewedArchived = 3,
     Escalated = 4,
-    Closed = 5
+    Closed = 5,
+    ReviewedChangesRequested = 6
 }

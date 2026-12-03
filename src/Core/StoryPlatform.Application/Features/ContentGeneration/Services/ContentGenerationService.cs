@@ -212,6 +212,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (story.Source != StorySource.Ai || story.Status != StoryStatus.OutlineReview)
             {
                 throw new ConflictException("Chỉ Story AI đang ở trạng thái outline_review mới có thể retry sinh nội dung.");

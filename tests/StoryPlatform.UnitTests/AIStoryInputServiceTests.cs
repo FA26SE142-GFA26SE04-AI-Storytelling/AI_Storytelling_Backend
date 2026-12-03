@@ -104,6 +104,16 @@ public sealed partial class AIStoryInputServiceTests
         Assert.Single(store.Items<StoryGenerationJob>());
         Assert.Empty(store.Items<StoryVersion>());
         await Assert.ThrowsAsync<NotFoundException>(() => service.GetProgressAsync(99, story.Id, result.RequestId));
+
+        story.Status = StoryStatus.Rejected;
+        var saved = await service.GetCreatorSavedInputAsync(13, story.Id);
+        Assert.NotNull(saved);
+        Assert.Equal(CreatorRequest().Topic, saved.Topic);
+        Assert.Equal(CreatorRequest().Lesson, saved.Lesson);
+        await Assert.ThrowsAsync<NotFoundException>(() => service.GetCreatorSavedInputAsync(99, story.Id));
+
+        store.Items<StoryGenerationRequest>().Single().AcceptedInputJson = null;
+        Assert.Null(await service.GetCreatorSavedInputAsync(13, story.Id));
     }
 
     [Fact]

@@ -964,21 +964,139 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
-    public async Task RejectAsync_WithReason_RecordsDecisionWithoutUnpublishingStory()
+    public async Task RejectAsync_WithReason_RemovesAndLocksStory()
     {
         _h.AddScene(1, 1);
         _h.Stories[0].IsPublished = true;
         _h.Stories[0].PublishedAt = DateTime.UtcNow.AddDays(-5);
+        _h.Stories[0].ChildVisibleAt = DateTime.UtcNow.AddDays(-5);
 
         var result = await RejectDecisionAsync("Bản mới vi phạm bản quyền.");
 
         Assert.Equal("Rejected", result.Decision);
-        Assert.True(result.StoryPublished);
+        Assert.False(result.StoryPublished);
+        Assert.Equal("RemoveAndLock", result.ModerationOutcome);
+        Assert.False(_h.Stories[0].IsPublished);
+        Assert.Null(_h.Stories[0].ChildVisibleAt);
+        Assert.NotNull(_h.Stories[0].ArchivedAt);
+        Assert.Equal(ArchivedReason.Inappropriate, _h.Stories[0].ArchivedReason);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, _h.Stories[0].ModerationOutcome);
+        Assert.Equal(PublicStoryReviewHarness.VersionId, _h.Stories[0].ModerationTargetVersionId);
         Assert.Equal(ModerationItemStatus.Rejected, _h.Items[0].Status);
+        Assert.Equal("RemoveAndLock", _h.Items[0].DecisionOutcome);
         Assert.Equal(VersionReviewStatus.Rejected, _h.Versions[0].Moderation.ReviewStatus);
-        Assert.Equal(StoryStatus.Ready, _h.Stories[0].Status);
+        Assert.Equal(StoryStatus.Rejected, _h.Stories[0].Status);
         using var feedback = JsonDocument.Parse(_h.Versions[0].Moderation.ReviewFeedback!);
         Assert.Equal("Bản mới vi phạm bản quyền.", feedback.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task RejectAsync_WithViolatedPartsAndArchiveReason_StoresDecisionAndClosesOtherOpenReviews()
+    {
+        _h.AddScene(1, 1);
+        _h.Items.Add(new ModerationItem
+        {
+            Id = 101,
+            ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.Pending,
+            StoryId = PublicStoryReviewHarness.StoryId,
+            StoryVersionId = PublicStoryReviewHarness.VersionId
+        });
+
+        var result = await _h.Sut.RejectAsync(
+            PublicStoryReviewHarness.ModeratorId,
+            PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto
+            {
+                Reason = "Sao chép nội dung",
+                ViolatedParts = ["content", "cover", "content"],
+                TargetVersionId = PublicStoryReviewHarness.VersionId,
+                ArchiveReason = ArchivedReason.Copyright
+            });
+
+        Assert.Equal(ArchivedReason.Copyright, _h.Stories[0].ArchivedReason);
+        Assert.Equal(["content", "cover"], result.ViolatedParts);
+        Assert.Equal(["content", "cover"], StoryModerationParts.Parse(_h.Stories[0].ViolatedPartsJson));
+        Assert.Equal(ModerationItemStatus.Withdrawn, _h.Items.Single(x => x.Id == 101).Status);
+    }
+
+    [Fact]
+    public async Task RejectAsync_WithoutViolatedParts_LeavesStoryInReview()
+    {
+        var originalStatus = _h.Stories[0].Status;
+        await Assert.ThrowsAsync<BadRequestException>(() => _h.Sut.RejectAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto { Reason = "Moderation reason" }));
+
+        Assert.Equal(originalStatus, _h.Stories[0].Status);
+        Assert.Equal(ModerationItemStatus.Claimed, _h.Items[0].Status);
+    }
+
+    [Fact]
+    public async Task RequestChangesAsync_WithViolatedPartsOnlyAndExplicitTargetVersion_RecordsOutcomeAndVersion()
+    {
+        _h.AddScene(1, 1);
+        var v2 = _h.CloneVersion(PublicStoryReviewHarness.VersionId, 51);
+
+        var result = await RequestChangesDecisionAsync(new RequestChangesDto
+        {
+            GeneralNote = "Cần sửa ảnh bìa và audio.",
+            ViolatedParts = ["cover", "audio"],
+            TargetVersionId = v2.Id
+        });
+
+        Assert.Equal("RequestEditAndResubmit", result.ModerationOutcome);
+        Assert.Equal(["cover", "audio"], result.ViolatedParts);
+        Assert.Equal(v2.Id, result.TargetVersionId);
+        Assert.Equal(StoryModerationOutcome.RequestEditAndResubmit, _h.Stories[0].ModerationOutcome);
+        Assert.Equal(v2.Id, _h.Stories[0].ModerationTargetVersionId);
+        Assert.Equal(VersionReviewStatus.ChangesRequested, v2.Moderation.ReviewStatus);
+        Assert.Equal(VersionReviewStatus.ChangesRequested, _h.Versions[0].Moderation.ReviewStatus);
+    }
+
+    [Fact]
+    public async Task RequestChangesAsync_InvalidViolatedPartOrForeignTargetVersion_IsBadRequest()
+    {
+        _h.AddScene(1, 1);
+        await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(new RequestChangesDto
+        {
+            GeneralNote = "Cần sửa.",
+            ViolatedParts = ["invalid_part"]
+        }));
+        await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(new RequestChangesDto
+        {
+            GeneralNote = "Cần sửa.",
+            ViolatedParts = ["content"],
+            TargetVersionId = 9999
+        }));
+    }
+
+    [Fact]
+    public async Task ApproveAsync_ClearsViolatedPartsAndSetsApprovedOutcome()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        _h.Stories[0].ViolatedPartsJson = "[\"content\"]";
+
+        var result = await ApproveDecisionAsync();
+
+        Assert.Equal("Approved", result.ModerationOutcome);
+        Assert.Equal(StoryModerationOutcome.Approved, _h.Stories[0].ModerationOutcome);
+        Assert.Null(_h.Stories[0].ViolatedPartsJson);
+        Assert.Equal(PublicStoryReviewHarness.VersionId, _h.Stories[0].ModerationTargetVersionId);
+        Assert.Equal("Approved", _h.Items[0].DecisionOutcome);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_RemovedAndLockedStory_Throws409StoryRemovedAndLocked()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+        _h.Stories[0].ArchivedAt = DateTime.UtcNow.AddMinutes(-5);
+        _h.Stories[0].Status = StoryStatus.Rejected;
+
+        var ex = await Assert.ThrowsAsync<ConflictException>(ApproveDecisionAsync);
+        Assert.Equal("STORY_REMOVED_AND_LOCKED", ex.ErrorCode);
     }
 
     [Theory]
@@ -1011,7 +1129,7 @@ public class PublicStoryReviewServiceTests
         _h.Sut.RejectAsync(
             PublicStoryReviewHarness.ModeratorId,
             PublicStoryReviewHarness.ItemId,
-            new RejectRequestDto { Reason = reason });
+            new RejectRequestDto { Reason = reason, ViolatedParts = ["content"] });
 
     private static RequestChangesDto ValidChanges() => new()
     {

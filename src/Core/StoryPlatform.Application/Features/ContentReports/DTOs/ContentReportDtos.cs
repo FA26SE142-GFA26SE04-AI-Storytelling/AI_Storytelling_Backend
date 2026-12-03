@@ -154,6 +154,28 @@ public class ArchiveReportRequestDto
 
     /// <summary>Lý do chi tiết nội bộ (bắt buộc, tối đa 1000 ký tự).</summary>
     public string Reason { get; set; } = string.Empty;
+
+    public List<string>? ViolatedParts { get; set; }
+
+    public int? TargetVersionId { get; set; }
+}
+
+public class ContentReportStoryDecisionDto
+{
+    /// <summary>RequestEditAndResubmit hoặc RemoveAndLock.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public StoryModerationOutcome Outcome { get; set; }
+
+    public List<string> ViolatedParts { get; set; } = new();
+
+    public int? TargetVersionId { get; set; }
+
+    /// <summary>Bắt buộc khi Outcome = RemoveAndLock: SafetyConcern, Copyright hoặc Inappropriate.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public ArchivedReason? ArchiveReason { get; set; }
+
+    /// <summary>Lý do chi tiết (bắt buộc, 1..1000 ký tự).</summary>
+    public string Reason { get; set; } = string.Empty;
 }
 
 public class ContentReportDecisionResultDto
@@ -164,6 +186,10 @@ public class ContentReportDecisionResultDto
     public string Decision { get; set; } = string.Empty;
     public bool StoryArchived { get; set; }
     public DateTime DecidedAt { get; set; }
+    public string? ModerationOutcome { get; set; }
+    public List<string> ViolatedParts { get; set; } = new();
+    public int? TargetVersionId { get; set; }
+    public bool StoryPublished { get; set; }
 }
 
 public class CreateReviewItemRequestDto

@@ -1049,6 +1049,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
             GenerationStoryAccess.EnsureSupported(story);
             await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (package is not null && await FindPackageReceiptAsync(userId, storyId, package, cancellationToken) is { } lockedReplay)
             {
                 await _unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -1183,6 +1184,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
             GenerationStoryAccess.EnsureSupported(story);
             await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (story.Status != StoryStatus.ContentReview)
                 throw new ConflictException("INVALID_STORY_STATUS");
             story.Status = StoryStatus.Rejected;
@@ -1241,6 +1243,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
     private async Task<StoryVersion> RequireEditableCreatorVersionAsync(Story story, int userId, int versionId, CancellationToken ct)
     {
         await RequireActiveCreatorAsync(story, userId, ct);
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         if (story.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
         var current = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == story.Id && v.IsCurrent && !v.IsDeleted,
             cancellationToken: ct);

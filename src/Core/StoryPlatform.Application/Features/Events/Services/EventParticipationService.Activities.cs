@@ -202,6 +202,9 @@ public partial class EventParticipationService
         if (!isCreator && story.Scope != StoryScope.Parent)
             throw new ForbiddenException("Parent chỉ được nộp truyện do mình tạo.");
 
+        if (isCreator)
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+
         var version = await _uow.Repository<StoryVersion>().FirstOrDefaultAsync(
             v => v.StoryId == story.Id && v.IsCurrent, cancellationToken: ct)
             ?? throw new BadRequestException("Truyện chưa có phiên bản nội dung.");

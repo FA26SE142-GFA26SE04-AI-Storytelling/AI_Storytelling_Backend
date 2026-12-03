@@ -30,11 +30,13 @@ public sealed class CreatorManualAuthoringPolicy(StoryPlatform.Application.Abstr
     }
     public StoryScope Scope => StoryScope.Creator;
     public Expression<Func<Story, bool>> VisibleStories(int userId) =>
-        story => story.Scope == StoryScope.Creator && story.AuthorUserId == userId && !story.IsDeleted;
+        story => story.Scope == StoryScope.Creator && story.AuthorUserId == userId && !story.IsDeleted
+                 && story.TrashedAt == null && story.WorkspaceRemovedAt == null;
     public Task InitializeAsync(int userId, Story story, ManualDraftContext? context, CancellationToken ct) => Task.CompletedTask;
     public Task AuthorizeAsync(int userId, Story story, CancellationToken ct)
     {
-        if (story.Scope != Scope || story.AuthorUserId != userId) throw new NotFoundException("Story", story.Id);
+        if (story.Scope != Scope || story.AuthorUserId != userId || story.TrashedAt != null || story.WorkspaceRemovedAt != null)
+            throw new NotFoundException("Story", story.Id);
         return Task.CompletedTask;
     }
 }

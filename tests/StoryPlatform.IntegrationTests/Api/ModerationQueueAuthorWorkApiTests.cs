@@ -651,14 +651,15 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         var itemId = (await ReadJsonAsync(submitResp)).GetProperty("data").GetProperty("itemId").GetInt32();
 
         Assert.Equal(HttpStatusCode.OK, (await modClient.PostAsync($"/api/v1/ModerationQueue/{itemId}/claim", null)).StatusCode);
-        var rejectResp = await modClient.PostAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/reject", new { reason = "Chưa đạt chất lượng nội dung." });
+        var rejectResp = await modClient.PostAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/reject", new { reason = "Chưa đạt chất lượng nội dung.", violatedParts = new[] { "content" } });
         Assert.Equal(HttpStatusCode.OK, rejectResp.StatusCode);
 
         var listResp = await creatorClient.GetAsync("/api/v1/creator/stories?pageIndex=1&pageSize=20");
         Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
         var row = Assert.Single((await ReadJsonAsync(listResp)).GetProperty("data").GetProperty("items").EnumerateArray());
         Assert.Equal(948, row.GetProperty("storyId").GetInt32());
-        Assert.Equal("Ready", row.GetProperty("status").GetString());
+        // Từ chối = gỡ và khóa (RemoveAndLock): truyện chuyển sang Rejected.
+        Assert.Equal("Rejected", row.GetProperty("status").GetString());
         Assert.False(row.GetProperty("isPublished").GetBoolean());
         Assert.Equal("Rejected", row.GetProperty("reviewStatus").GetString());
     }

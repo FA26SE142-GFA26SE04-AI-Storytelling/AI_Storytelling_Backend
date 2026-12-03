@@ -1189,7 +1189,7 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
-    public async Task GrayZone_ParentPausesAndClearResumesSameCandidateWithoutRegenerating()
+    public async Task GrayZone_ParentContinuesWithoutModerationQueueAndSavesFindings()
     {
         var store = Seed(); var ai = new FakeAIClient(); var handoff = new RecordingHandoffService(store);
         var evaluator = new StoryPlatform.Application.Features.Moderation.GrayZoneEvaluator(new()
@@ -1199,24 +1199,25 @@ public sealed class ContentGenerationServiceTests
         var service = new ContentGenerationService(store, ai, new PassingQualityEvaluator(), new FakeFailureFinalizer(store),
             handoff, new(), moderation: evaluator, grayZone: workflow);
         Assert.True(await service.ProcessNextAsync());
-        var job = store.Items<StoryGenerationJob>().Single();
-        Assert.Equal(GenerationJobStatus.WaitingForModeration, job.Status);
-        Assert.Empty(handoff.Calls);
-        Assert.False(await service.ProcessNextAsync());
-        var candidateId = job.StoryVersionId;
-        var item = store.Items<ModerationItem>().Single();
-        store.Seed(new UserAccount { Id = 9, Role = UserRole.Moderator, Status = AccountStatus.Active });
-        item.Status = ModerationItemStatus.Claimed; item.ClaimedByUserId = 9; item.ClaimedAt = DateTime.UtcNow;
-        await workflow.DecideAsync(9, item.Id, new("Clear", "Safe in context", item.RowVersion), default);
-        Assert.True(await service.ProcessNextAsync());
-        Assert.Equal(GenerationJobStatus.Completed, job.Status);
-        Assert.Equal(candidateId, store.Items<StoryVersion>().Single(x => x.IsCurrent).Id);
+        Assert.Empty(store.Items<ModerationItem>());
+        var contentJob = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateContent);
+        Assert.Equal(GenerationJobStatus.Completed, contentJob.Status);
         Assert.Single(ai.Calls, x => x == "content");
         Assert.Single(handoff.Calls);
+        var story = store.Items<Story>().Single();
+        Assert.True(story.EverGrayZone);
+        var current = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        Assert.Equal(ModerationZone.GrayZone, current.Moderation.ModerationZone);
+        var assessment = StoryPlatform.Application.Features.Moderation.Services.GrayZoneWorkflowService.ReadAssessment(current);
+        Assert.NotNull(assessment);
+        Assert.Single(assessment!.Findings);
+        Assert.False(await StoryPlatform.Application.Features.Moderation.GrayZoneGate.IsBlockedAsync(store, story, current, default));
+        var progress = await service.GetProgressAsync(1, 1);
+        Assert.False(progress.WaitingForModeration);
     }
 
     [Fact]
-    public async Task GrayZone_RefinesQualityBeforeQueueingOnlyFinalCandidate()
+    public async Task GrayZone_RefinesQualityAndCompletesFinalCandidateWithoutModerationItem()
     {
         var store = Seed(); var ai = new FakeAIClient();
         var evaluator = new StoryPlatform.Application.Features.Moderation.GrayZoneEvaluator(new()
@@ -1227,9 +1228,42 @@ public sealed class ContentGenerationServiceTests
             new RecordingHandoffService(store), new(), moderation: evaluator, grayZone: workflow);
         await service.ProcessNextAsync();
         Assert.Contains("refine", ai.Calls);
-        var item = Assert.Single(store.Items<ModerationItem>());
-        Assert.Equal(store.Items<StoryVersion>().Max(x => x.Id), item.StoryVersionId);
-        Assert.Equal(GenerationJobStatus.WaitingForModeration, store.Items<StoryGenerationJob>().Single().Status);
+        Assert.Empty(store.Items<ModerationItem>());
+        var contentJob = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateContent);
+        Assert.Equal(GenerationJobStatus.Completed, contentJob.Status);
+        var current = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        Assert.Equal(ModerationZone.GrayZone, current.Moderation.ModerationZone);
+        Assert.True(store.Items<Story>().Single().EverGrayZone);
+    }
+
+    private sealed class HardBlockTestProvider : StoryPlatform.Application.Features.Moderation.IModelModerationProvider
+    {
+        public string Name => "test-only";
+        public Task<StoryPlatform.Application.Features.Moderation.ModelModerationResult> EvaluateAsync(
+            StoryPlatform.Application.Features.Moderation.GrayZoneScan scan, CancellationToken ct)
+        {
+            var target = scan.Parts.First(x => x.Kind == "paragraph");
+            return Task.FromResult(new StoryPlatform.Application.Features.Moderation.ModelModerationResult(90, "test-model",
+                [new(target.Kind, target.Name, "violence", "Unsafe content")])
+            { RubricVersion = scan.RubricVersion });
+        }
+    }
+
+    [Fact]
+    public async Task HardBlock_ParentStillBlocksAndDoesNotPromote()
+    {
+        var store = Seed(); var ai = new FakeAIClient(); var handoff = new RecordingHandoffService(store);
+        var evaluator = new StoryPlatform.Application.Features.Moderation.GrayZoneEvaluator(new()
+        { Provider = "test-only", WarningThreshold = 30, BlockThreshold = 70, MaximumRiskScore = 100 }, [new HardBlockTestProvider()], Features.Moderation.RubricTestData.Source());
+        var workflow = new StoryPlatform.Application.Features.Moderation.Services.GrayZoneWorkflowService(store,
+            new Moq.Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object);
+        var finalizer = new FakeFailureFinalizer(store);
+        var service = new ContentGenerationService(store, ai, new PassingQualityEvaluator(), finalizer,
+            handoff, new ContentGenerationOptions { MaxContentRefinementAttempts = 0 }, moderation: evaluator, grayZone: workflow);
+        Assert.True(await service.ProcessNextAsync());
+        Assert.Empty(handoff.Calls);
+        Assert.Equal(GenerationJobStatus.Failed, store.Items<StoryGenerationJob>().Single().Status);
+        Assert.Equal("CONTENT_QUALITY_NOT_MET", store.Items<StoryGenerationJob>().Single().ErrorCode);
     }
 
     private static ContentGenerationService Service(FakeUnitOfWork store, IAIStoryGenerationClient ai) =>

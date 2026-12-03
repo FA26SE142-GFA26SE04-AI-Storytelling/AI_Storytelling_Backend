@@ -413,7 +413,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             if (job is null || !(await _readinessService.CheckAsync(version.Id, null, ct)).IsReady)
                 throw new ConflictException("MEDIA_PACKAGE_INCOMPLETE");
             await EnsureNoPendingReplacementAsync(version.Id, ct);
-            GrayZoneGate.EnsureCanContinue(story, version);
+            await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, ct);
             await ValidateParentContextAsync(story, version.Id, ct);
             version.MediaState.ConfirmedMediaPackageRevision = version.MediaState.MediaPackageRevision;
             version.MediaState.MediaConfirmedByUserId = userId;
@@ -1114,7 +1114,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
         await EnsureMutationPermissionAsync(story!, job.RequestedByUserId ?? story!.AuthorUserId, cancellationToken);
         if (story!.Scope == StoryScope.Parent) await ValidateParentContextAsync(story, versionId, cancellationToken);
-        GrayZoneGate.EnsureCanContinue(story!, version!);
+        await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story!, version!, cancellationToken);
     }
 
     private async Task AssertHandoffFreshAsync(

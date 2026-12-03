@@ -1,5 +1,6 @@
 using StoryPlatform.Application.Features.ParentAuthoring;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
@@ -55,6 +56,8 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             if (story.IsDeleted || story.Status == StoryStatus.Rejected || story.IsPublished
                 || version.Moderation.ReviewStatus != VersionReviewStatus.None)
                 throw new ConflictException("MODERATION_SOURCE_LOCKED");
+            if (await GrayZoneGate.HasModeratorBlockAsync(uow, story, version, ct))
+                throw new ConflictException("SAFETY_MODERATION_REQUIRED");
             if (story.Scope == StoryScope.Parent && !jobId.HasValue && await uow.Repository<ParentStoryOperation>().ExistsAsync(
                 x => x.StoryId == storyId && x.Kind == "FamilyConfirmation" && !x.IsDeleted && x.RevokedAt == null, ct))
                 throw new ConflictException("PARENT_STORY_FINALIZED");
@@ -70,13 +73,8 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             }
             else if (!version.IsCurrent) throw new ConflictException("MODERATION_SOURCE_CHANGED");
 
+            // Gray-zone chỉ là cảnh báo tham khảo: mục GrayZoneStory cũ còn mở không được chặn việc quét lại.
             var prior = ReadAssessment(version);
-            if (prior is not null && (prior.Fingerprint != assessment.Fingerprint || prior.PolicyVersion != assessment.PolicyVersion
-                || prior.Zone != assessment.Zone || prior.Model != assessment.Model || prior.RiskScore != assessment.RiskScore)
-                && await uow.Repository<ModerationItem>().ExistsAsync(x => x.StoryVersionId == versionId
-                    && x.ItemType == ModerationItemType.GrayZoneStory
-                    && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed), ct))
-                throw new ConflictException("MODERATION_REVIEW_IN_PROGRESS");
             var cleared = version.Moderation.GrayZoneCleared && prior?.Fingerprint == assessment.Fingerprint
                 && prior.PolicyVersion == assessment.PolicyVersion && prior.Provider == assessment.Provider
                 && prior.Model == assessment.Model && prior.RiskScore == assessment.RiskScore;
@@ -105,48 +103,36 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                 }).ToArray() : []
             }, Json);
             uow.Repository<StoryVersion>().Update(version);
-            var wait = assessment.Zone == ModerationZone.GrayZone && story.Scope == StoryScope.Parent && !cleared && finalCandidate;
             if (assessment.Zone == ModerationZone.GrayZone)
             {
                 story.EverGrayZone = true;
                 uow.Repository<Story>().Update(story);
-                if (wait)
+            }
+            if (story.Scope == StoryScope.Parent && !jobId.HasValue)
+            {
+                var openReviews = await uow.Repository<ModerationItem>().FindAsync(x =>
+                    x.StoryId == storyId && x.StoryVersionId == versionId && !x.IsDeleted
+                    && x.ItemType == ModerationItemType.GrayZoneStory && x.ParentStoryPackageId == null
+                    && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed),
+                    cancellationToken: ct);
+                var closedLegacyReview = false;
+                foreach (var review in openReviews)
                 {
-                    var existing = await uow.Repository<ModerationItem>().FirstOrDefaultAsync(x =>
-                        x.ItemType == ModerationItemType.GrayZoneStory && x.StoryVersionId == versionId
-                        && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed || x.Status == ModerationItemStatus.Blocked), cancellationToken: ct);
-                    if (existing is not null && existing.Status == ModerationItemStatus.Blocked)
-                        throw new ConflictException("GRAY_ZONE_BLOCKED");
-                    if (existing is null)
-                        await uow.Repository<ModerationItem>().AddAsync(new ModerationItem
-                        {
-                            ItemType = ModerationItemType.GrayZoneStory,
-                            Status = ModerationItemStatus.Pending,
-                            Priority = ModerationPriority.High,
-                            StoryId = storyId,
-                            StoryVersionId = versionId,
-                            CreatedByUserId = story.AuthorUserId,
-                            SlaDueAt = DateTime.UtcNow.AddHours(24),
-                            Flags = JsonSerializer.Serialize(new GrayZoneCheckpoint(jobId, assessment.Fingerprint, qualityPassed), Json)
-                        }, ct);
-                    if (job is not null)
+                    var checkpoint = TryReadCheckpoint(review.Flags);
+                    if (checkpoint?.JobId is null && IsObsoleteStoryReview(version, checkpoint))
                     {
-                        job.Status = GenerationJobStatus.WaitingForModeration;
-                        job.LeaseExpiresAt = null;
-                        job.ConcurrencyToken = Guid.NewGuid().ToString("N");
-                        uow.Repository<StoryGenerationJob>().Update(job);
+                        CloseStoryReview(review);
+                        closedLegacyReview |= checkpoint is null;
                     }
+                }
+                if (closedLegacyReview)
+                {
+                    await uow.SaveChangesAsync(ct);
+                    await CancelUnreviewableContentJobsAsync(storyId, versionId, ct);
                 }
             }
             await uow.CommitTransactionAsync(ct);
-            if (wait && activityPublisher != null)
-            {
-                await activityPublisher.PublishToRolesAsync(
-                    StaffRoles,
-                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "flagged", null, storyId, nameof(ModerationItemType.GrayZoneStory), null),
-                    ct);
-            }
-            return wait;
+            return false;
         }
         catch { await uow.RollbackTransactionAsync(CancellationToken.None); throw; }
     }
@@ -217,30 +203,57 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                 await PublishDecisionAsync();
                 return;
             }
-            var checkpoint = TryReadCheckpoint(item.Flags)
-                ?? throw new ConflictException("MODERATION_CHECKPOINT_MISSING");
+            var checkpoint = TryReadCheckpoint(item.Flags);
             var story = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == item.StoryId, cancellationToken: ct);
             var version = await uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == item.StoryVersionId, cancellationToken: ct);
             if (story is null || story.IsDeleted || story.Scope != StoryScope.Parent || story.Status == StoryStatus.Rejected
-                || version is null || version.StoryId != story.Id || ReadAssessment(version)?.Fingerprint != checkpoint.Fingerprint)
+                || version is null || version.StoryId != story.Id || version.IsDeleted
+                || await GrayZoneGate.IsBlockedAsync(uow, story, version, ct))
                 throw new ConflictException("MODERATION_SOURCE_CHANGED");
+            var (assessment, hasAssessmentOrCorrupted) = ReadAssessmentForDecision(version);
+            if (checkpoint is null)
+            {
+                // Chỉ cho phép fallback hồ sơ legacy hợp lệ chưa từng dùng schema GrayZoneAssessment mới.
+                if (hasAssessmentOrCorrupted)
+                    throw new ConflictException("MODERATION_CHECKPOINT_MISSING");
+                if (!version.IsCurrent || version.Moderation.ModerationZone != ModerationZone.GrayZone)
+                    throw new ConflictException("MODERATION_SOURCE_CHANGED");
+            }
+            else if (assessment?.Fingerprint != checkpoint.Fingerprint)
+            {
+                throw new ConflictException("MODERATION_SOURCE_CHANGED");
+            }
             authorUserId ??= story.AuthorUserId;
             StoryGenerationJob? job = null;
-            if (checkpoint.JobId.HasValue)
+            if (checkpoint?.JobId is int jobId)
             {
-                job = await uow.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.Id == checkpoint.JobId, cancellationToken: ct);
+                job = await uow.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.Id == jobId, cancellationToken: ct);
                 if (job is null || job.Status != GenerationJobStatus.WaitingForModeration || job.StoryVersionId != version.Id
                     || !await uow.Repository<StoryVersion>().ExistsAsync(x => x.Id == job.BaseStoryVersionId && x.IsCurrent, ct))
                     throw new ConflictException("MODERATION_SOURCE_CHANGED");
                 uow.Repository<StoryGenerationJob>().Update(job);
             }
-            else if (!version.IsCurrent) throw new ConflictException("MODERATION_SOURCE_CHANGED");
+            else
+            {
+                if (!version.IsCurrent) throw new ConflictException("MODERATION_SOURCE_CHANGED");
+                var waitingJobs = await uow.Repository<StoryGenerationJob>().FindAsync(
+                    x => x.StoryId == story.Id
+                         && (x.StoryVersionId == version.Id || x.StoryVersionId == null)
+                         && x.Status == GenerationJobStatus.WaitingForModeration
+                         && !x.IsDeleted,
+                    cancellationToken: ct);
+                job = waitingJobs.OrderByDescending(x => x.Id).FirstOrDefault();
+                if (job is not null)
+                    uow.Repository<StoryGenerationJob>().Update(job);
+            }
             var clear = request.Decision == "Clear";
             item.Status = clear ? ModerationItemStatus.Cleared : ModerationItemStatus.Blocked;
             item.DecisionReason = request.Reason.Trim(); item.DecidedByUserId = userId;
             item.DecidedAt = DateTime.UtcNow; item.RowVersion++;
             version.Moderation.GrayZoneCleared = clear; version.Moderation.GrayZoneClearedByUserId = clear ? userId : null;
             version.Moderation.GrayZoneClearedAt = clear ? item.DecidedAt : null;
+            if (!clear)
+                version.Moderation.ModerationZone = ModerationZone.HardBlock;
             if (!clear && job is not null && !version.IsCurrent)
             {
                 var oldCurrent = await uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.StoryId == story.Id && x.IsCurrent, cancellationToken: ct)
@@ -268,6 +281,10 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             await audit.LogAsync(userId, "GrayZone" + request.Decision, nameof(ModerationItem), id, null,
                 new { versionId = version.Id, reason = request.Reason.Trim() }, ct);
             if (notifications is not null)
+            {
+                var blockedCategories = clear
+                    ? Array.Empty<string>()
+                    : ResolveBlockedCategories(assessment, version.Moderation.GrayZoneFlags);
                 await notifications.CreateAsync(story.AuthorUserId, NotificationType.ContentModerationResult,
                     JsonSerializer.Serialize(new
                     {
@@ -278,8 +295,9 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                         storyTitle = story.Title,
                         decision = request.Decision,
                         reason = clear ? null : "SAFETY_REVIEW_BLOCKED",
-                        categories = clear ? Array.Empty<string>() : ReadAssessment(version)!.Findings.Select(x => x.Category).Distinct().ToArray()
+                        categories = blockedCategories
                     }, Json), ct);
+            }
             await uow.CommitTransactionAsync(ct);
             await PublishDecisionAsync();
         }
@@ -303,6 +321,55 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
         }
     }
 
+    private static (GrayZoneAssessment? Assessment, bool HasAssessmentOrCorrupted) ReadAssessmentForDecision(StoryVersion version)
+    {
+        var raw = version.Moderation.GrayZoneFlags;
+        if (string.IsNullOrWhiteSpace(raw)) return (null, false);
+        try
+        {
+            var node = JsonNode.Parse(raw);
+            if (node is not JsonObject root) return (null, true);
+            if (!root.TryGetPropertyValue("assessment", out var assessmentNode) || assessmentNode is null)
+                return (null, false);
+            var parsed = assessmentNode.Deserialize<GrayZoneAssessment>(Json);
+            return (parsed, true);
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or NotSupportedException)
+        {
+            return (null, true);
+        }
+    }
+
+    private static string[] ResolveBlockedCategories(GrayZoneAssessment? assessment, string? grayZoneFlags)
+    {
+        if (assessment?.Findings is { Count: > 0 })
+        {
+            var fromAssessment = assessment.Findings
+                .Select(x => x?.Category?.Trim())
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(x => x!)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            if (fromAssessment.Length > 0) return fromAssessment;
+        }
+
+        var fromFlags = PublicReviewState.ParseVersionFlags(grayZoneFlags)
+            .Select(x => !string.IsNullOrWhiteSpace(x.Category)
+                ? x.Category.Trim()
+                : !string.IsNullOrWhiteSpace(x.Reason)
+                    ? x.Reason.Trim()
+                    : x.Name.Trim())
+            .Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (fromFlags.Length > 0) return fromFlags;
+
+        var topReasonNode = PublicReviewState.ParseOrNew(grayZoneFlags)["reason"];
+        return topReasonNode is JsonValue val && val.TryGetValue<string>(out var topReason) && !string.IsNullOrWhiteSpace(topReason)
+            ? [topReason.Trim()]
+            : Array.Empty<string>();
+    }
+
     private static GrayZoneCheckpoint? TryReadCheckpoint(string? flags)
     {
         if (string.IsNullOrWhiteSpace(flags)) return null;
@@ -314,10 +381,66 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
         catch (JsonException) { return null; }
     }
 
+    private static bool IsObsoleteStoryReview(StoryVersion? version, GrayZoneCheckpoint? checkpoint)
+    {
+        if (version is not { IsCurrent: true, IsDeleted: false }
+            || version.Moderation.ModerationZone != ModerationZone.GrayZone)
+            return true;
+
+        var (assessment, hasAssessmentOrCorrupted) = ReadAssessmentForDecision(version);
+        return checkpoint is null
+            ? hasAssessmentOrCorrupted
+            : assessment?.Fingerprint != checkpoint.Fingerprint;
+    }
+
+    private void CloseStoryReview(ModerationItem item)
+    {
+        var items = uow.Repository<ModerationItem>();
+        items.Update(item);
+        item.Status = ModerationItemStatus.Closed;
+        item.ClosedReason = "SOURCE_CANCELLED_OR_REPLACED";
+        item.RowVersion++;
+        items.Update(item);
+    }
+
+    private async Task CancelUnreviewableContentJobsAsync(int storyId, int versionId, CancellationToken ct)
+    {
+        if (await uow.Repository<ModerationItem>().ExistsAsync(x => x.StoryId == storyId && x.StoryVersionId == versionId
+            && x.ItemType == ModerationItemType.GrayZoneStory && x.ParentStoryPackageId == null && !x.IsDeleted
+            && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed), ct))
+            return;
+
+        var jobs = await FindWaitingContentJobsAsync(ct, storyId, versionId);
+        foreach (var job in jobs)
+            CancelWaitingJob(job);
+    }
+
+    private Task<IReadOnlyList<StoryGenerationJob>> FindWaitingContentJobsAsync(
+        CancellationToken ct, int? storyId = null, int? versionId = null) =>
+        uow.Repository<StoryGenerationJob>().FindAsync(x => x.Status == GenerationJobStatus.WaitingForModeration
+            && x.Operation == GenerationJobOperation.GenerateContent && x.ParentStoryPackageId == null && !x.IsDeleted
+            && x.StoryVersionId != null && (storyId == null || x.StoryId == storyId)
+            && (versionId == null || x.StoryVersionId == versionId), cancellationToken: ct);
+
+    private void CancelWaitingJob(StoryGenerationJob job)
+    {
+        var jobs = uow.Repository<StoryGenerationJob>();
+        jobs.Update(job);
+        job.Status = GenerationJobStatus.Cancelled;
+        job.ConcurrencyToken = Guid.NewGuid().ToString("N");
+        job.LeaseExpiresAt = null;
+        jobs.Update(job);
+    }
+
     public async Task CloseObsoleteAsync(CancellationToken ct)
     {
+        var waitingVersions = (await FindWaitingContentJobsAsync(ct))
+            .Select(x => x.StoryVersionId!.Value).Distinct().ToList();
         var candidates = await uow.Repository<ModerationItem>().FindAsync(x => x.ItemType == ModerationItemType.GrayZoneStory
-            && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed), cancellationToken: ct);
+            && !x.IsDeleted && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed
+                || (x.Status == ModerationItemStatus.Closed && x.ClosedReason == "SOURCE_CANCELLED_OR_REPLACED"
+                    && x.ParentStoryPackageId == null && x.StoryVersionId.HasValue && waitingVersions.Contains(x.StoryVersionId.Value))),
+            cancellationToken: ct);
         foreach (var candidate in candidates)
         {
             if (!candidate.StoryId.HasValue) continue;
@@ -326,6 +449,14 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             {
                 await uow.AcquireTransactionLockAsync(candidate.StoryId.Value, ct);
                 var item = await uow.Repository<ModerationItem>().FirstOrDefaultAsync(x => x.Id == candidate.Id, cancellationToken: ct);
+                if (item is { Status: ModerationItemStatus.Closed, ClosedReason: "SOURCE_CANCELLED_OR_REPLACED",
+                    ParentStoryPackageId: null, StoryId: int closedStoryId, StoryVersionId: int closedVersionId }
+                    && TryReadCheckpoint(item.Flags) is null)
+                {
+                    await CancelUnreviewableContentJobsAsync(closedStoryId, closedVersionId, ct);
+                    await uow.CommitTransactionAsync(ct);
+                    continue;
+                }
                 if (item is null || item.Status is not (ModerationItemStatus.Pending or ModerationItemStatus.Claimed))
                 { await uow.CommitTransactionAsync(ct); continue; }
                 if (item.ParentStoryPackageId.HasValue)
@@ -340,25 +471,24 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                 }
                 var story = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == item.StoryId, cancellationToken: ct);
                 var checkpoint = TryReadCheckpoint(item.Flags);
-                // Legacy queue items are valid but have no new continuation checkpoint.
-                // Leave them to their existing claim/SLA handling instead of aborting the sweep.
-                if (checkpoint is null) { await uow.CommitTransactionAsync(ct); continue; }
-                var job = checkpoint.JobId.HasValue
-                    ? await uow.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.Id == checkpoint.JobId, cancellationToken: ct) : null;
+                var job = checkpoint?.JobId is int jobId
+                    ? await uow.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.Id == jobId, cancellationToken: ct) : null;
+                var version = checkpoint?.JobId is null
+                    ? await uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == item.StoryVersionId && x.StoryId == item.StoryId, cancellationToken: ct)
+                    : null;
                 var obsolete = story is null || story.IsDeleted || story.Status == StoryStatus.Rejected
-                    || (checkpoint.JobId.HasValue ? job is null || job.Status == GenerationJobStatus.Cancelled
+                    || (checkpoint?.JobId is not null ? job is null || job.Status == GenerationJobStatus.Cancelled
                         || !await uow.Repository<StoryVersion>().ExistsAsync(x => x.Id == job.BaseStoryVersionId && x.IsCurrent, ct)
-                        : !await uow.Repository<StoryVersion>().ExistsAsync(x => x.Id == item.StoryVersionId && x.IsCurrent, ct));
+                        : IsObsoleteStoryReview(version, checkpoint));
                 if (obsolete)
                 {
-                    uow.Repository<ModerationItem>().Update(item);
-                    if (job is not null) uow.Repository<StoryGenerationJob>().Update(job);
-                    item.Status = ModerationItemStatus.Closed; item.ClosedReason = "SOURCE_CANCELLED_OR_REPLACED";
-                    item.RowVersion++; uow.Repository<ModerationItem>().Update(item);
+                    CloseStoryReview(item);
                     if (job?.Status == GenerationJobStatus.WaitingForModeration)
+                        CancelWaitingJob(job);
+                    else if (checkpoint is null && item.StoryId is int storyId && item.StoryVersionId is int versionId)
                     {
-                        job.Status = GenerationJobStatus.Cancelled; job.ConcurrencyToken = Guid.NewGuid().ToString("N");
-                        uow.Repository<StoryGenerationJob>().Update(job);
+                        await uow.SaveChangesAsync(ct);
+                        await CancelUnreviewableContentJobsAsync(storyId, versionId, ct);
                     }
                 }
                 await uow.CommitTransactionAsync(ct);

@@ -235,6 +235,6 @@ public sealed partial class MediaGenerationService
         var (story, version, _) = await ParentPackageContext.ValidateAsync(_unitOfWork, _supervision, package, ct, true);
         if (contextId is int id && !await _unitOfWork.Repository<MediaContext>().ExistsAsync(x => x.Id == id && x.ParentStoryPackageId == package.Id, ct))
             throw new ConflictException("STALE_MEDIA_RESULT");
-        GrayZoneGate.EnsureCanContinue(story, version);
+        await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, ct);
     }
 }

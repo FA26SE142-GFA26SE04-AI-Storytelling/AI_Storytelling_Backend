@@ -151,7 +151,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
             if (safety.State != "Current") throw new ConflictException("CONTENT_MODERATION_CHECK_REQUIRED");
             if (safety.Zone == "HardBlock") throw new ConflictException("SAFETY_MODERATION_REQUIRED");
         }
-        GrayZoneGate.EnsureCanContinue(story, version);
+        await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
         var readiness = await _mediaReadinessService.CheckAsync(version.Id, null, cancellationToken);
         if (!readiness.IsReady)
         {

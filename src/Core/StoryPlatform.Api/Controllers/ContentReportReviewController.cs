@@ -55,4 +55,16 @@ public class ContentReportReviewController : BaseApiController
             GetCurrentUserId(), itemId, request, cancellationToken);
         return HandleResult(result, "Đã gỡ truyện.");
     }
+
+    /// <summary>Quyết định xử lý báo cáo đối với truyện: yêu cầu sửa &amp; gửi lại hoặc gỡ &amp; khóa.</summary>
+    [HttpPost("{itemId:int}/decision")]
+    public async Task<ActionResult<ApiResponse<ContentReportDecisionResultDto>>> Decision(
+        int itemId,
+        [FromBody] ContentReportStoryDecisionDto request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _reviewService.DecideStoryAsync(
+            GetCurrentUserId(), itemId, request, cancellationToken);
+        return HandleResult(result, "Đã xử lý quyết định báo cáo truyện.");
+    }
 }

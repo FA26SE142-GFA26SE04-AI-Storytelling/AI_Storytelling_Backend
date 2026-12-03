@@ -3,12 +3,13 @@ using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
+using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ContentReports.Services;
 
-// Các quyết định của Moderator trên mục report: Dismiss, Archive.
+// Các quyết định của Moderator trên mục report: Dismiss, Archive, Decision (RequestEditAndResubmit / RemoveAndLock).
 public partial class ContentReportReviewService
 {
     private const int MaxReasonLength = 1000;
@@ -22,41 +23,105 @@ public partial class ContentReportReviewService
         var context = await LoadClaimedContextAsync(actorUserId, itemId, cancellationToken);
         var reason = RequireReason(request.Reason);
 
-        return await DecideAsync(
-            context,
-            ModerationItemStatus.Dismissed,
-            ContentReportStatus.ReviewedDismissed,
-            reason,
-            archiveReason: null,
-            "ContentReportDismissed",
-            cancellationToken);
+        return await DecideDismissAsync(context, reason, cancellationToken);
     }
 
-    public async Task<ContentReportDecisionResultDto> ArchiveAsync(
+    public Task<ContentReportDecisionResultDto> ArchiveAsync(
         int actorUserId,
         int itemId,
         ArchiveReportRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        List<string> parts = request.ViolatedParts != null && request.ViolatedParts.Count > 0
+            ? request.ViolatedParts
+            : [StoryModerationParts.Content];
+
+        return DecideStoryAsync(
+            actorUserId,
+            itemId,
+            new ContentReportStoryDecisionDto
+            {
+                Outcome = StoryModerationOutcome.RemoveAndLock,
+                ViolatedParts = parts,
+                TargetVersionId = request.TargetVersionId,
+                ArchiveReason = request.ArchiveReason,
+                Reason = request.Reason
+            },
+            cancellationToken);
+    }
+
+    public async Task<ContentReportDecisionResultDto> DecideStoryAsync(
+        int actorUserId,
+        int itemId,
+        ContentReportStoryDecisionDto request,
+        CancellationToken cancellationToken = default)
+    {
         var context = await LoadClaimedContextAsync(actorUserId, itemId, cancellationToken);
 
-        if (request.ArchiveReason is not (ArchivedReason.SafetyConcern
-            or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
+        if (request.Outcome is not (StoryModerationOutcome.RequestEditAndResubmit or StoryModerationOutcome.RemoveAndLock))
         {
-            throw new BadRequestException(
-                "Lý do gỡ phải là SafetyConcern, Copyright hoặc Inappropriate.");
+            throw new BadRequestException("MODERATION_DECISION_INVALID");
+        }
+
+        if (request.Outcome == StoryModerationOutcome.RemoveAndLock
+            && request.ArchiveReason is not (ArchivedReason.SafetyConcern or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
+        {
+            throw new BadRequestException("Lý do gỡ phải là SafetyConcern, Copyright hoặc Inappropriate.");
         }
 
         var reason = RequireReason(request.Reason);
+        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
+        var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
 
-        return await DecideAsync(
+        if (request.Outcome == StoryModerationOutcome.RequestEditAndResubmit)
+        {
+            if (StoryModerationPolicy.IsRemovedAndLocked(context.Story))
+            {
+                throw new ConflictException("STORY_REMOVED_AND_LOCKED", "STORY_REMOVED_AND_LOCKED");
+            }
+
+            return await DecideRequestEditAsync(context, reason, violatedParts, targetVersion, cancellationToken);
+        }
+
+        return await DecideRemoveAndLockAsync(
             context,
-            ModerationItemStatus.Archived,
-            ContentReportStatus.ReviewedArchived,
             reason,
-            request.ArchiveReason,
-            "ContentReportArchived",
+            violatedParts,
+            targetVersion,
+            request.ArchiveReason!.Value,
             cancellationToken);
+    }
+
+    private async Task<StoryVersion?> ResolveTargetVersionAsync(
+        ReportContext context, int? requestedTargetVersionId, CancellationToken cancellationToken)
+    {
+        var versionRepo = _unitOfWork.Repository<StoryVersion>();
+        if (requestedTargetVersionId.HasValue)
+        {
+            var explicitVersion = await versionRepo.GetByIdAsync(requestedTargetVersionId.Value, cancellationToken);
+            if (explicitVersion == null || explicitVersion.IsDeleted || explicitVersion.StoryId != context.Story.Id)
+            {
+                throw new BadRequestException("MODERATION_DECISION_INVALID");
+            }
+            return explicitVersion;
+        }
+
+        if (context.Report.StoryVersionId.HasValue)
+        {
+            var reportVersion = await versionRepo.GetByIdAsync(context.Report.StoryVersionId.Value, cancellationToken);
+            if (reportVersion != null && !reportVersion.IsDeleted && reportVersion.StoryId == context.Story.Id)
+            {
+                return reportVersion;
+            }
+        }
+
+        var versions = await versionRepo.FindAsync(
+            x => x.StoryId == context.Story.Id && !x.IsDeleted,
+            cancellationToken: cancellationToken);
+        return versions
+            .OrderByDescending(x => x.IsCurrent)
+            .ThenByDescending(x => x.VersionNo)
+            .FirstOrDefault();
     }
 
     private static string RequireReason(string? reason)
@@ -75,13 +140,236 @@ public partial class ContentReportReviewService
         return trimmed;
     }
 
-    private async Task<ContentReportDecisionResultDto> DecideAsync(
+    private async Task<ContentReportDecisionResultDto> DecideDismissAsync(
         ReportContext context,
-        ModerationItemStatus itemStatus,
-        ContentReportStatus reportStatus,
         string reason,
-        ArchivedReason? archiveReason,
-        string auditAction,
+        CancellationToken cancellationToken)
+    {
+        var item = context.Item;
+        var report = context.Report;
+        var story = context.Story;
+        var previousStatus = item.Status;
+        var now = DateTime.UtcNow;
+
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            item.Status = ModerationItemStatus.Dismissed;
+            item.DecidedByUserId = context.Actor.Id;
+            item.DecidedAt = now;
+            item.DecisionReason = reason;
+            item.RowVersion += 1;
+            _unitOfWork.Repository<ModerationItem>().Update(item);
+
+            report.Status = ContentReportStatus.ReviewedDismissed;
+            report.ReviewedByUserId = context.Actor.Id;
+            report.ReviewedAt = now;
+            report.ResolvedAt = now;
+            _unitOfWork.Repository<ContentReport>().Update(report);
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            await _auditLogWriter.LogAsync(
+                context.Actor.Id,
+                "ContentReportDismissed",
+                nameof(ModerationItem),
+                item.Id,
+                beforeState: new { status = previousStatus.ToString() },
+                afterState: new
+                {
+                    status = ModerationItemStatus.Dismissed.ToString(),
+                    reportId = report.Id,
+                    storyId = story.Id,
+                    reason
+                },
+                cancellationToken: cancellationToken);
+
+            await NotifyReporterAsync(context, ContentReportStatus.ReviewedDismissed, cancellationToken);
+            await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "dismissed", item.Id, story.Id,
+                    nameof(ModerationItemType.ContentReport), context.Actor.Id),
+                cancellationToken);
+        }
+
+        return new ContentReportDecisionResultDto
+        {
+            ItemId = item.Id,
+            ReportId = report.Id,
+            StoryId = story.Id,
+            Decision = ModerationItemStatus.Dismissed.ToString(),
+            StoryArchived = story.ArchivedAt != null,
+            StoryPublished = story.IsPublished,
+            DecidedAt = now
+        };
+    }
+
+    private async Task<ContentReportDecisionResultDto> DecideRequestEditAsync(
+        ReportContext context,
+        string reason,
+        List<string> violatedParts,
+        StoryVersion? targetVersion,
+        CancellationToken cancellationToken)
+    {
+        var item = context.Item;
+        var report = context.Report;
+        var story = context.Story;
+        var previousStatus = item.Status;
+        var now = DateTime.UtcNow;
+        var serializedParts = StoryModerationParts.Serialize(violatedParts);
+        var unpublishedNow = story.IsPublished;
+
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            item.Status = ModerationItemStatus.ChangesRequested;
+            item.DecidedByUserId = context.Actor.Id;
+            item.DecidedAt = now;
+            item.DecisionReason = reason;
+            item.DecisionOutcome = StoryModerationOutcome.RequestEditAndResubmit.ToString();
+            item.ViolatedPartsJson = serializedParts;
+            item.TargetVersionId = targetVersion?.Id;
+            item.RowVersion += 1;
+            _unitOfWork.Repository<ModerationItem>().Update(item);
+
+            report.Status = ContentReportStatus.ReviewedChangesRequested;
+            report.ReviewedByUserId = context.Actor.Id;
+            report.ReviewedAt = now;
+            report.ResolvedAt = now;
+            _unitOfWork.Repository<ContentReport>().Update(report);
+
+            if (unpublishedNow)
+            {
+                story.IsPublished = false;
+                story.ChildVisibleAt = null;
+                story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
+            }
+            story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+            story.ViolatedPartsJson = serializedParts;
+            story.ModerationTargetVersionId = targetVersion?.Id;
+            _unitOfWork.Repository<Story>().Update(story);
+
+            if (targetVersion != null)
+            {
+                targetVersion.Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+                targetVersion.Moderation.ReviewedByUserId = context.Actor.Id;
+                targetVersion.Moderation.ReviewedAt = now;
+                targetVersion.Moderation.ReviewFeedback = JsonSerializer.Serialize(new
+                {
+                    generalNote = reason,
+                    outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+                    violatedParts,
+                    targetVersionId = targetVersion.Id
+                });
+                _unitOfWork.Repository<StoryVersion>().Update(targetVersion);
+            }
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            await _auditLogWriter.LogAsync(
+                context.Actor.Id,
+                "ContentReportChangesRequested",
+                nameof(ModerationItem),
+                item.Id,
+                beforeState: new { status = previousStatus.ToString() },
+                afterState: new
+                {
+                    status = ModerationItemStatus.ChangesRequested.ToString(),
+                    outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+                    violatedParts,
+                    targetVersionId = targetVersion?.Id,
+                    reportId = report.Id,
+                    storyId = story.Id,
+                    unpublishedNow,
+                    reason
+                },
+                cancellationToken: cancellationToken);
+
+            if (unpublishedNow && report.Reason == ContentReportReason.SafetyConcern)
+            {
+                var archiveContext = new StoryArchiveContext(
+                    story, ArchivedReason.SafetyConcern, context.Actor.Id, now, report.ReporterUserId);
+                foreach (var handler in _archiveHandlers.Where(h => h is ReadingSessionArchiveHandler or ChildRoadmapArchiveHandler))
+                {
+                    await handler.HandleAsync(archiveContext, cancellationToken);
+                }
+            }
+            else if (unpublishedNow)
+            {
+                var archiveContext = new StoryArchiveContext(
+                    story, ArchivedReason.Inappropriate, context.Actor.Id, now, report.ReporterUserId);
+                foreach (var handler in _archiveHandlers.Where(h => h is ChildRoadmapArchiveHandler))
+                {
+                    await handler.HandleAsync(archiveContext, cancellationToken);
+                }
+            }
+
+            await NotifyReporterAsync(context, ContentReportStatus.ReviewedChangesRequested, cancellationToken);
+            await NotifyStoryCreatorChangesRequestedAsync(context, violatedParts, targetVersion?.Id, reason, cancellationToken);
+
+            await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            await _activityPublisher.PublishToRolesAsync(
+                StaffRoles,
+                new RealtimeActivityEvent(
+                    RealtimeTopics.ModerationQueue, "changes_requested", item.Id, story.Id,
+                    nameof(ModerationItemType.ContentReport), context.Actor.Id),
+                cancellationToken);
+            if (unpublishedNow)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_unpublished", story.Id, story.Id, null, context.Actor.Id),
+                    cancellationToken);
+            }
+            if (story.Scope == StoryScope.Creator)
+            {
+                await _activityPublisher.PublishToUserAsync(
+                    story.AuthorUserId,
+                    new RealtimeActivityEvent(RealtimeTopics.CreatorStories, "changes_requested", item.Id, story.Id, nameof(ModerationItemType.ContentReport), context.Actor.Id),
+                    cancellationToken);
+            }
+        }
+
+        return new ContentReportDecisionResultDto
+        {
+            ItemId = item.Id,
+            ReportId = report.Id,
+            StoryId = story.Id,
+            Decision = ModerationItemStatus.ChangesRequested.ToString(),
+            StoryArchived = story.ArchivedAt != null,
+            StoryPublished = story.IsPublished,
+            DecidedAt = now,
+            ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+            ViolatedParts = violatedParts,
+            TargetVersionId = targetVersion?.Id
+        };
+    }
+
+    private async Task<ContentReportDecisionResultDto> DecideRemoveAndLockAsync(
+        ReportContext context,
+        string reason,
+        List<string> violatedParts,
+        StoryVersion? targetVersion,
+        ArchivedReason archiveReason,
         CancellationToken cancellationToken)
     {
         var item = context.Item;
@@ -90,19 +378,23 @@ public partial class ContentReportReviewService
         var previousStatus = item.Status;
         var now = DateTime.UtcNow;
         var storyAlreadyArchived = story.ArchivedAt != null;
-        var archiveNow = archiveReason.HasValue && !storyAlreadyArchived;
+        var archiveNow = !storyAlreadyArchived;
+        var serializedParts = StoryModerationParts.Serialize(violatedParts);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
-            item.Status = itemStatus;
+            item.Status = ModerationItemStatus.Archived;
             item.DecidedByUserId = context.Actor.Id;
             item.DecidedAt = now;
             item.DecisionReason = reason;
+            item.DecisionOutcome = StoryModerationOutcome.RemoveAndLock.ToString();
+            item.ViolatedPartsJson = serializedParts;
+            item.TargetVersionId = targetVersion?.Id;
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
 
-            report.Status = reportStatus;
+            report.Status = ContentReportStatus.ReviewedArchived;
             report.ReviewedByUserId = context.Actor.Id;
             report.ReviewedAt = now;
             report.ResolvedAt = now;
@@ -110,29 +402,59 @@ public partial class ContentReportReviewService
 
             if (archiveNow)
             {
-                // Không xóa cứng; bộ lọc hiển thị chặn trạng thái Rejected.
+                // Không xóa cứng; bộ lọc hiển thị chặn trạng thái Rejected và dừng công khai ngay.
                 story.Status = StoryStatus.Rejected;
-                story.ArchivedReason = archiveReason!.Value;
+                story.IsPublished = false;
+                story.ChildVisibleAt = null;
+                story.ArchivedReason = archiveReason;
                 story.ArchivedAt = now;
+                story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+                story.ViolatedPartsJson = serializedParts;
+                story.ModerationTargetVersionId = targetVersion?.Id;
+                story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
                 _unitOfWork.Repository<Story>().Update(story);
+            }
+            else if (story.IsPublished || story.ChildVisibleAt != null || story.ModerationOutcome != StoryModerationOutcome.RemoveAndLock)
+            {
+                story.IsPublished = false;
+                story.ChildVisibleAt = null;
+                story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+                _unitOfWork.Repository<Story>().Update(story);
+            }
+
+            if (archiveNow)
+            {
+                if (_aiActivity != null)
+                {
+                    await _aiActivity.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, cancellationToken);
+                }
+                else if (story.AiActivityMode != AiActivityMode.None)
+                {
+                    story.AiActivityMode = AiActivityMode.None;
+                    story.AiActivityStartedAt = null;
+                    _unitOfWork.Repository<Story>().Update(story);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
             await _auditLogWriter.LogAsync(
                 context.Actor.Id,
-                auditAction,
+                "ContentReportArchived",
                 nameof(ModerationItem),
                 item.Id,
                 beforeState: new { status = previousStatus.ToString() },
                 afterState: new
                 {
-                    status = itemStatus.ToString(),
+                    status = ModerationItemStatus.Archived.ToString(),
+                    outcome = StoryModerationOutcome.RemoveAndLock.ToString(),
+                    violatedParts,
+                    targetVersionId = targetVersion?.Id,
                     reportId = report.Id,
                     storyId = story.Id,
                     reason,
-                    archiveReason = archiveReason?.ToString(),
-                    storyArchivedNow = archiveNow
+                    archiveReason = archiveReason.ToString(),
+                    storyArchivedNow = archiveNow,
                 },
                 cancellationToken: cancellationToken);
 
@@ -140,14 +462,14 @@ public partial class ContentReportReviewService
             {
                 await _archiveConsequences.ApplyAsync(
                     new StoryArchiveContext(
-                        story, archiveReason!.Value, context.Actor.Id, now, report.ReporterUserId),
+                        story, archiveReason, context.Actor.Id, now, report.ReporterUserId),
                     cancellationToken);
             }
 
-            await NotifyReporterAsync(context, reportStatus, cancellationToken);
+            await NotifyReporterAsync(context, ContentReportStatus.ReviewedArchived, cancellationToken);
             if (archiveNow)
             {
-                await NotifyStoryCreatorAsync(context, archiveReason!.Value, reason, cancellationToken);
+                await NotifyStoryCreatorAsync(context, archiveReason, reason, cancellationToken);
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -160,11 +482,10 @@ public partial class ContentReportReviewService
 
         if (_activityPublisher != null)
         {
-            var action = archiveReason.HasValue ? "archived" : "dismissed";
             await _activityPublisher.PublishToRolesAsync(
                 StaffRoles,
                 new RealtimeActivityEvent(
-                    RealtimeTopics.ModerationQueue, action, item.Id, story.Id,
+                    RealtimeTopics.ModerationQueue, "archived", item.Id, story.Id,
                     nameof(ModerationItemType.ContentReport), context.Actor.Id),
                 cancellationToken);
             if (archiveNow)
@@ -187,9 +508,13 @@ public partial class ContentReportReviewService
             ItemId = item.Id,
             ReportId = report.Id,
             StoryId = story.Id,
-            Decision = itemStatus.ToString(),
+            Decision = ModerationItemStatus.Archived.ToString(),
             StoryArchived = story.ArchivedAt != null,
-            DecidedAt = now
+            StoryPublished = story.IsPublished,
+            DecidedAt = now,
+            ModerationOutcome = StoryModerationOutcome.RemoveAndLock.ToString(),
+            ViolatedParts = violatedParts,
+            TargetVersionId = targetVersion?.Id
         };
     }
 
@@ -243,5 +568,44 @@ public partial class ContentReportReviewService
             detailReason = string.IsNullOrWhiteSpace(decisionReason) ? null : decisionReason.Trim()
         });
         await _notificationService.CreateAsync(creator.Id, type, payload, cancellationToken);
+    }
+
+    private async Task NotifyStoryCreatorChangesRequestedAsync(
+        ReportContext context,
+        List<string> violatedParts,
+        int? targetVersionId,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        if (context.Story.Scope != StoryScope.Creator)
+        {
+            return;
+        }
+
+        var creator = await _unitOfWork.Repository<UserAccount>()
+            .GetByIdAsync(context.Story.AuthorUserId, cancellationToken);
+        if (creator == null
+            || creator.IsDeleted
+            || creator.Status != AccountStatus.Active
+            || creator.Id == context.Report.ReporterUserId)
+        {
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            itemId = context.Item.Id,
+            itemType = ModerationItemType.ContentReport.ToString(),
+            storyId = context.Story.Id,
+            storyVersionId = targetVersionId,
+            targetVersionId,
+            storyTitle = context.Story.Title,
+            decision = "changes_requested",
+            outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+            violatedParts,
+            reason
+        });
+        await _notificationService.CreateAsync(
+            creator.Id, NotificationType.ContentModerationResult, payload, cancellationToken);
     }
 }

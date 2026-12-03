@@ -394,6 +394,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             await _unitOfWork.AcquireTransactionLockAsync(storyId, ct);
             var story = await LoadAuthorizedStoryAsync(userId, storyId, ct);
             await EnsureMutationPermissionAsync(story, userId, ct, allowFinalizedReplay: true);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             var version = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
                 x => x.StoryId == storyId && x.IsCurrent && !x.IsDeleted, cancellationToken: ct)
                 ?? throw new ConflictException("CURRENT_STORY_VERSION_REQUIRED");

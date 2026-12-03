@@ -44,6 +44,7 @@ public sealed class ProposalService : IProposalService
         if (targetStory?.Scope == StoryScope.Creator)
         {
             await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, targetStory, userId, cancellationToken);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(targetStory);
             if (targetStory.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
         }
         var proposal = await _cache.GetAsync(proposalId);

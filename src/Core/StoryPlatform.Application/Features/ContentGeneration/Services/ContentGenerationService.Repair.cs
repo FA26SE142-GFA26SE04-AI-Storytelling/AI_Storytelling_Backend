@@ -21,6 +21,7 @@ public sealed partial class ContentGenerationService
         InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, ct);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             var prior = await _unitOfWork.Repository<StoryAuthoringOperation>().FirstOrDefaultAsync(
                 x => x.StoryId == storyId && x.OperationId == key, cancellationToken: ct);
             if (prior?.Kind == "content-repair")

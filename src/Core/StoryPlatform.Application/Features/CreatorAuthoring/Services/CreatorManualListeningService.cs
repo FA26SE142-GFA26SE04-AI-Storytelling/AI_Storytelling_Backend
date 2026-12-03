@@ -32,6 +32,7 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
         ListeningInteractionType type, CancellationToken ct = default)
     {
         var (story, version, scope) = await LoadAsync(userId, storyId, ct);
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         if (story.Status != StoryStatus.Draft) throw new ConflictException("INVALID_STORY_STATUS");
         if (scope.Plan.Items.Count < ListeningInteractionPlanner.SetSize(scope.TargetAge))
             throw new ConflictException("LISTENING_PLAN_INFEASIBLE");

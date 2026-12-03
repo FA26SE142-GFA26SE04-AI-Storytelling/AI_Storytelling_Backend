@@ -1,0 +1,127 @@
+using System.Text.Json;
+using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.Moderation.DTOs;
+using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
+
+namespace StoryPlatform.Application.Features.Moderation;
+
+/// <summary>
+/// Chuẩn hóa và kiểm tra danh sách phần nội dung vi phạm hoặc cần chỉnh sửa do Moderator chỉ định.
+/// </summary>
+public static class StoryModerationParts
+{
+    public const string Input = "input";
+    public const string Content = "content";
+    public const string Cover = "cover";
+    public const string Illustration = "illustration";
+    public const string Audio = "audio";
+
+    public static readonly IReadOnlyList<string> All =
+    [
+        Input,
+        Content,
+        Cover,
+        Illustration,
+        Audio
+    ];
+
+    private static readonly HashSet<string> ValidSet = new(All, StringComparer.Ordinal);
+
+    public static List<string> NormalizeAndValidate(IEnumerable<string>? parts, bool required = true)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (parts != null)
+        {
+            foreach (var raw in parts)
+            {
+                var normalized = raw?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (normalized.Length == 0 || !ValidSet.Contains(normalized))
+                {
+                    throw new BadRequestException("MODERATION_DECISION_INVALID");
+                }
+                if (seen.Add(normalized))
+                {
+                    result.Add(normalized);
+                }
+            }
+        }
+
+        if (required && result.Count == 0)
+        {
+            throw new BadRequestException("MODERATION_DECISION_INVALID");
+        }
+
+        return result;
+    }
+
+    public static List<string> FromChangeParts(IEnumerable<ChangeRequestPartDto>? parts)
+    {
+        if (parts == null) return [];
+        var mapped = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var part in parts)
+        {
+            var partType = part.PartType?.Trim().ToLowerInvariant() ?? string.Empty;
+            var mappedPart = partType switch
+            {
+                PublicReviewRequirements.SceneImagePart => Illustration,
+                PublicReviewRequirements.SceneAudioPart => Audio,
+                PublicReviewRequirements.SceneTextPart
+                    or PublicReviewRequirements.QuizPart
+                    or PublicReviewRequirements.VocabularyPart
+                    or PublicReviewRequirements.ListeningPart
+                    or PublicReviewRequirements.MetadataPart => Content,
+                _ => null
+            };
+            if (mappedPart != null && seen.Add(mappedPart))
+            {
+                mapped.Add(mappedPart);
+            }
+        }
+        return mapped;
+    }
+
+    public static string? Serialize(IEnumerable<string>? parts)
+    {
+        var normalized = NormalizeAndValidate(parts, required: false);
+        return normalized.Count == 0 ? null : JsonSerializer.Serialize(normalized);
+    }
+
+    public static List<string> Parse(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            var items = JsonSerializer.Deserialize<List<string>>(json);
+            if (items == null) return [];
+            var result = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var raw in items)
+            {
+                var normalized = raw?.Trim().ToLowerInvariant() ?? string.Empty;
+                if (ValidSet.Contains(normalized) && seen.Add(normalized))
+                {
+                    result.Add(normalized);
+                }
+            }
+            return result;
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+}
+
+public static class StoryModerationPolicy
+{
+    /// <summary>
+    /// Phân biệt truyện bị Moderator gỡ &amp; khóa (gồm cả dữ liệu archive cũ) với bản nháp AI do Creator tự từ chối.
+    /// </summary>
+    public static bool IsRemovedAndLocked(Story story) =>
+        story.ModerationOutcome == StoryModerationOutcome.RemoveAndLock
+        || story.ArchivedAt != null
+        || (story.Status == StoryStatus.Rejected && story.ArchivedReason != null);
+}

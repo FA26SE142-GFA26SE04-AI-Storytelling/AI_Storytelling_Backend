@@ -78,6 +78,9 @@ public sealed class SubmitAIStoryInputRequestDto : AIStoryCreativeInputDto
 
     public int? ExistingStoryId { get; init; }
 
+    [Range(1, int.MaxValue)]
+    public int? SourceStoryId { get; init; }
+
     /// <summary>Server-only provenance from the Parent wish workflow; never accepted from JSON.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public int? SourceWishId { get; init; }
@@ -102,6 +105,8 @@ public sealed class SubmitCreatorAIStoryInputRequestDto : AIStoryCreativeInputDt
     public string GenerationMode { get; init; } = "standard";
     public int? QuizQuestionCount { get; init; }
     public int? ExistingStoryId { get; init; }
+    [Range(1, int.MaxValue)]
+    public int? SourceStoryId { get; init; }
     [Required, StringLength(100, MinimumLength = 8)] public string IdempotencyKey { get; init; } = string.Empty;
 }
 
@@ -118,6 +123,9 @@ public sealed class RetryAIStoryInputRequestDto : AIStoryCreativeInputDto
     [Required, StringLength(100, MinimumLength = 8)]
     public string RetryKey { get; init; } = string.Empty;
 }
+
+public sealed record CreatorSavedStoryInputDto(
+    string Topic, string Lesson, string? Genre, IReadOnlyList<string> Characters, string? Setting);
 
 public sealed class AIStoryInputProgressDto
 {

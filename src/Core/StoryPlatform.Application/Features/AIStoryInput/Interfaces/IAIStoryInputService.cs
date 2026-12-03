@@ -13,6 +13,7 @@ public interface IAIStoryInputService
 
     Task<AIStoryInputProgressDto> SubmitAsync(int userId, SubmitAIStoryInputRequestDto request, CancellationToken cancellationToken = default);
 
+    Task<CreatorSavedStoryInputDto?> GetCreatorSavedInputAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<AIStoryInputProgressDto> GetProgressAsync(int userId, int storyId, int requestId, CancellationToken cancellationToken = default);
 
     Task<AIStoryInputProgressDto> RetryAsync(int userId, int storyId, int requestId, RetryAIStoryInputRequestDto request, CancellationToken cancellationToken = default);

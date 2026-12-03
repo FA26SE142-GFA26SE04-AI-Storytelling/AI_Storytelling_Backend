@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using StoryPlatform.Domain.Enums;
+
 namespace StoryPlatform.Application.Features.Moderation.DTOs;
 
 public class PublicReviewPackageDto
@@ -259,6 +262,9 @@ public class PublicReviewDecisionResultDto
     public int StoryVersionId { get; set; }
     public bool StoryPublished { get; set; }
     public DateTime DecidedAt { get; set; }
+    public string? ModerationOutcome { get; set; }
+    public List<string> ViolatedParts { get; set; } = new();
+    public int? TargetVersionId { get; set; }
 }
 
 public class ChangeRequestPartDto
@@ -272,11 +278,17 @@ public class RequestChangesDto
 {
     public string GeneralNote { get; set; } = string.Empty;
     public List<ChangeRequestPartDto> Parts { get; set; } = new();
+    public List<string>? ViolatedParts { get; set; }
+    public int? TargetVersionId { get; set; }
 }
 
 public class RejectRequestDto
 {
     public string Reason { get; set; } = string.Empty;
+    public List<string>? ViolatedParts { get; set; }
+    public int? TargetVersionId { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public ArchivedReason? ArchiveReason { get; set; }
 }
 
 public class SubmitPublicStoryRequestDto

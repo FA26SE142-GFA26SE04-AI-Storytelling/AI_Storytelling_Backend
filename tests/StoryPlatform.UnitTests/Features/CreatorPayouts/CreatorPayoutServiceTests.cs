@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Moq;
+using StoryPlatform.Application.Abstractions.Communication;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
@@ -61,11 +63,186 @@ public sealed class CreatorPayoutServiceTests
         }
     }
 
-    private static MarkCreatorPayoutPaidRequestDto Paid(long amount, string code = "FT26321123456") =>
-        new() { AmountVnd = amount, BankTransactionCode = code, TransferredOn = Today };
+    private static MarkCreatorPayoutPaidRequestDto Paid(long amount, string code = "FT26321123456", int creatorId = CreatorA) =>
+        new()
+        {
+            AmountVnd = amount, BankTransactionCode = code, TransferredOn = Today,
+            ExpectedBankName = "Vietcombank", ExpectedAccountNumber = $"00110000{creatorId:D4}",
+            ExpectedAccountHolderName = $"CREATOR {creatorId}"
+        };
 
     private long BalanceOf(int creatorId) =>
         _store.Items<CreatorBalanceEntry>().Where(entry => entry.CreatorUserId == creatorId).Sum(entry => entry.AmountVnd);
+
+    private static UpdateCreatorPayoutAccountRequestDto AccountUpdate(string number = "123456789") => new()
+    {
+        BankName = " Vietcombank ", AccountNumber = number, AccountHolderName = " CREATOR 2 "
+    };
+
+    [Fact]
+    public async Task UpdatePayoutAccount_FirstEntry_DoesNotHoldOrNotify()
+    {
+        SeedCreator(CreatorA, 0, withAccount: false);
+        var email = new Mock<IEmailSender>();
+        var service = new CreatorPayoutService(_store, _statistics.Object, _audit.Object, _notifications.Object,
+            emailSender: email.Object);
+
+        var result = await service.UpdatePayoutAccountAsync(CreatorA, AccountUpdate());
+
+        Assert.Null(Assert.Single(_store.Items<CreatorPayoutAccount>()).LastChangedAt);
+        Assert.Null(result.HoldUntil);
+        _notifications.VerifyNoOtherCalls();
+        email.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task UpdatePayoutAccount_ChangedNumber_SetsLastChangedAt_NotifiesAndEmails()
+    {
+        SeedCreator(CreatorA, 0);
+        var creator = _store.Items<UserAccount>().Single(user => user.Id == CreatorA);
+        creator.Email = "creator@example.test";
+        var email = new Mock<IEmailSender>();
+        var service = new CreatorPayoutService(_store, _statistics.Object, _audit.Object, _notifications.Object,
+            emailSender: email.Object);
+        var before = DateTime.UtcNow;
+
+        var result = await service.UpdatePayoutAccountAsync(CreatorA, AccountUpdate());
+
+        var changedAt = Assert.Single(_store.Items<CreatorPayoutAccount>()).LastChangedAt;
+        Assert.NotNull(changedAt);
+        Assert.InRange(changedAt.Value, before, DateTime.UtcNow);
+        Assert.Equal(DateTimeKind.Utc, changedAt.Value.Kind);
+        Assert.Equal(changedAt.Value.AddDays(3), result.HoldUntil);
+        var call = Assert.Single(_notifications.Invocations);
+        Assert.Equal(CreatorA, call.Arguments[0]);
+        Assert.Equal(NotificationType.AccountSecurityChanged, call.Arguments[1]);
+        using var payload = JsonDocument.Parse(Assert.IsType<string>(call.Arguments[2]));
+        Assert.Equal("PayoutAccountChanged", payload.RootElement.GetProperty("change").GetString());
+        Assert.Equal("Vietcombank", payload.RootElement.GetProperty("bankName").GetString());
+        Assert.Equal("*****6789", payload.RootElement.GetProperty("accountNumber").GetString());
+        Assert.Equal(result.HoldUntil, payload.RootElement.GetProperty("holdUntil").GetDateTime());
+        email.Verify(sender => sender.SendAccountSecurityChangedEmailAsync(
+            creator.Email, creator.FullName, AccountSecurityChange.PayoutAccountChanged, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdatePayoutAccount_SameValuesWithSpaces_IsNotAChange()
+    {
+        SeedCreator(CreatorA, 0);
+        var account = Assert.Single(_store.Items<CreatorPayoutAccount>());
+        var previouslyChanged = DateTime.UtcNow.AddDays(-1);
+        account.LastChangedAt = previouslyChanged;
+        var email = new Mock<IEmailSender>();
+        var service = new CreatorPayoutService(_store, _statistics.Object, _audit.Object, _notifications.Object,
+            emailSender: email.Object);
+
+        var result = await service.UpdatePayoutAccountAsync(CreatorA, AccountUpdate("0011 0000\t0002"));
+
+        Assert.Equal(previouslyChanged, account.LastChangedAt);
+        Assert.Equal(previouslyChanged.AddDays(3), result.HoldUntil);
+        Assert.True(account.UpdatedAt > previouslyChanged);
+        Assert.Single(_audit.Invocations);
+        _notifications.VerifyNoOtherCalls();
+        email.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdatePayoutAccount_EmailFails_StillSaves(bool networkFailure)
+    {
+        SeedCreator(CreatorA, 0);
+        var email = new Mock<IEmailSender>();
+        Exception failure = networkFailure
+            ? new HttpRequestException("Test email network failure")
+            : new InvalidOperationException("Test email failure");
+        email.Setup(sender => sender.SendAccountSecurityChangedEmailAsync(It.IsAny<string>(), It.IsAny<string>(),
+            AccountSecurityChange.PayoutAccountChanged, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        var service = new CreatorPayoutService(_store, _statistics.Object, _audit.Object, _notifications.Object,
+            emailSender: email.Object);
+
+        await service.UpdatePayoutAccountAsync(CreatorA, AccountUpdate());
+
+        Assert.Equal("123456789", Assert.Single(_store.Items<CreatorPayoutAccount>()).AccountNumber);
+        _notifications.Verify(n => n.CreateAsync(CreatorA, NotificationType.AccountSecurityChanged,
+            It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        email.Verify(sender => sender.SendAccountSecurityChangedEmailAsync(It.IsAny<string>(), It.IsAny<string>(),
+            AccountSecurityChange.PayoutAccountChanged, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetDue_AccountOnHold_ListedWithHoldUntil()
+    {
+        SeedCreator(CreatorA, 300_000);
+        SeedCreator(CreatorB, 250_000);
+        var now = DateTime.UtcNow;
+        _store.Items<CreatorPayoutAccount>().Single(a => a.CreatorUserId == CreatorA).LastChangedAt = now.AddDays(-1);
+        _store.Items<CreatorPayoutAccount>().Single(a => a.CreatorUserId == CreatorB).LastChangedAt = now.AddDays(-4);
+
+        var due = await _sut.GetDueAsync();
+
+        Assert.Equal([CreatorA, CreatorB], due.Select(row => row.CreatorUserId));
+        Assert.Equal(now.AddDays(2), due[0].HoldUntil);
+        Assert.Null(due[1].HoldUntil);
+    }
+
+    [Fact]
+    public async Task MarkPaid_DuringHold_IsConflict_AndRecordsNothing()
+    {
+        SeedCreator(CreatorA, 300_000);
+        var changedAt = DateTime.UtcNow.AddDays(-1);
+        Assert.Single(_store.Items<CreatorPayoutAccount>()).LastChangedAt = changedAt;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorA, Paid(300_000)));
+
+        Assert.Equal($"Thông tin nhận tiền vừa được đổi; tạm giữ chi trả đến {changedAt.AddDays(3).AddHours(7):HH:mm dd/MM/yyyy}.",
+            error.Message);
+        Assert.Equal(CreatorBalanceEntryType.PeriodEarning, Assert.Single(_store.Items<CreatorBalanceEntry>()).Type);
+        _audit.VerifyNoOtherCalls();
+        _notifications.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MarkPaid_AfterHoldEnds_Records()
+    {
+        SeedCreator(CreatorA, 300_000);
+        Assert.Single(_store.Items<CreatorPayoutAccount>()).LastChangedAt = DateTime.UtcNow.AddDays(-4);
+
+        Assert.Equal("Paid", (await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(300_000))).Status);
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task MarkPaid_HoldDaysZero_Records()
+    {
+        SeedCreator(CreatorA, 300_000);
+        Assert.Single(_store.Items<CreatorPayoutAccount>()).LastChangedAt = DateTime.UtcNow.AddMinutes(-1);
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, PayoutAccountChangeHoldDays = 0 });
+
+        Assert.Equal("Paid", (await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(300_000))).Status);
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task GetOverview_ReturnsHoldUntilAndHoldDays()
+    {
+        SeedCreator(CreatorA, 100_000);
+        var changedAt = DateTime.UtcNow.AddDays(-1);
+        Assert.Single(_store.Items<CreatorPayoutAccount>()).LastChangedAt = changedAt;
+        var settings = new PlanSettings { Id = PlanSettings.SingletonId, PayoutAccountChangeHoldDays = 7 };
+        _store.Seed(settings);
+
+        var overview = await _sut.GetOverviewAsync(CreatorA);
+        Assert.Equal(7, overview.AccountChangeHoldDays);
+        Assert.Equal(changedAt.AddDays(7), overview.PayoutAccount!.HoldUntil);
+        Assert.Empty(await _sut.GetDueAsync());
+
+        settings.PayoutAccountChangeHoldDays = 0;
+        overview = await _sut.GetOverviewAsync(CreatorA);
+        Assert.Equal(0, overview.AccountChangeHoldDays);
+        Assert.Null(overview.PayoutAccount!.HoldUntil);
+    }
 
     // ---------- Danh sách chi ----------
 
@@ -209,6 +386,65 @@ public sealed class CreatorPayoutServiceTests
     }
 
     [Theory]
+    [InlineData("Vietcombank", "001100009999", "CREATOR 2")]
+    [InlineData("Techcombank", "001100000002", "CREATOR 2")]
+    [InlineData("Vietcombank", "001100000002", "Creator 2")]
+    public async Task MarkPaid_AccountChangedAfterAdminSawIt_IsConflict_AndRecordsNothing(
+        string bank, string number, string holder)
+    {
+        SeedCreator(CreatorA, 655_000);
+        var request = Paid(655_000);
+        request.ExpectedBankName = bank;
+        request.ExpectedAccountNumber = number;
+        request.ExpectedAccountHolderName = holder;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorA, request));
+
+        Assert.Equal("Thông tin nhận tiền của nhà sáng tạo vừa thay đổi. Tải lại danh sách chi và kiểm tra tài khoản trước khi ghi nhận.", error.Message);
+        Assert.Equal(655_000, BalanceOf(CreatorA));
+        Assert.DoesNotContain(_store.Items<CreatorBalanceEntry>(), entry => entry.Type == CreatorBalanceEntryType.Payout);
+        Assert.Contains("rollback", _store.Calls);
+        _audit.VerifyNoOtherCalls();
+        _notifications.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task MarkPaid_ExpectedAccountNumberWithSpaces_MatchesAndRecords()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var request = Paid(655_000);
+        request.ExpectedBankName = " Vietcombank ";
+        request.ExpectedAccountNumber = "0011\t0000 0002";
+        request.ExpectedAccountHolderName = " CREATOR 2 ";
+
+        await _sut.MarkPaidAsync(AdminId, CreatorA, request);
+
+        var payout = Assert.Single(_store.Items<CreatorBalanceEntry>(), entry => entry.Type == CreatorBalanceEntryType.Payout);
+        Assert.Equal("001100000002", payout.AccountNumber);
+    }
+
+    [Theory]
+    [InlineData(null, "001100000002", "CREATOR 2")]
+    [InlineData(" ", "001100000002", "CREATOR 2")]
+    [InlineData("Vietcombank", null, "CREATOR 2")]
+    [InlineData("Vietcombank", " \t", "CREATOR 2")]
+    [InlineData("Vietcombank", "001100000002", null)]
+    [InlineData("Vietcombank", "001100000002", "")]
+    public async Task MarkPaid_WithoutExpectedAccount_IsBadRequest(string? bank, string? number, string? holder)
+    {
+        SeedCreator(CreatorA, 655_000);
+        var request = Paid(655_000);
+        request.ExpectedBankName = bank!;
+        request.ExpectedAccountNumber = number!;
+        request.ExpectedAccountHolderName = holder!;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.MarkPaidAsync(AdminId, CreatorA, request));
+
+        Assert.Equal("Cần gửi thông tin nhận tiền đã dùng để chuyển khoản.", error.Message);
+        Assert.DoesNotContain("begin", _store.Calls);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("   ")]
     public async Task MarkPaid_WithoutTransactionCode_IsBadRequest(string code)
@@ -225,9 +461,19 @@ public sealed class CreatorPayoutServiceTests
         SeedCreator(CreatorA, 655_000);
 
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.MarkPaidAsync(AdminId, CreatorA,
-            new MarkCreatorPayoutPaidRequestDto { AmountVnd = 655_000, BankTransactionCode = "FT1" }));
+            new MarkCreatorPayoutPaidRequestDto
+            {
+                AmountVnd = 655_000, BankTransactionCode = "FT1",
+                ExpectedBankName = "Vietcombank", ExpectedAccountNumber = "001100000002",
+                ExpectedAccountHolderName = "CREATOR 2"
+            }));
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.MarkPaidAsync(AdminId, CreatorA,
-            new MarkCreatorPayoutPaidRequestDto { AmountVnd = 655_000, BankTransactionCode = "FT1", TransferredOn = Today.AddDays(1) }));
+            new MarkCreatorPayoutPaidRequestDto
+            {
+                AmountVnd = 655_000, BankTransactionCode = "FT1", TransferredOn = Today.AddDays(1),
+                ExpectedBankName = "Vietcombank", ExpectedAccountNumber = "001100000002",
+                ExpectedAccountHolderName = "CREATOR 2"
+            }));
     }
 
     [Fact]
@@ -246,12 +492,12 @@ public sealed class CreatorPayoutServiceTests
     {
         SeedCreator(CreatorC, 78_600);
 
-        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorC, Paid(78_600)));
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorC, Paid(78_600, creatorId: CreatorC)));
         Assert.Contains("200", error.Message);
         Assert.Equal(78_600, BalanceOf(CreatorC));
 
         SetMinimumPayout(0);
-        await _sut.MarkPaidAsync(AdminId, CreatorC, Paid(78_600));
+        await _sut.MarkPaidAsync(AdminId, CreatorC, Paid(78_600, creatorId: CreatorC));
 
         Assert.Equal(0, BalanceOf(CreatorC));
     }
@@ -264,9 +510,9 @@ public sealed class CreatorPayoutServiceTests
         SeedCreator(CreatorB, 300_000, withAccount: false);
         SeedCreator(5, 500_000, status: AccountStatus.Suspended);
 
-        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, 6, Paid(0)));
-        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorB, Paid(300_000)));
-        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, 5, Paid(500_000)));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, 6, Paid(0, creatorId: 6)));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorB, Paid(300_000, creatorId: CreatorB)));
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, 5, Paid(500_000, creatorId: 5)));
         Assert.DoesNotContain(_store.Items<CreatorBalanceEntry>(), entry => entry.Type == CreatorBalanceEntryType.Payout);
     }
 

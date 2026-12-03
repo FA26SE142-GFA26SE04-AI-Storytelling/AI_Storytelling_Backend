@@ -45,17 +45,75 @@ public sealed class StoryTrashExpirationService(
             }
         }
 
+        processed += await HideExpiredParentStoriesAsync(utcNow, clampedBatch, ct);
         return processed;
     }
 
-    private async Task<bool> ProcessCandidateAsync(int storyId, DateTime utcNow, CancellationToken ct)
+    public Task<bool> PurgeNowAsync(int storyId, DateTime utcNow, int? actorUserId = null, CancellationToken ct = default) =>
+        ProcessCandidateAsync(storyId, utcNow, ct, ignoreDeadline: true, actorUserId);
+
+    // Truyện Parent dùng soft-delete (IsDeleted) nên đã vô hình với bé; sau 15 ngày chỉ cần khóa vĩnh viễn
+    // (không khôi phục được) và giữ nguyên bản ghi lịch sử đọc/gói truyện để phục vụ kiểm toán.
+    private async Task<int> HideExpiredParentStoriesAsync(DateTime utcNow, int batchSize, CancellationToken ct)
+    {
+        var storyRepo = uow.Repository<Story>();
+        var (expired, _) = await storyRepo.GetPagedIncludingDeletedAsync(1, batchSize,
+            s => s.Scope == StoryScope.Parent && s.IsDeleted && s.WorkspaceRemovedAt == null
+                 && s.TrashedAt != null && s.RestoreDeadlineAt != null && s.RestoreDeadlineAt <= utcNow,
+            q => q.OrderBy(s => s.RestoreDeadlineAt).ThenBy(s => s.Id), ct);
+
+        var hidden = 0;
+        foreach (var storyId in expired.Select(s => s.Id).ToList())
+        {
+            if (ct.IsCancellationRequested) break;
+            await uow.BeginTransactionAsync(ct);
+            try
+            {
+                await uow.AcquireTransactionLockAsync(storyId, ct);
+                var (rows, _) = await storyRepo.GetPagedIncludingDeletedAsync(1, 1,
+                    s => s.Id == storyId && s.Scope == StoryScope.Parent && s.IsDeleted && s.WorkspaceRemovedAt == null
+                         && s.TrashedAt != null && s.RestoreDeadlineAt != null && s.RestoreDeadlineAt <= utcNow,
+                    q => q.OrderBy(s => s.Id), ct);
+                var story = rows.SingleOrDefault();
+                if (story is null)
+                {
+                    await uow.RollbackTransactionAsync(CancellationToken.None);
+                    continue;
+                }
+
+                story.WorkspaceRemovedAt = utcNow;
+                story.TrashPurgeStartedAt ??= utcNow;
+                storyRepo.Update(story);
+                if (audit is not null)
+                {
+                    await audit.LogAsync(null, "ParentTrashExpiredWorkspaceHidden", nameof(Story), storyId, null,
+                        new { storyId, trashedAt = story.TrashedAt, restoreDeadlineAt = story.RestoreDeadlineAt, workspaceRemovedAt = utcNow }, ct);
+                }
+
+                await uow.SaveChangesAsync(ct);
+                await uow.CommitTransactionAsync(ct);
+                hidden++;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                await uow.RollbackTransactionAsync(CancellationToken.None);
+                uow.DiscardTrackedChanges();
+                logger?.LogWarning(ex, "Failed to finalize expired parent trash story {StoryId}", storyId);
+            }
+        }
+
+        return hidden;
+    }
+
+    private async Task<bool> ProcessCandidateAsync(
+        int storyId, DateTime utcNow, CancellationToken ct, bool ignoreDeadline = false, int? actorUserId = null)
     {
         await uow.BeginTransactionAsync(ct);
         try
         {
             await uow.AcquireTransactionLockAsync(storyId, ct);
             var story = await uow.Repository<Story>().GetByIdAsync(storyId, ct);
-            if (!IsStillExpiredCandidate(story, utcNow))
+            if (!IsStillExpiredCandidate(story, utcNow, ignoreDeadline))
             {
                 await uow.RollbackTransactionAsync(CancellationToken.None);
                 return false;
@@ -79,7 +137,7 @@ public sealed class StoryTrashExpirationService(
                 uow.Repository<Story>().Update(story);
                 if (audit is not null)
                 {
-                    await audit.LogAsync(null, "CreatorTrashRemovedWorkspaceHidden", nameof(Story), storyId, null,
+                    await audit.LogAsync(actorUserId, "CreatorTrashRemovedWorkspaceHidden", nameof(Story), storyId, null,
                         new { storyId, trashedAt = story.TrashedAt, restoreDeadlineAt = story.RestoreDeadlineAt,
                             workspaceRemovedAt = utcNow, hasRetainedReferences }, ct);
                 }
@@ -118,7 +176,7 @@ public sealed class StoryTrashExpirationService(
             }
         }
 
-        return await HardDeleteUnsentDraftAsync(storyId, utcNow, exclusivePaths.Count, ct);
+        return await HardDeleteUnsentDraftAsync(storyId, utcNow, exclusivePaths.Count, ct, ignoreDeadline, actorUserId);
     }
 
     private async Task<bool> HasRetainedReferencesAsync(int storyId, CancellationToken ct)
@@ -149,14 +207,13 @@ public sealed class StoryTrashExpirationService(
         }
     }
 
-    private static bool IsStillExpiredCandidate(Story? story, DateTime utcNow) =>
+    private static bool IsStillExpiredCandidate(Story? story, DateTime utcNow, bool ignoreDeadline = false) =>
         story is not null
         && story.Scope == StoryScope.Creator
         && !story.IsDeleted
         && story.WorkspaceRemovedAt == null
         && story.TrashedAt.HasValue
-        && story.RestoreDeadlineAt.HasValue
-        && story.RestoreDeadlineAt.Value <= utcNow;
+        && (ignoreDeadline || (story.RestoreDeadlineAt.HasValue && story.RestoreDeadlineAt.Value <= utcNow));
 
     private async Task<bool> IsEligibleForPurgeAsync(Story story, CancellationToken ct)
     {
@@ -277,14 +334,16 @@ public sealed class StoryTrashExpirationService(
         return !trimmed.Contains(':') && !trimmed.StartsWith("//", StringComparison.Ordinal);
     }
 
-    private async Task<bool> HardDeleteUnsentDraftAsync(int storyId, DateTime utcNow, int deletedMediaCount, CancellationToken ct)
+    private async Task<bool> HardDeleteUnsentDraftAsync(
+        int storyId, DateTime utcNow, int deletedMediaCount, CancellationToken ct,
+        bool ignoreDeadline = false, int? actorUserId = null)
     {
         await uow.BeginTransactionAsync(ct);
         try
         {
             await uow.AcquireTransactionLockAsync(storyId, ct);
             var story = await uow.Repository<Story>().GetByIdAsync(storyId, ct);
-            if (!IsStillExpiredCandidate(story, utcNow) || StoryModerationPolicy.IsRemovedAndLocked(story!)
+            if (!IsStillExpiredCandidate(story, utcNow, ignoreDeadline) || StoryModerationPolicy.IsRemovedAndLocked(story!)
                 || !await IsEligibleForPurgeAsync(story!, ct))
             {
                 await uow.RollbackTransactionAsync(CancellationToken.None);
@@ -416,7 +475,7 @@ public sealed class StoryTrashExpirationService(
 
             if (audit is not null)
             {
-                await audit.LogAsync(null, "CreatorTrashDraftHardDeleted", nameof(Story), storyId, null,
+                await audit.LogAsync(actorUserId, "CreatorTrashDraftHardDeleted", nameof(Story), storyId, null,
                     new { storyId, deletedVersionCount = versions.Count, deletedStoragePaths = deletedMediaCount, purgedAt = utcNow }, ct);
             }
 

@@ -21,6 +21,8 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
                 "\"MinimumPayoutVnd\" BETWEEN 0 AND 1000000000");
             table.HasCheckConstraint("CK_plan_settings_creator_period_close_day",
                 "\"CreatorPeriodCloseDay\" BETWEEN 1 AND 28");
+            table.HasCheckConstraint("CK_plan_settings_payout_account_change_hold_days",
+                $"\"PayoutAccountChangeHoldDays\" BETWEEN 0 AND {PlanSettingsService.MaxPayoutAccountChangeHoldDays}");
             table.HasCheckConstraint("CK_plan_settings_valid_read_limits",
                 $"\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerStoryPerChildPerDay} AND " +
                 $"\"ValidReadsPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerChildPerDay} AND " +
@@ -29,6 +31,8 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
 
         builder.HasKey(x => x.Id);
         builder.HasQueryFilter(x => !x.IsDeleted);
+
+        builder.Property(x => x.PayoutAccountChangeHoldDays).HasDefaultValue(3).HasSentinel(3);
 
         builder.Property(x => x.ValidReadsPerStoryPerChildPerDay).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerStoryPerChildPerDay);
         builder.Property(x => x.ValidReadsPerChildPerDay).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerChildPerDay);

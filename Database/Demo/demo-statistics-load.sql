@@ -3,6 +3,7 @@
 -- Run on production only after explicit agreement for that run.
 -- Tables written (first write order):
 -- user_accounts, child_profiles, child_access_credentials, stories, story_versions,
+-- story_version_authoring_metadata, story_version_media_states,
 -- story_version_moderation_states, story_scenes, story_segments, quiz_items,
 -- story_vocabulary, moderation_items, story_generation_requests, content_reports,
 -- payment_transactions, user_subscriptions, credit_lots, credit_usages,
@@ -10,6 +11,7 @@
 -- creator_applications.
 
 BEGIN;
+SET LOCAL client_encoding = 'UTF8';
 SET LOCAL TIME ZONE 'UTC';
 SELECT setseed(0.42);
 
@@ -241,6 +243,24 @@ BEGIN
             'Initial', account_id, true, 1, created_at, false
         )
         RETURNING "Id" INTO version_id;
+
+        -- EF requires all three owned rows for every version, including drafts.
+        -- The clone has no import receipt or source assistance references.
+        INSERT INTO story_version_authoring_metadata (
+            "StoryVersionId", "StoryId", "AuthoringOrigin", "SourceDeclaration", "RightsDeclaration"
+        )
+        SELECT version_id, story_id, a."AuthoringOrigin",
+               coalesce(a."SourceDeclaration", 'Dữ liệu demo thống kê'),
+               coalesce(a."RightsDeclaration", 'Dữ liệu demo thống kê')
+          FROM (VALUES (source_version."Id")) AS src(source_id)
+          LEFT JOIN story_version_authoring_metadata a ON a."StoryVersionId" = src.source_id;
+
+        -- Preserve the revision number. Confirmation belongs to the source
+        -- media package and does not carry over to the demo version.
+        INSERT INTO story_version_media_states ("StoryVersionId", "MediaPackageRevision")
+        SELECT version_id, coalesce(m."MediaPackageRevision", 0)
+          FROM (VALUES (source_version."Id")) AS src(source_id)
+          LEFT JOIN story_version_media_states m ON m."StoryVersionId" = src.source_id;
 
         INSERT INTO story_version_moderation_states (
             "StoryVersionId", "ReviewStatus", "ReviewSubmittedAt", "ReviewedByUserId", "ReviewedAt"

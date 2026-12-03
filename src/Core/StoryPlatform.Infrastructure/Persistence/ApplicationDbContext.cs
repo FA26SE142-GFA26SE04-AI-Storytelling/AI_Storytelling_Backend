@@ -140,8 +140,9 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
         modelBuilder.Entity<DataProtectionKey>().ToTable("data_protection_keys");
     }
 
-    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
+        await SyncUserRoleIdsAsync(cancellationToken);
         // Owned metadata shares the version lifetime; keep its denormalized story index key authoritative.
         foreach (var version in ChangeTracker.Entries<StoryVersion>())
             version.Entity.AuthoringMetadata.StoryId = version.Entity.StoryId;
@@ -158,6 +159,31 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
             }
         }
 
-        return base.SaveChangesAsync(cancellationToken);
+        return await base.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Giữ <c>user_accounts.RoleId</c> khớp cột enum <c>Role</c> (roles.Code = tên enum): tài khoản mới, đổi Role, hoặc
+    /// RoleId còn trống. Role chưa có dòng trong bảng roles thì để nguyên, seeder sẽ điền sau.
+    /// </summary>
+    private async Task SyncUserRoleIdsAsync(CancellationToken cancellationToken)
+    {
+        // Context rút gọn (vd. test chỉ dựng vài bảng) không có bảng roles thì không có gì để đồng bộ.
+        if (Model.FindEntityType(typeof(Role)) is null) return;
+
+        var users = ChangeTracker.Entries<UserAccount>()
+            .Where(e => e.State == EntityState.Added
+                        || (e.State == EntityState.Modified && (e.Property(u => u.Role).IsModified || e.Entity.RoleId is null)))
+            .Select(e => e.Entity)
+            .ToList();
+        if (users.Count == 0) return;
+
+        var codes = users.Select(u => u.Role.ToString()).Distinct().ToList();
+        var roleIds = await Set<Role>().AsNoTracking()
+            .Where(r => codes.Contains(r.Code) && !r.IsDeleted)
+            .ToDictionaryAsync(r => r.Code, r => r.Id, cancellationToken);
+        foreach (var user in users)
+            if (roleIds.TryGetValue(user.Role.ToString(), out var id))
+                user.RoleId = id;
     }
 }

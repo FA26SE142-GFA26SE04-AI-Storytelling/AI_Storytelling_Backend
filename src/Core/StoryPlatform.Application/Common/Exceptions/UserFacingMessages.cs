@@ -135,6 +135,9 @@ public static partial class UserFacingMessages
         ["TRASH_OPEN_RECORDS"] = "Truyện đang có yêu cầu kiểm duyệt, báo cáo hoặc khiếu nại chưa xử lý xong nên chưa thể chuyển vào thùng rác.",
         ["TRASH_RESTORE_EXPIRED"] = "Truyện đã hết hạn 15 ngày lưu giữ trong thùng rác hoặc đang được dọn dẹp vĩnh viễn nên không thể khôi phục.",
         ["TRASH_ALREADY_ACTIVE"] = "Truyện đang ở ngoài thùng rác rồi.",
+        ["STORY_USED_BY_CHILD"] = "Truyện này đã được bé đọc hoặc đã được chọn cho bé. Hãy xác nhận nếu bạn vẫn muốn xóa.",
+        ["STORY_NOT_IN_TRASH"] = "Truyện chưa nằm trong thùng rác nên không thể xóa ngay. Hãy chuyển vào thùng rác trước.",
+        ["TRASH_PURGE_FAILED"] = "Chưa thể xóa hẳn truyện lúc này. Vui lòng thử lại sau.",
         ["CREATOR_REVIEW_SERVICE_REQUIRED"] = UseNewScreen,
 
         // Tự viết, gói truyện của phụ huynh

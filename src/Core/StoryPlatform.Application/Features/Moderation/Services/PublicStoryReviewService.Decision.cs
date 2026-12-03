@@ -465,6 +465,7 @@ public partial class PublicStoryReviewService
             itemType = ModerationItemType.PublicStoryReview.ToString(),
             storyId = context.Story.Id,
             storyVersionId = context.Version.Id,
+            storyTitle = context.Story.Title,
             decision = decisionKey,
             reason
         });

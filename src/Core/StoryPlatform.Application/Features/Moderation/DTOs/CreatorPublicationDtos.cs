@@ -23,5 +23,13 @@ public sealed record CreatorPublicationStatus(int StoryId, int VersionId, bool I
     public List<PublicReviewLabelDto> Labels { get; init; } = new();
     public List<PublicReviewLabelDto> LastProposedLabels { get; init; } = new();
     public bool CanResubmitLabels { get; init; }
+    public bool IsArchived { get; init; }
+    public DateTime? ArchivedAt { get; init; }
+    public string? ArchivedReason { get; init; }
+    public string? LatestDecisionType { get; init; }
+    public string? LatestDecisionStatus { get; init; }
+    public string? LatestDecisionReason { get; init; }
+    public DateTime? LatestDecidedAt { get; init; }
+    public string? ReviewFeedback { get; init; }
 }
 public sealed record CreatorSafetyCheckDto(bool Required, string State, string? Zone);

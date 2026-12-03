@@ -272,8 +272,10 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                     JsonSerializer.Serialize(new
                     {
                         itemId = id,
+                        itemType = nameof(ModerationItemType.GrayZoneStory),
                         storyId = story.Id,
                         storyVersionId = version.Id,
+                        storyTitle = story.Title,
                         decision = request.Decision,
                         reason = clear ? null : "SAFETY_REVIEW_BLOCKED",
                         categories = clear ? Array.Empty<string>() : ReadAssessment(version)!.Findings.Select(x => x.Category).Distinct().ToArray()

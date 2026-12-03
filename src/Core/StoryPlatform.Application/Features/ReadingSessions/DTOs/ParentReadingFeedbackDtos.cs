@@ -55,7 +55,7 @@ public class ParentReadingFeedbackQueryDto
 {
     public int PageIndex { get; set; } = 1;
     public int PageSize { get; set; } = 20;
-    /// <summary>"Completed" (mặc định) hoặc "Unfinished" (phiên mở ra nhưng chưa đọc xong).</summary>
+    /// <summary>"Completed" (mặc định) hoặc "Unfinished" (phiên mở ra nhưng chưa đọc xong; không gồm truyện bé đã đọc xong sau đó).</summary>
     public string? Status { get; set; }
     /// <summary>Mốc đầu (UTC, tính cả mốc). Completed lọc theo CompletedAt; Unfinished lọc theo StartedAt.</summary>
     public DateTime? From { get; set; }

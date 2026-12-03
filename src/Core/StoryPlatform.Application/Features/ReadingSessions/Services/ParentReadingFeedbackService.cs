@@ -37,10 +37,11 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
         Func<IQueryable<ReadingSession>, IOrderedQueryable<ReadingSession>> orderBy = unfinished
             ? rows => rows.OrderByDescending(session => session.StartedAt).ThenByDescending(session => session.Id)
             : rows => rows.OrderByDescending(session => session.CompletedAt).ThenByDescending(session => session.Id);
+        var laterCompleted = unfinished ? await LoadLaterCompletedIdsAsync(childProfileId, query, ct) : [];
         var (sessions, total) = await _unitOfWork.Repository<ReadingSession>().GetPagedAsync(
             pageIndex,
             pageSize,
-            ParentReadingFeedbackFilter.Sessions(childProfileId, unfinished, query.From, query.To, query.StoryId),
+            ParentReadingFeedbackFilter.Sessions(childProfileId, unfinished, query.From, query.To, query.StoryId, laterCompleted),
             orderBy: orderBy,
             cancellationToken: ct);
 
@@ -146,6 +147,19 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
         }).ToList();
 
         return new PagedResult<ParentReadingFeedbackItemDto>(rows, total, pageIndex, pageSize);
+    }
+
+    private async Task<List<int>> LoadLaterCompletedIdsAsync(int childProfileId, ParentReadingFeedbackQueryDto query, CancellationToken ct)
+    {
+        var repository = _unitOfWork.Repository<ReadingSession>();
+        var open = await repository.FindAsync(
+            ParentReadingFeedbackFilter.Sessions(childProfileId, true, query.From, query.To, query.StoryId), cancellationToken: ct);
+        if (open.Count == 0) return [];
+        var storyIds = open.Select(session => session.StoryId).Distinct().ToList();
+        var done = await repository.FindAsync(
+            session => session.ChildProfileId == childProfileId && storyIds.Contains(session.StoryId)
+                       && session.Status == SessionStatus.Completed && !session.IsDeleted, cancellationToken: ct);
+        return ParentReadingFeedbackFilter.LaterCompletedIds(open, done);
     }
 
     private static IReadOnlyList<ParentSkippedListeningDto> SkippedListening(

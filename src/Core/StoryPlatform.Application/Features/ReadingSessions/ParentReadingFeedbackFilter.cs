@@ -5,7 +5,7 @@ using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ReadingSessions;
 
-/// <summary>Bộ lọc dùng chung cho danh sách kết quả đọc và trang tổng quan phía phụ huynh.</summary>
+/// <summary>Bộ lọc dùng chung cho danh sách kết quả đọc và trang tổng quan phía phụ huynh. Danh sách "chưa đọc xong" bỏ truyện bé đã đọc xong sau đó.</summary>
 public static class ParentReadingFeedbackFilter
 {
     public const string Completed = "Completed";
@@ -30,6 +30,14 @@ public static class ParentReadingFeedbackFilter
         throw new BadRequestException(InvalidStatusMessage);
     }
 
+    /// <summary>Id các phiên chưa xong mà cùng truyện đó bé đã đọc xong sau thời điểm phiên bắt đầu (cùng quy tắc LaterCompleted).</summary>
+    public static List<int> LaterCompletedIds(IEnumerable<ReadingSession> unfinished, IEnumerable<ReadingSession> completed)
+    {
+        var done = completed.Where(session => session.Status == SessionStatus.Completed && !session.IsDeleted).ToList();
+        return unfinished.Where(open => done.Any(session => session.StoryId == open.StoryId && session.CompletedAt > open.StartedAt))
+            .Select(open => open.Id).ToList();
+    }
+
     public static void EnsureRange(DateTime? from, DateTime? to)
     {
         if (from.HasValue && to.HasValue && from.Value >= to.Value)
@@ -42,9 +50,12 @@ public static class ParentReadingFeedbackFilter
     /// Phiên của trẻ theo trạng thái và khoảng thời gian [from, to). Phiên đã xong lọc theo CompletedAt; phiên chưa xong
     /// (Started/Reading/Activity/Abandoned/ForceExited) lọc theo StartedAt. Viết OR tường minh để EF dịch được với
     /// cột enum lưu dạng chuỗi. storyId khác null thì chỉ lấy phiên của truyện đó.
+    /// Phiên chưa xong không tính các phiên trong excludeSessionIds (xem <see cref="LaterCompletedIds"/>: truyện bé đã đọc xong sau đó);
+    /// danh sách id được tính trước để biểu thức vẫn dịch được sang SQL và phân trang/tổng số đúng.
     /// </summary>
     public static Expression<Func<ReadingSession, bool>> Sessions(
-        int childProfileId, bool unfinished, DateTime? from, DateTime? to, int? storyId = null)
+        int childProfileId, bool unfinished, DateTime? from, DateTime? to, int? storyId = null,
+        IReadOnlyCollection<int>? excludeSessionIds = null)
     {
         if (!unfinished)
         {
@@ -56,7 +67,9 @@ public static class ParentReadingFeedbackFilter
                               && (to == null || session.CompletedAt < to);
         }
 
+        var excluded = (excludeSessionIds ?? []).ToList();
         return session => session.ChildProfileId == childProfileId
+                          && !excluded.Contains(session.Id)
                           && (session.Status == SessionStatus.Started
                               || session.Status == SessionStatus.Reading
                               || session.Status == SessionStatus.Activity

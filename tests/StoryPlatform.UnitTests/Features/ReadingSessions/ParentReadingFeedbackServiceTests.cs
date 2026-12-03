@@ -771,7 +771,7 @@ public class ParentReadingFeedbackServiceTests
         var activity = _h.AddSession(SessionStatus.Activity); activity.StartedAt = start.AddMinutes(2);
         var abandoned = _h.AddSession(SessionStatus.Abandoned); abandoned.StartedAt = start.AddMinutes(3);
         var forced = _h.AddSession(SessionStatus.ForceExited); forced.StartedAt = start.AddMinutes(4);
-        Done(DateTime.UtcNow);
+        Done(start.AddDays(-1));                                                         // đọc xong từ trước, không loại các phiên dở
         _h.AddSession(SessionStatus.Reading, childId: ReadingHarness.OtherChild);
 
         var page = await List(new ParentReadingFeedbackQueryDto { Status = "unfinished" });
@@ -798,7 +798,7 @@ public class ParentReadingFeedbackServiceTests
     [Fact]
     public async Task ListAsync_StoryId_KeepsOnlyThatStorysReads_BothStatuses()
     {
-        var mine = Done(DateTime.UtcNow);
+        var mine = Done(DateTime.UtcNow.AddMinutes(-10));
         var other = _h.AddSession(SessionStatus.Completed, storyId: ReadingHarness.Story + 1);
         other.CompletedAt = DateTime.UtcNow;
         var mineOpen = _h.AddSession(SessionStatus.Reading);
@@ -829,22 +829,38 @@ public class ParentReadingFeedbackServiceTests
     }
 
     [Fact]
-    public async Task ListAsync_Unfinished_FlagsSessionsFinishedLater_AndHasNoOrdinal()
+    public async Task ListAsync_Unfinished_ExcludesStoriesFinishedLater_AndKeepsTheRest()
     {
         var dropped = _h.AddSession(SessionStatus.Reading);
         dropped.StartedAt = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
         var stillOpen = _h.AddSession(SessionStatus.Reading);
         stillOpen.StartedAt = new DateTime(2026, 11, 5, 8, 0, 0, DateTimeKind.Utc);
+        var otherStory = _h.AddSession(SessionStatus.Reading, storyId: ReadingHarness.Story + 1);
+        otherStory.StartedAt = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc);
         Done(new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc));
 
-        var items = (await List(new ParentReadingFeedbackQueryDto { Status = "Unfinished" })).Items;
+        var page = await List(new ParentReadingFeedbackQueryDto { Status = "Unfinished" });
 
-        var droppedRow = items.Single(i => i.SessionId == dropped.Id);
-        var openRow = items.Single(i => i.SessionId == stillOpen.Id);
-        Assert.True(droppedRow.LaterCompleted);
-        Assert.False(openRow.LaterCompleted);
-        Assert.Null(droppedRow.ReadOrdinal);
-        Assert.Equal(1, droppedRow.ReadCount);
+        Assert.Equal(new[] { stillOpen.Id, otherStory.Id }, page.Items.Select(i => i.SessionId));
+        Assert.Equal(2, page.TotalCount);
+        Assert.All(page.Items, item => Assert.False(item.LaterCompleted));
+    }
+
+    [Fact]
+    public async Task ListAsync_Unfinished_StillListsSessionWhoseOnlyCompletionCameBeforeIt()
+    {
+        var reread = _h.AddSession(SessionStatus.Abandoned);
+        reread.StartedAt = new DateTime(2026, 11, 5, 8, 0, 0, DateTimeKind.Utc);
+        Done(new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc));
+        var otherChildDone = Done(new DateTime(2026, 11, 9, 8, 0, 0, DateTimeKind.Utc), childId: ReadingHarness.OtherChild);
+        var deletedDone = Done(new DateTime(2026, 11, 9, 8, 0, 0, DateTimeKind.Utc));
+        deletedDone.IsDeleted = true;
+
+        var page = await List(new ParentReadingFeedbackQueryDto { Status = "Unfinished" });
+
+        Assert.Equal(new[] { reread.Id }, page.Items.Select(i => i.SessionId));
+        Assert.Equal(1, page.TotalCount);
+        Assert.NotNull(otherChildDone);
     }
 
     private void Answer(int sessionId, int itemId, string answer, bool correct) =>

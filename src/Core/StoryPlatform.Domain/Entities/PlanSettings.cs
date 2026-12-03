@@ -18,6 +18,9 @@ public class PlanSettings : BaseEntity
     /// <summary>Ngày trong tháng (giờ Việt Nam, 1-28) chốt kỳ thu nhập Creator của tháng trước và cộng vào số dư.</summary>
     public int CreatorPeriodCloseDay { get; set; } = 8;
 
+    /// <summary>Số ngày tạm giữ chi trả sau khi đổi thông tin nhận tiền. Giá trị 0 tắt tạm giữ.</summary>
+    public int PayoutAccountChangeHoldDays { get; set; } = 3;
+
     public int CreatorMonthlyAiCredits { get; set; } = 2;
     public int CreatorMonthlySubmitCredits { get; set; } = 5;
     /// <summary>Hạn mức Creator đối tác; chỉ lưu, chưa có hạng đối tác.</summary>

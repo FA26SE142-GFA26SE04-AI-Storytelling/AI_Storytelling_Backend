@@ -14,6 +14,7 @@ public class CreatorPayoutOverviewDto
     public long MinimumPayoutVnd { get; set; }
     /// <summary>Ngày trong tháng (giờ Việt Nam) chốt kỳ tháng trước và cộng thu nhập vào số dư, do Admin đặt.</summary>
     public int PeriodCloseDay { get; set; }
+    public int AccountChangeHoldDays { get; set; }
     public bool HasPayoutAccount { get; set; }
     /// <summary>Lời nhắc nhập thông tin nhận tiền khi Creator chưa nhập; null khi đã có.</summary>
     public string? Reminder { get; set; }
@@ -30,6 +31,7 @@ public class CreatorPayoutAccountDto
     public string AccountNumber { get; set; } = string.Empty;
     public string AccountHolderName { get; set; } = string.Empty;
     public DateTime UpdatedAt { get; set; }
+    public DateTime? HoldUntil { get; set; }
 }
 
 public class CreatorPayoutDto
@@ -86,6 +88,7 @@ public class CreatorPayoutDueDto
     public string BankName { get; set; } = string.Empty;
     public string AccountNumber { get; set; } = string.Empty;
     public string AccountHolderName { get; set; } = string.Empty;
+    public DateTime? HoldUntil { get; set; }
 }
 
 public class UpdateCreatorPayoutAccountRequestDto
@@ -116,6 +119,21 @@ public class MarkCreatorPayoutPaidRequestDto
     /// <summary>Ngày chuyển khoản (theo ngày Việt Nam); không được sau hôm nay.</summary>
     [Required(ErrorMessage = "Cần nhập ngày chuyển khoản.")]
     public DateTime? TransferredOn { get; set; }
+
+    /// <summary>Tên ngân hàng Admin đã thấy khi chuyển khoản.</summary>
+    [Required(ErrorMessage = "Cần gửi tên ngân hàng đã dùng để chuyển khoản.")]
+    [StringLength(100, ErrorMessage = "Tên ngân hàng tối đa 100 ký tự.")]
+    public string ExpectedBankName { get; set; } = string.Empty;
+
+    /// <summary>Số tài khoản Admin đã thấy khi chuyển khoản.</summary>
+    [Required(ErrorMessage = "Cần gửi số tài khoản đã dùng để chuyển khoản.")]
+    [StringLength(30, ErrorMessage = "Số tài khoản tối đa 30 ký tự.")]
+    public string ExpectedAccountNumber { get; set; } = string.Empty;
+
+    /// <summary>Tên chủ tài khoản Admin đã thấy khi chuyển khoản.</summary>
+    [Required(ErrorMessage = "Cần gửi tên chủ tài khoản đã dùng để chuyển khoản.")]
+    [StringLength(100, ErrorMessage = "Tên chủ tài khoản tối đa 100 ký tự.")]
+    public string ExpectedAccountHolderName { get; set; } = string.Empty;
 }
 
 public class CancelCreatorPayoutRequestDto

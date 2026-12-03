@@ -194,6 +194,34 @@ public sealed class PlanSettingsServiceTests
         Assert.Equal(PlanSettings.SingletonId, Assert.Single(empty.Items<PlanSettings>()).Id);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(31)]
+    public async Task Update_PayoutAccountChangeHoldDaysOutOfRange_Throws(int days)
+    {
+        var request = Defaults();
+        request.PayoutAccountChangeHoldDays = days;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
+
+        Assert.Equal("Số ngày tạm giữ chi trả sau khi đổi thông tin nhận tiền phải từ 0 đến 30.", error.Message);
+        Assert.Equal(3, (await _sut.GetAsync()).PayoutAccountChangeHoldDays);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    public async Task Update_PayoutAccountChangeHoldDaysAtBoundary_SavesAndKeepsWhenOmitted(int days)
+    {
+        Assert.Equal(3, (await _sut.GetAsync()).PayoutAccountChangeHoldDays);
+        var request = Defaults();
+        request.PayoutAccountChangeHoldDays = days;
+
+        Assert.Equal(days, (await _sut.UpdateAsync(AdminId, request)).PayoutAccountChangeHoldDays);
+        Assert.Equal(days, (await _sut.UpdateAsync(AdminId, Defaults())).PayoutAccountChangeHoldDays);
+        Assert.Equal(days, Assert.Single(_uow.Items<PlanSettings>()).PayoutAccountChangeHoldDays);
+    }
+
     public static TheoryData<Action<UpdatePlanSettingsRequestDto>> InvalidRequests => new()
     {
         r => r.ReadingFundPercent = 101,

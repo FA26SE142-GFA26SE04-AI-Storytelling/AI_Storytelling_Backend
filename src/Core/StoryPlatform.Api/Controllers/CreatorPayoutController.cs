@@ -32,7 +32,7 @@ public class CreatorPayoutController : BaseApiController
         return HandleResult(result, "Lấy số dư và lịch sử nhận tiền thành công.");
     }
 
-    /// <summary>Nhập hoặc sửa thông tin nhận tiền: ngân hàng, số tài khoản, tên chủ tài khoản.</summary>
+    /// <summary>Nhập thông tin nhận tiền hoặc sửa thông tin đã có. Thay đổi thông tin đã lưu sẽ gửi cảnh báo bảo mật và có thể tạm giữ chi trả.</summary>
     [HttpPut("me/account")]
     [HasPermission(Permissions.Creator.PayoutViewOwn)]
     public async Task<ActionResult<ApiResponse<CreatorPayoutAccountDto>>> UpdateMyAccount(
@@ -42,7 +42,7 @@ public class CreatorPayoutController : BaseApiController
         return HandleResult(result, "Đã lưu thông tin nhận tiền.");
     }
 
-    /// <summary>Danh sách chi: Creator Active, số dư đạt mức chi tối thiểu Admin đặt, đã có thông tin nhận tiền.</summary>
+    /// <summary>Danh sách Creator Active đủ số dư và đã nhập thông tin nhận tiền, kèm thời điểm hết tạm giữ nếu có.</summary>
     [HttpGet("/api/v1/admin/creator-payouts/due")]
     [HasPermission(Permissions.Admin.CreatorPayoutManage)]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<CreatorPayoutDueDto>>>> GetDue(CancellationToken cancellationToken)
@@ -61,7 +61,11 @@ public class CreatorPayoutController : BaseApiController
         return HandleResult(result, "Lấy số dư và lịch sử chi của nhà sáng tạo thành công.");
     }
 
-    /// <summary>Đánh dấu Đã chi đúng bằng số dư, kèm mã giao dịch ngân hàng và ngày chuyển; số dư về 0.</summary>
+    /// <summary>
+    /// Đối chiếu tài khoản nhận tiền Admin đã dùng với tài khoản hiện tại trước khi đánh dấu Đã chi.
+    /// Trả 409 nếu tài khoản đang trong thời gian tạm giữ chi trả.
+    /// Ghi nhận đúng bằng số dư, kèm mã giao dịch ngân hàng và ngày chuyển, rồi đưa số dư về 0.
+    /// </summary>
     [HttpPost("/api/v1/admin/creator-payouts/creators/{creatorUserId:int}/mark-paid")]
     [HasPermission(Permissions.Admin.CreatorPayoutManage)]
     public async Task<ActionResult<ApiResponse<CreatorPayoutDto>>> MarkPaid(

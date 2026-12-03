@@ -130,17 +130,29 @@ public sealed class GrayZoneTests
         Assert.Null(h.Versions[0].Moderation.ModerationZone);
     }
 
-    [Fact]
-    public async Task BlockKeepsManualVersionUnavailableAndStickyHistory()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BlockKeepsManualVersionUnavailableAndStickyHistory(bool hasCheckpoint)
     {
         var (h, service) = Seed(true);
         await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
         var item = h.Items.Single(); item.Status = ModerationItemStatus.Claimed;
+        if (!hasCheckpoint)
+        {
+            item.Flags = "{}";
+            h.Versions[0].Moderation.GrayZoneFlags = "{\"sections\":[\"development\"]}";
+        }
         item.ClaimedByUserId = PublicStoryReviewHarness.ModeratorId; item.ClaimedAt = DateTime.UtcNow;
         await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Block", "Unsafe context", item.RowVersion), default);
         Assert.Equal(ModerationItemStatus.Blocked, item.Status);
+        Assert.Equal(ModerationZone.HardBlock, h.Versions[0].Moderation.ModerationZone);
         Assert.True(GrayZoneGate.IsBlocked(h.Stories[0], h.Versions[0]));
         Assert.True(h.Stories[0].EverGrayZone);
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.RecordAsync(
+            h.Stories[0].Id, h.Versions[0].Id, null, Assessment() with { Zone = ModerationZone.Safe }, true, default));
+        Assert.Equal("SAFETY_MODERATION_REQUIRED", error.Message);
+        Assert.True(GrayZoneGate.IsBlocked(h.Stories[0], h.Versions[0]));
     }
 
     private static (PublicStoryReviewHarness H, GrayZoneWorkflowService Service) Seed(bool parent)
@@ -256,7 +268,7 @@ public sealed class GrayZoneTests
     [InlineData("{}")]
     [InlineData("not-json")]
     [InlineData("null")]
-    public async Task SweepIgnoresMissingOrLegacyCheckpointAndContinues(string? flags)
+    public async Task SweepClosesObsoleteReviewWithoutCheckpointAndPreservesValidReview(string? flags)
     {
         var (h, service) = Seed(true);
         await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
@@ -270,10 +282,42 @@ public sealed class GrayZoneTests
             Status = ModerationItemStatus.Pending,
             Flags = flags
         });
-        h.Versions[0].IsCurrent = false;
         await service.CloseObsoleteAsync(default);
-        Assert.Equal(ModerationItemStatus.Closed, valid.Status);
-        Assert.Equal(ModerationItemStatus.Pending, h.Items[0].Status);
+        Assert.Equal(ModerationItemStatus.Pending, valid.Status);
+        Assert.Equal(ModerationItemStatus.Closed, h.Items[0].Status);
+    }
+
+    [Theory]
+    [InlineData(ModerationZone.Safe)]
+    [InlineData(ModerationZone.GrayZone)]
+    public async Task RescanReplacesOpenLegacyReviewWithoutCheckpoint(ModerationZone zone)
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        await service.RecordAsync(story.Id, version.Id, null, Assessment(), true, default);
+        var legacy = Assert.Single(h.Items);
+        legacy.Flags = "{}";
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"]}";
+
+        await service.CloseObsoleteAsync(default);
+        Assert.Equal(ModerationItemStatus.Pending, legacy.Status);
+
+        var waits = await service.RecordAsync(story.Id, version.Id, null, Assessment() with { Zone = zone }, true, default);
+
+        Assert.Equal(ModerationItemStatus.Closed, legacy.Status);
+        Assert.Equal("SOURCE_CANCELLED_OR_REPLACED", legacy.ClosedReason);
+        Assert.Equal(zone, version.Moderation.ModerationZone);
+        Assert.Equal(zone == ModerationZone.GrayZone, waits);
+        if (waits)
+        {
+            var replacement = Assert.Single(h.Items, item => item.Status == ModerationItemStatus.Pending);
+            Assert.Contains(Assessment().Fingerprint, replacement.Flags);
+        }
+        else
+        {
+            Assert.Single(h.Items);
+        }
     }
 
     [Fact]

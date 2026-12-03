@@ -27,6 +27,7 @@ public sealed partial class MediaGenerationServiceTests
     [Theory]
     [InlineData("MEDIA_CIRCUIT_OPEN")]
     [InlineData("MEDIA_PROVIDER_COOLDOWN")]
+    [InlineData("GEMINI_IMAGE_HTTP_429")]
     public async Task Deferred_tasks_keep_attempt_budget_and_existing_ready_images(string code)
     {
         var store = Seed();
@@ -101,6 +102,40 @@ public sealed partial class MediaGenerationServiceTests
         Assert.True(evaluator.SafetyFinished);
         Assert.Empty(storage.UploadedPaths);
         Assert.DoesNotContain(store.Items<MediaAsset>(), x => x.Status == MediaStatus.Ready);
+    }
+
+    private sealed class FlakyEvaluators : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
+    {
+        public int AlignmentCalls { get; private set; }
+        public int SafetyCalls { get; private set; }
+        public Task<MediaEvaluationResult> EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+            => ++AlignmentCalls == 1
+                ? Task.FromException<MediaEvaluationResult>(new TaskCanceledException("timed out", new TimeoutException()))
+                : Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Pass));
+        Task<MediaEvaluationResult> IMediaSafetyEvaluator.EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+            => ++SafetyCalls == 1
+                ? Task.FromException<MediaEvaluationResult>(new TransientMediaGenerationException("SAFETY_EVALUATOR_HTTP_503"))
+                : Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Pass));
+    }
+
+    [Fact]
+    public async Task Hung_or_transient_check_is_repeated_on_the_same_image_instead_of_regenerating()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A";
+        var image = new SwitchableImage();
+        var evaluator = new FlakyEvaluators();
+        var storage = new RecordingMediaStorage();
+        var service = Create(store, image: image, evaluator: evaluator, storage: storage);
+        await service.ProcessNextAsync();
+
+        Assert.True((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+
+        Assert.Equal(1, image.Calls);
+        Assert.Equal((2, 2), (evaluator.AlignmentCalls, evaluator.SafetyCalls));
+        var asset = Assert.Single(store.Items<MediaAsset>());
+        Assert.Equal((MediaStatus.Ready, ValidationStatus.Passed, 1), (asset.Status, asset.ValidationStatus, asset.AttemptCount));
+        Assert.Single(storage.UploadedPaths);
     }
 
     private sealed class TimedEvaluators : IMediaAlignmentEvaluator, IMediaSafetyEvaluator

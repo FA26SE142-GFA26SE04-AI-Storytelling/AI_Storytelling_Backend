@@ -442,6 +442,54 @@ public class ParentReadingFeedbackServiceTests
         ParentReadingFeedbackQueryDto? query = null) =>
         _sut.ListAsync(Parent, ReadingHarness.Child, query ?? new ParentReadingFeedbackQueryDto());
 
+    private ListeningInteraction Shown(int id, int sceneIndex, int age = 8, ListeningInteractionType type = ListeningInteractionType.Checkpoint)
+    {
+        var scene = _h.Scenes.FirstOrDefault(x => x.SceneIndex == sceneIndex) ?? _h.AddScene(sceneIndex, $"Scene {sceneIndex}");
+        var interaction = new ListeningInteraction
+        {
+            Id = id, StoryVersionId = ReadingHarness.Version, TargetAge = age, Type = type, StorySceneId = scene.Id,
+            AnchorOffset = scene.TextRangeEnd, Kind = CheckpointKind.Emotion, Prompt = $"Câu hỏi {id}", MatchFeedback = "Giỏi quá!"
+        };
+        _h.ListeningInteractions.Add(interaction);
+        _h.ListeningOptions.Add(new ListeningInteractionOption { Id = id * 10, ListeningInteractionId = id, SortOrder = 1, Text = "A", IsMatch = true });
+        _h.ListeningOptions.Add(new ListeningInteractionOption { Id = id * 10 + 1, ListeningInteractionId = id, SortOrder = 2, Text = "B" });
+        _h.AddListeningMedia(interaction);
+        return interaction;
+    }
+
+    [Fact]
+    public async Task ListAsync_ShownButNotAttempted_IsListedAsSkippedInStoryOrder()
+    {
+        _h.Children.Single(x => x.Id == ReadingHarness.Child).Age = 8;
+        var session = Done(DateTime.UtcNow);
+        Shown(2, sceneIndex: 1);
+        Shown(1, sceneIndex: 0);
+        Shown(3, sceneIndex: 2, type: ListeningInteractionType.WhatIf);
+        Shown(4, sceneIndex: 0, age: 6);                      // tuổi khác: bé không được hỏi
+        Shown(5, sceneIndex: 1).IsDeleted = true;             // đã xóa
+        _h.ListeningAttempts.Add(new ListeningInteractionAttempt { Id = 1, ReadingSessionId = session.Id, ListeningInteractionId = 2, IsMatch = true });
+
+        var row = Assert.Single((await List()).Items);
+
+        Assert.Equal([2], row.ListeningInteractions.Select(x => x.InteractionId));
+        Assert.Equal([1, 3], row.SkippedListeningInteractions.Select(x => x.InteractionId));
+        Assert.Equal([0, 2], row.SkippedListeningInteractions.Select(x => x.SceneIndex));
+        Assert.Equal("Câu hỏi 1", row.SkippedListeningInteractions[0].Prompt);
+        Assert.Equal("Checkpoint", row.SkippedListeningInteractions[0].Type);
+        Assert.True(row.SkippedListeningInteractions[0].Graded);
+        Assert.False(row.SkippedListeningInteractions[1].Graded);
+    }
+
+    [Fact]
+    public async Task ListAsync_SessionWithoutVersion_HasNoSkippedInteractions()
+    {
+        _h.Children.Single(x => x.Id == ReadingHarness.Child).Age = 8;
+        Shown(1, sceneIndex: 0);
+        Done(DateTime.UtcNow).StoryVersionId = null;
+
+        Assert.Empty(Assert.Single((await List()).Items).SkippedListeningInteractions);
+    }
+
     [Fact]
     public async Task ListAsync_PracticeResults_AreSeparateAndLimitedToTheirSession()
     {

@@ -2946,8 +2946,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<string>("AnswerText")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)");
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
 
                     b.Property<DateTime>("AttemptedAt")
                         .HasColumnType("timestamp with time zone");
@@ -3450,6 +3450,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("DecidedByUserId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("DecisionOutcome")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
                     b.Property<string>("DecisionReason")
                         .HasColumnType("text");
 
@@ -3534,8 +3538,14 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("StoryVersionId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("TargetVersionId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ViolatedPartsJson")
+                        .HasColumnType("jsonb");
 
                     b.Property<DateTime?>("WithdrawnAt")
                         .HasColumnType("timestamp with time zone");
@@ -3567,6 +3577,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasFilter("\"ItemType\" = 'StoryRating' AND \"Status\" IN ('Pending', 'Claimed') AND NOT \"IsDeleted\"");
 
                     b.HasIndex("StoryVersionId");
+
+                    b.HasIndex("TargetVersionId");
 
                     b.HasIndex("ClaimedByUserId", "Status");
 
@@ -5443,6 +5455,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<bool>("IdeaReuseAllowed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -5454,7 +5471,20 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
+                    b.Property<int?>("LatestIdeaReuseReviewId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("ListeningTargetAge")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ModerationOutcome")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("None");
+
+                    b.Property<int?>("ModerationTargetVersionId")
                         .HasColumnType("integer");
 
                     b.Property<string>("MoralLesson")
@@ -5474,6 +5504,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("ReadingLevel")
                         .HasColumnType("integer");
 
+                    b.Property<DateTime?>("RestoreDeadlineAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Scope")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -5485,6 +5518,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<int?>("SourceStoryId")
+                        .HasColumnType("integer");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -5498,12 +5534,28 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<string>("TrashKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime?>("TrashPurgeStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("TrashedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ViolatedPartsJson")
+                        .HasColumnType("jsonb");
 
                     b.Property<string>("VocabularyLevel")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<DateTime?>("WorkspaceRemovedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("WritingPurpose")
                         .HasMaxLength(30)
@@ -5513,9 +5565,20 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("ChildProfileId");
 
+                    b.HasIndex("LatestIdeaReuseReviewId");
+
+                    b.HasIndex("ModerationTargetVersionId");
+
+                    b.HasIndex("SourceStoryId");
+
                     b.HasIndex("AuthorUserId", "CreateOperationId")
                         .IsUnique()
                         .HasFilter("\"CreateOperationId\" IS NOT NULL");
+
+                    b.HasIndex("TrashedAt", "RestoreDeadlineAt")
+                        .HasFilter("\"TrashedAt\" IS NOT NULL AND \"WorkspaceRemovedAt\" IS NULL");
+
+                    b.HasIndex("AuthorUserId", "TrashedAt", "WorkspaceRemovedAt");
 
                     b.ToTable("stories", null, t =>
                         {
@@ -6102,6 +6165,67 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("story_generation_requests", (string)null);
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryIdeaReuseReview", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsAllowed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("NoBlockedSensitiveContent")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("NoCopyrightInfringement")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReviewedInputSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("ReviewerUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StoryGenerationRequestId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReviewerUserId");
+
+                    b.HasIndex("StoryGenerationRequestId");
+
+                    b.HasIndex("StoryId", "ReviewedAt")
+                        .IsDescending(false, true);
+
+                    b.ToTable("story_idea_reuse_reviews", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryRating", b =>
@@ -7220,6 +7344,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<int?>("RoleId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -7243,6 +7370,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("RoleId");
 
                     b.HasIndex("Username")
                         .IsUnique();
@@ -8351,6 +8480,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasForeignKey("StoryVersionId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryVersion", "TargetVersion")
+                        .WithMany()
+                        .HasForeignKey("TargetVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("ClaimedByUser");
 
                     b.Navigation("ContentReport");
@@ -8370,6 +8504,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("StoryRating");
 
                     b.Navigation("StoryVersion");
+
+                    b.Navigation("TargetVersion");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ModerationReviewView", b =>
@@ -8887,9 +9023,30 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasForeignKey("ChildProfileId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryIdeaReuseReview", "LatestIdeaReuseReview")
+                        .WithMany()
+                        .HasForeignKey("LatestIdeaReuseReviewId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryVersion", "ModerationTargetVersion")
+                        .WithMany()
+                        .HasForeignKey("ModerationTargetVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", "SourceStory")
+                        .WithMany()
+                        .HasForeignKey("SourceStoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.Navigation("Author");
 
                     b.Navigation("ChildProfile");
+
+                    b.Navigation("LatestIdeaReuseReview");
+
+                    b.Navigation("ModerationTargetVersion");
+
+                    b.Navigation("SourceStory");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryAssistanceStep", b =>
@@ -9058,6 +9215,33 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("Story");
 
                     b.Navigation("SubmittedByUser");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryIdeaReuseReview", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.UserAccount", "ReviewerUser")
+                        .WithMany()
+                        .HasForeignKey("ReviewerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryGenerationRequest", "StoryGenerationRequest")
+                        .WithMany()
+                        .HasForeignKey("StoryGenerationRequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ReviewerUser");
+
+                    b.Navigation("Story");
+
+                    b.Navigation("StoryGenerationRequest");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryRating", b =>
@@ -9548,6 +9732,16 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.UserAccount", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.Role", "AccessRole")
+                        .WithMany("Users")
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("AccessRole");
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.UserSubscription", b =>
                 {
                     b.HasOne("StoryPlatform.Domain.Entities.PaymentTransaction", "Payment")
@@ -9638,6 +9832,8 @@ namespace StoryPlatform.Infrastructure.Migrations
             modelBuilder.Entity("StoryPlatform.Domain.Entities.Role", b =>
                 {
                     b.Navigation("Permissions");
+
+                    b.Navigation("Users");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryVersion", b =>

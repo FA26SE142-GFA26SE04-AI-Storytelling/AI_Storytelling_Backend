@@ -19,6 +19,7 @@ public sealed record CreateCreatorDraftRequest : CreatorCommand
     public string? OutputMode { get; init; }
     [StringLength(50)] public string Genre { get; init; } = string.Empty;
     [Required] public string ExperienceMode { get; init; } = "reading";
+    [Range(1, int.MaxValue)] public int? SourceStoryId { get; init; }
 }
 
 /// <summary>Đặt tuổi cụ thể (6–10) của truyện, chỉ trong nhóm tuổi truyện đã được duyệt.</summary>
@@ -75,6 +76,74 @@ public sealed record CreatorDraftDto(int StoryId, int AuthorUserId, string Title
     public int? OpenItemId { get; init; }
     public string? OpenItemType { get; init; }
     public string? OpenItemStatus { get; init; }
+    public string ModerationOutcome { get; init; } = "None";
+    public int? TargetVersionId { get; init; }
+    public bool IsLocked { get; init; }
+    public bool IsArchived { get; init; }
+    public List<string> ViolatedParts { get; init; } = new();
+    public bool HasSavedInput { get; init; }
+    public bool CanReuseIdea { get; init; }
+    public bool CanMoveToTrash { get; init; }
+    public DateTime? TrashedAt { get; init; }
+    public DateTime? RestoreDeadlineAt { get; init; }
+
+    public bool Equals(CreatorDraftDto? other)
+    {
+        if (ReferenceEquals(this, other)) return true;
+        if (other is null) return false;
+        return StoryId == other.StoryId
+            && AuthorUserId == other.AuthorUserId
+            && Title == other.Title
+            && Description == other.Description
+            && Language == other.Language
+            && AgeBand == other.AgeBand
+            && Genre == other.Genre
+            && ExperienceMode == other.ExperienceMode
+            && AudienceRevision == other.AudienceRevision
+            && RevisionToken == other.RevisionToken
+            && SelectedVersionId == other.SelectedVersionId
+            && LastVersionNo == other.LastVersionNo
+            && CreatedAt == other.CreatedAt
+            && UpdatedAt == other.UpdatedAt
+            && Source == other.Source
+            && Status == other.Status
+            && CoverImageUrl == other.CoverImageUrl
+            && IsPublished == other.IsPublished
+            && ReviewStatus == other.ReviewStatus
+            && Age == other.Age
+            && ReadingLevel == other.ReadingLevel
+            && OutputMode == other.OutputMode
+            && OpenItemId == other.OpenItemId
+            && OpenItemType == other.OpenItemType
+            && OpenItemStatus == other.OpenItemStatus
+            && ModerationOutcome == other.ModerationOutcome
+            && TargetVersionId == other.TargetVersionId
+            && IsLocked == other.IsLocked
+            && IsArchived == other.IsArchived
+            && ViolatedParts.SequenceEqual(other.ViolatedParts)
+            && HasSavedInput == other.HasSavedInput
+            && CanReuseIdea == other.CanReuseIdea
+            && CanMoveToTrash == other.CanMoveToTrash
+            && TrashedAt == other.TrashedAt
+            && RestoreDeadlineAt == other.RestoreDeadlineAt;
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(StoryId);
+        hash.Add(AuthorUserId);
+        hash.Add(Title);
+        hash.Add(RevisionToken);
+        hash.Add(SelectedVersionId);
+        hash.Add(LastVersionNo);
+        hash.Add(Status);
+        hash.Add(IsPublished);
+        hash.Add(ModerationOutcome);
+        hash.Add(IsLocked);
+        hash.Add(ViolatedParts.Count);
+        return hash.ToHashCode();
+    }
 }
 
 public sealed record CreatorVersionDto(int VersionId, int StoryId, int VersionNo, int? BaseVersionId,

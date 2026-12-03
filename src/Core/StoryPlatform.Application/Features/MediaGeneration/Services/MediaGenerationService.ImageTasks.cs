@@ -320,8 +320,10 @@ public sealed partial class MediaGenerationService
 
     // An evaluator can also report an open circuit after an image was generated. That is
     // a real consumed generation attempt, not a request rejected before generation.
+    // A provider quota 429 before any image exists produced nothing either: wait out the
+    // provider cooldown without spending the asset's generation budget.
     private bool IsProviderDeferral(Exception error) => !_imageGenerationCompleted && error is TransientMediaGenerationException
-        { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" };
+        { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" or "GEMINI_IMAGE_HTTP_429" };
 
     private bool ShouldRetryGeneratedImage(Exception error, int attempts, bool deferred) =>
         !IsStale(error) && error is not (ForbiddenException or ConflictException or NotFoundException) &&

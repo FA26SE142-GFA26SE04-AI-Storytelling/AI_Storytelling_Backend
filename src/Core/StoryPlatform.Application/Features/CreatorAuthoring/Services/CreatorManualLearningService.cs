@@ -284,6 +284,7 @@ public sealed class CreatorManualLearningService(
     private async Task<(Story Story, StoryVersion Version, int TargetAge)> LoadDraftForMutationAsync(int userId, int storyId, CancellationToken ct)
     {
         var loaded = await LoadAsync(userId, storyId, ct);
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(loaded.Story);
         if (loaded.Story.Status != StoryStatus.Draft)
             throw new ConflictException("INVALID_STORY_STATUS");
         await CreatorPublicationGuard.EnsureWritableAsync(uow, storyId, loaded.Version.Id, ct, contentMutation: true);

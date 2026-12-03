@@ -12,7 +12,7 @@ public static class GenerationStoryAccess
     public static void EnsureSupported(Story story)
     {
         if (ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
-        if (story.IsDeleted || (story.Scope != StoryScope.Parent &&
+        if (story.IsDeleted || story.WorkspaceRemovedAt != null || (story.Scope != StoryScope.Parent &&
             (story.Scope != StoryScope.Creator || story.Source != StorySource.Ai || story.ChildProfileId != null)))
             throw new NotFoundException("Story", story.Id);
     }
@@ -28,6 +28,9 @@ public static class GenerationStoryAccess
             throw new ForbiddenException();
         return true;
     }
+
+    public static void EnsureCreatorWritable(Story story) =>
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
 
     public static void ValidateSnapshot(Story story, AIStoryInputContextSnapshot context)
     {

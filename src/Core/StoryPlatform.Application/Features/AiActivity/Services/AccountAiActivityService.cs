@@ -16,7 +16,9 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
     public async Task<AiGenerationCapacityDto> GetCapacityAsync(int accountUserId, CancellationToken cancellationToken = default)
     {
         var activeStories = await unitOfWork.Repository<Story>().FindAsync(
-            s => s.AuthorUserId == accountUserId && !s.IsDeleted && s.AiActivityMode != AiActivityMode.None,
+            s => s.AuthorUserId == accountUserId && !s.IsDeleted
+                 && s.TrashedAt == null && s.WorkspaceRemovedAt == null
+                 && s.AiActivityMode != AiActivityMode.None,
             cancellationToken: cancellationToken);
 
         var items = activeStories
@@ -40,7 +42,9 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
     public async Task EnsureCanAdmitNewStoryAsync(int accountUserId, CancellationToken cancellationToken = default)
     {
         var activeCount = await unitOfWork.Repository<Story>().CountAsync(
-            s => s.AuthorUserId == accountUserId && !s.IsDeleted && s.AiActivityMode != AiActivityMode.None,
+            s => s.AuthorUserId == accountUserId && !s.IsDeleted
+                 && s.TrashedAt == null && s.WorkspaceRemovedAt == null
+                 && s.AiActivityMode != AiActivityMode.None,
             cancellationToken);
 
         if (activeCount >= AiStoryConcurrencyLimits.MaxConcurrentStories)
@@ -122,7 +126,7 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
             return;
         }
 
-        if (story.IsDeleted || story.ArchivedAt.HasValue)
+        if (story.IsDeleted || story.ArchivedAt.HasValue || story.TrashedAt.HasValue || story.WorkspaceRemovedAt.HasValue)
         {
             Release(story);
             return;

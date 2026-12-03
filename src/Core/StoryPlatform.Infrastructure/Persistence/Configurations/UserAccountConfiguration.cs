@@ -58,6 +58,11 @@ public class UserAccountConfiguration : IEntityTypeConfiguration<UserAccount>
             .HasMaxLength(30)
             .IsRequired();
 
+        builder.HasOne(u => u.AccessRole)
+            .WithMany(r => r.Users)
+            .HasForeignKey(u => u.RoleId)
+            .OnDelete(DeleteBehavior.Restrict);
+
         builder.Property(u => u.Status)
             .HasConversion<string>()
             .HasMaxLength(30)

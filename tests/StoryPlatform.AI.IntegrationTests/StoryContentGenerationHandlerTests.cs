@@ -140,6 +140,27 @@ public sealed class StoryContentGenerationHandlerTests
     }
 
     [Fact]
+    public async Task Refinement_below_minimum_aims_inside_the_range_not_at_the_minimum_edge()
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"Start","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        var constraints = new GenerationConstraintsDto { MinimumWords = 1350, MaximumWords = 1650,
+            Readability = ContentReadabilityLimits.ForLevel(2, 60m) };
+        var generated = await new GenerateStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(
+            ValidRequest() with { Constraints = constraints, StoryParameters = ValidRequest().StoryParameters with { RequestedLength = 1500 } });
+        await new RefineStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(new()
+        {
+            RequestId = "repair-short", Story = generated.Story, AgeBand = "9-10", Language = "vi",
+            TargetLength = 1500, Constraints = constraints, Reasons = ["Length below lower limit"],
+            Feedback = new() { CurrentWordCount = 1348, TargetWords = 1500, MinimumWords = 1350,
+                MaximumWords = 1650, FailedGateCodes = ["CONTENT_LENGTH_INVALID"] }
+        });
+        Assert.Contains("Add approximately 152", llm.LastPrompt);
+        Assert.Contains("land at about 1550 units", llm.LastPrompt);
+    }
+
+    [Fact]
     public async Task Provider_retry_backoff_cannot_outlive_the_total_request_budget()
     {
         var error = new HttpRequestException("Rate limited", null, HttpStatusCode.TooManyRequests);

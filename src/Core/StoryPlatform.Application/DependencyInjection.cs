@@ -82,6 +82,7 @@ public static class DependencyInjection
         services.AddScoped<ICreatorAuthoringService, CreatorAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageService>();
+        services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryTrashService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageProcessor>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageReader>();
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualMediaService>();
@@ -142,6 +143,7 @@ public static class DependencyInjection
         services.AddScoped<IPublicStoryReviewService, PublicStoryReviewService>();
         services.AddScoped<IPublicStorySubmissionService, PublicStorySubmissionService>();
         services.AddScoped<ICreatorPublicationService, CreatorPublicationService>();
+        services.AddScoped<IStoryIdeaReuseService, StoryIdeaReuseService>();
         services.AddScoped<IReportableStoryResolver, ReportableStoryResolver>();
         services.AddScoped<IContentReportService, ContentReportService>();
         services.AddScoped<IContentReportReviewService, ContentReportReviewService>();
@@ -264,6 +266,8 @@ public static class DependencyInjection
         services.AddScoped<Features.Events.Interfaces.IEventResultsQueryService, Features.Events.Services.EventResultsQueryService>();
         services.AddScoped<Features.Events.Interfaces.IEventResultSweepService, Features.Events.Services.EventResultSweepService>();
         services.AddScoped<Features.Events.Interfaces.IEventIntegrationHooks, Features.Events.Services.EventIntegrationHooks>();
+        services.AddScoped<Features.CreatorAuthoring.Interfaces.ICreatorStoryTrashService, Features.CreatorAuthoring.Services.CreatorStoryTrashService>();
+        services.AddScoped<Features.CreatorAuthoring.Interfaces.IStoryTrashExpirationService, Features.CreatorAuthoring.Services.StoryTrashExpirationService>();
         services.TryAddScoped<IRealtimeActivityPublisher, NoOpRealtimeActivityPublisher>();
 
         return services;

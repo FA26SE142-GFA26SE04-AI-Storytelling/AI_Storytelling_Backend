@@ -25,6 +25,8 @@ public sealed class MediaGenerationOptions
     public int MaxConcurrentImagesPerStory { get; set; } = 2;
     public int IllustrationsPerSceneWithInteractions { get; set; } = 1;
     public bool ParallelImageEvaluation { get; set; } = true;
+    /// <summary>Tries per alignment/safety check of one generated image before the image attempt fails.</summary>
+    public int ImageEvaluationAttempts { get; set; } = 2;
 
     public CircuitBreakerConfig CircuitBreaker { get; set; } = new();
     public RateLimitConfig RateLimit { get; set; } = new();

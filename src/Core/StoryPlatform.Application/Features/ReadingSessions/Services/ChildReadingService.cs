@@ -417,36 +417,15 @@ public class ChildReadingService : IChildReadingService
         var version = await RequireSessionVersionAsync(session, ct);
         var versionId = version.Id;
         var parentPackage = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
-        var manifest = parentPackage is null ? null : JsonSerializer.Deserialize<ParentPackageManifest>(parentPackage.ManifestJson, ParentPackageContext.Json)!;
-        var allowedAssets = manifest?.MediaAssetIds.ToList() ?? [];
+        var manifest = ChildListeningCatalog.ManifestOf(parentPackage);
         var allowedWords = manifest?.VocabularyIds.ToList() ?? [];
-        var allowedListening = manifest?.ListeningIds.ToList() ?? [];
-
-        var scenes = (await _unitOfWork.Repository<StoryScene>().FindAsync(
-                scene => scene.StoryVersionId == versionId && !scene.IsDeleted, cancellationToken: ct))
-            .OrderBy(scene => scene.SceneIndex).ToList();
-        var sceneIds = scenes.Select(scene => scene.Id).ToList();
-        var segments = await _unitOfWork.Repository<StorySegment>().FindAsync(
-            segment => sceneIds.Contains(segment.StorySceneId) && !segment.IsDeleted, cancellationToken: ct);
-        var beats = await _unitOfWork.Repository<IllustrationBeat>().FindAsync(
-            beat => sceneIds.Contains(beat.StorySceneId) && !beat.IsDeleted, cancellationToken: ct);
-        var assets = (await _unitOfWork.Repository<MediaAsset>().FindAsync(
-            asset => asset.StoryVersionId == versionId && (parentPackage == null ? asset.ParentStoryPackageId == null : allowedAssets.Contains(asset.Id)) && asset.Status == MediaStatus.Ready && !asset.IsDeleted,
-            cancellationToken: ct))
-            .OrderByDescending(asset => asset.CompletedAt ?? asset.CreatedAt).ThenByDescending(asset => asset.Id).ToList();
+        var (scenes, segments, beats, assets, interactions, options) =
+            await ChildListeningCatalog.LoadAsync(_unitOfWork, session, versionId, manifest, ct);
         var vocabulary = await _unitOfWork.Repository<StoryVocabulary>().FindAsync(
             word => word.StoryVersionId == versionId && word.ParentStoryPackageId == session.ParentStoryPackageId && (parentPackage == null || allowedWords.Contains(word.Id)) && !word.IsDeleted, cancellationToken: ct);
-        if (parentPackage is not null) assets = assets.Select(x => ParentStoryPackageReader.ProxyAsset(x, session.FamilyConfirmationId!.Value)).ToList();
         var vocabularyAudio = parentPackage is not null ? assets.Where(x => x.Type == MediaType.VocabularyAudio && x.StoryVocabularyId.HasValue).ToDictionary(x => x.StoryVocabularyId!.Value, x => x.Url!) : await VocabularyAudioLookup.FindUrlsAsync(
             _unitOfWork, vocabulary.Select(word => word.Id).ToList(), ct);
-
-        var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
-            interaction => interaction.StoryVersionId == versionId && interaction.ParentStoryPackageId == session.ParentStoryPackageId && (parentPackage == null || allowedListening.Contains(interaction.Id)) && !interaction.IsDeleted, cancellationToken: ct);
-        var interactionIds = interactions.Select(interaction => interaction.Id).ToList();
-        IReadOnlyList<ListeningInteractionOption> options = interactionIds.Count == 0 ? [] :
-            await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(
-                option => interactionIds.Contains(option.ListeningInteractionId) && !option.IsDeleted, cancellationToken: ct);
-        IReadOnlyList<ListeningInteractionAttempt> attempts = interactionIds.Count == 0 ? [] :
+        IReadOnlyList<ListeningInteractionAttempt> attempts = interactions.Count == 0 ? [] :
             await _unitOfWork.Repository<ListeningInteractionAttempt>().FindAsync(
                 attempt => attempt.ReadingSessionId == sessionId && !attempt.IsDeleted && !attempt.IsSuperseded, cancellationToken: ct);
         var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);

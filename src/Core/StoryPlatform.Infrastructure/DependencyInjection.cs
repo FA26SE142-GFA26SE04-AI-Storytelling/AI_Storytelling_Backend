@@ -321,6 +321,9 @@ public static class DependencyInjection
         services.Configure<EventResultSweepWorkerOptions>(
             configuration.GetSection(EventResultSweepWorkerOptions.SectionName));
         services.AddHostedService<EventResultSweepWorker>();
+        services.Configure<StoryTrashExpirationWorkerOptions>(
+            configuration.GetSection(StoryTrashExpirationWorkerOptions.SectionName));
+        services.AddHostedService<StoryTrashExpirationWorker>();
 
         return services;
     }

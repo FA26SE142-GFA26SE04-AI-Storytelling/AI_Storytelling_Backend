@@ -212,6 +212,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (story.Source != StorySource.Ai || story.Status != StoryStatus.OutlineReview)
             {
                 throw new ConflictException("Chỉ Story AI đang ở trạng thái outline_review mới có thể retry sinh nội dung.");
@@ -377,9 +378,16 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             if (await DeferListeningAsync(job, claimedToken, exception, CancellationToken.None)) return true;
+            if (await DeferContentTimeoutAsync(job, claimedToken, exception, CancellationToken.None)) return true;
             var errorCode = PublicErrorCode(exception, job.Operation);
             // Provider exception messages may contain story text. Log only fixed codes and identifiers.
-            var validationCode = LearningValidationFeedback.Normalize(exception.Data["ValidationCode"] as string ?? exception.Message);
+            // Mã của tương tác nghe là mã cố định (CHAIN_*, PLAN_*...) nên log nguyên mã để biết luật nào trượt.
+            // Batch học liệu chạy song song và gói lỗi trong AggregateException; lấy lỗi bên trong để log đúng mã.
+            var inner = exception is AggregateException { InnerExceptions.Count: > 0 } aggregate ? aggregate.InnerExceptions[0] : exception;
+            var rawCode = inner.Data["ValidationCode"] as string ?? (inner is InvalidOperationException or System.Text.Json.JsonException ? inner.Message : null);
+            var validationCode = rawCode is not null && IsCode(rawCode)
+                ? rawCode
+                : LearningValidationFeedback.Normalize(rawCode ?? exception.Message);
             _logger.LogError("Generation job failed JobId={JobId} StoryId={StoryId} VersionId={VersionId} Operation={Operation} Attempt={Attempt} ErrorCode={ErrorCode} ValidationCode={ValidationCode} ItemIndex={ItemIndex} ExceptionType={ExceptionType}",
                 job.Id, job.StoryId, job.StoryVersionId ?? job.BaseStoryVersionId, job.Operation, job.AttemptNo,
                 IsCode(errorCode) ? errorCode : "UNCLASSIFIED_ERROR", validationCode,
@@ -387,6 +395,31 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             await _failureFinalizer.MarkFailedAsync(job.Id, claimedToken, errorCode, CancellationToken.None);
         }
         return true;
+    }
+
+    /// <summary>
+    /// Viết truyện dài (tuổi 9-10) có thể vượt ngân sách thời gian của một lượt. Bản nháp và số lần sửa đã lưu sau mỗi vòng,
+    /// nên lượt sau chạy tiếp từ bản nháp đó thay vì làm lại. Còn lượt thì tự xếp lại job, không bắt người dùng bấm Thử lại.
+    /// </summary>
+    private async Task<bool> DeferContentTimeoutAsync(StoryGenerationJob observed, string token, Exception error, CancellationToken ct)
+    {
+        if (observed.Operation != GenerationJobOperation.GenerateContent ||
+            error is not InvalidOperationException { Message: "CONTENT_GENERATION_TIMEOUT" }) return false;
+        return await InStoryTransactionAsync(observed.StoryId, async () =>
+        {
+            var job = await RequireClaimedJobAsync(observed.Id, token, ct);
+            if (job.AttemptNo >= job.MaxAttempts) return false;
+            job.Status = GenerationJobStatus.Pending;
+            job.ErrorCode = null;
+            job.NextAttemptAt = DateTime.UtcNow.AddSeconds(2);
+            job.LeaseExpiresAt = null;
+            _unitOfWork.Repository<StoryGenerationJob>().Update(job);
+            RotateToken(job);
+            _unitOfWork.Repository<StoryGenerationJob>().Update(job);
+            _logger.LogWarning("Content generation timed out; requeued JobId={JobId} StoryId={StoryId} Attempt={Attempt}/{MaxAttempts} ResumeFromCandidate={Resume}",
+                job.Id, job.StoryId, job.AttemptNo, job.MaxAttempts, job.StoryVersionId.HasValue && job.StoryVersionId != job.BaseStoryVersionId);
+            return true;
+        }, ct);
     }
 
     private async Task ProcessContentAsync(int jobId, string claimedToken, CancellationToken cancellationToken)
@@ -481,7 +514,12 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                         new StoryBlockParser().Parse(CanonicalStoryContent.Render(storyContent)).Count);
             }
             var quality = _qualityEvaluator.Evaluate(storyContent, ToOutline(handoff.BaseVersion), handoff.Input, handoff.Context);
-            if (quality.Safety.Passed)
+            // Bản nháp trượt cổng kiểm bằng code (độ dài, độ dễ đọc, bám dàn ý, từ vựng) và còn lượt viết lại thì chắc chắn
+            // không được dùng: bỏ qua chấm an toàn bằng AI và kiểm duyệt vùng xám để tiết kiệm thời gian. Bản có thể được
+            // promote (đã qua các cổng) và bản cuối cùng vẫn luôn được kiểm đầy đủ.
+            var refineWithoutAiChecks = quality.Safety.Passed && !quality.IsPassed &&
+                                        refinement < _maxRefinementAttempts && quality.RefinementReasons.Count > 0;
+            if (quality.Safety.Passed && !refineWithoutAiChecks)
             {
                 var semanticSafety = await _aiClient.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
                 {
@@ -526,7 +564,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 string.Join(',', new[] { quality.Length, quality.Readability, quality.Safety, quality.OutlineConsistency, quality.VocabularyCompliance }
                     .Where(x => !x.Passed).Select(x => x.ReasonCode)));
             GrayZoneAssessment? moderationResult = null;
-            if (_moderation?.IsConfigured == true && _grayZone is not null && quality.Safety.Passed)
+            if (_moderation?.IsConfigured == true && _grayZone is not null && quality.Safety.Passed && !refineWithoutAiChecks)
             {
                 var scan = new GrayZoneScan("phase3", handoff.Context.AgeBand, handoff.Context.Language,
                     GrayZoneEvaluator.TextParts(storyContent.Title, Flatten(storyContent)).Concat(

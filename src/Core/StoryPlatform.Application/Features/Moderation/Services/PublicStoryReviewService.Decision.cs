@@ -1,6 +1,7 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -21,7 +22,7 @@ public partial class PublicStoryReviewService
         else if (proposedIds.Any(id => !content.ProposedCategories.Any(category => category.Id == id && category.IsActive)))
             blockers.Add(Blocker(ApproveBlockerCodes.InactiveLabels, "Nhãn đề xuất không tồn tại hoặc không còn hoạt động."));
 
-        if (story.Status == StoryStatus.Rejected || story.ArchivedAt != null)
+        if (StoryModerationPolicy.IsRemovedAndLocked(story) || story.Status == StoryStatus.Rejected)
         {
             blockers.Add(Blocker(
                 ApproveBlockerCodes.StoryArchived,
@@ -114,6 +115,10 @@ public partial class PublicStoryReviewService
         {
             throw new ForbiddenException(ownContent.Message);
         }
+        if (StoryModerationPolicy.IsRemovedAndLocked(context.Story))
+        {
+            throw new ConflictException("STORY_REMOVED_AND_LOCKED", "STORY_REMOVED_AND_LOCKED");
+        }
         if (blockers.Count > 0)
         {
             throw new BadRequestException(
@@ -124,6 +129,10 @@ public partial class PublicStoryReviewService
             context,
             ModerationItemStatus.Approved,
             VersionReviewStatus.Approved,
+            StoryModerationOutcome.Approved,
+            violatedParts: [],
+            targetVersion: context.Version,
+            archiveReason: null,
             decisionKey: "approved",
             reason: null,
             feedbackJson: null,
@@ -153,10 +162,6 @@ public partial class PublicStoryReviewService
         }
 
         var requested = request.Parts ?? new List<ChangeRequestPartDto>();
-        if (requested.Count == 0)
-        {
-            throw new BadRequestException("Phải đánh dấu ít nhất một phần cần sửa.");
-        }
         if (requested.Count > PublicReviewRequirements.MaxChangeParts)
         {
             throw new BadRequestException(
@@ -165,9 +170,27 @@ public partial class PublicStoryReviewService
 
         var content = await LoadContentAsync(context.Version.Id, cancellationToken);
         var parts = requested.Select(part => NormalizeChangePart(part, content)).ToList();
+        var hasExplicitViolatedParts = request.ViolatedParts != null && request.ViolatedParts.Count > 0;
+        if (!hasExplicitViolatedParts && parts.Count == 0)
+        {
+            throw new BadRequestException("Phải đánh dấu ít nhất một phần cần sửa.");
+        }
+
+        var violatedParts = hasExplicitViolatedParts
+            ? StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true)
+            : StoryModerationParts.FromChangeParts(parts);
+        if (violatedParts.Count == 0)
+        {
+            throw new BadRequestException("MODERATION_DECISION_INVALID");
+        }
+
+        var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
         var feedbackJson = JsonSerializer.Serialize(new
         {
             generalNote,
+            outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+            violatedParts,
+            targetVersionId = targetVersion.Id,
             parts = parts.Select(part => new
             {
                 partType = part.PartType,
@@ -180,6 +203,10 @@ public partial class PublicStoryReviewService
             context,
             ModerationItemStatus.ChangesRequested,
             VersionReviewStatus.ChangesRequested,
+            StoryModerationOutcome.RequestEditAndResubmit,
+            violatedParts,
+            targetVersion,
+            archiveReason: null,
             decisionKey: "changes_requested",
             reason: generalNote,
             feedbackJson,
@@ -206,16 +233,56 @@ public partial class PublicStoryReviewService
                 $"Lý do tối đa {PublicReviewRequirements.MaxDecisionReasonLength} ký tự.");
         }
 
+        if (request.ArchiveReason.HasValue && request.ArchiveReason.Value is not (ArchivedReason.SafetyConcern
+            or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
+        {
+            throw new BadRequestException("MODERATION_DECISION_INVALID");
+        }
+
+        var archiveReason = request.ArchiveReason ?? ArchivedReason.Inappropriate;
+        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
+        var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
+        var feedbackJson = JsonSerializer.Serialize(new
+        {
+            reason,
+            outcome = StoryModerationOutcome.RemoveAndLock.ToString(),
+            violatedParts,
+            targetVersionId = targetVersion.Id,
+            archiveReason = archiveReason.ToString()
+        });
+
         return await DecideAsync(
             context,
             ModerationItemStatus.Rejected,
             VersionReviewStatus.Rejected,
+            StoryModerationOutcome.RemoveAndLock,
+            violatedParts,
+            targetVersion,
+            archiveReason,
             decisionKey: "rejected",
             reason,
-            feedbackJson: JsonSerializer.Serialize(new { reason }),
+            feedbackJson,
             publish: false,
             auditAction: "PublicStoryReviewRejected",
             cancellationToken);
+    }
+
+    private async Task<StoryVersion> ResolveTargetVersionAsync(
+        ReviewContext context, int? targetVersionId, CancellationToken cancellationToken)
+    {
+        if (!targetVersionId.HasValue || targetVersionId.Value == context.Version.Id)
+        {
+            return context.Version;
+        }
+
+        var target = await _unitOfWork.Repository<StoryVersion>()
+            .GetByIdAsync(targetVersionId.Value, cancellationToken);
+        if (target == null || target.IsDeleted || target.StoryId != context.Story.Id)
+        {
+            throw new BadRequestException("MODERATION_DECISION_INVALID");
+        }
+
+        return target;
     }
 
     private static ChangeRequestPartDto NormalizeChangePart(
@@ -264,6 +331,10 @@ public partial class PublicStoryReviewService
         ReviewContext context,
         ModerationItemStatus itemStatus,
         VersionReviewStatus versionStatus,
+        StoryModerationOutcome outcome,
+        List<string> violatedParts,
+        StoryVersion targetVersion,
+        ArchivedReason? archiveReason,
         string decisionKey,
         string? reason,
         string? feedbackJson,
@@ -275,6 +346,8 @@ public partial class PublicStoryReviewService
         var version = context.Version;
         var story = context.Story;
         var now = DateTime.UtcNow;
+        var wasPublished = story.IsPublished;
+        var serializedParts = StoryModerationParts.Serialize(violatedParts);
         List<int>? labelsBefore = null;
         List<int>? labelsAfter = null;
         var hasEventRepos = _unitOfWork.Repository<EventSubmission>() != null && _unitOfWork.Repository<Event>() != null;
@@ -331,6 +404,9 @@ public partial class PublicStoryReviewService
             item.DecidedByUserId = context.Actor.Id;
             item.DecidedAt = now;
             item.DecisionReason = reason;
+            item.DecisionOutcome = outcome.ToString();
+            item.ViolatedPartsJson = serializedParts;
+            item.TargetVersionId = targetVersion.Id;
             item.Feedback = feedbackJson;
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
@@ -340,6 +416,15 @@ public partial class PublicStoryReviewService
             version.Moderation.ReviewedAt = now;
             version.Moderation.ReviewFeedback = feedbackJson;
             _unitOfWork.Repository<StoryVersion>().Update(version);
+
+            if (targetVersion.Id != version.Id)
+            {
+                targetVersion.Moderation.ReviewStatus = versionStatus;
+                targetVersion.Moderation.ReviewedByUserId = context.Actor.Id;
+                targetVersion.Moderation.ReviewedAt = now;
+                targetVersion.Moderation.ReviewFeedback = feedbackJson;
+                _unitOfWork.Repository<StoryVersion>().Update(targetVersion);
+            }
 
             if (publish)
             {
@@ -357,7 +442,54 @@ public partial class PublicStoryReviewService
                 story.IsPublished = true;
                 story.PublishedAt ??= now;
                 story.ChildVisibleAt ??= now;
+                story.ModerationOutcome = StoryModerationOutcome.Approved;
+                story.ViolatedPartsJson = null;
+                story.ModerationTargetVersionId = version.Id;
                 _unitOfWork.Repository<Story>().Update(story);
+            }
+            else if (outcome == StoryModerationOutcome.RequestEditAndResubmit)
+            {
+                story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+                story.ViolatedPartsJson = serializedParts;
+                story.ModerationTargetVersionId = targetVersion.Id;
+                _unitOfWork.Repository<Story>().Update(story);
+            }
+            else if (outcome == StoryModerationOutcome.RemoveAndLock)
+            {
+                story.Status = StoryStatus.Rejected;
+                story.IsPublished = false;
+                story.ChildVisibleAt = null;
+                story.ArchivedAt ??= now;
+                story.ArchivedReason = archiveReason ?? story.ArchivedReason ?? ArchivedReason.Inappropriate;
+                story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+                story.ViolatedPartsJson = serializedParts;
+                story.ModerationTargetVersionId = targetVersion.Id;
+                story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
+                _unitOfWork.Repository<Story>().Update(story);
+
+                await CloseOtherOpenPublicReviewItemsAsync(story.Id, item.Id, now, cancellationToken);
+                if (_aiActivity != null)
+                {
+                    await _aiActivity.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, cancellationToken);
+                }
+                else if (story.AiActivityMode != AiActivityMode.None)
+                {
+                    story.AiActivityMode = AiActivityMode.None;
+                    story.AiActivityStartedAt = null;
+                    _unitOfWork.Repository<Story>().Update(story);
+                }
+
+                if (wasPublished && _archiveConsequences != null)
+                {
+                    await _archiveConsequences.ApplyAsync(
+                        new StoryArchiveContext(
+                            story,
+                            story.ArchivedReason.Value,
+                            context.Actor.Id,
+                            now,
+                            null),
+                        cancellationToken);
+                }
             }
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -382,6 +514,9 @@ public partial class PublicStoryReviewService
                 afterState: new
                 {
                     status = itemStatus.ToString(),
+                    outcome = outcome.ToString(),
+                    violatedParts,
+                    targetVersionId = targetVersion.Id,
                     storyId = story.Id,
                     storyVersionId = version.Id,
                     reason,
@@ -389,7 +524,7 @@ public partial class PublicStoryReviewService
                 },
                 cancellationToken);
 
-            await NotifySubmitterAsync(context, decisionKey, reason, cancellationToken);
+            await NotifySubmitterAsync(context, decisionKey, outcome, violatedParts, targetVersion.Id, reason, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -418,6 +553,12 @@ public partial class PublicStoryReviewService
                     new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_published", story.Id, story.Id, null, context.Actor.Id),
                     cancellationToken);
             }
+            else if (wasPublished && outcome == StoryModerationOutcome.RemoveAndLock)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_archived", story.Id, story.Id, null, context.Actor.Id),
+                    cancellationToken);
+            }
             if (hasEventRepos && await _unitOfWork.Repository<EventSubmission>().ExistsAsync(
                     s => !s.IsDeleted && s.StoryId == story.Id
                          && (s.LockedStoryVersionId == version.Id || s.CurrentStoryVersionId == version.Id),
@@ -436,13 +577,68 @@ public partial class PublicStoryReviewService
             StoryId = story.Id,
             StoryVersionId = version.Id,
             StoryPublished = story.IsPublished,
-            DecidedAt = now
+            DecidedAt = now,
+            ModerationOutcome = outcome.ToString(),
+            ViolatedParts = violatedParts,
+            TargetVersionId = targetVersion.Id
         };
+    }
+
+    private async Task CloseOtherOpenPublicReviewItemsAsync(
+        int storyId, int decidedItemId, DateTime now, CancellationToken cancellationToken)
+    {
+        var itemRepository = _unitOfWork.Repository<ModerationItem>();
+        var open = await itemRepository.FindAsync(
+            x => x.ItemType == ModerationItemType.PublicStoryReview
+                 && x.StoryId == storyId
+                 && x.Id != decidedItemId
+                 && !x.IsDeleted
+                 && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed),
+            cancellationToken: cancellationToken);
+        foreach (var candidate in open)
+        {
+            var other = await itemRepository.GetByIdAsync(candidate.Id, cancellationToken);
+            if (other == null || other.IsDeleted
+                || other.Status is not (ModerationItemStatus.Pending or ModerationItemStatus.Claimed))
+            {
+                continue;
+            }
+
+            if (other.Status == ModerationItemStatus.Pending)
+            {
+                other.Status = ModerationItemStatus.Withdrawn;
+                other.WithdrawnAt = now;
+            }
+            else
+            {
+                other.Status = ModerationItemStatus.Closed;
+                other.DecidedAt = now;
+                other.ClosedReason = "story_archived";
+            }
+
+            other.RowVersion += 1;
+            itemRepository.Update(other);
+
+            if (other.StoryVersionId.HasValue)
+            {
+                var ver = await _unitOfWork.Repository<StoryVersion>()
+                    .GetByIdAsync(other.StoryVersionId.Value, cancellationToken);
+                if (ver != null && ver.Moderation.ReviewStatus == VersionReviewStatus.Pending)
+                {
+                    ver.Moderation.ReviewStatus = VersionReviewStatus.None;
+                    ver.Moderation.ReviewSubmittedAt = null;
+                    _unitOfWork.Repository<StoryVersion>().Update(ver);
+                }
+            }
+        }
     }
 
     private async Task NotifySubmitterAsync(
         ReviewContext context,
         string decisionKey,
+        StoryModerationOutcome outcome,
+        List<string> violatedParts,
+        int targetVersionId,
         string? reason,
         CancellationToken cancellationToken)
     {
@@ -465,8 +661,11 @@ public partial class PublicStoryReviewService
             itemType = ModerationItemType.PublicStoryReview.ToString(),
             storyId = context.Story.Id,
             storyVersionId = context.Version.Id,
+            targetVersionId,
             storyTitle = context.Story.Title,
             decision = decisionKey,
+            outcome = outcome.ToString(),
+            violatedParts,
             reason
         });
         await _notificationService.CreateAsync(

@@ -46,6 +46,43 @@ public sealed class PermissionCatalogSeederTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Seeder_links_existing_users_to_their_role_by_enum_name()
+    {
+        _db.Set<UserAccount>().Add(new UserAccount
+        {
+            Username = "mod1", Email = "mod1@example.com", PasswordHash = "x", FullName = "Mod", Role = StoryPlatform.Domain.Enums.UserRole.Moderator
+        });
+        await _db.SaveChangesAsync(); // bảng roles còn trống → RoleId chưa điền
+        Assert.Null(await _db.Set<UserAccount>().Select(u => u.RoleId).SingleAsync());
+        _db.ChangeTracker.Clear();
+
+        await SeedAsync();
+
+        var user = await _db.Set<UserAccount>().AsNoTracking().Include(u => u.AccessRole).SingleAsync();
+        Assert.Equal(RoleCodes.Moderator, user.AccessRole!.Code);
+    }
+
+    [Fact]
+    public async Task Saving_a_user_syncs_RoleId_when_the_enum_role_changes()
+    {
+        await SeedAsync();
+        var user = new UserAccount
+        {
+            Username = "u1", Email = "u1@example.com", PasswordHash = "x", FullName = "U", Role = StoryPlatform.Domain.Enums.UserRole.User
+        };
+        _db.Set<UserAccount>().Add(user);
+        await _db.SaveChangesAsync();
+        var userRoleId = await _db.Set<Role>().Where(r => r.Code == RoleCodes.User).Select(r => r.Id).SingleAsync();
+        Assert.Equal(userRoleId, user.RoleId);
+
+        user.Role = StoryPlatform.Domain.Enums.UserRole.Administrator;
+        await _db.SaveChangesAsync();
+
+        var adminRoleId = await _db.Set<Role>().Where(r => r.Code == RoleCodes.Administrator).Select(r => r.Id).SingleAsync();
+        Assert.Equal(adminRoleId, user.RoleId);
+    }
+
+    [Fact]
     public async Task Second_run_adds_nothing()
     {
         await SeedAsync();

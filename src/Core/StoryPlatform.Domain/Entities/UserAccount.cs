@@ -16,6 +16,14 @@ public class UserAccount : BaseEntity
     public string? PhoneNumber { get; set; }
     public string? AvatarUrl { get; set; }
     public UserRole Role { get; set; } = UserRole.User;
+
+    /// <summary>
+    /// Role trong bảng phân quyền (<c>roles</c>) tương ứng với <see cref="Role"/>; N tài khoản - 1 role. Cột enum
+    /// <see cref="Role"/> vẫn là nguồn gốc (claim JWT), <c>RoleId</c> được đồng bộ theo <c>Role.ToString() == roles.Code</c>
+    /// khi lưu; null nếu bảng roles chưa được seed.
+    /// </summary>
+    public int? RoleId { get; set; }
+    public virtual Role? AccessRole { get; set; }
     public AccountStatus Status { get; set; } = AccountStatus.Registered;
     public string? ResetTokenHash { get; set; }
     public DateTime? ResetTokenExpiresAt { get; set; }

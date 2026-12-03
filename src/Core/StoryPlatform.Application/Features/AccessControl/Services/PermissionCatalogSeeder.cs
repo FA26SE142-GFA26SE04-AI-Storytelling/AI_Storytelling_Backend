@@ -75,6 +75,17 @@ public sealed class PermissionCatalogSeeder(IUnitOfWork uow)
 
         await uow.SaveChangesAsync(ct);
 
+        // Tài khoản tạo trước khi bảng roles được seed (hoặc trước migration RoleId) chưa có RoleId: nối theo tên enum Role.
+        var roleIdByCode = roles.ToDictionary(r => r.Code, r => r.Id, StringComparer.Ordinal);
+        var userRepo = uow.Repository<UserAccount>();
+        foreach (var user in await userRepo.FindAsync(u => u.RoleId == null, cancellationToken: ct))
+        {
+            if (!roleIdByCode.TryGetValue(user.Role.ToString(), out var roleId)) continue;
+            user.RoleId = roleId;
+            userRepo.Update(user);
+            changes++;
+        }
+
         var linkRepo = uow.Repository<RolePermission>();
         var rolesWithLinks = (await linkRepo.GetAllAsync(ct)).Select(x => x.RoleId).ToHashSet();
         foreach (var role in roles.Where(r => !rolesWithLinks.Contains(r.Id) && DefaultRolePermissions.Map.ContainsKey(r.Code)))

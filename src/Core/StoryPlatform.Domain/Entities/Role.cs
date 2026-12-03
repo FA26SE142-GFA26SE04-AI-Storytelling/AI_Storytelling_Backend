@@ -13,4 +13,7 @@ public class Role : BaseEntity
     public bool IsSystem { get; set; }
 
     public virtual ICollection<RolePermission> Permissions { get; set; } = new List<RolePermission>();
+
+    /// <summary>Các tài khoản đang giữ role này (N-1 từ <see cref="UserAccount"/>).</summary>
+    public virtual ICollection<UserAccount> Users { get; set; } = new List<UserAccount>();
 }

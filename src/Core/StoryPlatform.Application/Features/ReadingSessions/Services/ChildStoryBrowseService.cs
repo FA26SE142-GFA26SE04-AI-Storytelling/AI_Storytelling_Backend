@@ -14,15 +14,19 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
 {
     private const string MineSource = "mine";
     private const string LibrarySource = "library";
+    private const string ReadingSource = "reading";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IChildRoadmapEligibility _eligibility;
     private readonly IStoryCoverResolver? _covers;
+    private readonly IChildStoryProgressReader? _progress;
     private readonly StoryPlatform.Application.Features.ChildProfiles.Safety.Interfaces.IChildFeatureService? _childFeatures;
 
     public ChildStoryBrowseService(IUnitOfWork unitOfWork, IChildRoadmapEligibility eligibility, IStoryCoverResolver? covers = null,
-        StoryPlatform.Application.Features.ChildProfiles.Safety.Interfaces.IChildFeatureService? childFeatures = null)
+        StoryPlatform.Application.Features.ChildProfiles.Safety.Interfaces.IChildFeatureService? childFeatures = null,
+        IChildStoryProgressReader? progress = null)
     {
+        _progress = progress;
         _childFeatures = childFeatures;
         _unitOfWork = unitOfWork;
         _eligibility = eligibility;
@@ -61,6 +65,17 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
                 || item.Status == ChildRoadmapItemStatus.Completed), cancellationToken: cancellationToken);
         // List, không phải mảng: EF Core trên .NET 10 không dịch được int[].Contains (thành ReadOnlySpan) trong biểu thức truy vấn nên trả 500.
         var selectedIds = selected.Select(item => item.StoryId).Distinct().ToList();
+        // Kệ "Đọc dở": truyện có phiên đọc mới nhất chưa Completed. Null = không lọc (nguồn khác).
+        List<int>? readingIds = null;
+        if (source == ReadingSource)
+        {
+            var sessions = await _unitOfWork.Repository<ReadingSession>().FindAsync(
+                session => session.ChildProfileId == childProfileId && !session.IsDeleted, cancellationToken: cancellationToken);
+            readingIds = sessions.GroupBy(session => session.StoryId)
+                .Where(group => group.OrderByDescending(session => session.StartedAt).ThenByDescending(session => session.Id)
+                    .First().Status != SessionStatus.Completed)
+                .Select(group => group.Key).ToList();
+        }
 
         var (rows, total) = await _unitOfWork.Repository<Story>().GetPagedAsync(
             pageIndex,
@@ -68,15 +83,20 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
             story => !story.IsDeleted
                      && story.Status == StoryStatus.Ready
                      && story.ArchivedAt == null
+                     && (readingIds == null || readingIds.Contains(story.Id))
                      && ((wantMine && ((story.Scope == StoryScope.Parent && story.ChildProfileId == childProfileId) || selectedIds.Contains(story.Id)))
                          || (wantLibrary && story.Scope == StoryScope.Creator && story.IsPublished
                              && (childAge != null && story.TargetAge != null ? story.TargetAge == childAge : story.AgeBand == age)))
                      && (search == null || search == string.Empty
                          || (story.Title != null && story.Title.ToLower().Contains(search))),
+            // shortcut: kệ Đọc dở xếp theo ngày tạo truyện, chưa theo lần đọc gần nhất; đổi khi cần
             orderBy: stories => stories.OrderByDescending(story => story.CreatedAt).ThenByDescending(story => story.Id),
             cancellationToken: cancellationToken);
 
         var cover = _covers is null ? null : await _covers.ResolveAsync(rows.Select(row => row.CoverImageUrl), cancellationToken);
+        var progress = _progress is null || rows.Count == 0
+            ? new Dictionary<int, ChildStoryProgressDto>()
+            : await _progress.ReadAsync(childProfileId, rows.Select(row => row.Id).ToList(), cancellationToken);
         var items = new List<ChildStoryItemDto>();
         foreach (var story in rows)
         {
@@ -85,13 +105,19 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
                 continue;
             }
 
+            progress.TryGetValue(story.Id, out var read);
+
             items.Add(new ChildStoryItemDto
             {
                 StoryId = story.Id,
                 Title = story.Title ?? string.Empty,
                 CoverImageUrl = cover is null ? story.CoverImageUrl : cover(story.CoverImageUrl),
                 Description = story.Description,
-                Source = story.Scope == StoryScope.Parent || selectedIds.Contains(story.Id) ? MineSource : LibrarySource
+                Source = story.Scope == StoryScope.Parent || selectedIds.Contains(story.Id) ? MineSource : LibrarySource,
+                InProgress = read?.InProgress ?? false,
+                LastPage = read?.LastPage,
+                TotalPages = read?.TotalPages,
+                CompletionPercent = read?.CompletionPercent
             });
         }
 

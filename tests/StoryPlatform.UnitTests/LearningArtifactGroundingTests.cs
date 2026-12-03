@@ -159,6 +159,28 @@ public sealed class LearningArtifactGroundingTests
             [new(term, "Nghĩa") { SourceQuote = quote }], Spec, "Insufficient source material"));
     }
     [Fact]
+    public void VocabularyDropsOnlyTheItemWithInventedEvidenceAndKeepsTheGroundedOnes()
+    {
+        var items = LearningArtifactGrounding.Vocabulary(Story,
+            [new("kiên nhẫn", "Không bỏ cuộc ngay") { SourceQuote = "Na kiên nhẫn sửa xe." },
+             new("bánh", "Món ăn") { SourceQuote = "Nam ăn bánh ngọt." }],
+            Spec, "Some terms lacked exact evidence");
+        var kept = Assert.Single(items);
+        Assert.Equal("kiên nhẫn", kept.Term);
+        Assert.Equal("Na kiên nhẫn sửa xe.", kept.SourceQuote);
+    }
+
+    [Fact]
+    public void VocabularyDropsAnUngroundedExampleButKeepsTheTerm()
+    {
+        var kept = Assert.Single(LearningArtifactGrounding.Vocabulary(Story,
+            [new("kiên nhẫn", "Không bỏ cuộc ngay") { SourceQuote = "Na kiên nhẫn sửa xe.", Example = "Bé kiên nhẫn xếp hình." }],
+            Spec, "Only one suitable term for this objective"));
+        Assert.Null(kept.Example);
+        Assert.Equal("Na kiên nhẫn sửa xe.", kept.SourceQuote);
+    }
+
+    [Fact]
     public void ShortfallIsAllowedOnlyWithAReasonAndGroundedDistinctTerms()
     {
         GeneratedVocabularyItemDto[] items = [new("kiên nhẫn", "Không bỏ cuộc ngay") { SourceQuote = "Na kiên nhẫn sửa xe." }];

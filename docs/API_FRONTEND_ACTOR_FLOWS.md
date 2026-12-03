@@ -530,7 +530,7 @@ Nguồn: [StoryRatingModerationService](../src/Core/StoryPlatform.Application/Fe
 - **Danh mục:** GET list/detail → POST tạo → PUT sửa → DELETE theo guard; defaultBlockedAgeBands ảnh hưởng preset.
 - **Quota:** GET/POST /TokenQuota/config, scope System/Personal/Child; không gửi User tự chế. Quota trẻ GET /TokenQuota/child/{id} theo quyền.
 - **Báo cáo:** POST /BusinessReport/generate → /{reportId}/publish → GET latest-published. Generate/publish chỉ Admin; latest cho người lớn xác thực.
-- **Thống kê (AD2):** 5 API GET /AdminStatistics/{revenue|users|content|creators|credits}, mỗi tab một lần gọi. Xem AD2.
+- **Thống kê (AD2):** 5 API GET /AdminStatistics/{overview|learning|ai-safety|revenue|creators}, mỗi tab một lần gọi, cùng GET /AdminStatistics/meta. Xem AD2.
 - **Đối soát:** GET /Payment/mismatched → xác minh → POST /transactions/{id}/mark-paid. Local badge không chứng minh đã đối soát.
 - **Kiểm duyệt:** MO1–MO10 theo guard từng luồng; không bỏ cấm tự duyệt/eligibility. Admin không được suy có quyền tạo/sửa RoadmapTemplate hoặc tạo PublishedContentReview review-item khi action chỉ cho Moderator. Admin không xử lý report nội dung (ContentReportReview 403) và không claim mục ContentReport.
 - **Hướng dẫn sáng tác:** MO10; Administrator và Moderator cùng quản lý bản nháp và phát hành bộ hướng dẫn cho Parent.
@@ -545,15 +545,19 @@ Administrator không xử lý report nội dung: ContentReportReview chỉ cho M
 
 ### AD2. Thống kê theo kỳ có bộ lọc
 
-**Quyền:** quyền `report.business.view`. Không có quyền thì nhận 403, chưa đăng nhập thì nhận 401. Spec: `docs/superpowers/specs/2026-12-01-admin-statistics-design.md`.
+**Quyền:** quyền `report.business.view`. Không có quyền thì nhận 403, chưa đăng nhập thì nhận 401. Spec: `docs/superpowers/specs/2026-12-02-admin-statistics-v2-design.md` (phần chung kế thừa `2026-12-01-admin-statistics-design.md`).
 
-| Tab | Route | Bộ lọc riêng (query, mảng gửi lặp tên) |
-|---|---|---|
-| Doanh thu | GET /api/v1/AdminStatistics/revenue | `planIds`, `planTypes`, `statuses`, `confirmation` (All/Auto/Manual) |
-| Người dùng | GET /api/v1/AdminStatistics/users | `accountStatuses`, `purchase` (All/Buyer/NonBuyer) |
-| Nội dung | GET /api/v1/AdminStatistics/content | `storyStatuses` (Draft/InReview/Approved/Rejected), `categoryIds`, `sources`, `scopes` |
-| Nhà sáng tạo | GET /api/v1/AdminStatistics/creators | `tiers` (Standard/Partner), `statuses`, `search`, `sortBy`, `sortDir`, `pageIndex`, `pageSize` (≤ 100) |
-| Lượt AI | GET /api/v1/AdminStatistics/credits | `sources` (CreditSource) |
+| Tab | Route | Bộ lọc riêng (query, mảng gửi lặp tên) | Trả thêm |
+|---|---|---|---|
+| Toàn cảnh | GET /api/v1/AdminStatistics/overview | không có | `funnel` (registered, childCreated, childRead, paid) |
+| Bé học tập | GET /api/v1/AdminStatistics/learning | `ageBands` (AgeBand), `storySources` (Ai/Manual) | `byAgeBand`, `byFeeling`, `quizScoreBands`, `topStories` |
+| AI & an toàn | GET /api/v1/AdminStatistics/ai-safety | `scopes` (Parent/Creator) | `pipeline` (5 bước), `byReportReason`, `byReviewOutcome`, `byAgeBand` |
+| Doanh thu | GET /api/v1/AdminStatistics/revenue | `planIds`, `planTypes` | `byPlan`, `byPlanType`, `planOptions` |
+| Nhà sáng tạo | GET /api/v1/AdminStatistics/creators | `tiers` (Standard/Partner), `statuses`, `search`, `sortBy`, `sortDir`, `pageIndex`, `pageSize` (≤ 100) | `creators` (phân trang), `byTier`, `creditsUsedBySource` |
+
+**Mốc dữ liệu:** GET /api/v1/AdminStatistics/meta (không tham số) trả `{ dataStartDate, today }` dạng `yyyy-MM-dd`. Frontend dùng cho kỳ "Toàn thời gian": `from = max(dataStartDate, today − 730 ngày)`.
+
+Các route cũ `users`, `content`, `credits` đã bỏ (404).
 
 **Tham số chung**
 
@@ -576,15 +580,19 @@ Mọi tab có chung các trường sau:
 - `summary`: map tên chỉ số → `{ value, previous, changePercent }`.
   - `changePercent` là null khi kỳ trước bằng 0. Frontend hiện "mới".
   - `activeCreators` và `favorites` của tab Nhà sáng tạo luôn có `previous` null.
-- `series`: mỗi điểm là `{ bucketStart, bucketEnd, values }`. Trả đủ mọi điểm, kể cả điểm có giá trị 0.
+- `series`: mỗi điểm là `{ bucketStart, bucketEnd, values }`. Trả đủ mọi điểm, kể cả điểm có giá trị 0. Tập khoá của `values` theo từng tab (spec mục 5); khoá chỉ tính được cho cả kỳ (`creatorFund`, `publishedStories`…) không có trong `series`.
+- `previousSeries`: chỉ có khi `compare=true`, chia kỳ trước theo cùng `groupBy`. Số điểm có thể lệch 1 so với `series`; ghép theo thứ tự điểm.
+- `funnel` / `pipeline`: danh sách `{ key, label, value }`, nhãn tiếng Việt.
 
-Tab Doanh thu và tab Nội dung trả thêm `planOptions` / `categoryOptions` dạng `{ id, name, type, isActive }`. Frontend dùng danh sách này để dựng ô lọc, không cần quyền gọi API gói hay API danh mục.
+Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. Frontend dùng danh sách này để dựng ô lọc, không cần quyền gọi API gói.
 
 **Lưu ý khi tích hợp**
 
 - Mỗi lần đổi bộ lọc chỉ gọi một API. Huỷ request cũ khi có request mới.
-- Khi `statuses` của tab Doanh thu không có `Paid`, doanh thu trả 0 kèm `revenueExcludedByStatusFilter: true`.
-- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai.
+- Cùng một khái niệm cho ra cùng một số ở mọi tab (ví dụ `completedReadings`, `activeChildren` của `overview` và `learning`).
+- Tham số cũ `statuses`, `confirmation` của tab Doanh thu bị bỏ qua (vẫn 200).
+- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
+- Khối "Cần xử lý" ở frontend lấy từ các API của `adminTodo`, không thuộc AdminStatistics.
 - Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 
 <a id="he-thong"></a>

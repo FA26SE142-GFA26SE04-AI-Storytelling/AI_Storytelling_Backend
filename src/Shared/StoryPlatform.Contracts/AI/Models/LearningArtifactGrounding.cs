@@ -72,17 +72,36 @@ public static partial class LearningArtifactGrounding
         var source = Canonical(story);
         var seen = new HashSet<string>();
         var repaired = new List<GeneratedVocabularyItemDto>(items.Count);
+        string? firstFailure = null;
+        // Một từ có dẫn chứng không kiểm chứng được chỉ loại riêng từ đó, không loại cả batch: batch lớn (tuổi 9-10, 18 từ)
+        // gần như luôn có một câu trích lệch, và retry chỉ đặt cược lại. Từ nào được giữ vẫn phải có dẫn chứng nguyên văn.
         foreach (var item in items)
         {
-            if (item is null || string.IsNullOrWhiteSpace(item.Term) || !seen.Add(Key(item.Term)) || item.Term.Length is < 1 or > 150 || string.IsNullOrWhiteSpace(item.Definition) ||
-                !ContainsTerm(source, item.Term)) throw new JsonException("VOCABULARY_NOT_GROUNDED_OR_DUPLICATE");
-            var quote = Repair(source, item.SourceQuote, "LEARNING_EVIDENCE_NOT_IN_STORY");
-            if (!ContainsTerm(quote, item.Term)) throw new JsonException("VOCABULARY_EVIDENCE_MISMATCH");
+            // Từ trùng là dấu hiệu độn cho đủ số lượng: vẫn loại cả batch như trước.
+            if (item is not null && !string.IsNullOrWhiteSpace(item.Term) && !seen.Add(Key(item.Term)))
+                throw new JsonException("VOCABULARY_NOT_GROUNDED_OR_DUPLICATE");
+            if (item is null || string.IsNullOrWhiteSpace(item.Term) || item.Term.Length is < 1 or > 150 || string.IsNullOrWhiteSpace(item.Definition) ||
+                !ContainsTerm(source, item.Term)) { firstFailure ??= "VOCABULARY_NOT_GROUNDED_OR_DUPLICATE"; continue; }
+            if (!TryRepair(source, item.SourceQuote, out var quote))
+            { firstFailure ??= NotInStoryReason(source, item.SourceQuote); continue; }
+            if (!ContainsTerm(quote, item.Term)) { firstFailure ??= "VOCABULARY_EVIDENCE_MISMATCH"; continue; }
+            // Câu ví dụ không bắt buộc: không khớp nguyên văn thì bỏ ví dụ, không bịa nội dung cho trẻ.
             var example = string.IsNullOrEmpty(item.Example) ? item.Example
-                : Repair(source, item.Example, "LEARNING_EVIDENCE_NOT_IN_STORY");
+                : TryRepair(source, item.Example, out var verified) ? verified : null;
             repaired.Add(item with { SourceQuote = quote, Example = example });
         }
+        if (repaired.Count == 0 && firstFailure is not null) throw new JsonException(firstFailure);
         return repaired;
+    }
+
+    private static bool TryRepair(string source, string? quote, out string repaired)
+    {
+        repaired = "";
+        if (string.IsNullOrWhiteSpace(quote) || quote.Length > MaxQuoteLength) return false;
+        if (source.IndexOf(quote, StringComparison.Ordinal) >= 0) { repaired = quote; return true; }
+        if (!TryAnchor(source, quote, out var range)) return false;
+        repaired = source[range.Start..range.End];
+        return true;
     }
 
     public static IReadOnlyList<QuizItemDto> Quiz(StoryContentDto story, IReadOnlyList<QuizItemDto> items, LearningBatchSpec spec, string reason,

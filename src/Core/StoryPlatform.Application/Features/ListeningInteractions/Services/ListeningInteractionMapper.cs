@@ -72,11 +72,13 @@ public static class ListeningInteractionMapper
                     break;
                 case ListeningInteractionType.LogicPuzzle:
                 case ListeningInteractionType.CompareTable:
-                case ListeningInteractionType.ConsequenceChain:
                 case ListeningInteractionType.ParallelTracks:
                     if (!string.IsNullOrWhiteSpace(item.SourceQuote)) item = LocateBeforeAnchor(item, i, content, anchor.EndOffset, errors);
                     item = item with { Options = item.Options.Select((option, j) => string.IsNullOrWhiteSpace(option.SourceQuote)
                         ? option : LocateCard(option, i, j, content, anchor.EndOffset, errors)).ToArray() };
+                    break;
+                case ListeningInteractionType.ConsequenceChain:
+                    item = LocateChain(item, i, content, anchor.EndOffset, errors);
                     break;
                 case ListeningInteractionType.CauseEffect:
                     item = item with { Options = item.Options.Select((option, j) => LocateCard(option, i, j, content, anchor.EndOffset, errors)).ToArray() };
@@ -205,6 +207,73 @@ public static class ListeningInteractionMapper
         errors.Add(new(content.Contains(item.SourceQuote, StringComparison.Ordinal) ? "QUOTE_AFTER_ANCHOR" : "QUOTE_NOT_FOUND",
             index, "sourceQuote"));
         return item;
+    }
+
+    /// <summary>
+    /// Chuỗi nhân quả: câu mở đầu, rồi ba thẻ chuỗi theo thứ tự 1..3, mỗi câu trích được tìm từ sau câu trước.
+    /// Câu trích được ghi lại đúng nguyên văn trong truyện (AI có thể lệch khoảng trắng, dấu ngoặc, hoa thường).
+    /// </summary>
+    private static ListeningInteractionDraft LocateChain(
+        ListeningInteractionDraft item, int index, string content, int anchorEnd, List<ListeningValidationError> errors)
+    {
+        var cursor = 0;
+        if (string.IsNullOrWhiteSpace(item.SourceQuote)) errors.Add(new("QUOTE_NOT_FOUND", index, "sourceQuote"));
+        else if (FindQuote(content, item.SourceQuote, 0, anchorEnd) is { } start)
+        {
+            item = item with { SourceQuote = content[start.Start..start.End], SourceStart = start.Start, SourceEnd = start.End };
+            cursor = start.End;
+        }
+        else errors.Add(new(FindQuote(content, item.SourceQuote, 0, content.Length) is null ? "QUOTE_NOT_FOUND" : "QUOTE_AFTER_ANCHOR", index, "sourceQuote"));
+
+        var options = item.Options.ToArray();
+        var order = Enumerable.Range(0, options.Length)
+            .OrderBy(j => options[j].IsMatch && options[j].CorrectOrder.HasValue ? 0 : 1)
+            .ThenBy(j => options[j].CorrectOrder ?? int.MaxValue).ThenBy(j => j).ToArray();
+        foreach (var j in order)
+        {
+            var option = options[j];
+            if (string.IsNullOrWhiteSpace(option.SourceQuote)) continue;
+            var chain = option.IsMatch && option.CorrectOrder.HasValue;
+            // Thẻ chuỗi tìm sau mắt xích trước; không thấy thì tìm từ đầu để luật báo đúng lỗi sai thứ tự.
+            var span = FindQuote(content, option.SourceQuote, chain ? cursor : 0, anchorEnd) ?? FindQuote(content, option.SourceQuote, 0, anchorEnd);
+            if (span is null) { errors.Add(new("QUOTE_NOT_FOUND", index, $"options[{j}].sourceQuote")); continue; }
+            options[j] = option with { SourceQuote = content[span.Value.Start..span.Value.End], SourceStart = span.Value.Start, SourceEnd = span.Value.End };
+            if (chain && span.Value.Start >= cursor) cursor = span.Value.End;
+        }
+        return item with { Options = options };
+    }
+
+    /// <summary>
+    /// Tìm câu trích trong content[from..limit). Ưu tiên khớp chính xác; không được thì bỏ qua khác biệt
+    /// khoảng trắng, kiểu dấu ngoặc và hoa thường. Trả về đoạn nguyên văn trong content.
+    /// </summary>
+    public static (int Start, int End)? FindQuote(string content, string? quote, int from, int limit)
+    {
+        limit = Math.Min(limit, content.Length);
+        if (string.IsNullOrWhiteSpace(quote) || from < 0 || from >= limit) return null;
+        var exact = content.IndexOf(quote, from, limit - from, StringComparison.Ordinal);
+        if (exact >= 0) return (exact, exact + quote.Length);
+
+        var needle = new List<char>();
+        foreach (var c in quote) AppendNormalized(needle, c, null, 0);
+        while (needle.Count > 0 && needle[^1] == ' ') needle.RemoveAt(needle.Count - 1);
+        while (needle.Count > 0 && needle[0] == ' ') needle.RemoveAt(0);
+        if (needle.Count == 0) return null;
+
+        var hay = new List<char>();
+        var map = new List<int>();
+        for (var i = from; i < limit; i++) AppendNormalized(hay, content[i], map, i);
+        var at = new string(hay.ToArray()).IndexOf(new string(needle.ToArray()), StringComparison.Ordinal);
+        if (at < 0) return null;
+        return (map[at], map[at + needle.Count - 1] + 1);
+    }
+
+    private static void AppendNormalized(List<char> target, char c, List<int>? map, int position)
+    {
+        if (char.IsWhiteSpace(c)) { if (target.Count > 0 && target[^1] == ' ') return; c = ' '; }
+        else c = c switch { '“' or '”' or '„' => '"', '‘' or '’' => '\'', _ => char.ToLowerInvariant(c) };
+        target.Add(c);
+        map?.Add(position);
     }
 
     private static (int Start, int End)? LocateIn(StoryTextBlock block, string? quote)

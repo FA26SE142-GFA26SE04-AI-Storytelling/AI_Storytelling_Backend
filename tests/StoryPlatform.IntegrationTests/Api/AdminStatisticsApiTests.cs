@@ -12,20 +12,139 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
     private const string BaseUrl = "/api/v1/AdminStatistics";
     private const string NovemberPeriod = "from=2026-11-01&to=2026-11-30";
     private const string RevenueUrl = BaseUrl + "/revenue?" + NovemberPeriod;
+    private const string OverviewUrl = BaseUrl + "/overview?" + NovemberPeriod;
+    private const string LearningUrl = BaseUrl + "/learning?" + NovemberPeriod;
+    private const string AiSafetyUrl = BaseUrl + "/ai-safety?" + NovemberPeriod;
 
-    [Theory]
-    [InlineData("revenue")]
-    [InlineData("users")]
-    [InlineData("content")]
-    [InlineData("creators")]
-    [InlineData("credits")]
-    public async Task Admin_CanCallEveryTab(string route)
+    [Fact]
+    public async Task AiSafety_Admin_Returns200()
     {
         using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{AiSafetyUrl}&compare=true&scopes=Parent&scopes=Creator");
 
-        var data = await AdminApi.GetDataAsync(admin, $"{BaseUrl}/{route}?{NovemberPeriod}");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var data = body.GetProperty("data");
+        Assert.Equal(6, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(5, data.GetProperty("pipeline").GetArrayLength());
+        Assert.Equal(6, data.GetProperty("byReportReason").GetArrayLength());
+        Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
+    }
 
-        Assert.Equal("day", data.GetProperty("groupBy").GetString());
+    [Fact]
+    public async Task AiSafety_Moderator_Returns403()
+    {
+        using var moderator = await factory.ClientForNewUserAsync(UserRole.Moderator);
+        using var response = await moderator.GetAsync(AiSafetyUrl);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Learning_Admin_Returns200()
+    {
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{LearningUrl}&compare=true&ageBands=Age_6_8&ageBands=Age_9_10&storySources=Ai");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var data = body.GetProperty("data");
+        Assert.Equal(5, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(5, data.GetProperty("byFeeling").GetArrayLength());
+        Assert.Equal(4, data.GetProperty("quizScoreBands").GetArrayLength());
+        Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Learning_Moderator_Returns403()
+    {
+        using var moderator = await factory.ClientForNewUserAsync(UserRole.Moderator);
+        using var response = await moderator.GetAsync(LearningUrl);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Learning_InvalidAgeBand_Returns400()
+    {
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{LearningUrl}&ageBands=InvalidAgeBand");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Overview_Admin_Returns200()
+    {
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{OverviewUrl}&compare=true");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var data = body.GetProperty("data");
+        Assert.Equal(5, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(4, data.GetProperty("funnel").GetArrayLength());
+        Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
+        Assert.False(data.TryGetProperty("attention", out _));
+    }
+
+    [Fact]
+    public async Task Overview_Moderator_Returns403()
+    {
+        using var moderator = await factory.ClientForNewUserAsync(UserRole.Moderator);
+        using var response = await moderator.GetAsync(OverviewUrl);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Overview_NoToken_Returns401()
+    {
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(OverviewUrl);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Overview_ToBeforeFrom_Returns400()
+    {
+        await AssertBadRequestAsync(
+            $"{BaseUrl}/overview?from=2026-11-30&to=2026-11-01",
+            "PeriodEnd không được trước PeriodStart.");
+    }
+
+    [Theory]
+    [InlineData("users")]
+    [InlineData("content")]
+    [InlineData("credits")]
+    public async Task OldRoutes_Return404(string route)
+    {
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{BaseUrl}/{route}?{NovemberPeriod}");
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("overview")]
+    [InlineData("learning")]
+    [InlineData("ai-safety")]
+    [InlineData("revenue")]
+    [InlineData("creators")]
+    [InlineData("meta")]
+    public async Task NewRoutes_Admin_Return200(string route)
+    {
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        var url = route == "meta" ? $"{BaseUrl}/{route}" : $"{BaseUrl}/{route}?{NovemberPeriod}";
+        using var response = await admin.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        if (route != "meta")
+        {
+            var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("day", body.GetProperty("data").GetProperty("groupBy").GetString());
+        }
     }
 
     [Theory]
@@ -111,6 +230,57 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
         var data = await AdminApi.GetDataAsync(admin, $"{RevenueUrl}&compare=true");
 
         Assert.Equal(JsonValueKind.Object, data.GetProperty("previousPeriod").ValueKind);
+    }
+
+    [Fact]
+    public async Task Revenue_OldStatusesParam_IsIgnored()
+    {
+        const string url = BaseUrl + "/revenue?from=2031-12-01&to=2031-12-31";
+        var paidAt = new DateTime(2031, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+        var payer = await factory.AddUserAsync(UserRole.User);
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        await factory.WithDbAsync(db =>
+        {
+            db.Add(new PaymentTransaction
+            {
+                PlanId = 2, PayerUserId = payer.Id, TransactionCode = "SEPAYADMINSTATSLEGACY",
+                Amount = 49000, Status = PaymentStatus.Paid, CreatedAt = paidAt, PaidAt = paidAt,
+                ExpiresAt = paidAt.AddMinutes(30)
+            });
+            return Task.CompletedTask;
+        });
+
+        var baseline = await AdminApi.GetDataAsync(admin, url);
+        using var response = await admin.GetAsync($"{url}&statuses=Pending");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1m, PaidTransactions(baseline));
+        Assert.Equal(baseline.GetProperty("summary").GetRawText(),
+            body.GetProperty("data").GetProperty("summary").GetRawText());
+    }
+
+    [Fact]
+    public async Task Meta_Admin_Returns200()
+    {
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{BaseUrl}/meta");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var data = body.GetProperty("data");
+        Assert.True(DateOnly.TryParseExact(data.GetProperty("dataStartDate").GetString(), "yyyy-MM-dd", out var start));
+        Assert.True(DateOnly.TryParseExact(data.GetProperty("today").GetString(), "yyyy-MM-dd", out var today));
+        Assert.True(start <= today);
+    }
+
+    [Fact]
+    public async Task Meta_Moderator_Returns403()
+    {
+        using var moderator = await factory.ClientForNewUserAsync(UserRole.Moderator);
+        using var response = await moderator.GetAsync($"{BaseUrl}/meta");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     private async Task AssertBadRequestAsync(string url, string expectedMessage)

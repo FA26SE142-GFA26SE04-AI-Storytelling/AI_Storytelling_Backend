@@ -18,24 +18,42 @@ public partial class AdminStatisticsService
 
         var window = StatBuckets.Resolve(query.From, query.To);
         var groupBy = StatBuckets.ResolveGroupBy(window, query.GroupBy);
-        var buckets = StatBuckets.Split(window, groupBy);
+        _ = StatBuckets.Split(window, groupBy);
         var previous = query.Compare ? StatBuckets.Previous(window) : null;
         var tiers = query.Tiers.Select(tier => tier.ToString()).ToHashSet();
         var statuses = query.Statuses.Select(status => status.ToString()).ToHashSet();
 
         var current = await _creatorStatistics.GetAdminActivityAsync(window.From, window.LastDay, cancellationToken);
         var creators = Filter(current.Overview);
-        var currentSummary = SummarizeCreators(creators, current.Overview.CreatorFundVnd);
+        var (lots, used, _, lotSources) = await LoadAiCreditsAsync(
+            previous?.From ?? window.From, window.ToExclusive, [], cancellationToken);
+        var grantedByDay = CreditTotalsByDay(lots, lot => lot.CreatedAt, lot => lot.Total);
+        var usedByDay = CreditTotalsByDay(used, usage => usage.CreatedAt, usage => usage.Amount);
+        var currentSummary = Summarize(creators, current.Overview.CreatorFundVnd, window);
+        var activityByDay = ActivityByDay(current, creators);
         Dictionary<string, decimal>? previousSummary = null;
+        ILookup<DateTime, CreatorActivityEvent>? previousActivityByDay = null;
         if (previous is not null)
         {
             var prior = await _creatorStatistics.GetAdminActivityAsync(previous.From, previous.LastDay, cancellationToken);
-            previousSummary = SummarizeCreators(Filter(prior.Overview), prior.Overview.CreatorFundVnd);
+            var previousCreators = Filter(prior.Overview);
+            previousSummary = Summarize(previousCreators, prior.Overview.CreatorFundVnd, previous);
+            previousActivityByDay = ActivityByDay(prior, previousCreators);
         }
 
-        var creatorIds = creators.Select(row => row.CreatorUserId).ToHashSet();
-        var activityByDay = current.Events.Where(activity => creatorIds.Contains(activity.CreatorUserId))
-            .ToLookup(activity => activity.At.Date);
+        var (series, previousSeries) = StatSeries.Build(window, previous, groupBy, bucket =>
+        {
+            var activity = bucket.From < window.From ? previousActivityByDay! : activityByDay;
+            var counts = Days(bucket).SelectMany(day => activity[day]).ToLookup(item => item.Kind);
+            return new()
+            {
+                ["storiesCreated"] = counts[CreatorActivityKind.StoryCreated].Count(),
+                ["validReads"] = counts[CreatorActivityKind.ValidRead].Count(),
+                ["views"] = counts[CreatorActivityKind.View].Count(),
+                ["aiCreditsGranted"] = SumCredits(bucket, grantedByDay),
+                ["aiCreditsUsed"] = SumCredits(bucket, usedByDay)
+            };
+        });
 
         return new CreatorsStatsTabDto
         {
@@ -45,27 +63,30 @@ public partial class AdminStatisticsService
             Summary = currentSummary.ToDictionary(metric => metric.Key, metric => metric.Key is "activeCreators" or "favorites"
                 ? StatBuckets.Metric(metric.Value, null)
                 : StatBuckets.Metric(metric.Value, previousSummary?[metric.Key])),
-            Series = buckets.Select(bucket =>
-            {
-                var counts = Enumerable.Range(0, bucket.Days)
-                    .SelectMany(day => activityByDay[bucket.From.AddDays(day)])
-                    .ToLookup(activity => activity.Kind);
-                return new StatSeriesPointDto
-                {
-                    BucketStart = bucket.From,
-                    BucketEnd = bucket.LastDay,
-                    Values = new()
-                    {
-                        ["storiesCreated"] = counts[CreatorActivityKind.StoryCreated].Count(),
-                        ["validReads"] = counts[CreatorActivityKind.ValidRead].Count(),
-                        ["views"] = counts[CreatorActivityKind.View].Count()
-                    }
-                };
-            }).ToList(),
+            Series = series,
+            PreviousSeries = previousSeries,
+            CreditsUsedBySource = CreditsUsedBySource(
+                used.Where(usage => window.Contains(usage.CreatedAt)), lotSources, currentSummary["aiCreditsUsed"]),
             Creators = PageCreators(creators, query),
             ByTier = creators.GroupBy(row => row.Tier).OrderBy(group => group.Key, StringComparer.Ordinal)
                 .Select(group => Breakdown(group.Key, group.Key, group.Count(), creators.Count)).ToList()
         };
+
+        Dictionary<string, decimal> Summarize(
+            List<AdminCreatorStatisticsRowDto> rows, long fund, StatWindow period)
+        {
+            var summary = SummarizeCreators(rows, fund);
+            summary["aiCreditsGranted"] = SumCredits(period, grantedByDay);
+            summary["aiCreditsUsed"] = SumCredits(period, usedByDay);
+            return summary;
+        }
+
+        static ILookup<DateTime, CreatorActivityEvent> ActivityByDay(
+            AdminCreatorActivity activity, List<AdminCreatorStatisticsRowDto> rows)
+        {
+            var creatorIds = rows.Select(row => row.CreatorUserId).ToHashSet();
+            return activity.Events.Where(item => creatorIds.Contains(item.CreatorUserId)).ToLookup(item => item.At.Date);
+        }
 
         List<AdminCreatorStatisticsRowDto> Filter(AdminCreatorStatisticsDto overview) => overview.Creators
             .Where(row => (tiers.Count == 0 || tiers.Contains(row.Tier)) &&

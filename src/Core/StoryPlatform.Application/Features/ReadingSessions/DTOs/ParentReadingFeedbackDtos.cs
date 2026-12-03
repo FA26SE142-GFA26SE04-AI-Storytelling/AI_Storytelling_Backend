@@ -38,6 +38,8 @@ public sealed record ParentListeningChoiceDto(int? SelectedOptionId, string? Ans
     public IReadOnlyList<int>? OrderedOptionIds { get; init; }
 }
 
+public sealed record ParentSkippedListeningDto(int InteractionId, string Type, string? Prompt, bool Graded, int SceneIndex);
+
 public sealed record ParentListeningTapDto(double X, double Y, bool? IsMatch, DateTime AnsweredAt);
 public sealed record ParentListeningPlacementDto(int EdgeIndex, int CardOptionId, string? CardText, bool? Matched)
 {
@@ -84,6 +86,8 @@ public class ParentReadingFeedbackItemDto
     /// <summary>Câu con trả lời ở Điểm dừng cảm xúc/cảm nhận trong lần đọc này, theo thời gian.</summary>
     public List<ConversationAnswerDto> ConversationAnswers { get; set; } = new();
     public IReadOnlyList<ParentListeningFeedbackDto> ListeningInteractions { get; set; } = [];
+    /// <summary>Tương tác khi nghe bé được hỏi trong truyện nhưng chưa làm ở phiên này (bỏ qua hoặc chưa đọc tới), theo thứ tự trong truyện.</summary>
+    public IReadOnlyList<ParentSkippedListeningDto> SkippedListeningInteractions { get; set; } = [];
     /// <summary>Tên SessionStatus: "Completed", "Started", "Reading", "Activity", "Abandoned", "ForceExited".</summary>
     public string Status { get; set; } = string.Empty;
     public DateTime StartedAt { get; set; }

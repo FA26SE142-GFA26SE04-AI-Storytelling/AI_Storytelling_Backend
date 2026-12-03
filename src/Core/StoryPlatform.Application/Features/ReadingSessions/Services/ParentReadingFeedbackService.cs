@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Domain.Entities;
@@ -68,6 +70,7 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
         var sessionIds = sessions.Select(session => session.Id).ToList();
         var conversation = await LoadConversationAnswersAsync(sessionIds, ct);
         var listeningFeedback = await LoadListeningFeedbackAsync(sessionIds, ct);
+        var shownListening = await LoadShownListeningAsync(childProfileId, sessions, ct);
         var activity = await LoadActivityLogsAsync(sessionIds, ct);
         var terms = await LoadTermsAsync(activity.Values
             .SelectMany(logs => ReadingActivityTelemetry.CollectedVocabularyIds(logs))
@@ -128,6 +131,8 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
                     : QuizRunCalculator.Percent(runs[^1].Correct, quizCount),
                 ConversationAnswers = conversation.GetValueOrDefault(session.Id) ?? new(),
                 ListeningInteractions = listeningFeedback.GetValueOrDefault(session.Id) ?? [],
+                SkippedListeningInteractions = SkippedListening(shownListening.GetValueOrDefault(session.Id),
+                    listeningFeedback.GetValueOrDefault(session.Id)),
                 ReadAloud = ReadingActivityTelemetry.ReadAloud(logs),
                 ReadAloudPractice = ReadingActivityTelemetry.ReadAloudPractice(logs),
                 ReadAloudRecordingCount = recordingCounts.GetValueOrDefault(session.Id),
@@ -142,6 +147,47 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
 
         return new PagedResult<ParentReadingFeedbackItemDto>(rows, total, pageIndex, pageSize);
     }
+
+    private static IReadOnlyList<ParentSkippedListeningDto> SkippedListening(
+        IReadOnlyList<ParentSkippedListeningDto>? shown, IReadOnlyList<ParentListeningFeedbackDto>? done) =>
+        shown is null ? [] : shown.Where(item => done is null || done.All(x => x.InteractionId != item.InteractionId)).ToList();
+
+    /// <summary>Tương tác bé được hỏi trong từng phiên, dựng bằng đúng bộ nạp + lọc của màn đọc của bé. Nạp một lần cho mỗi (bản truyện, gói phụ huynh).</summary>
+    private async Task<Dictionary<int, IReadOnlyList<ParentSkippedListeningDto>>> LoadShownListeningAsync(
+        int childProfileId, IReadOnlyList<ReadingSession> sessions, CancellationToken ct)
+    {
+        var result = new Dictionary<int, IReadOnlyList<ParentSkippedListeningDto>>();
+        var profile = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, ct);
+        if (profile is null || profile.IsDeleted) return result;
+        // shortcut: dùng tuổi hiện tại của bé (như màn đọc), không phải tuổi lúc đọc phiên đó.
+        var childAge = ListeningAgeSets.AgeFor(profile.Age);
+        var cache = new Dictionary<(int Version, int? Package), IReadOnlyList<ParentSkippedListeningDto>>();
+        foreach (var session in sessions.Where(session => session.StoryVersionId.HasValue))
+        {
+            var key = (session.StoryVersionId!.Value, session.ParentStoryPackageId);
+            if (!cache.TryGetValue(key, out var shown))
+                cache[key] = shown = await ShownListeningAsync(session, childAge, ct);
+            result[session.Id] = shown;
+        }
+        return result;
+    }
+
+    private async Task<IReadOnlyList<ParentSkippedListeningDto>> ShownListeningAsync(ReadingSession session, int childAge, CancellationToken ct)
+    {
+        ParentStoryPackage? package;
+        // Gói phụ huynh đã thu hồi/không còn hợp lệ thì không dựng được danh sách; không làm hỏng cả trang báo cáo.
+        try { package = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct); }
+        catch (AppException) { return []; }
+        var loaded = await ChildListeningCatalog.LoadAsync(_unitOfWork, session, session.StoryVersionId!.Value,
+            ChildListeningCatalog.ManifestOf(package), ct);
+        var shown = ChildListeningContent.Build(session.Id, childAge, loaded.Scenes, loaded.Segments, loaded.Interactions,
+            loaded.Options, loaded.Assets, [], loaded.Beats);
+        return shown.Select(pair => (SceneIndex: loaded.Scenes.First(scene => scene.Id == pair.Key).SceneIndex, pair.Value.Interaction))
+            .OrderBy(x => x.SceneIndex)
+            .Select(x => new ParentSkippedListeningDto(x.Interaction.Id, x.Interaction.Type, x.Interaction.Prompt ?? x.Interaction.Instruction,
+                x.Interaction.Graded, (int)x.SceneIndex)).ToList();
+    }
+
     private async Task<Dictionary<int, IReadOnlyList<ParentListeningFeedbackDto>>> LoadListeningFeedbackAsync(List<int> sessionIds, CancellationToken ct)
     {
         if (sessionIds.Count == 0) return new();

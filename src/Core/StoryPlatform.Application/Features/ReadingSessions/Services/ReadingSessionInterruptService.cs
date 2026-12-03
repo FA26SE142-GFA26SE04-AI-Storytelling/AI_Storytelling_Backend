@@ -16,7 +16,16 @@ public class ReadingSessionInterruptService : IReadingSessionInterruptService
     }
 
     public async Task<int> RequestStoryInterruptAsync(
-        int storyId, CancellationToken cancellationToken = default)
+        int storyId, CancellationToken cancellationToken = default) =>
+        (await InterruptSessionsAsync(storyId, cancellationToken)).Count;
+
+    public async Task<IReadOnlyList<int>> InterruptStoryForChildrenAsync(
+        int storyId, CancellationToken cancellationToken = default) =>
+        (await InterruptSessionsAsync(storyId, cancellationToken)).Distinct().ToList();
+
+    /// <summary>Đánh dấu ngắt mọi phiên đang đọc (và vừa đọc xong) của truyện; trả mã bé của từng phiên bị ngắt.</summary>
+    private async Task<List<int>> InterruptSessionsAsync(
+        int storyId, CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
         var postReadSince = now - ReadingSessionInterruptPolicy.PostReadWindow;
@@ -31,12 +40,12 @@ public class ReadingSessionInterruptService : IReadingSessionInterruptService
                                && session.CompletedAt != null
                                && session.CompletedAt >= postReadSince)),
             cancellationToken: cancellationToken);
+        var interruptedChildIds = new List<int>();
         if (candidates.Count == 0)
         {
-            return 0;
+            return interruptedChildIds;
         }
 
-        var count = 0;
         foreach (var candidate in candidates)
         {
             var session = await repository.GetByIdAsync(candidate.Id, cancellationToken);
@@ -47,15 +56,15 @@ public class ReadingSessionInterruptService : IReadingSessionInterruptService
 
             session.ForceExitRequestedAt = now;
             repository.Update(session);
-            count += 1;
+            interruptedChildIds.Add(session.ChildProfileId);
         }
 
-        if (count > 0)
+        if (interruptedChildIds.Count > 0)
         {
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        return count;
+        return interruptedChildIds;
     }
 
     public async Task<ForceExitSignalDto> CheckAsync(

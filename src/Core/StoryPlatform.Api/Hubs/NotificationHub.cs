@@ -15,10 +15,21 @@ public class NotificationHub : Hub
 
     public static string RoleGroup(string role) => $"role:{role}";
 
+    /// <summary>Nhóm riêng của một bé; tách khỏi nhóm người lớn để mã hồ sơ bé không lẫn với mã tài khoản.</summary>
+    public static string ChildGroup(int childProfileId) => $"child:{childProfileId}";
+
     public override async Task OnConnectedAsync()
     {
         var tokenType = Context.User?.FindFirst("token_type")?.Value;
-        if (!string.Equals(tokenType, ServiceExtensions.ChildTokenType, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(tokenType, ServiceExtensions.ChildTokenType, StringComparison.OrdinalIgnoreCase))
+        {
+            // Với token của bé, NameIdentifier chính là mã hồ sơ bé (xem JwtBearer trong ServiceExtensions).
+            if (int.TryParse(Context.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var childProfileId) && childProfileId > 0)
+            {
+                await Groups.AddToGroupAsync(Context.ConnectionId, ChildGroup(childProfileId));
+            }
+        }
+        else
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, AdultsGroup);
 

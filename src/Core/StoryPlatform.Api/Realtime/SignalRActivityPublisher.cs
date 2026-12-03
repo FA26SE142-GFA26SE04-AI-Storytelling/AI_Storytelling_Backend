@@ -66,6 +66,20 @@ public sealed class SignalRActivityPublisher : IRealtimeActivityPublisher
             cancellationToken);
     }
 
+    public Task PublishToChildAsync(
+        int childProfileId,
+        RealtimeActivityEvent activity,
+        CancellationToken cancellationToken = default)
+    {
+        if (childProfileId <= 0)
+            return Task.CompletedTask;
+
+        return SendBestEffortAsync(
+            _hubContext.Clients.Group(NotificationHub.ChildGroup(childProfileId)),
+            Normalize(activity),
+            cancellationToken);
+    }
+
     private static RealtimeActivityEvent Normalize(RealtimeActivityEvent activity) =>
         activity.OccurredAt.HasValue ? activity : activity with { OccurredAt = DateTime.UtcNow };
 

@@ -381,6 +381,78 @@ public sealed class ParentManualApiFlowTests
         Assert.True(StoredStory().IsDeleted);
     }
 
+    [Fact]
+    public async Task ParentTrash_WarnsWhenChildReadStory_AndDeleteNowIsPermanentAfterConfirm()
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 91;
+        host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1 });
+        host.Store.Items<ReadingSession>().Add(new ReadingSession { Id = 1, StoryId = storyId, ChildProfileId = 1 });
+        Story StoredStory() => host.Store.Items<Story>().Single(s => s.Id == storyId);
+        var storyPath = $"/api/v1/parent/stories/{storyId}";
+        var deletePath = $"/api/v1/parent/stories/trash/{storyId}";
+
+        await host.SendAsync(HttpMethod.Delete, deletePath, null, host.Parent, HttpStatusCode.Conflict); // chưa ở thùng rác
+        await host.SendAsync(HttpMethod.Post, storyPath + "/trash", null, host.Parent, HttpStatusCode.Conflict); // bé đã đọc, chưa confirm
+        Assert.False(StoredStory().IsDeleted);
+        await host.SendAsync(HttpMethod.Post, storyPath + "/trash?confirm=true", null, host.Parent, HttpStatusCode.OK);
+        Assert.True(StoredStory().IsDeleted);
+
+        await host.SendAsync(HttpMethod.Delete, deletePath, null, host.OtherParent, HttpStatusCode.NotFound);
+        await host.SendAsync(HttpMethod.Delete, deletePath, null, host.Parent, HttpStatusCode.Conflict); // cần confirm
+        Assert.Null(StoredStory().WorkspaceRemovedAt);
+        await host.SendAsync(HttpMethod.Delete, deletePath + "?confirm=true", null, host.Parent, HttpStatusCode.OK);
+        Assert.NotNull(StoredStory().WorkspaceRemovedAt);
+
+        await host.SendAsync(HttpMethod.Post, storyPath + "/restore", null, host.Parent, HttpStatusCode.NotFound);
+        var trash = await host.SendAsync(HttpMethod.Get, "/api/v1/parent/stories/trash", null, host.Parent, HttpStatusCode.OK);
+        Assert.Empty(trash.GetProperty("items").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task ParentTrash_InterruptsReadingSessions_AndNotifiesAffectedChildrenOverRealtime()
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 92;
+        host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1, ChildProfileId = 5 });
+        var interrupt = new Mock<StoryPlatform.Application.Features.ReadingSessions.Interfaces.IReadingSessionInterruptService>();
+        interrupt.Setup(i => i.InterruptStoryForChildrenAsync(storyId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<int>)new[] { 6, 7 });
+        var realtime = new Mock<StoryPlatform.Application.Abstractions.Realtime.IRealtimeActivityPublisher>();
+        var service = new ParentStoryTrashService(host.Store.Uow.Object,
+            StoryPlatform.Application.Features.AccessControl.Services.AccessPolicy.Default(host.Store.Uow.Object),
+            new Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object,
+            interrupt: interrupt.Object, realtime: realtime.Object);
+
+        await service.MoveAsync(1, storyId, CancellationToken.None, confirm: true);
+
+        interrupt.Verify(i => i.InterruptStoryForChildrenAsync(storyId, It.IsAny<CancellationToken>()), Times.Once);
+        // Bé được giao truyện (5) và các bé có phiên đọc bị ngắt (6, 7) đều nhận tín hiệu; mỗi bé đúng một lần.
+        foreach (var childId in new[] { 5, 6, 7 })
+            realtime.Verify(r => r.PublishToChildAsync(childId, It.Is<StoryPlatform.Application.Abstractions.Realtime.RealtimeActivityEvent>(e =>
+                e.Topic == ParentStoryTrashService.ChildStoryTopic && e.Action == ParentStoryTrashService.ChildStoryTrashedAction && e.StoryId == storyId),
+                It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ParentTrash_WhenMoveIsRejected_DoesNotInterruptOrNotifyChildren()
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 93;
+        host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1, ChildProfileId = 5, IsPublished = true });
+        var interrupt = new Mock<StoryPlatform.Application.Features.ReadingSessions.Interfaces.IReadingSessionInterruptService>();
+        var realtime = new Mock<StoryPlatform.Application.Abstractions.Realtime.IRealtimeActivityPublisher>();
+        var service = new ParentStoryTrashService(host.Store.Uow.Object,
+            StoryPlatform.Application.Features.AccessControl.Services.AccessPolicy.Default(host.Store.Uow.Object),
+            new Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object,
+            interrupt: interrupt.Object, realtime: realtime.Object);
+
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() => service.MoveAsync(1, storyId, CancellationToken.None));
+
+        interrupt.Verify(i => i.InterruptStoryForChildrenAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        realtime.Verify(r => r.PublishToChildAsync(It.IsAny<int>(), It.IsAny<StoryPlatform.Application.Abstractions.Realtime.RealtimeActivityEvent>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     internal sealed class ApiHost(WebApplication app, HttpClient client, ParentAuthoringTestStore store,
         string parent, string otherParent, string child, string otherChild) : IAsyncDisposable
     {

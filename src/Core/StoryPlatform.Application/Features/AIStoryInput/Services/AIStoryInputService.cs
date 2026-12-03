@@ -12,6 +12,7 @@ using StoryPlatform.Application.Features.AIStoryInput.Guardrails;
 using StoryPlatform.Application.Features.AIStoryInput.Interfaces;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
 using StoryPlatform.Application.Features.ChildProfiles.Safety;
+using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
@@ -82,7 +83,9 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         {
             CreatorAudience = new(request.AgeBand, request.ReadingLevel, request.Age),
             EventId = request.EventId,
-            ExistingStoryId = request.ExistingStoryId, IdempotencyKey = request.IdempotencyKey,
+            ExistingStoryId = request.ExistingStoryId,
+            SourceStoryId = request.SourceStoryId,
+            IdempotencyKey = request.IdempotencyKey,
             OutputMode = request.OutputMode, Topic = request.Topic, Genre = request.Genre,
             GenerationMode = request.GenerationMode, QuizQuestionCount = request.QuizQuestionCount,
             CharacterMode = request.CharacterMode, Characters = request.Characters,
@@ -107,6 +110,8 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var normalized = Normalize(request);
         ValidateCreativeInput(normalized);
         var creator = request.CreatorAudience is not null;
+        if (request.SourceStoryId.HasValue && (!creator || request.ExistingStoryId.HasValue))
+            throw new BadRequestException("SOURCE_STORY_INVALID");
         if (request.SourceWishId.HasValue && (creator || request.ExistingStoryId.HasValue ||
             request.SourceWishId <= 0 || request.IdempotencyKey != StoryPlatform.Application.Features.StoryWishes.StoryWishDecisionPolicy.GenerationKey(request.SourceWishId.Value)))
             throw new BadRequestException("WISH_GENERATION_REQUEST_INVALID");
@@ -135,7 +140,9 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         ValidateAgainstContext(normalized, context);
 
         var inputFingerprint = creator
-            ? Fingerprint(new { input = normalized, outputMode, context = context.Fingerprint, age = listeningTargetAge })
+            ? (request.SourceStoryId.HasValue
+                ? Fingerprint(new { input = normalized, outputMode, context = context.Fingerprint, age = listeningTargetAge, sourceStoryId = request.SourceStoryId })
+                : Fingerprint(new { input = normalized, outputMode, context = context.Fingerprint, age = listeningTargetAge }))
             : InputFingerprint(normalized, outputMode, pinnedContext);
         var requestRepository = _unitOfWork.Repository<StoryGenerationRequest>();
         var existing = await requestRepository.FirstOrDefaultAsync(
@@ -155,6 +162,8 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 throw new ConflictException("Idempotency key đã được sử dụng cho một nội dung khác.");
             }
 
+            if (creator)
+                GenerationStoryAccess.EnsureCreatorWritable(existing.Story);
             return await RecoverIfStaleAsync(existing, cancellationToken);
         }
 
@@ -211,7 +220,8 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 AgeBand = context.AgeBand,
                 ReadingLevel = context.ReadingLevel,
                 VocabularyLevel = normalized.VocabularyLevel,
-                Language = normalized.Language
+                Language = normalized.Language,
+                SourceStoryId = request.SourceStoryId
             };
         }
 
@@ -235,6 +245,13 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         try
         {
             await _unitOfWork.AcquireAccountAiActivityLockAsync(userId, cancellationToken);
+            if (request.SourceStoryId.HasValue)
+            {
+                await _unitOfWork.AcquireTransactionLockAsync(request.SourceStoryId.Value, cancellationToken);
+                var sourceStory = await StoryIdeaReusePolicy.ValidateSourceStoryAsync(
+                    _unitOfWork, userId, request.SourceStoryId.Value, cancellationToken);
+                story.SourceStoryId = sourceStory.Id;
+            }
             StoryWish? sourceWish = null;
             if (request.SourceWishId.HasValue)
             {
@@ -253,6 +270,12 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             else
             {
                 await _unitOfWork.AcquireTransactionLockAsync(story.Id, cancellationToken);
+                if (creator)
+                {
+                    var freshStory = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(
+                        item => item.Id == story.Id, cancellationToken: cancellationToken) ?? throw new NotFoundException("Story", story.Id);
+                    GenerationStoryAccess.EnsureCreatorWritable(freshStory);
+                }
                 await _aiActivity.AdmitStoryAsync(userId, story, AiActivityMode.FullCreation, cancellationToken);
                 _unitOfWork.Repository<Story>().Update(story);
             }
@@ -309,6 +332,29 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         return await RunGuardrailAsync(generationRequest, story, normalized, context, cancellationToken);
     }
 
+    public async Task<CreatorSavedStoryInputDto?> GetCreatorSavedInputAsync(int userId, int storyId,
+        CancellationToken cancellationToken = default)
+    {
+        var story = await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, cancellationToken);
+        if (story is null || story.IsDeleted || story.TrashedAt != null || story.WorkspaceRemovedAt != null ||
+            story is not { Scope: StoryScope.Creator, Source: StorySource.Ai } ||
+            !await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken))
+            throw new NotFoundException("Story", storyId);
+
+        if (StoryModerationPolicy.IsRemovedAndLocked(story) &&
+            !await StoryIdeaReusePolicy.IsIdeaReusePermittedAsync(_unitOfWork, story, cancellationToken))
+        {
+            throw new ForbiddenException("IDEA_REUSE_NOT_PERMITTED", "IDEA_REUSE_NOT_PERMITTED");
+        }
+
+        var requests = await _unitOfWork.Repository<StoryGenerationRequest>().FindAsync(
+            x => x.StoryId == storyId && x.SubmittedByUserId == userId && !x.IsDeleted &&
+                 x.Status == GenerationInputStatus.InputAccepted && x.AcceptedInputJson != null,
+            cancellationToken: cancellationToken);
+        var savedInput = requests.MaxBy(x => x.Id)?.AcceptedInputJson;
+        return StoryIdeaReusePolicy.TryParseSavedInput(savedInput);
+    }
+
     public async Task<AIStoryInputProgressDto> GetProgressAsync(
         int userId,
         int storyId,
@@ -332,7 +378,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var request = await LoadRequestAsync(storyId, requestId, cancellationToken);
         var story = request.Story!;
         if (story.Scope == StoryScope.Creator)
+        {
             await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+        }
         var normalized = Normalize(retry);
         ValidateCreativeInput(normalized);
         var context = await ResolveStoryContextAsync(userId, story, normalized.VocabularyLevel, normalized.Language, cancellationToken);
@@ -384,7 +433,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         {
             await _unitOfWork.AcquireAccountAiActivityLockAsync(userId, cancellationToken);
             await _unitOfWork.AcquireTransactionLockAsync(storyId, cancellationToken);
-            await _aiActivity.AdmitStoryAsync(userId, story, AiActivityMode.FullCreation, cancellationToken);
+            var writableStory = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(
+                item => item.Id == storyId, cancellationToken: cancellationToken) ?? throw new NotFoundException("Story", storyId);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(writableStory);
+            await _aiActivity.AdmitStoryAsync(userId, writableStory, AiActivityMode.FullCreation, cancellationToken);
             // Lượt của yêu cầu bỏ dở có thể đã được trả (job dọn lượt): thử lại phải giữ lại (409 nếu hết).
             await _tokenQuotaService.HoldStoryCreditForRetryAsync(storyId, cancellationToken, requestId);
             _unitOfWork.Repository<StoryGenerationRequest>().Update(request);
@@ -666,6 +718,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             ?? throw new NotFoundException("Story", storyId);
         if (!await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, ct))
             throw new NotFoundException("Story", storyId);
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         if (story.Status != StoryStatus.Draft) throw new ConflictException("AI_STORY_DRAFT_REQUIRED");
         return story;
     }

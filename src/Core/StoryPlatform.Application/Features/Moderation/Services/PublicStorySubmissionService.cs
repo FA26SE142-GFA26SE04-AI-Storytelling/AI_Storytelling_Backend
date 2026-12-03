@@ -66,7 +66,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
     {
         var actor = await RequireCreatorAsync(actorUserId, cancellationToken);
         var story = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(x => x.Id == request.StoryId, cancellationToken: cancellationToken);
-        if (story == null || story.Scope != StoryScope.Creator)
+        if (story == null || story.Scope != StoryScope.Creator || story.WorkspaceRemovedAt != null)
         {
             throw new NotFoundException("Truyện", request.StoryId);
         }
@@ -74,9 +74,10 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         {
             throw new ForbiddenException("Bạn chỉ được gửi duyệt truyện do chính mình tạo.");
         }
-        if (story.Status == StoryStatus.Rejected || story.ArchivedAt != null)
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+        if (story.Status == StoryStatus.Rejected)
         {
-            throw new BadRequestException("Truyện đã bị Archive, không thể gửi duyệt.");
+            throw new ConflictException("CREATOR_PUBLICATION_LOCKED", "CREATOR_PUBLICATION_LOCKED");
         }
         if (story.Status != StoryStatus.Ready)
         {

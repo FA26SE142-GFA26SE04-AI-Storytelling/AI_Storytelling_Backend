@@ -15,4 +15,8 @@ public interface IContentReportReviewService
     Task<ContentReportDecisionResultDto> ArchiveAsync(
         int actorUserId, int itemId, ArchiveReportRequestDto request,
         CancellationToken cancellationToken = default);
+
+    Task<ContentReportDecisionResultDto> DecideStoryAsync(
+        int actorUserId, int itemId, ContentReportStoryDecisionDto request,
+        CancellationToken cancellationToken = default);
 }

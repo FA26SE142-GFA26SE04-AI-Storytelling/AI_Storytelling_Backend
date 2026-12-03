@@ -76,6 +76,48 @@ public class StoryConfiguration : IEntityTypeConfiguration<Story>
             .HasConversion<string>()
             .HasMaxLength(30);
 
+        builder.Property(s => s.ModerationOutcome)
+            .HasConversion<string>()
+            .HasMaxLength(40)
+            .HasDefaultValue(StoryPlatform.Domain.Enums.StoryModerationOutcome.None)
+            .HasSentinel(StoryPlatform.Domain.Enums.StoryModerationOutcome.None)
+            .IsRequired();
+
+        builder.Property(s => s.ViolatedPartsJson)
+            .HasColumnType("jsonb");
+
+        builder.HasOne(s => s.ModerationTargetVersion)
+            .WithMany()
+            .HasForeignKey(s => s.ModerationTargetVersionId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.Property(s => s.IdeaReuseAllowed)
+            .HasDefaultValue(false);
+
+        builder.HasOne(s => s.LatestIdeaReuseReview)
+            .WithMany()
+            .HasForeignKey(s => s.LatestIdeaReuseReviewId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(s => s.SourceStory)
+            .WithMany()
+            .HasForeignKey(s => s.SourceStoryId)
+            .OnDelete(DeleteBehavior.SetNull);
+
+        builder.HasIndex(s => s.SourceStoryId);
+
+        builder.Property(s => s.TrashedAt);
+        builder.Property(s => s.RestoreDeadlineAt);
+        builder.Property(s => s.TrashKind)
+            .HasConversion<string>()
+            .HasMaxLength(30);
+        builder.Property(s => s.TrashPurgeStartedAt);
+        builder.Property(s => s.WorkspaceRemovedAt);
+
+        builder.HasIndex(s => new { s.AuthorUserId, s.TrashedAt, s.WorkspaceRemovedAt });
+        builder.HasIndex(s => new { s.TrashedAt, s.RestoreDeadlineAt })
+            .HasFilter("\"TrashedAt\" IS NOT NULL AND \"WorkspaceRemovedAt\" IS NULL");
+
         builder.Property(s => s.EverGrayZone).HasDefaultValue(false);
 
         builder.Property(s => s.AiActivityMode)

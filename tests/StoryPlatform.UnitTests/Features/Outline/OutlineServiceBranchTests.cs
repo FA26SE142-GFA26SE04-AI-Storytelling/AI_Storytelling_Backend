@@ -298,6 +298,25 @@ public sealed class OutlineServiceBranchTests
     // ---- Retry initial generation ----
 
     [Fact]
+    public async Task RetryInitialAsync_TrashedCreatorStory_DoesNotQueueWork()
+    {
+        var store = OutlineServiceTests.Seed();
+        var story = store.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        story.Status = StoryStatus.Draft;
+        story.TrashedAt = DateTime.UtcNow;
+        store.Items<UserAccount>().Single().Role = UserRole.ContentCreator;
+        var jobCount = store.Items<StoryGenerationJob>().Count;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            Service(store).RetryInitialAsync(1, story.Id, Retry("trash-retry-0001")));
+
+        Assert.Equal("STORY_IN_TRASH", error.ErrorCode);
+        Assert.Equal(jobCount, store.Items<StoryGenerationJob>().Count);
+    }
+
+    [Fact]
     public async Task RetryInitialAsync_StoryAlreadyHasOutline_ThrowsConflict()
     {
         var (_, service, _, _) = await ReadyAsync();

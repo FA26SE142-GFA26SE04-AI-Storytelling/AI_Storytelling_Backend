@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
@@ -5,6 +7,7 @@ using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.ContentReports;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -23,6 +26,11 @@ public partial class ContentReportReviewService : IContentReportReviewService
     private readonly IStoryArchiveConsequences _archiveConsequences;
     private readonly IAccessPolicy _accessPolicy;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly IMediaStorage? _mediaStorage;
+    private readonly ILogger<ContentReportReviewService>? _logger;
+    private readonly IReadOnlyList<IStoryArchiveHandler> _archiveHandlers;
+    private readonly IAccountAiActivityService? _aiActivity;
+    private static readonly TimeSpan ReviewMediaUrlLifetime = TimeSpan.FromHours(1);
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public ContentReportReviewService(
@@ -31,7 +39,11 @@ public partial class ContentReportReviewService : IContentReportReviewService
         INotificationService notificationService,
         IStoryArchiveConsequences archiveConsequences,
         IAccessPolicy? accessPolicy = null,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        IMediaStorage? mediaStorage = null,
+        ILogger<ContentReportReviewService>? logger = null,
+        IEnumerable<IStoryArchiveHandler>? archiveHandlers = null,
+        IAccountAiActivityService? aiActivity = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
@@ -39,6 +51,10 @@ public partial class ContentReportReviewService : IContentReportReviewService
         _notificationService = notificationService;
         _archiveConsequences = archiveConsequences;
         _activityPublisher = activityPublisher;
+        _mediaStorage = mediaStorage;
+        _logger = logger;
+        _archiveHandlers = archiveHandlers?.ToList() ?? [];
+        _aiActivity = aiActivity;
     }
 
     private sealed record ReportContext(
@@ -101,6 +117,8 @@ public partial class ContentReportReviewService : IContentReportReviewService
             detail.Vocabulary = ReportedContentBuilder.BuildVocabulary(snapshot, Mask);
             detail.Quizzes = ReportedContentBuilder.BuildQuizzes(snapshot, Mask);
             detail.Listening = ReportedContentBuilder.BuildListening(snapshot, Mask);
+            await ReportedContentBuilder.SignMediaUrlsAsync(
+                _mediaStorage, _logger, detail.Scenes, detail.Listening, ReviewMediaUrlLifetime, cancellationToken);
         }
 
         await _auditLogWriter.LogAsync(

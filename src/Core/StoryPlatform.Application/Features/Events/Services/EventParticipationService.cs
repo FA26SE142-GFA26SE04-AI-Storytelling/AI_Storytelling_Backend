@@ -224,6 +224,7 @@ public partial class EventParticipationService : IEventParticipationService
             ?? throw new NotFoundException(nameof(Story), request.StoryId);
         if (story.AuthorUserId != creatorUserId || story.Scope != StoryScope.Creator)
             throw new ForbiddenException("Bạn không phải tác giả Creator của truyện này.");
+        StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
 
         var version = await _uow.Repository<StoryVersion>().FirstOrDefaultAsync(v => v.StoryId == story.Id && v.IsCurrent, cancellationToken: ct)
             ?? throw new BadRequestException("Truyện chưa có phiên bản nội dung.");

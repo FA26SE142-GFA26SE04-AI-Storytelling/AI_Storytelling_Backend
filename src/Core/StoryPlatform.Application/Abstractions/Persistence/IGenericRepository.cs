@@ -36,5 +36,13 @@ public interface IGenericRepository<T> where T : class
     Task<int> CountAsync(Expression<Func<T, bool>>? predicate = null, CancellationToken cancellationToken = default);
     Task<bool> ExistsAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default);
     
+    Task<bool> ExistsIncludingDeletedAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
+        => ExistsAsync(predicate, cancellationToken);
+
+    Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedIncludingDeletedAsync(
+        int pageIndex, int pageSize, Expression<Func<T, bool>> filter,
+        Func<IQueryable<T>, IOrderedQueryable<T>> orderBy, CancellationToken cancellationToken = default)
+        => GetPagedAsync(pageIndex, pageSize, filter, orderBy, cancellationToken: cancellationToken);
+
     IQueryable<T> Query();
 }

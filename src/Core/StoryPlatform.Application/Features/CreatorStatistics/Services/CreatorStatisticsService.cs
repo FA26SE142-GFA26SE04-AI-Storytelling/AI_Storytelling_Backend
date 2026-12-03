@@ -62,8 +62,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             .Select(item => item.StoryId!.Value)
             .ToHashSet();
 
-        // Mỗi truyện chưa archive chỉ vào một nhóm: Published > chờ duyệt > Ready > Nháp.
-        var live = mine.Where(story => story.ArchivedAt == null).ToList();
+        // Mỗi truyện chưa archive và chưa vào thùng rác chỉ vào một nhóm: Published > chờ duyệt > Ready > Nháp.
+        var live = mine.Where(story => story.ArchivedAt == null && story.TrashedAt == null && story.WorkspaceRemovedAt == null).ToList();
         var published = live.Count(IsCurrentlyPublished);
         var unpublished = live.Where(story => !IsCurrentlyPublished(story)).ToList();
         var pending = unpublished.Count(story => openReviewStoryIds.Contains(story.Id));

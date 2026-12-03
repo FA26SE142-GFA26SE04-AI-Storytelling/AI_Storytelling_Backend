@@ -4,6 +4,7 @@ using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
+using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
@@ -28,11 +29,14 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     public async Task<CreatorPublicationStatus> GetStatusAsync(int userId, int storyId, CancellationToken ct = default)
     {
         var story = await AuthorizeCreator(userId, storyId, ct);
-        var version = await Current(storyId, ct);
-        var moderationItems = await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
+        var allVersions = (await uow.Repository<StoryVersion>().FindAsync(
+            x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct)).ToList();
+        var version = allVersions.FirstOrDefault(x => x.IsCurrent) ?? throw new NotFoundException("StoryVersion");
+        var versionsById = allVersions.ToDictionary(v => v.Id);
+        var moderationItems = (await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
             (x.ItemType == ModerationItemType.PublicStoryReview ||
              x.ItemType == ModerationItemType.PublicStoryRemoval ||
-             x.ItemType == ModerationItemType.ContentReport), cancellationToken: ct);
+             x.ItemType == ModerationItemType.ContentReport), cancellationToken: ct)).ToList();
         var open = moderationItems.Where(x =>
             (x.ItemType == ModerationItemType.PublicStoryReview || x.ItemType == ModerationItemType.PublicStoryRemoval) &&
             (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed)).OrderByDescending(x => x.Id).FirstOrDefault();
@@ -42,26 +46,139 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 or ModerationItemStatus.ChangesRequested or ModerationItemStatus.Rejected)
             .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault();
         var archivedDecision = story.ArchivedAt != null
-            ? moderationItems.Where(x => x.ItemType == ModerationItemType.ContentReport && x.Status == ModerationItemStatus.Archived)
+            ? moderationItems.Where(x =>
+                    (x.ItemType == ModerationItemType.ContentReport && x.Status == ModerationItemStatus.Archived)
+                    || (x.ItemType == ModerationItemType.PublicStoryReview && x.Status == ModerationItemStatus.Rejected))
                 .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault()
             : null;
         var latestDecision = archivedDecision ?? moderationItems.Where(x => x.DecidedAt != null &&
                 ((x.ItemType == ModerationItemType.PublicStoryReview && x.Status is ModerationItemStatus.Approved or ModerationItemStatus.ChangesRequested or ModerationItemStatus.Rejected) ||
                  (x.ItemType == ModerationItemType.PublicStoryRemoval && x.Status is ModerationItemStatus.Approved or ModerationItemStatus.Rejected) ||
-                 (x.ItemType == ModerationItemType.ContentReport && x.Status == ModerationItemStatus.Archived)))
+                 (x.ItemType == ModerationItemType.ContentReport && x.Status is ModerationItemStatus.Archived or ModerationItemStatus.ChangesRequested)))
             .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault();
         var links = await uow.Repository<StoryCategory>().FindAsync(x => x.StoryId == storyId, cancellationToken: ct);
         var proposedIds = PublicStoryLabels.Parse(latest?.ProposedContentCategoryIds);
         var categoryIds = links.Select(x => x.ContentCategoryId).Concat(proposedIds).Distinct().ToList();
         var categories = await uow.Repository<ContentCategory>().FindAsync(x => categoryIds.Contains(x.Id), cancellationToken: ct);
-        return new(storyId, version.Id, story.IsPublished, version.Moderation.ReviewStatus.ToString(), open?.Id, open?.ItemType.ToString(), open?.Status.ToString())
+
+        var priorApprovalItems = reviews
+            .Where(x => x.Status == ModerationItemStatus.Approved)
+            .OrderBy(x => x.DecidedAt ?? x.CreatedAt)
+            .ThenBy(x => x.Id)
+            .ToList();
+        var removalHistoryItems = moderationItems
+            .Where(x =>
+                (x.ItemType == ModerationItemType.ContentReport && x.Status is ModerationItemStatus.Archived or ModerationItemStatus.ChangesRequested) ||
+                (x.ItemType == ModerationItemType.PublicStoryReview && x.Status is ModerationItemStatus.ChangesRequested or ModerationItemStatus.Rejected) ||
+                (x.ItemType == ModerationItemType.PublicStoryRemoval && x.Status == ModerationItemStatus.Approved))
+            .OrderBy(x => x.DecidedAt ?? x.CreatedAt)
+            .ThenBy(x => x.Id)
+            .ToList();
+
+        var deciderIds = priorApprovalItems.Concat(removalHistoryItems)
+            .Where(x => x.DecidedByUserId.HasValue)
+            .Select(x => x.DecidedByUserId!.Value)
+            .Distinct()
+            .ToList();
+        var userRepo = uow.Repository<UserAccount>();
+        var deciders = deciderIds.Count > 0 && userRepo is not null
+            ? (await userRepo.FindAsync(u => deciderIds.Contains(u.Id), cancellationToken: ct)).ToDictionary(u => u.Id)
+            : new Dictionary<int, UserAccount>();
+
+        var priorApprovals = priorApprovalItems.Select(x =>
+        {
+            versionsById.TryGetValue(x.StoryVersionId ?? 0, out var ver);
+            return new CreatorApprovalHistoryDto(
+                x.Id,
+                x.StoryVersionId,
+                ver?.VersionNo,
+                x.DecidedAt,
+                ResolveDeciderName(deciders, x.DecidedByUserId));
+        }).ToList();
+
+        var removalHistory = removalHistoryItems.Select(x =>
+        {
+            var itemTargetVersionId = x.TargetVersionId ?? x.StoryVersionId;
+            int? itemTargetVersionNo = itemTargetVersionId.HasValue && versionsById.TryGetValue(itemTargetVersionId.Value, out var tv)
+                ? tv.VersionNo
+                : null;
+            var itemOutcome = !string.IsNullOrWhiteSpace(x.DecisionOutcome)
+                ? x.DecisionOutcome!
+                : DeriveLegacyOutcome(x);
+            var itemArchivedReason = (itemOutcome == StoryModerationOutcome.RemoveAndLock.ToString() || x.Status == ModerationItemStatus.Archived)
+                ? story.ArchivedReason?.ToString()
+                : null;
+            return new CreatorModerationDecisionHistoryDto(
+                x.Id,
+                x.ItemType.ToString(),
+                itemOutcome,
+                x.Status.ToString(),
+                itemArchivedReason,
+                ExtractDecisionReason(x),
+                ResolveItemViolatedParts(x),
+                itemTargetVersionId,
+                itemTargetVersionNo,
+                x.DecidedAt,
+                ResolveDeciderName(deciders, x.DecidedByUserId));
+        }).ToList();
+
+        var isLocked = StoryModerationPolicy.IsRemovedAndLocked(story);
+        var moderationOutcome = story.ModerationOutcome != StoryModerationOutcome.None
+            ? story.ModerationOutcome.ToString()
+            : (isLocked ? StoryModerationOutcome.RemoveAndLock.ToString() : "None");
+        var violatedParts = StoryModerationParts.Parse(story.ViolatedPartsJson);
+        if (violatedParts.Count == 0 && latestDecision != null)
+        {
+            violatedParts = ResolveItemViolatedParts(latestDecision);
+        }
+
+        var targetVersionId = story.ModerationTargetVersionId ?? latestDecision?.TargetVersionId ?? latestDecision?.StoryVersionId;
+        int? targetVersionNo = targetVersionId.HasValue && versionsById.TryGetValue(targetVersionId.Value, out var targetVer)
+            ? targetVer.VersionNo
+            : null;
+
+        var hasSavedInput = await HasSavedInputAsync(story, ct);
+        var utcNow = DateTime.UtcNow;
+        var isTrashed = story.TrashedAt.HasValue;
+        var canRestoreFromTrash = isTrashed
+            && story.WorkspaceRemovedAt == null
+            && story.TrashPurgeStartedAt == null
+            && story.RestoreDeadlineAt.HasValue
+            && story.RestoreDeadlineAt.Value > utcNow;
+        var canMoveToTrash = !isTrashed
+            && (await StoryPlatform.Application.Features.CreatorAuthoring.Services.CreatorStoryTrashPolicy
+                .EvaluateAsync(uow, story, ct)).Eligible;
+        var canResubmitLabels = !isTrashed && !isLocked && !story.IsPublished && story.Status == StoryStatus.Ready && open == null
+            && version.Moderation.ReviewStatus == VersionReviewStatus.ChangesRequested
+            && decided?.Status == ModerationItemStatus.ChangesRequested && decided.StoryVersionId == version.Id
+            && PublicStoryLabels.HasOnlyMetadataFeedback(decided.Feedback);
+        var canCreateRevision = !isTrashed && ComputeCanCreateRevision(story, version, moderationItems, reviews, open != null, isLocked);
+        var versionImmutable = version.Moderation.ReviewStatus != VersionReviewStatus.None
+            || version.Moderation.ReviewSubmittedAt != null
+            || reviews.Any(r => r.StoryVersionId == version.Id);
+        var isSelfRejected = story.Status == StoryStatus.Rejected && !isLocked;
+        var canEditBase = !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && !versionImmutable;
+        var allowedActions = new CreatorStoryAllowedActionsDto(
+            CanCreateRevision: canCreateRevision,
+            CanViewRemovalReason: isLocked || story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit || removalHistory.Count > 0,
+            CanEditContent: canEditBase && story.Status is StoryStatus.Draft or StoryStatus.OutlineReview or StoryStatus.ContentReview,
+            CanEditMedia: canEditBase && story.Status is StoryStatus.Draft or StoryStatus.ContentReview or StoryStatus.MediaProcessing or StoryStatus.MediaReview or StoryStatus.Ready,
+            CanEditCover: !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && story.Status == StoryStatus.Ready,
+            CanSubmitReview: !isTrashed && !isLocked && !story.IsPublished && open == null && story.Status == StoryStatus.Ready
+                && !string.IsNullOrWhiteSpace(story.CoverImageUrl)
+                && (version.Moderation.ReviewStatus == VersionReviewStatus.None || canResubmitLabels),
+            CanResumeAi: !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && story.Source == StorySource.Ai
+                && story.Status is StoryStatus.Draft or StoryStatus.OutlineReview or StoryStatus.ContentReview or StoryStatus.MediaProcessing or StoryStatus.MediaReview,
+            CanReuseIdea: hasSavedInput && await StoryIdeaReusePolicy.IsIdeaReusePermittedAsync(uow, story, ct),
+            HasSavedInput: hasSavedInput,
+            CanMoveToTrash: canMoveToTrash,
+            CanRestoreFromTrash: canRestoreFromTrash);
+
+        return new(storyId, version.Id, story.IsPublished && !isLocked, version.Moderation.ReviewStatus.ToString(), open?.Id, open?.ItemType.ToString(), open?.Status.ToString())
         {
             SafetyCheck = await new CreatorSafetyCheckService(uow, moderation).GetAsync(story, version, ct),
-            CanResubmitWithdrawn = open == null && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null,
-            CanResubmitLabels = !story.IsPublished && story.Status == StoryStatus.Ready && open == null
-                && version.Moderation.ReviewStatus == VersionReviewStatus.ChangesRequested
-                && decided?.Status == ModerationItemStatus.ChangesRequested && decided.StoryVersionId == version.Id
-                && PublicStoryLabels.HasOnlyMetadataFeedback(decided.Feedback),
+            CanResubmitWithdrawn = !isTrashed && !isLocked && open == null && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null,
+            CanResubmitLabels = canResubmitLabels,
             Labels = links.Join(categories, link => link.ContentCategoryId, category => category.Id,
                 (link, category) => new PublicReviewLabelDto { ContentCategoryId = category.Id, Code = category.Code,
                     DisplayName = category.DisplayName, Group = category.Group.ToString(), Source = link.Source.ToString() }).OrderBy(x => x.ContentCategoryId).ToList(),
@@ -75,8 +192,126 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             LatestDecisionStatus = latestDecision?.Status.ToString(),
             LatestDecisionReason = ExtractDecisionReason(latestDecision),
             LatestDecidedAt = latestDecision?.DecidedAt,
-            ReviewFeedback = latestDecision?.ItemType == ModerationItemType.PublicStoryReview ? latestDecision.Feedback : null
+            ReviewFeedback = latestDecision?.ItemType == ModerationItemType.PublicStoryReview ? latestDecision.Feedback : null,
+            ModerationOutcome = moderationOutcome,
+            ViolatedParts = violatedParts,
+            TargetVersionId = targetVersionId,
+            TargetVersionNo = targetVersionNo,
+            IsLocked = isLocked,
+            IsTrashed = isTrashed,
+            TrashedAt = story.TrashedAt,
+            RestoreDeadlineAt = story.RestoreDeadlineAt,
+            AllowedActions = allowedActions,
+            PriorApprovals = priorApprovals,
+            RemovalHistory = removalHistory
         };
+    }
+
+    private static bool ComputeCanCreateRevision(
+        Story story,
+        StoryVersion current,
+        IReadOnlyList<ModerationItem> allItems,
+        IReadOnlyList<ModerationItem> reviews,
+        bool hasOpenModeration,
+        bool isLocked)
+    {
+        if (isLocked || story.IsPublished || hasOpenModeration || story.Status == StoryStatus.Rejected)
+        {
+            return false;
+        }
+
+        if (story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit)
+        {
+            var submittedCurrent = reviews.Any(x => x.StoryVersionId == current.Id);
+            return (story.ModerationTargetVersionId.HasValue && current.Id == story.ModerationTargetVersionId.Value)
+                || current.Moderation.ReviewStatus != VersionReviewStatus.None
+                || current.Moderation.ReviewSubmittedAt != null
+                || submittedCurrent
+                || story.Status == StoryStatus.Ready;
+        }
+
+        if (current.Moderation.ReviewStatus == VersionReviewStatus.Approved)
+        {
+            return allItems.Any(x =>
+                x.ItemType == ModerationItemType.PublicStoryRemoval &&
+                x.StoryVersionId == current.Id &&
+                x.Status == ModerationItemStatus.Approved &&
+                x.RemovedAt != null);
+        }
+
+        var submitted = reviews.Any(x => x.StoryVersionId == current.Id);
+        return submitted || current.Moderation.ReviewStatus != VersionReviewStatus.None || story.Status == StoryStatus.Ready;
+    }
+
+    private async Task<bool> HasSavedInputAsync(Story story, CancellationToken ct)
+    {
+        if (story.Source != StorySource.Ai) return false;
+        var repo = uow.Repository<StoryGenerationRequest>();
+        if (repo == null) return false;
+        var requests = await repo.FindAsync(
+            x => x.StoryId == story.Id && !x.IsDeleted
+                 && x.Status == GenerationInputStatus.InputAccepted && x.AcceptedInputJson != null,
+            cancellationToken: ct);
+        foreach (var req in requests)
+        {
+            if (string.IsNullOrWhiteSpace(req.AcceptedInputJson)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(req.AcceptedInputJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("topic", out var topic)
+                    && topic.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(topic.GetString()))
+                {
+                    return true;
+                }
+            }
+            catch (JsonException) { }
+        }
+        return false;
+    }
+
+    private static string? ResolveDeciderName(IReadOnlyDictionary<int, UserAccount> deciders, int? userId) =>
+        userId.HasValue && deciders.TryGetValue(userId.Value, out var user)
+            ? ModerationQueuePolicy.DisplayName(user)
+            : null;
+
+    private static string DeriveLegacyOutcome(ModerationItem item) => item.ItemType switch
+    {
+        ModerationItemType.ContentReport when item.Status == ModerationItemStatus.Archived => StoryModerationOutcome.RemoveAndLock.ToString(),
+        ModerationItemType.ContentReport when item.Status == ModerationItemStatus.ChangesRequested => StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+        ModerationItemType.PublicStoryReview when item.Status == ModerationItemStatus.ChangesRequested => StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+        ModerationItemType.PublicStoryReview when item.Status == ModerationItemStatus.Rejected => StoryModerationOutcome.RemoveAndLock.ToString(),
+        _ => item.Status.ToString()
+    };
+
+    private static List<string> ResolveItemViolatedParts(ModerationItem item)
+    {
+        var parsed = StoryModerationParts.Parse(item.ViolatedPartsJson);
+        if (parsed.Count > 0 || string.IsNullOrWhiteSpace(item.Feedback)) return parsed;
+        try
+        {
+            using var doc = JsonDocument.Parse(item.Feedback);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return [];
+            if (doc.RootElement.TryGetProperty("violatedParts", out var vp) && vp.ValueKind == JsonValueKind.Array)
+            {
+                return StoryModerationParts.Parse(vp.GetRawText());
+            }
+            if (doc.RootElement.TryGetProperty("parts", out var partsEl) && partsEl.ValueKind == JsonValueKind.Array)
+            {
+                var dtos = new List<ChangeRequestPartDto>();
+                foreach (var p in partsEl.EnumerateArray())
+                {
+                    if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("partType", out var pt) && pt.ValueKind == JsonValueKind.String)
+                    {
+                        dtos.Add(new ChangeRequestPartDto { PartType = pt.GetString() ?? string.Empty });
+                    }
+                }
+                return StoryModerationParts.FromChangeParts(dtos);
+            }
+        }
+        catch (JsonException) { }
+        return [];
     }
 
     private static string? ExtractDecisionReason(ModerationItem? item)
@@ -106,6 +341,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         var result = await Locked(storyId, async () =>
         {
             var story = await AuthorizeCreator(userId, storyId, ct);
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000) throw new BadRequestException("REMOVAL_REASON_REQUIRED");
             if (!story.IsPublished) throw new ConflictException("STORY_NOT_PUBLISHED");
             if (eventHooks != null) await eventHooks.EnsureStoryNotLockedInEventAsync(storyId, ct);
@@ -225,24 +461,31 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         Locked(storyId, async () =>
         {
             var story = await AuthorizeCreator(userId, storyId, ct);
-            if (story.IsPublished || story.Status == StoryStatus.Rejected || story.ArchivedAt != null)
+            CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+            if (story.IsPublished || story.Status == StoryStatus.Rejected)
                 throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
             await EnsureNoOpenReview(storyId, ct);
-            var source = await Current(storyId, ct);
-            if (source.Id != input.SourceVersionId) throw new ConflictException("STALE_STORY_VERSION");
-            if (source.Moderation.ReviewStatus == VersionReviewStatus.Approved && !await uow.Repository<ModerationItem>().ExistsAsync(x =>
+            var versions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
+            var current = versions.FirstOrDefault(x => x.IsCurrent) ?? throw new NotFoundException("StoryVersion");
+            if (current.Id != input.SourceVersionId)
+                throw new ConflictException("STALE_STORY_VERSION");
+
+            var source = current;
+            var isTargetRevisionFromModeration = story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit
+                && story.ModerationTargetVersionId == source.Id;
+            if (source.Moderation.ReviewStatus == VersionReviewStatus.Approved && !isTargetRevisionFromModeration && !await uow.Repository<ModerationItem>().ExistsAsync(x =>
                 x.ItemType == ModerationItemType.PublicStoryRemoval && x.StoryId == storyId && x.StoryVersionId == source.Id &&
                 x.Status == ModerationItemStatus.Approved && x.RemovedAt != null, ct))
                 throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
-            var submitted = await uow.Repository<ModerationItem>().ExistsAsync(x =>
+            var submitted = isTargetRevisionFromModeration || await uow.Repository<ModerationItem>().ExistsAsync(x =>
                 x.ItemType == ModerationItemType.PublicStoryReview && x.StoryVersionId == source.Id, ct);
             if (!submitted && source.Moderation.ReviewStatus == VersionReviewStatus.None && story.Status != StoryStatus.Ready)
                 throw new ConflictException("REVISION_NOT_REQUIRED");
-            var versions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId, cancellationToken: ct);
+            var allVersions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId, cancellationToken: ct);
             var revision = new StoryVersion
             {
                 StoryId = storyId,
-                VersionNo = versions.Max(x => x.VersionNo) + 1,
+                VersionNo = allVersions.Max(x => x.VersionNo) + 1,
                 BaseVersionId = source.Id,
                 EditorUserId = userId,
                 EditType = VersionEditType.HumanEdited,
@@ -270,8 +513,8 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                     RightsDeclaration = source.AuthoringMetadata.RightsDeclaration
                 }
             };
-            source.IsCurrent = false;
-            uow.Repository<StoryVersion>().Update(source);
+            current.IsCurrent = false;
+            uow.Repository<StoryVersion>().Update(current);
             await uow.SaveChangesAsync(ct); // unique current-version index
             await uow.Repository<StoryVersion>().AddAsync(revision, ct);
             await uow.SaveChangesAsync(ct);
@@ -285,6 +528,9 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             await CopyListeningInteractionsAsync(source.Id, revision.Id, ct);
 
             // Media remain bound to the historical version; the new version must prepare its own media.
+            story.Title = revision.Title;
+            story.Content = revision.Content;
+            story.MoralLesson = revision.Lesson;
             story.Status = story.Source == StorySource.Ai ? StoryStatus.ContentReview : StoryStatus.Draft;
             story.AuthoringLastVersionNo = revision.VersionNo;
             story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
@@ -332,7 +578,8 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             throw new ForbiddenException();
         // Tracked load keeps the original AuthoringRevisionToken as the concurrency value when it is rotated below.
         var story = await uow.Repository<Story>().GetByIdAsync(storyId, ct);
-        if (story == null || story.IsDeleted || story.Scope != StoryScope.Creator || story.AuthorUserId != userId) throw new NotFoundException("Story", storyId);
+        if (story == null || story.IsDeleted || story.WorkspaceRemovedAt != null || story.Scope != StoryScope.Creator || story.AuthorUserId != userId)
+            throw new NotFoundException("Story", storyId);
         return story;
     }
     private async Task EnsureNoOpenReview(int storyId, CancellationToken ct)

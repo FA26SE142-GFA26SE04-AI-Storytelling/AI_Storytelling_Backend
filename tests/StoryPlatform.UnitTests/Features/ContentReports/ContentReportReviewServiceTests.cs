@@ -7,6 +7,8 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.ContentReports.Services;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
+using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -689,7 +691,9 @@ public class ContentReportReviewServiceTests
         Assert.Equal(ArchivedReason.SafetyConcern, story.ArchivedReason);
         Assert.NotNull(story.ArchivedAt);
         Assert.False(story.IsDeleted);
-        Assert.True(story.IsPublished);
+        Assert.False(story.IsPublished);
+        Assert.Null(story.ChildVisibleAt);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
     }
 
     [Theory]
@@ -902,6 +906,197 @@ public class ContentReportReviewServiceTests
 
         Assert.NotNull(authorize);
         Assert.Equal("Moderator", authorize!.GrantedRoles());
-        Assert.Equal(["Archive", "Dismiss", "GetDetail"], methods);
+        Assert.Equal(["Archive", "Decision", "Dismiss", "GetDetail"], methods);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEditAndResubmit_UnpublishesAndTracksViolatedPartsAndTargetVersion()
+    {
+        var item = _h.AddReportItem(ContentReportReason.SafetyConcern);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+        story.ChildVisibleAt = DateTime.UtcNow.AddDays(-1);
+        var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
+        CaptureNotifications(sent);
+
+        var roadmapHandler = new Mock<IStoryArchiveHandler>();
+        var sut = new ContentReportReviewService(
+            _h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object, _consequences.Object,
+            archiveHandlers: [roadmapHandler.Object]);
+
+        var result = await sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = ["illustration", "audio"],
+            TargetVersionId = 50,
+            Reason = "Minh họa và audio cần chỉnh lại."
+        });
+
+        Assert.Equal("ChangesRequested", result.Decision);
+        Assert.Equal("RequestEditAndResubmit", result.ModerationOutcome);
+        Assert.False(result.StoryArchived);
+        Assert.False(result.StoryPublished);
+        Assert.False(story.IsPublished);
+        Assert.Null(story.ChildVisibleAt);
+        Assert.Null(story.ArchivedAt);
+        Assert.Equal(StoryStatus.Ready, story.Status);
+        Assert.Equal(StoryModerationOutcome.RequestEditAndResubmit, story.ModerationOutcome);
+        Assert.Equal(["illustration", "audio"], result.ViolatedParts);
+        Assert.Equal(50, story.ModerationTargetVersionId);
+        Assert.Equal(ModerationItemStatus.ChangesRequested, item.Status);
+        Assert.Equal("RequestEditAndResubmit", item.DecisionOutcome);
+        Assert.Equal(ContentReportStatus.ReviewedChangesRequested, _h.Reports.Single().Status);
+        Assert.Equal(VersionReviewStatus.ChangesRequested, _h.Versions.Single(v => v.Id == 50).Moderation.ReviewStatus);
+        _consequences.Verify(c => c.ApplyAsync(It.IsAny<StoryArchiveContext>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Contains(sent, n => n.Recipient == ContentReportHarness.CreatorId && n.Type == NotificationType.ContentModerationResult);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEditAndResubmit_OnLockedStory_Throws409()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+        story.ArchivedAt = DateTime.UtcNow.AddDays(-1);
+        story.Status = StoryStatus.Rejected;
+
+        var ex = await Assert.ThrowsAsync<ConflictException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = ["content"],
+            Reason = "Thử hạ mức"
+        }));
+
+        Assert.Equal("STORY_REMOVED_AND_LOCKED", ex.ErrorCode);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RemoveAndLock_UnpublishesAndLocksStory()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+        story.ChildVisibleAt = DateTime.UtcNow.AddDays(-2);
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RemoveAndLock,
+            ViolatedParts = ["input", "content"],
+            TargetVersionId = 50,
+            ArchiveReason = ArchivedReason.Copyright,
+            Reason = "Vi phạm bản quyền nghiêm trọng"
+        });
+
+        Assert.Equal("Archived", result.Decision);
+        Assert.Equal("RemoveAndLock", result.ModerationOutcome);
+        Assert.True(result.StoryArchived);
+        Assert.False(result.StoryPublished);
+        Assert.False(story.IsPublished);
+        Assert.Null(story.ChildVisibleAt);
+        Assert.Equal(StoryStatus.Rejected, story.Status);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
+        Assert.Equal(["input", "content"], StoryModerationParts.Parse(story.ViolatedPartsJson));
+        Assert.Equal(50, story.ModerationTargetVersionId);
+        Assert.Equal(ContentReportStatus.ReviewedArchived, _h.Reports.Single().Status);
+        _consequences.Verify(c => c.ApplyAsync(It.IsAny<StoryArchiveContext>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_InvalidInput_ThrowsBadRequest()
+    {
+        var item = _h.AddReportItem();
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.Approved,
+            ViolatedParts = ["content"],
+            Reason = "Không hợp lệ"
+        }));
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = [],
+            Reason = "Thiếu phần vi phạm"
+        }));
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = ["content"],
+            TargetVersionId = 9999,
+            Reason = "Sai version"
+        }));
+    }
+
+    [Fact]
+    public async Task GetDetailAsync_SignsSceneIllustrationsAudioAndListeningOptionImages()
+    {
+        var item = _h.AddReportItem();
+        AddScene(1);
+        AddScene(2);
+        _h.Assets.Single(a => a.Id == 100).Url = "44/versions/101/scene-1.png";
+        _h.Assets.Single(a => a.Id == 101).Url = "44/versions/101/audio-1.mp3";
+        _h.Assets.Single(a => a.Id == 200).Url = "https://cdn.test/existing-2.png";
+        _h.ListeningInteractions.Add(new ListeningInteraction
+        {
+            Id = 500,
+            StoryVersionId = 50,
+            Type = ListeningInteractionType.PicturePrediction,
+            Prompt = "Chọn ảnh"
+        });
+        _h.ListeningOptions.Add(new ListeningInteractionOption
+        {
+            Id = 600,
+            ListeningInteractionId = 500,
+            Text = "Đáp án 1"
+        });
+        _h.Assets.Add(new MediaAsset
+        {
+            Id = 700,
+            StoryVersionId = 50,
+            ListeningInteractionId = 500,
+            ListeningInteractionOptionId = 600,
+            Type = MediaType.ListeningImage,
+            Status = MediaStatus.Ready,
+            Url = "44/versions/101/opt-600.png"
+        });
+
+        var storage = new Mock<IMediaStorage>();
+        storage.Setup(x => x.GetSignedUrlAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string p, TimeSpan _, CancellationToken _) => $"https://signed.test/{p}");
+        var sut = new ContentReportReviewService(
+            _h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object, _consequences.Object,
+            mediaStorage: storage.Object);
+
+        var detail = await sut.GetDetailAsync(Moderator, item.Id);
+
+        Assert.Equal(["https://signed.test/44/versions/101/scene-1.png"], detail.Scenes[0].ImageUrls);
+        Assert.Equal(["https://signed.test/44/versions/101/audio-1.mp3"], detail.Scenes[0].AudioUrls);
+        Assert.Equal(["https://cdn.test/existing-2.png"], detail.Scenes[1].ImageUrls);
+        Assert.Equal("https://signed.test/44/versions/101/opt-600.png", detail.Listening[0].Options[0].ImageUrl);
+    }
+
+    [Fact]
+    public async Task GetDetailAsync_OmitsUnsignableSceneMediaWithoutFailing()
+    {
+        var item = _h.AddReportItem();
+        AddScene(1);
+        AddScene(2);
+        _h.Assets.Single(a => a.Id == 100).Url = "44/missing/scene-1.png";
+        _h.Assets.Single(a => a.Id == 101).Url = "44/ok/audio-1.mp3";
+        _h.Assets.Single(a => a.Id == 200).Url = "44/ok/scene-2.png";
+
+        var storage = new Mock<IMediaStorage>();
+        storage.Setup(x => x.GetSignedUrlAsync(It.Is<string>(p => p.Contains("missing")), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Object not found"));
+        storage.Setup(x => x.GetSignedUrlAsync(It.Is<string>(p => p.Contains("ok/")), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string p, TimeSpan _, CancellationToken _) => $"https://signed.test/{p}");
+        var sut = new ContentReportReviewService(
+            _h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object, _consequences.Object,
+            mediaStorage: storage.Object);
+
+        var detail = await sut.GetDetailAsync(Moderator, item.Id);
+
+        Assert.Empty(detail.Scenes[0].ImageUrls);
+        Assert.Equal(["https://signed.test/44/ok/audio-1.mp3"], detail.Scenes[0].AudioUrls);
+        Assert.Equal(["https://signed.test/44/ok/scene-2.png"], detail.Scenes[1].ImageUrls);
     }
 }

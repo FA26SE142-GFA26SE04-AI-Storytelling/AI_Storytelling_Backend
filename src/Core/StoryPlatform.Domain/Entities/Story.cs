@@ -33,6 +33,23 @@ public class Story : BaseEntity
     public DateTime? PublishedAt { get; set; }
     public DateTime? ArchivedAt { get; set; }
 
+    public StoryModerationOutcome ModerationOutcome { get; set; } = StoryModerationOutcome.None;
+    public string? ViolatedPartsJson { get; set; }
+    public int? ModerationTargetVersionId { get; set; }
+    public virtual StoryVersion? ModerationTargetVersion { get; set; }
+
+    public bool IdeaReuseAllowed { get; set; } = false;
+    public int? LatestIdeaReuseReviewId { get; set; }
+    public virtual StoryIdeaReuseReview? LatestIdeaReuseReview { get; set; }
+    public int? SourceStoryId { get; set; }
+    public virtual Story? SourceStory { get; set; }
+
+    public DateTime? TrashedAt { get; set; }
+    public DateTime? RestoreDeadlineAt { get; set; }
+    public StoryTrashKind? TrashKind { get; set; }
+    public DateTime? TrashPurgeStartedAt { get; set; }
+    public DateTime? WorkspaceRemovedAt { get; set; }
+
     public string AuthoringRevisionToken { get; set; } = Guid.NewGuid().ToString("N");
     public int AudienceRevision { get; set; } = 1;
     public string ExperienceMode { get; set; } = "reading";

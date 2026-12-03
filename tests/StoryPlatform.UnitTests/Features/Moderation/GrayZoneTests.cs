@@ -2,6 +2,8 @@ using Moq;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -130,17 +132,43 @@ public sealed class GrayZoneTests
         Assert.Null(h.Versions[0].Moderation.ModerationZone);
     }
 
+    private static void SeedLegacyGrayZoneItem(PublicStoryReviewHarness h, Story story, StoryVersion version, int? jobId = null)
+    {
+        h.Items.Add(new ModerationItem
+        {
+            Id = h.Items.Select(x => x.Id).DefaultIfEmpty(0).Max() + 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            Status = ModerationItemStatus.Pending,
+            Priority = ModerationPriority.High,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            CreatedByUserId = story.AuthorUserId,
+            SlaDueAt = DateTime.UtcNow.AddHours(24),
+            Flags = System.Text.Json.JsonSerializer.Serialize(
+                new GrayZoneCheckpoint(jobId, Assessment().Fingerprint, true),
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))
+        });
+    }
+
     [Fact]
     public async Task BlockKeepsManualVersionUnavailableAndStickyHistory()
     {
         var (h, service) = Seed(true);
         await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
+        SeedLegacyGrayZoneItem(h, h.Stories[0], h.Versions[0]);
         var item = h.Items.Single(); item.Status = ModerationItemStatus.Claimed;
         item.ClaimedByUserId = PublicStoryReviewHarness.ModeratorId; item.ClaimedAt = DateTime.UtcNow;
         await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Block", "Unsafe context", item.RowVersion), default);
         Assert.Equal(ModerationItemStatus.Blocked, item.Status);
-        Assert.True(GrayZoneGate.IsBlocked(h.Stories[0], h.Versions[0]));
+        Assert.False(h.Versions[0].Moderation.GrayZoneCleared);
+        Assert.Equal(ModerationZone.HardBlock, h.Versions[0].Moderation.ModerationZone);
+        await Assert.ThrowsAsync<ConflictException>(() => GrayZoneGate.EnsureCanContinueAsync(h.UnitOfWork.Object, h.Stories[0], h.Versions[0], default));
         Assert.True(h.Stories[0].EverGrayZone);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.RecordAsync(
+            h.Stories[0].Id, h.Versions[0].Id, null, Assessment() with { Zone = ModerationZone.Safe }, true, default));
+        Assert.Equal("SAFETY_MODERATION_REQUIRED", error.Message);
+        Assert.True(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, h.Stories[0], h.Versions[0], default));
     }
 
     private static (PublicStoryReviewHarness H, GrayZoneWorkflowService Service) Seed(bool parent)
@@ -155,19 +183,146 @@ public sealed class GrayZoneTests
     private static GrayZoneAssessment Assessment() => new(ModerationZone.GrayZone, "0123456789abcdef0123456789abcdef", "phase3", "test-policy",
         "test-only", "model", 50, [new("section", "content", "context", "reason")]);
 
+    [Theory]
+    [InlineData(ModerationZone.GrayZone)]
+    [InlineData(ModerationZone.Safe)]
+    public async Task HistoricalModeratorBlockStillEnforcesTheVersionGate(ModerationZone storedZone)
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        version.Moderation.ModerationZone = storedZone;
+        SeedLegacyGrayZoneItem(h, story, version);
+        var item = Assert.Single(h.Items);
+        item.Status = ModerationItemStatus.Blocked;
+
+        Assert.True(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, version, default));
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            service.RecordAsync(story.Id, version.Id, null, Assessment(), true, default));
+
+        item.ParentStoryPackageId = 42;
+        Assert.False(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, version, default));
+    }
+
     [Fact]
-    public async Task ParentQueuesOneItemAndClearUnblocksOnlySafety()
+    public async Task ParentGrayZoneRecordsFlagsWithoutQueueOrBlocking()
     {
         var (h, service) = Seed(true); var story = h.Stories[0]; var v = h.Versions[0];
-        Assert.True(await service.RecordAsync(story.Id, v.Id, null, Assessment(), false, default));
-        Assert.True(await service.RecordAsync(story.Id, v.Id, null, Assessment(), false, default));
+        Assert.False(await service.RecordAsync(story.Id, v.Id, null, Assessment(), false, default));
+        Assert.False(await service.RecordAsync(story.Id, v.Id, null, Assessment(), false, default));
+        Assert.Empty(h.Items);
+        Assert.True(story.EverGrayZone);
+        Assert.Equal(ModerationZone.GrayZone, v.Moderation.ModerationZone);
+        Assert.Single(PublicReviewState.ParseVersionFlags(v.Moderation.GrayZoneFlags));
+        Assert.NotNull(GrayZoneWorkflowService.ReadAssessment(v));
+        Assert.False(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, v, default));
+        await GrayZoneGate.EnsureCanContinueAsync(h.UnitOfWork.Object, story, v, default);
+    }
+
+    [Theory]
+    [InlineData(ModerationItemStatus.Pending)]
+    [InlineData(ModerationItemStatus.Claimed)]
+    public async Task ParentRescanWithOpenLegacyItemRecordsNewAssessmentWithoutBlocking(ModerationItemStatus status)
+    {
+        var (h, service) = Seed(true); var story = h.Stories[0]; var v = h.Versions[0];
+        Assert.False(await service.RecordAsync(story.Id, v.Id, null, Assessment(), false, default));
+        SeedLegacyGrayZoneItem(h, story, v);
+        h.Items.Single().Status = status;
+
+        var rescanned = Assessment() with { RiskScore = 60 };
+        Assert.False(await service.RecordAsync(story.Id, v.Id, null, rescanned, false, default));
+
+        Assert.Equal(60, GrayZoneWorkflowService.ReadAssessment(v)!.RiskScore);
+        Assert.Equal(status, h.Items.Single().Status);
+        Assert.False(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, v, default));
+    }
+
+    [Theory]
+    [InlineData(ModerationItemStatus.Pending)]
+    [InlineData(ModerationItemStatus.Claimed)]
+    public async Task ParentRescanClosesLegacyReviewWithoutCheckpoint(ModerationItemStatus status)
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"]}";
+        SeedLegacyGrayZoneItem(h, story, version);
         var item = Assert.Single(h.Items);
-        Assert.Equal(ModerationPriority.High, item.Priority); Assert.True(story.EverGrayZone);
-        Assert.True(GrayZoneGate.IsBlocked(story, v));
-        item.Status = ModerationItemStatus.Claimed; item.ClaimedByUserId = PublicStoryReviewHarness.ModeratorId; item.ClaimedAt = DateTime.UtcNow;
-        await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Clear", "Đã xem ngữ cảnh", item.RowVersion), default);
-        Assert.True(v.Moderation.GrayZoneCleared); Assert.Equal(StoryStatus.Draft, story.Status);
-        Assert.False(GrayZoneGate.IsBlocked(story, v)); Assert.True(story.EverGrayZone);
+        item.Status = status;
+        item.Flags = "{}";
+        item.RowVersion = 5;
+        var job = AddWaitingContentJob(h, version.Id);
+
+        Assert.False(await service.RecordAsync(story.Id, version.Id, null, Assessment(), true, default));
+
+        Assert.Equal(ModerationItemStatus.Closed, item.Status);
+        Assert.Equal("SOURCE_CANCELLED_OR_REPLACED", item.ClosedReason);
+        Assert.Equal(6, item.RowVersion);
+        Assert.Equal(GenerationJobStatus.Cancelled, job.Status);
+        Assert.False(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, version, default));
+    }
+
+    [Theory]
+    [InlineData(ModerationItemStatus.Pending, false, GenerationJobStatus.Cancelled)]
+    [InlineData(ModerationItemStatus.Closed, false, GenerationJobStatus.Cancelled)]
+    [InlineData(ModerationItemStatus.Pending, true, GenerationJobStatus.WaitingForModeration)]
+    public async Task SweepReleasesOnlyVersionJobsWithoutAnOpenReview(
+        ModerationItemStatus status, bool hasOtherReview, GenerationJobStatus expected)
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        await service.RecordAsync(story.Id, version.Id, null, Assessment(), true, default);
+        SeedLegacyGrayZoneItem(h, story, version);
+        var legacy = Assert.Single(h.Items);
+        legacy.Status = status;
+        legacy.Flags = "{}";
+        if (status == ModerationItemStatus.Closed)
+            legacy.ClosedReason = "SOURCE_CANCELLED_OR_REPLACED";
+        var matching = AddWaitingContentJob(h, version.Id);
+        var otherVersion = AddWaitingContentJob(h, version.Id + 1);
+        var unbound = AddWaitingContentJob(h, null);
+        if (hasOtherReview)
+            SeedLegacyGrayZoneItem(h, story, version, matching.Id);
+
+        await service.CloseObsoleteAsync(default);
+
+        Assert.Equal(ModerationItemStatus.Closed, legacy.Status);
+        Assert.Equal(expected, matching.Status);
+        Assert.Equal(GenerationJobStatus.WaitingForModeration, otherVersion.Status);
+        Assert.Equal(GenerationJobStatus.WaitingForModeration, unbound.Status);
+    }
+
+    private static StoryGenerationJob AddWaitingContentJob(PublicStoryReviewHarness h, int? versionId)
+    {
+        var job = new StoryGenerationJob
+        {
+            Id = h.Jobs.Count + 1,
+            StoryId = h.Stories[0].Id,
+            StoryVersionId = versionId,
+            BaseStoryVersionId = h.Versions[0].Id,
+            Operation = GenerationJobOperation.GenerateContent,
+            Status = GenerationJobStatus.WaitingForModeration
+        };
+        h.Jobs.Add(job);
+        return job;
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task HardBlockStillBlocksParentAndCreator(bool parent, bool grayZoneCleared)
+    {
+        var (h, _) = Seed(parent);
+        var story = h.Stories[0];
+        var v = h.Versions[0];
+        v.Moderation.ModerationZone = ModerationZone.HardBlock;
+        v.Moderation.GrayZoneCleared = grayZoneCleared;
+        Assert.True(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, v, default));
+        var ex = await Assert.ThrowsAsync<ConflictException>(() => GrayZoneGate.EnsureCanContinueAsync(h.UnitOfWork.Object, story, v, default));
+        Assert.Equal("SAFETY_MODERATION_REQUIRED", ex.Message);
     }
 
     [Fact]
@@ -177,7 +332,7 @@ public sealed class GrayZoneTests
         Assert.False(await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default));
         Assert.Empty(h.Items); Assert.Equal(StoryStatus.Draft, h.Stories[0].Status);
         Assert.True(h.Stories[0].EverGrayZone); Assert.Single(PublicReviewState.ParseVersionFlags(h.Versions[0].Moderation.GrayZoneFlags));
-        Assert.False(GrayZoneGate.IsBlocked(h.Stories[0], h.Versions[0]));
+        Assert.False(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, h.Stories[0], h.Versions[0], default));
     }
 
     [Fact]
@@ -233,6 +388,7 @@ public sealed class GrayZoneTests
     {
         var (h, service) = Seed(true);
         await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
+        SeedLegacyGrayZoneItem(h, h.Stories[0], h.Versions[0]);
         var item = h.Items[0]; item.Status = ModerationItemStatus.Claimed;
         item.ClaimedByUserId = PublicStoryReviewHarness.ModeratorId; item.ClaimedAt = DateTime.UtcNow;
         await Assert.ThrowsAsync<ConflictException>(() => service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Clear", "reason", 99), default));
@@ -246,6 +402,7 @@ public sealed class GrayZoneTests
     {
         var (h, service) = Seed(true);
         await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
+        SeedLegacyGrayZoneItem(h, h.Stories[0], h.Versions[0]);
         h.Versions[0].IsCurrent = false;
         await service.CloseObsoleteAsync(default);
         Assert.Equal(ModerationItemStatus.Closed, h.Items[0].Status);
@@ -256,10 +413,11 @@ public sealed class GrayZoneTests
     [InlineData("{}")]
     [InlineData("not-json")]
     [InlineData("null")]
-    public async Task SweepIgnoresMissingOrLegacyCheckpointAndContinues(string? flags)
+    public async Task SweepClosesObsoleteReviewsWithOrWithoutCheckpoint(string? flags)
     {
         var (h, service) = Seed(true);
         await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
+        SeedLegacyGrayZoneItem(h, h.Stories[0], h.Versions[0]);
         var valid = h.Items[0];
         h.Items.Insert(0, new ModerationItem
         {
@@ -270,10 +428,25 @@ public sealed class GrayZoneTests
             Status = ModerationItemStatus.Pending,
             Flags = flags
         });
-        h.Versions[0].IsCurrent = false;
         await service.CloseObsoleteAsync(default);
-        Assert.Equal(ModerationItemStatus.Closed, valid.Status);
-        Assert.Equal(ModerationItemStatus.Pending, h.Items[0].Status);
+        Assert.Equal(ModerationItemStatus.Pending, valid.Status);
+        Assert.Equal(ModerationItemStatus.Closed, h.Items[0].Status);
+    }
+
+    [Fact]
+    public async Task SweepPreservesCurrentLegacyReviewBeforeItIsRescanned()
+    {
+        var (h, service) = Seed(true);
+        var version = h.Versions[0];
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"]}";
+        SeedLegacyGrayZoneItem(h, h.Stories[0], version);
+        var item = Assert.Single(h.Items);
+        item.Flags = "{}";
+
+        await service.CloseObsoleteAsync(default);
+
+        Assert.Equal(ModerationItemStatus.Pending, item.Status);
     }
 
     [Fact]
@@ -285,5 +458,252 @@ public sealed class GrayZoneTests
             null, Assessment(), true, default));
         Assert.Equal("PARENT_STORY_FINALIZED", error.Message);
         Assert.Empty(h.Items); Assert.Null(h.Versions[0].Moderation.GrayZoneFlags);
+    }
+
+    [Fact]
+    public async Task LegacyGrayZoneItemWithoutCheckpoint_CanBeClearedByModerator()
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        version.IsCurrent = true;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"],\"reason\":\"age_band_review\"}";
+        var item = new ModerationItem
+        {
+            Id = 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            Status = ModerationItemStatus.Claimed,
+            ClaimedByUserId = PublicStoryReviewHarness.ModeratorId,
+            ClaimedAt = DateTime.UtcNow,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId,
+            Flags = "{\"sections\":[\"development\"]}",
+            RowVersion = 12
+        };
+        h.Items.Add(item);
+
+        await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Clear", "Nội dung phù hợp", 12), default);
+
+        Assert.Equal(ModerationItemStatus.Cleared, item.Status);
+        Assert.True(version.Moderation.GrayZoneCleared);
+        Assert.False(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, version, default));
+    }
+
+    [Fact]
+    public async Task LegacyGrayZoneItemWithoutCheckpoint_CanBeBlockedWithoutNullReference()
+    {
+        var h = new PublicStoryReviewHarness();
+        h.Items.Clear();
+        var notifications = new Mock<INotificationService>();
+        notifications.Setup(x => x.CreateAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NotificationDto());
+        var service = new GrayZoneWorkflowService(h.UnitOfWork.Object, h.Audit.Object, notifications.Object);
+        var story = h.Stories[0];
+        story.Scope = StoryScope.Parent;
+        story.Status = StoryStatus.ContentReview;
+        var version = h.Versions[0];
+        version.IsCurrent = true;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"],\"reason\":\"age_band_review\"}";
+        var item = new ModerationItem
+        {
+            Id = 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            Status = ModerationItemStatus.Claimed,
+            ClaimedByUserId = PublicStoryReviewHarness.ModeratorId,
+            ClaimedAt = DateTime.UtcNow,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId,
+            Flags = "{\"sections\":[\"development\"]}",
+            RowVersion = 12
+        };
+        h.Items.Add(item);
+
+        await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Block", "Chưa phù hợp", 12), default);
+
+        Assert.Equal(ModerationItemStatus.Blocked, item.Status);
+        Assert.False(version.Moderation.GrayZoneCleared);
+        Assert.True(await GrayZoneGate.IsBlockedAsync(h.UnitOfWork.Object, story, version, default));
+        notifications.Verify(x => x.CreateAsync(
+            story.AuthorUserId, NotificationType.ContentModerationResult, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ModernGrayZoneItemMissingCheckpoint_StillThrowsCheckpointMissing()
+    {
+        var (h, service) = Seed(true);
+        await service.RecordAsync(h.Stories[0].Id, h.Versions[0].Id, null, Assessment(), true, default);
+        SeedLegacyGrayZoneItem(h, h.Stories[0], h.Versions[0]);
+        var item = h.Items[0];
+        item.Status = ModerationItemStatus.Claimed;
+        item.ClaimedByUserId = PublicStoryReviewHarness.ModeratorId;
+        item.ClaimedAt = DateTime.UtcNow;
+        item.Flags = "{}";
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Clear", "ok", item.RowVersion), default));
+        Assert.Equal("MODERATION_CHECKPOINT_MISSING", error.Message);
+    }
+
+    [Theory]
+    [InlineData("{corrupt-json")]
+    [InlineData("{\"assessment\":\"invalid-object\"}")]
+    public async Task DecideAsync_MissingCheckpointWithCorruptedGrayZoneFlags_ThrowsCheckpointMissing(string corruptFlags)
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        version.IsCurrent = true;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = corruptFlags;
+        var item = new ModerationItem
+        {
+            Id = 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            Status = ModerationItemStatus.Claimed,
+            ClaimedByUserId = PublicStoryReviewHarness.ModeratorId,
+            ClaimedAt = DateTime.UtcNow,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId,
+            Flags = "{}",
+            RowVersion = 4
+        };
+        h.Items.Add(item);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Clear", "ok", 4), default));
+        Assert.Equal("MODERATION_CHECKPOINT_MISSING", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Clear", GenerationJobStatus.Pending, null)]
+    [InlineData("Block", GenerationJobStatus.Failed, "GRAY_ZONE_BLOCKED")]
+    public async Task LegacyGrayZoneItemWithoutCheckpoint_UpdatesWaitingGenerationJob(
+        string decision, GenerationJobStatus expectedStatus, string? expectedErrorCode)
+    {
+        var (h, service) = Seed(true);
+        var story = h.Stories[0];
+        var version = h.Versions[0];
+        version.IsCurrent = true;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"],\"reason\":\"age_band_review\"}";
+        var job = new StoryGenerationJob
+        {
+            Id = 77,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            BaseStoryVersionId = version.Id,
+            Status = GenerationJobStatus.WaitingForModeration,
+            AttemptNo = 2,
+            ErrorCode = "TEMP"
+        };
+        h.Jobs.Add(job);
+        var item = new ModerationItem
+        {
+            Id = 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            Status = ModerationItemStatus.Claimed,
+            ClaimedByUserId = PublicStoryReviewHarness.ModeratorId,
+            ClaimedAt = DateTime.UtcNow,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId,
+            Flags = "{}",
+            RowVersion = 12
+        };
+        h.Items.Add(item);
+
+        await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new(decision, "Đã kiểm tra", 12), default);
+
+        Assert.Equal(expectedStatus, job.Status);
+        Assert.Equal(expectedErrorCode, job.ErrorCode);
+        if (decision == "Clear") Assert.Equal(0, job.AttemptNo);
+    }
+
+    [Fact]
+    public async Task LegacyGrayZoneItemWithoutCheckpoint_BlockPopulatesNotificationCategoriesFromLegacyFlags()
+    {
+        var h = new PublicStoryReviewHarness();
+        h.Items.Clear();
+        string? capturedPayload = null;
+        var notifications = new Mock<INotificationService>();
+        notifications.Setup(x => x.CreateAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, NotificationType, string?, CancellationToken>((_, _, payload, _) => capturedPayload = payload)
+            .ReturnsAsync(new NotificationDto());
+        var service = new GrayZoneWorkflowService(h.UnitOfWork.Object, h.Audit.Object, notifications.Object);
+        var story = h.Stories[0];
+        story.Scope = StoryScope.Parent;
+        story.Status = StoryStatus.ContentReview;
+        var version = h.Versions[0];
+        version.IsCurrent = true;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = "{\"sections\":[\"development\"],\"reason\":\"age_band_review\"}";
+        var item = new ModerationItem
+        {
+            Id = 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            Status = ModerationItemStatus.Claimed,
+            ClaimedByUserId = PublicStoryReviewHarness.ModeratorId,
+            ClaimedAt = DateTime.UtcNow,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId,
+            Flags = "{}",
+            RowVersion = 12
+        };
+        h.Items.Add(item);
+
+        await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Block", "Chưa phù hợp", 12), default);
+
+        Assert.NotNull(capturedPayload);
+        using var doc = System.Text.Json.JsonDocument.Parse(capturedPayload!);
+        var categories = doc.RootElement.GetProperty("categories").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Equal(["age_band_review"], categories);
+    }
+
+    [Fact]
+    public async Task DecideAsync_BlockWithAssessmentMissingFindings_DoesNotThrowNullReference()
+    {
+        var h = new PublicStoryReviewHarness();
+        h.Items.Clear();
+        string? capturedPayload = null;
+        var notifications = new Mock<INotificationService>();
+        notifications.Setup(x => x.CreateAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, NotificationType, string?, CancellationToken>((_, _, payload, _) => capturedPayload = payload)
+            .ReturnsAsync(new NotificationDto());
+        var service = new GrayZoneWorkflowService(h.UnitOfWork.Object, h.Audit.Object, notifications.Object);
+        var story = h.Stories[0];
+        story.Scope = StoryScope.Parent;
+        story.Status = StoryStatus.Draft;
+        var version = h.Versions[0];
+        version.IsCurrent = true;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags =
+            "{\"assessment\":{\"zone\":1,\"fingerprint\":\"fp-null-findings\",\"rubricVersion\":\"phase3\",\"policyVersion\":\"test\",\"provider\":\"test\",\"model\":\"m\",\"riskScore\":50},\"reason\":\"legacy_fallback\"}";
+        var item = new ModerationItem
+        {
+            Id = 1,
+            ItemType = ModerationItemType.GrayZoneStory,
+            StoryId = story.Id,
+            StoryVersionId = version.Id,
+            Status = ModerationItemStatus.Claimed,
+            ClaimedByUserId = PublicStoryReviewHarness.ModeratorId,
+            ClaimedAt = DateTime.UtcNow,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId,
+            Flags = "{\"fingerprint\":\"fp-null-findings\",\"qualityPassed\":true}",
+            RowVersion = 3
+        };
+        h.Items.Add(item);
+
+        await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new("Block", "Không đạt", 3), default);
+
+        Assert.Equal(ModerationItemStatus.Blocked, item.Status);
+        using var doc = System.Text.Json.JsonDocument.Parse(capturedPayload!);
+        var categories = doc.RootElement.GetProperty("categories").EnumerateArray().Select(x => x.GetString()).ToArray();
+        Assert.Equal(["legacy_fallback"], categories);
     }
 }

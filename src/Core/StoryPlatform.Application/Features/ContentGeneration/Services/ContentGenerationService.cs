@@ -107,7 +107,6 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         // Mỗi loại kế tiếp được tạo cùng transaction với loại vừa lưu.
         var listeningJobs = jobs.Where(item => item.Operation == GenerationJobOperation.GenerateListeningInteraction &&
             stable is not null && item.StoryVersionId == stable.Id).ToArray();
-        var listeningDone = listeningJobs.All(item => item.Status == GenerationJobStatus.Completed);
         var active = jobs.Where(item => item.Status is GenerationJobStatus.Pending or GenerationJobStatus.Processing)
             .OrderByDescending(item => item.Id).FirstOrDefault();
         var batches = _learningBatches is not null && stable is not null
@@ -131,6 +130,12 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         var readingMediaOnly = story.OutputMode == StoryOutputMode.ReadingMediaOnly;
         var contentComplete = stable is not null && story.Status is
             (StoryStatus.ContentReview or StoryStatus.Approved or StoryStatus.MediaProcessing or StoryStatus.MediaReview or StoryStatus.Ready);
+        var savedListening = stable is null || readingMediaOnly ? Array.Empty<ListeningInteraction>() :
+            await _unitOfWork.Repository<ListeningInteraction>().FindAsync(x => x.ParentStoryPackageId == null && x.StoryVersionId == stable.Id && !x.IsDeleted, cancellationToken: cancellationToken);
+        var missingListeningAges = stable is null ? [] : ListeningAgeSets.MissingAges(story, stable.Content, savedListening);
+        var listeningDone = missingListeningAges.Count == 0;
+        var listeningIncomplete = active is null && !waiting && contentComplete && quizDone && !listeningDone;
+        var listeningJobState = JobState(listeningJobs, GenerationJobOperation.GenerateListeningInteraction);
         var isComplete = active is null && !waiting && contentComplete && (readingMediaOnly || vocabularyDone && quizDone && listeningDone);
         var contentJob = jobs.Where(x => x.Operation == GenerationJobOperation.GenerateContent).OrderByDescending(x => x.Id).FirstOrDefault();
         CandidateMetadataEnvelope? latestCandidate = null;
@@ -148,8 +153,6 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             catch (JsonException) { }
         }
 
-        var savedListening = stable is null || readingMediaOnly ? Array.Empty<ListeningInteraction>() :
-            await _unitOfWork.Repository<ListeningInteraction>().FindAsync(x => x.ParentStoryPackageId == null && x.StoryVersionId == stable.Id && !x.IsDeleted, cancellationToken: cancellationToken);
         return new ContentGenerationProgressDto
         {
             ElapsedSeconds = contentJob is null || contentJob.Status == GenerationJobStatus.Pending ? null
@@ -171,14 +174,17 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             WaitingForModeration = waiting,
             CurrentStep = waiting ? "waiting_for_moderation" : active is not null
                     ? $"{(active.Status == GenerationJobStatus.Processing ? "generating" : "pending")}_{OperationName(active.Operation)}"
-                    : isComplete ? "complete" : failed is not null ? $"failed_{OperationName(failed.Operation)}" : "not_started",
+                    : isComplete ? "complete" : failed is not null ? $"failed_{OperationName(failed.Operation)}"
+                    : listeningIncomplete ? "failed_listening" : "not_started",
             Content = active?.Operation == GenerationJobOperation.GenerateContent ? (active.Status == GenerationJobStatus.Pending ? "pending" : "processing") :
                 failed?.Operation == GenerationJobOperation.GenerateContent ? "failed" : stable is not null ? "stable" : JobState(jobs, GenerationJobOperation.GenerateContent),
             Vocabulary = readingMediaOnly ? "skipped" : vocabularyDone ? "completed" : JobState(jobs.Where(x => stable is not null && x.StoryVersionId == stable.Id), GenerationJobOperation.GenerateVocabulary),
             Quiz = readingMediaOnly ? "skipped" : quizDone ? "completed" : JobState(jobs.Where(x => stable is not null && x.StoryVersionId == stable.Id), GenerationJobOperation.GenerateQuiz),
             Listening = readingMediaOnly ? "skipped" :
+                listeningIncomplete ? "failed" :
                 listeningJobs.Length == 0 ? (quizDone && contentComplete ? "skipped" : "not_started") :
-                listeningDone ? "completed" : JobState(listeningJobs, GenerationJobOperation.GenerateListeningInteraction),
+                listeningDone ? "completed" : listeningJobState == "completed" ? "not_started" : listeningJobState,
+            MissingListeningAges = missingListeningAges,
             IsComplete = isComplete,
             ListeningDetails = listeningJobs.Select(job =>
             {
@@ -188,9 +194,11 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                     job.Status.ToString().ToLowerInvariant(), receipt?.ProviderCalls ?? 0, receipt?.ValidationFailures ?? 0,
                     job.ErrorCode, receipt?.PreviousErrors.FirstOrDefault()?.Code,
                     job.Status == GenerationJobStatus.Failed, job.NextAttemptAt, receipt?.PinnedRequest?.Count,
-                    savedListening.Count(x => x.Type == job.ListeningInteractionType));
+                    savedListening.Count(x => x.Type == job.ListeningInteractionType && x.TargetAge ==
+                        (receipt?.TargetAge is > 0 ? receipt.TargetAge : (int?)null)));
             }).ToArray(),
-            LastErrorCode = active is null && !waiting && !isComplete ? failed?.ErrorCode : null,
+            LastErrorCode = active is null && !waiting && !isComplete
+                ? failed?.ErrorCode ?? (listeningIncomplete ? ListeningMediaRecovery.IncompleteCode : null) : null,
             QualityFailure = isComplete ? null : qualityFailure,
             StableStoryVersionId = stable?.Id
         };
@@ -766,7 +774,12 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             else job.GenerationMetadataJson = JsonSerializer.Serialize(metadata, JsonOptions);
             RotateToken(job);
             _unitOfWork.Repository<StoryGenerationJob>().Update(job);
-            if (next is not null)
+            if (ListeningMediaRecovery.IsRecoveryJob(job))
+            {
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                await ListeningMediaRecovery.ContinueAsync(_unitOfWork, job, version, DateTime.UtcNow, cancellationToken);
+            }
+            else if (next is not null)
                 await EnsureNextJobAsync(job, version.Id, next, cancellationToken);
             else
             {
@@ -779,7 +792,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             return true;
         }, cancellationToken);
 
-        if (next is null && _reviewService is not null)
+        if (next is null && _reviewService is not null && !ListeningMediaRecovery.IsRecoveryJob(state.Job))
         {
             try
             {

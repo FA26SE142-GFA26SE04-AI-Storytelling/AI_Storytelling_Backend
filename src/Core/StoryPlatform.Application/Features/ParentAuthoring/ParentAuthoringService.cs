@@ -135,7 +135,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             var version = await SourceAsync(story, request, ct) ?? throw new ConflictException("SAVED_VERSION_REQUIRED");
             var context = await ContextAsync(story, ct);
             var errors = new List<string>(); var warnings = new List<string>();
-            if (GrayZoneGate.IsBlocked(story, version)) errors.Add("SAFETY_MODERATION_REQUIRED");
+            if (await GrayZoneGate.IsBlockedAsync(_uow, story, version, ct)) errors.Add("SAFETY_MODERATION_REQUIRED");
             var content = version.Content ?? string.Empty;
             var child = await _policy.RequireChildAsync(user, story.ChildProfileId!.Value, ct);
             if (story.Language != child.Language || story.AgeBand != (child.AgeBand == AgeBand.Age_9_10 ? "9-10" : "6-8"))
@@ -205,7 +205,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             var assessment = GrayZoneWorkflowService.ReadAssessment(version);
             if (assessment is null || _evaluator is null || !await _evaluator.CanReuseAsync(assessment, ct))
                 throw new ConflictException("CONTENT_MODERATION_CHECK_REQUIRED");
-            GrayZoneGate.EnsureCanContinue(locked, version);
+            await GrayZoneGate.EnsureCanContinueAsync(_uow, locked, version, ct);
             if (await _uow.Repository<StoryGenerationJob>().ExistsAsync(x => x.StoryId == id &&
                 x.StoryVersionId == version.Id && x.Operation == GenerationJobOperation.GenerateMediaPackage, ct))
                 throw new ConflictException("MEDIA_JOB_ALREADY_EXISTS");
@@ -439,7 +439,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             throw new NotFoundException(kind, operationId);
         var linkedVersion = await _uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == versionId && x.StoryId == story.Id, cancellationToken: ct)
             ?? throw new ConflictException("SAVED_VERSION_REQUIRED");
-        GrayZoneGate.EnsureCanContinue(story, linkedVersion);
+        await GrayZoneGate.EnsureCanContinueAsync(_uow, story, linkedVersion, ct);
         var result = JsonSerializer.Deserialize<T>(row.ResultJson, Json)!;
         var pinned = pinnedSetup ? result as ParentPreparationDto : null;
         if (row.ContextFingerprint != (await ContextAsync(story, ct, pinned)).Fingerprint) throw new ConflictException("CHILD_CONTEXT_CHANGED");

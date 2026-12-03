@@ -42,6 +42,16 @@ public sealed record ArtifactStatusDto
 
 #region Story Review
 
+public sealed record StorySafetyWarningDto
+{
+    public string Category { get; init; } = string.Empty;
+    public string Reason { get; init; } = string.Empty;
+    public string Kind { get; init; } = string.Empty;
+    public string Name { get; init; } = string.Empty;
+    public int? StartOffset { get; init; }
+    public int? EndOffset { get; init; }
+}
+
 public sealed record StoryReviewDto
 {
     public int StoryId { get; init; }
@@ -53,6 +63,7 @@ public sealed record StoryReviewDto
     public string ReadabilityAlgorithm { get; init; } = string.Empty;
     public decimal? ReadabilityFkgl { get; init; }
     public decimal? ReadabilityFre { get; init; }
+    public IReadOnlyList<StorySafetyWarningDto> SafetyWarnings { get; init; } = [];
 }
 
 public sealed record UpdateStoryRequestDto

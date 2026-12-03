@@ -60,7 +60,7 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
         {
             var p = await Package(job, ct);
             var (story, version, audience) = await ParentPackageContext.ValidateAsync(uow, guard, p, ct, true);
-            GrayZoneGate.EnsureCanContinue(story, version);
+            await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
             if (job.Operation == GenerationJobOperation.CheckParentPackage) await CheckAsync(job, token, p, story, version, audience, ct);
             else await GenerateAsync(job, token, p, version, audience, ct);
             logger.LogInformation("Parent package work completed Package={PackageId} Operation={Operation}", p.Id, job.Operation);

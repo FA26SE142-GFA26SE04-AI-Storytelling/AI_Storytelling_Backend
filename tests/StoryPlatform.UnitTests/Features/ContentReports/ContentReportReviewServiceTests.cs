@@ -1002,6 +1002,34 @@ public class ContentReportReviewServiceTests
     }
 
     [Fact]
+    public async Task DecideStoryAsync_ReadingMediaOnly_RequiresVerificationBeforeRemoval()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Ai;
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+        story.IsPublished = true;
+        ContentReportStoryDecisionDto Request(bool verified) => new()
+        {
+            Outcome = StoryModerationOutcome.RemoveAndLock,
+            ViolatedParts = ["cover"],
+            TargetVersionId = 50,
+            ArchiveReason = ArchivedReason.Copyright,
+            ReadingMediaOnlyVerified = verified,
+            Reason = "Cover violates copyright"
+        };
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, Request(false)));
+        Assert.Equal("READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED", error.Message);
+        Assert.True(story.IsPublished);
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, Request(true));
+        Assert.Equal("RemoveAndLock", result.ModerationOutcome);
+        Assert.False(story.IsPublished);
+    }
+
+    [Fact]
     public async Task DecideStoryAsync_InvalidInput_ThrowsBadRequest()
     {
         var item = _h.AddReportItem();
@@ -1098,5 +1126,131 @@ public class ContentReportReviewServiceTests
         Assert.Empty(detail.Scenes[0].ImageUrls);
         Assert.Equal(["https://signed.test/44/ok/audio-1.mp3"], detail.Scenes[0].AudioUrls);
         Assert.Equal(["https://signed.test/44/ok/scene-2.png"], detail.Scenes[1].ImageUrls);
+    }
+
+    [Fact]
+    public async Task ArchiveAsync_ReadingMediaOnlyVerifiedWithoutViolatedParts_DefaultsToContentAndSucceeds()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Ai;
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+        story.IsPublished = true;
+
+        var result = await _sut.ArchiveAsync(Moderator, item.Id, new ArchiveReportRequestDto
+        {
+            ArchiveReason = ArchivedReason.Copyright,
+            ReadingMediaOnlyVerified = true,
+            Reason = "Vi phạm bản quyền"
+        });
+
+        Assert.Equal("RemoveAndLock", result.ModerationOutcome);
+        Assert.Equal([StoryModerationParts.Content], result.ViolatedParts);
+        Assert.False(story.IsPublished);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
+    }
+
+    [Fact]
+    public async Task LegacyManualListening_GetDetailAndDecisions_DoNotTreatStoryAsReadingMediaOnly()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Manual;
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+        story.ReadingLevel = null;
+        story.ListeningTargetAge = 6;
+        story.ExperienceMode = "listening";
+        story.IsPublished = true;
+
+        _h.ListeningInteractions.AddRange([
+            new ListeningInteraction
+            {
+                Id = 801,
+                StoryVersionId = 50,
+                TargetAge = 6,
+                Type = ListeningInteractionType.Checkpoint,
+                AnchorOffset = 10,
+                Prompt = "Tương tác tuổi 6"
+            },
+            new ListeningInteraction
+            {
+                Id = 802,
+                StoryVersionId = 50,
+                TargetAge = 7,
+                Type = ListeningInteractionType.Checkpoint,
+                AnchorOffset = 20,
+                Prompt = "Tương tác tuổi 7"
+            }
+        ]);
+
+        var detail = await _sut.GetDetailAsync(Moderator, item.Id);
+        Assert.False(detail.ReadingMediaOnly);
+        var interaction = Assert.Single(detail.Listening);
+        Assert.Equal("Tương tác tuổi 6", interaction.Prompt);
+
+        var editResult = await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = ["content"],
+            TargetVersionId = 50,
+            ReadingMediaOnlyVerified = false,
+            Reason = "Cần sửa nội dung tương tác nghe."
+        });
+
+        Assert.Equal("ChangesRequested", editResult.Decision);
+        Assert.False(story.IsPublished);
+    }
+
+    [Fact]
+    public async Task LegacyManualListening_ArchiveWithoutReadingMediaOnlyVerification_Succeeds()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Manual;
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+        story.ReadingLevel = null;
+        story.ListeningTargetAge = 6;
+        story.ExperienceMode = "combined";
+        story.IsPublished = true;
+
+        var result = await _sut.ArchiveAsync(Moderator, item.Id, new ArchiveReportRequestDto
+        {
+            ArchiveReason = ArchivedReason.Inappropriate,
+            ReadingMediaOnlyVerified = false,
+            Reason = "Nội dung tương tác không phù hợp"
+        });
+
+        Assert.Equal("RemoveAndLock", result.ModerationOutcome);
+        Assert.False(story.IsPublished);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
+    }
+
+    [Fact]
+    public async Task ManualReadingMediaOnlyWithReadingLevel_RequiresVerificationInContentReportReview()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Manual;
+        story.OutputMode = StoryOutputMode.ReadingMediaOnly;
+        story.ReadingLevel = 2;
+        story.ListeningTargetAge = 6;
+        story.ExperienceMode = "listening";
+        story.IsPublished = true;
+
+        var detail = await _sut.GetDetailAsync(Moderator, item.Id);
+        Assert.True(detail.ReadingMediaOnly);
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.ArchiveAsync(Moderator, item.Id, new ArchiveReportRequestDto
+        {
+            ArchiveReason = ArchivedReason.Copyright,
+            ReadingMediaOnlyVerified = false,
+            Reason = "Vi phạm bản quyền"
+        }));
+
+        Assert.Equal("READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED", error.Message);
     }
 }

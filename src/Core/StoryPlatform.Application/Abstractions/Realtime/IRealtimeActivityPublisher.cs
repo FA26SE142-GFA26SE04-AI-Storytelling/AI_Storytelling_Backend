@@ -16,4 +16,10 @@ public interface IRealtimeActivityPublisher
         int userId,
         RealtimeActivityEvent activity,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Gửi tới các kết nối đang mở bằng phiên của một bé (không gửi tới người lớn trùng mã số).</summary>
+    Task PublishToChildAsync(
+        int childProfileId,
+        RealtimeActivityEvent activity,
+        CancellationToken cancellationToken = default) => Task.CompletedTask;
 }

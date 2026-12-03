@@ -29,7 +29,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
         {
             var version = await Source(story, request, ct);
             if (string.IsNullOrWhiteSpace(version.Title) || string.IsNullOrWhiteSpace(version.Content)) throw new BadRequestException("CONTENT_REQUIRED");
-            GrayZoneGate.EnsureCanContinue(story, version);
+            await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
             if (await HasActiveJobs(storyId, ct)) throw new ConflictException("AUTHORING_JOB_ACTIVE");
             return new ParentContentFinalizationDto(storyId, version.Id, ParentPackageContext.Source(story, version), true);
         }, ct);

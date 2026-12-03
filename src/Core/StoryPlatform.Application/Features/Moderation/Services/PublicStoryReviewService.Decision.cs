@@ -73,9 +73,11 @@ public partial class PublicStoryReviewService
         }
 
         var saved = PublicReviewState.GetChecklist(item.Checklist);
-        var ungraded = PublicReviewRequirements.ChecklistKeys
+        var checklistKeys = PublicReviewRequirements.ChecklistKeys
+            .Where(key => key != PublicReviewRequirements.Interaction || !StoryModerationPolicy.IsReadingMediaOnly(story)).ToList();
+        var ungraded = checklistKeys
             .Where(key => !saved.ContainsKey(key)).ToList();
-        var failed = PublicReviewRequirements.ChecklistKeys
+        var failed = checklistKeys
             .Where(key => saved.TryGetValue(key, out var passed) && !passed).ToList();
         if (ungraded.Count > 0 || failed.Count > 0)
         {
@@ -93,7 +95,7 @@ public partial class PublicStoryReviewService
 
             blockers.Add(Blocker(
                 ApproveBlockerCodes.ChecklistIncomplete,
-                $"Checklist chưa đạt đủ 8 tiêu chí ({string.Join("; ", details)})."));
+                $"Checklist chưa đạt đủ {checklistKeys.Count} tiêu chí ({string.Join("; ", details)})."));
         }
 
         return blockers;
@@ -162,6 +164,7 @@ public partial class PublicStoryReviewService
         }
 
         var requested = request.Parts ?? new List<ChangeRequestPartDto>();
+        StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified, requested);
         if (requested.Count > PublicReviewRequirements.MaxChangeParts)
         {
             throw new BadRequestException(
@@ -188,6 +191,7 @@ public partial class PublicStoryReviewService
         var feedbackJson = JsonSerializer.Serialize(new
         {
             generalNote,
+            readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(context.Story),
             outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
             violatedParts,
             targetVersionId = targetVersion.Id,
@@ -240,11 +244,13 @@ public partial class PublicStoryReviewService
         }
 
         var archiveReason = request.ArchiveReason ?? ArchivedReason.Inappropriate;
+        StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified);
         var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
         var feedbackJson = JsonSerializer.Serialize(new
         {
             reason,
+            readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(context.Story),
             outcome = StoryModerationOutcome.RemoveAndLock.ToString(),
             violatedParts,
             targetVersionId = targetVersion.Id,

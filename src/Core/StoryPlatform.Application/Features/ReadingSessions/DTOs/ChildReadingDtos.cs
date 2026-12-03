@@ -3,7 +3,7 @@ namespace StoryPlatform.Application.Features.ReadingSessions;
 public class ChildStoryQueryDto
 {
     public string? Search { get; set; }
-    /// <summary>"mine" = Truyện của em; "library" = Thư viện; để trống = cả hai.</summary>
+    /// <summary>"mine" = Truyện của em; "library" = Thư viện; "reading" = Đọc dở; để trống = cả hai.</summary>
     public string? Source { get; set; }
     public int PageIndex { get; set; } = 1;
     public int PageSize { get; set; } = ChildReadingPolicy.DefaultPageSize;
@@ -16,7 +16,18 @@ public class ChildStoryItemDto
     public string? CoverImageUrl { get; set; }
     public string? Description { get; set; }
     public string Source { get; set; } = string.Empty;
+    /// <summary>true nếu bé đang đọc dở truyện này (phiên đọc mới nhất chưa xong).</summary>
+    public bool InProgress { get; set; }
+    /// <summary>Trang bé sẽ đọc tiếp khi đang đọc dở; null nếu không đọc dở.</summary>
+    public int? LastPage { get; set; }
+    /// <summary>Số cảnh (trang) của bản truyện ở phiên đọc mới nhất; null nếu bé chưa đọc lần nào.</summary>
+    public int? TotalPages { get; set; }
+    /// <summary>% hoàn thành truyện (0-100, gộp đọc, tương tác khi nghe và câu đố); null nếu chưa có số liệu.</summary>
+    public int? CompletionPercent { get; set; }
 }
+
+/// <summary>Tiến độ đọc của bé với một truyện, do IChildStoryProgressReader tính.</summary>
+public sealed record ChildStoryProgressDto(bool InProgress, int? LastPage, int? TotalPages, int? CompletionPercent);
 
 public class ChildStoryPageDto
 {

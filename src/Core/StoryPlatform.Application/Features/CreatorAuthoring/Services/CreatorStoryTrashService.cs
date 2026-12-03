@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
@@ -24,7 +25,9 @@ public sealed class CreatorStoryTrashService(
     ITokenQuotaService? tokenQuota = null,
     IStoryCoverResolver? covers = null,
     IAccessPolicy? accessPolicy = null,
-    TimeProvider? clock = null) : ICreatorStoryTrashService
+    TimeProvider? clock = null,
+    IStoryTrashExpirationService? expiration = null,
+    IRealtimeActivityPublisher? realtime = null) : ICreatorStoryTrashService
 {
     private readonly IAccessPolicy _accessPolicy = accessPolicy ?? AccessPolicy.Default(uow);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -153,6 +156,7 @@ public sealed class CreatorStoryTrashService(
 
             await uow.SaveChangesAsync(ct);
             await uow.CommitTransactionAsync(ct);
+            await NotifyOwnerAsync(userId, storyId, "story_trashed", ct);
 
             return new CreatorTrashActionResultDto(story.Id, trashKind.ToString(), utcNow, deadline);
         }
@@ -200,6 +204,7 @@ public sealed class CreatorStoryTrashService(
             await uow.SaveChangesAsync(ct);
             await uow.CommitTransactionAsync(ct);
             restoredStory = story;
+            await NotifyOwnerAsync(userId, storyId, "story_restored", ct);
         }
         catch
         {
@@ -209,6 +214,37 @@ public sealed class CreatorStoryTrashService(
 
         var mapped = await ManualAuthoringService.MapDraftsAsync(uow, covers, [restoredStory], ct);
         return mapped[0];
+    }
+
+    public async Task DeleteFromTrashAsync(int userId, int storyId, CancellationToken ct = default)
+    {
+        await EnsureCreatorAccessAsync(userId, AccessMode.Write, ct);
+        var story = await LoadOwnedCreatorStoryAsync(userId, storyId, ct);
+        if (!story.TrashedAt.HasValue)
+        {
+            throw new ConflictException("STORY_NOT_IN_TRASH", "STORY_NOT_IN_TRASH");
+        }
+
+        if (expiration is null || !await expiration.PurgeNowAsync(storyId, _clock.GetUtcNow().UtcDateTime, userId, ct))
+        {
+            throw new ConflictException("TRASH_PURGE_FAILED", "TRASH_PURGE_FAILED");
+        }
+
+        await NotifyOwnerAsync(userId, storyId, "story_deleted", ct);
+    }
+
+    // Báo cho các tab/thiết bị khác của chính Creator để thư viện và thùng rác tự cập nhật; best-effort.
+    private async Task NotifyOwnerAsync(int userId, int storyId, string action, CancellationToken ct)
+    {
+        if (realtime is null) return;
+        try
+        {
+            await realtime.PublishToUserAsync(userId, new RealtimeActivityEvent(RealtimeTopics.CreatorStories, action, StoryId: storyId), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Lỗi realtime không được làm hỏng thao tác đã lưu.
+        }
     }
 
     private async Task EnsureCreatorAccessAsync(int userId, AccessMode mode, CancellationToken ct)

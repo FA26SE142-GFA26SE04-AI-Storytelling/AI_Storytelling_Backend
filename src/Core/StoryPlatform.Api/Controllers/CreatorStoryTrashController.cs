@@ -31,6 +31,17 @@ public sealed class CreatorStoryTrashController(ICreatorStoryTrashService trashS
         Ok(ApiResponse<CreatorTrashActionResultDto>.Ok(
             await trashService.MoveToTrashAsync(GetCurrentUserId(), storyId, ct)));
 
+    [HttpDelete("trash/{storyId:int}")]
+    [ProducesResponseType(typeof(ApiResponse<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ApiResponse<bool>>> DeleteFromTrash(
+        int storyId, CancellationToken ct)
+    {
+        await trashService.DeleteFromTrashAsync(GetCurrentUserId(), storyId, ct);
+        return Ok(ApiResponse<bool>.Ok(true));
+    }
+
     [HttpPost("{storyId:int}/restore")]
     [ProducesResponseType(typeof(ApiResponse<CreatorDraftDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

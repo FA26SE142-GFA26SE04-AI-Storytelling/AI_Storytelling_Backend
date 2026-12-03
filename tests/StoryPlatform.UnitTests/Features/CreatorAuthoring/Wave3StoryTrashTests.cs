@@ -331,6 +331,53 @@ public sealed class Wave3StoryTrashTests
     }
 
     [Fact]
+    public async Task DeleteFromTrash_PurgesBeforeDeadline_RejectsActiveStory_And_RejectsOtherCreator()
+    {
+        var h = new TrashTestHarness();
+        var service = new CreatorStoryTrashService(h.Uow, h.Audit.Object, clock: h.Clock, expiration: h.ExpirationService);
+        var story = h.SeedStory(140);
+        h.SeedStory(141);
+
+        var notTrashed = await Assert.ThrowsAsync<ConflictException>(() => service.DeleteFromTrashAsync(CreatorId, 140));
+        Assert.Equal("STORY_NOT_IN_TRASH", notTrashed.ErrorCode);
+
+        await service.MoveToTrashAsync(CreatorId, 140);
+        await Assert.ThrowsAsync<NotFoundException>(() => service.DeleteFromTrashAsync(OtherCreatorId, 140));
+
+        await service.DeleteFromTrashAsync(CreatorId, 140);
+        Assert.Null(await h.Uow.Repository<Story>().GetByIdAsync(140));
+        await Assert.ThrowsAsync<NotFoundException>(() => service.DeleteFromTrashAsync(CreatorId, 140));
+    }
+
+    [Fact]
+    public async Task DeleteFromTrash_WithRetainedReferences_HidesWorkspaceInsteadOfDeleting()
+    {
+        var h = new TrashTestHarness();
+        var service = new CreatorStoryTrashService(h.Uow, h.Audit.Object, clock: h.Clock, expiration: h.ExpirationService);
+        var story = h.SeedStory(142);
+        h.Uow.Add(new EventSubmission { Id = 2, StoryId = story.Id, Status = EventSubmissionStatus.Draft });
+
+        await service.MoveToTrashAsync(CreatorId, 142);
+        await service.DeleteFromTrashAsync(CreatorId, 142);
+
+        Assert.Equal(h.Clock.UtcNowValue, story.WorkspaceRemovedAt);
+        await Assert.ThrowsAsync<NotFoundException>(() => service.DeleteFromTrashAsync(CreatorId, 142));
+    }
+
+    [Fact]
+    public async Task ExpirationService_HidesExpiredParentTrash_AndLeavesUnexpiredParentTrash()
+    {
+        var h = new TrashTestHarness();
+        var expiredAt = h.Clock.UtcNowValue;
+        h.Uow.Add(new Story { Id = 150, Scope = StoryScope.Parent, AuthorUserId = CreatorId, IsDeleted = true, TrashedAt = expiredAt.AddDays(-15), RestoreDeadlineAt = expiredAt });
+        h.Uow.Add(new Story { Id = 151, Scope = StoryScope.Parent, AuthorUserId = CreatorId, IsDeleted = true, TrashedAt = expiredAt, RestoreDeadlineAt = expiredAt.AddDays(15) });
+
+        Assert.Equal(1, await h.ExpirationService.PurgeExpiredAsync(expiredAt));
+        Assert.Equal(expiredAt, (await h.Uow.Repository<Story>().GetPagedIncludingDeletedAsync(1, 1, s => s.Id == 150, q => q.OrderBy(s => s.Id))).Items.Single().WorkspaceRemovedAt);
+        Assert.Null((await h.Uow.Repository<Story>().GetPagedIncludingDeletedAsync(1, 1, s => s.Id == 151, q => q.OrderBy(s => s.Id))).Items.Single().WorkspaceRemovedAt);
+    }
+
+    [Fact]
     public async Task ExpirationService_HardDeletesUnsentDraft_RetriesOnStorageFailure_And_PreservesSharedMediaAndCreditLedger()
     {
         var h = new TrashTestHarness();

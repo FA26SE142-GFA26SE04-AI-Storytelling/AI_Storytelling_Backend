@@ -26,7 +26,7 @@ namespace StoryPlatform.UnitTests;
         public ParentAuthoringTestStore(CreatorAuthoringOptions? options = null)
         {
             Register<UserAccount>(); Register<Story>(); Register<StoryVersion>(); Register<StoryAuthoringOperation>(); Register<AuditLog>();
-            Register<ChildProfile>(); Register<ParentStoryPackage>(); Register<LearningArtifactGenerationBatch>(); Register<PromptCatalogVersion>(); Register<ListeningInteractionAttempt>(); Register<ReadingSession>(); Register<QuizAttempt>();
+            Register<ChildProfile>(); Register<ParentStoryPackage>(); Register<LearningArtifactGenerationBatch>(); Register<PromptCatalogVersion>(); Register<ListeningInteractionAttempt>(); Register<ReadingSession>(); Register<ReadingProgress>(); Register<QuizAttempt>();
             Register<ChildSession>(); Register<StoryAssistanceTask>(); Register<StoryAssistanceStep>();
             Register<VocabularyNotebookEntry>(); Register<TelemetryLog>();
             Register<SafetyPolicy>(); Register<SafetyPolicyCategory>(); Register<ContentCategory>(); Register<StoryCategory>();

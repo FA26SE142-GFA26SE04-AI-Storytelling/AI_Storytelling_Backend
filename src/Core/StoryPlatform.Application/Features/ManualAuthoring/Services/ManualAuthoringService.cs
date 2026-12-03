@@ -76,10 +76,21 @@ public partial class ManualAuthoringService
             var readingLevel = request.ReadingLevel ?? (request.Age is int resolvedAge
                 ? Math.Clamp(resolvedAge - 5, 1, 5)
                 : (ageBand == "9-10" ? 4 : 2));
+            int? validatedSourceStoryId = null;
+            if (request.SourceStoryId.HasValue)
+            {
+                if (!isCreator)
+                    throw new BadRequestException("SOURCE_STORY_INVALID");
+                await _uow.AcquireTransactionLockAsync(request.SourceStoryId.Value, ct);
+                var sourceStory = await StoryPlatform.Application.Features.Moderation.StoryIdeaReusePolicy
+                    .ValidateSourceStoryAsync(_uow, userId, request.SourceStoryId.Value, ct);
+                validatedSourceStoryId = sourceStory.Id;
+            }
             var story = new Story
             {
                 Scope = _policy.Scope,
                 Source = StorySource.Manual,
+                SourceStoryId = validatedSourceStoryId,
                 CreateOperationId = request.OperationId,
                 ChildProfileId = null,
                 AuthorUserId = userId,
@@ -133,6 +144,9 @@ public partial class ManualAuthoringService
         if (_policy.Scope != StoryScope.Creator) throw new BadRequestException("CREATOR_ONLY");
         await RequireCreatorAsync(userId, ct);
         var story = await RequireStoryAsync(userId, storyId, ct);
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+        if (story.IsPublished || story.Status == StoryStatus.Rejected)
+            throw new ConflictException("CREATOR_PUBLICATION_LOCKED", "CREATOR_PUBLICATION_LOCKED");
         var inBand = story.AgeBand == "6-8" ? request.Age is >= 6 and <= 8 : story.AgeBand == "9-10" && request.Age is >= 9 and <= 10;
         if (!inBand) throw new BadRequestException("CREATOR_AUDIENCE_INVALID");
         if (story.ListeningTargetAge.HasValue && story.ListeningTargetAge != request.Age)
@@ -400,24 +414,49 @@ public partial class ManualAuthoringService
     private async Task<CreatorDraftDto> ToDraftAsync(Story x, CancellationToken ct) =>
         (await ToDraftsAsync([x], ct))[0];
 
-    private async Task<List<CreatorDraftDto>> ToDraftsAsync(IReadOnlyList<Story> stories, CancellationToken ct)
+    private Task<List<CreatorDraftDto>> ToDraftsAsync(IReadOnlyList<Story> stories, CancellationToken ct) =>
+        MapDraftsAsync(_uow, _covers, stories, ct);
+
+    internal static async Task<List<CreatorDraftDto>> MapDraftsAsync(
+        IUnitOfWork uow,
+        StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver? covers,
+        IReadOnlyList<Story> stories,
+        CancellationToken ct)
     {
         if (stories.Count == 0) return [];
         var storyIds = stories.Select(s => s.Id).Distinct().ToList();
-        var versions = await _uow.Repository<StoryVersion>().FindAsync(
+        var versions = await uow.Repository<StoryVersion>().FindAsync(
             v => storyIds.Contains(v.StoryId) && !v.IsDeleted,
             cancellationToken: ct);
         var byStory = versions.GroupBy(v => v.StoryId)
             .ToDictionary(g => g.Key, g => g.ToList());
-        var creatorIds = stories.Where(s => s.Scope == StoryScope.Creator).Select(s => s.Id).ToList();
+        var creatorStories = stories.Where(s => s.Scope == StoryScope.Creator).ToList();
+        var creatorIds = creatorStories.Select(s => s.Id).ToList();
         var openItems = creatorIds.Count == 0 ? new List<ModerationItem>() :
-            (await _uow.Repository<ModerationItem>().FindAsync(m => m.StoryId.HasValue && creatorIds.Contains(m.StoryId.Value)
+            (await uow.Repository<ModerationItem>().FindAsync(m => m.StoryId.HasValue && creatorIds.Contains(m.StoryId.Value)
                 && !m.IsDeleted && (m.ItemType == ModerationItemType.PublicStoryReview || m.ItemType == ModerationItemType.PublicStoryRemoval)
                 && (m.Status == ModerationItemStatus.Pending || m.Status == ModerationItemStatus.Claimed), cancellationToken: ct)).ToList();
+        var trashEligibility = creatorStories.Count == 0
+            ? new Dictionary<int, StoryPlatform.Application.Features.CreatorAuthoring.Services.CreatorTrashEligibilityResult>()
+            : await StoryPlatform.Application.Features.CreatorAuthoring.Services.CreatorStoryTrashPolicy.EvaluateBatchAsync(uow, creatorStories, ct);
         var sceneCovers = stories.Select(s => s.CoverImageUrl).Where(StoryCover.IsSceneRef).ToList();
-        var resolveCover = _covers is not null && sceneCovers.Count > 0
-            ? await _covers.ResolveAsync(sceneCovers, ct)
+        var resolveCover = covers is not null && sceneCovers.Count > 0
+            ? await covers.ResolveAsync(sceneCovers, ct)
             : null;
+        var aiCreatorIds = stories.Where(s => s.Scope == StoryScope.Creator && s.Source == StorySource.Ai).Select(s => s.Id).ToList();
+        var savedInputStoryIds = new HashSet<int>();
+        var requestRepo = uow.Repository<StoryGenerationRequest>();
+        if (aiCreatorIds.Count > 0 && requestRepo is not null)
+        {
+            var requests = await requestRepo.FindAsync(
+                r => aiCreatorIds.Contains(r.StoryId) && !r.IsDeleted
+                     && r.Status == GenerationInputStatus.InputAccepted && r.AcceptedInputJson != null,
+                cancellationToken: ct);
+            foreach (var r in requests)
+            {
+                if (HasAcceptedTopic(r.AcceptedInputJson)) savedInputStoryIds.Add(r.StoryId);
+            }
+        }
 
         return stories.Select(x =>
         {
@@ -433,19 +472,53 @@ public partial class ManualAuthoringService
                 ? resolveCover(x.CoverImageUrl)
                 : x.CoverImageUrl;
             var open = openItems.Where(m => m.StoryId == x.Id).OrderByDescending(m => m.Id).FirstOrDefault();
+            var isCreator = x.Scope == StoryScope.Creator;
+            var isLocked = isCreator && StoryPlatform.Application.Features.Moderation.StoryModerationPolicy.IsRemovedAndLocked(x);
+            var outcome = x.ModerationOutcome != StoryModerationOutcome.None
+                ? x.ModerationOutcome.ToString()
+                : (isLocked ? StoryModerationOutcome.RemoveAndLock.ToString() : "None");
+            var canMoveToTrash = isCreator && trashEligibility.TryGetValue(x.Id, out var trashEval) && trashEval.Eligible;
             return new CreatorDraftDto(
                 x.Id, x.AuthorUserId, x.Title ?? string.Empty, x.Description ?? string.Empty,
                 x.Language, x.AgeBand, x.Genre ?? string.Empty, x.ExperienceMode, x.AudienceRevision,
                 x.AuthoringRevisionToken, current?.Id, lastVersionNo,
                 x.CreatedAt, x.UpdatedAt, x.Source.ToString(), x.Status.ToString(), cover,
-                x.IsPublished, current?.Moderation.ReviewStatus.ToString())
+                x.IsPublished && !isLocked, current?.Moderation.ReviewStatus.ToString())
             {
                 Age = x.TargetAge ?? x.ListeningTargetAge,
                 ReadingLevel = x.ReadingLevel,
                 OutputMode = StoryOutputModeContract.Format(x.OutputMode),
-                OpenItemId = open?.Id, OpenItemType = open?.ItemType.ToString(), OpenItemStatus = open?.Status.ToString()
+                OpenItemId = open?.Id, OpenItemType = open?.ItemType.ToString(), OpenItemStatus = open?.Status.ToString(),
+                ModerationOutcome = outcome,
+                TargetVersionId = x.ModerationTargetVersionId,
+                IsLocked = isLocked,
+                IsArchived = x.ArchivedAt != null,
+                ViolatedParts = StoryPlatform.Application.Features.Moderation.StoryModerationParts.Parse(x.ViolatedPartsJson),
+                HasSavedInput = savedInputStoryIds.Contains(x.Id),
+                CanReuseIdea = savedInputStoryIds.Contains(x.Id) &&
+                    StoryPlatform.Application.Features.Moderation.StoryIdeaReusePolicy.HasReuseApproval(x),
+                CanMoveToTrash = canMoveToTrash,
+                TrashedAt = x.TrashedAt,
+                RestoreDeadlineAt = x.RestoreDeadlineAt
             };
         }).ToList();
+    }
+
+    private static bool HasAcceptedTopic(string? acceptedInputJson)
+    {
+        if (string.IsNullOrWhiteSpace(acceptedInputJson)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(acceptedInputJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("topic", out var topic)
+                && topic.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(topic.GetString());
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
     private static CreatorVersionDto ToVersion(StoryVersion x) => new(x.Id, x.StoryId, x.VersionNo,
         x.BaseVersionId, x.RestoredFromVersionId, x.EditorUserId ?? 0, x.Title, x.Content ?? string.Empty,

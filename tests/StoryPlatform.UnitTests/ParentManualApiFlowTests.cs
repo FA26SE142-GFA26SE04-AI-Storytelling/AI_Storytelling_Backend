@@ -332,6 +332,55 @@ public sealed class ParentManualApiFlowTests
         Assert.Empty(host.Store.Items<StoryGenerationRequest>()); Assert.Empty(host.Store.Items<StoryGenerationJob>());
     }
 
+    [Theory]
+    [InlineData(StorySource.Manual)]
+    [InlineData(StorySource.Ai)]
+    public async Task ParentTrash_HidesOwnedStoryAndRestoresItWithinFifteenDays(StorySource source)
+    {
+        await using var host = await ApiHost.StartAsync();
+        var storyId = source == StorySource.Manual
+            ? (await host.CreateAsync("create-story-for-trash")).GetProperty("story").GetProperty("storyId").GetInt32()
+            : 90;
+        if (source == StorySource.Ai)
+            host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = source, AuthorUserId = 1 });
+
+        Story StoredStory() => host.Store.Items<Story>().Single(s => s.Id == storyId);
+        var storyPath = $"/api/v1/parent/stories/{storyId}";
+        const string trashPath = "/api/v1/parent/stories/trash";
+        await host.SendAsync(HttpMethod.Post, storyPath + "/trash", null, host.OtherParent, HttpStatusCode.NotFound);
+        await host.SendAsync(HttpMethod.Post, storyPath + "/trash", null, host.Creator, HttpStatusCode.Forbidden);
+        if (source == StorySource.Ai)
+        {
+            host.Store.Items<StoryGenerationJob>().Add(new StoryGenerationJob { StoryId = storyId, Status = GenerationJobStatus.Pending });
+            await host.SendAsync(HttpMethod.Post, storyPath + "/trash", null, host.Parent, HttpStatusCode.Conflict);
+            Assert.False(StoredStory().IsDeleted);
+            host.Store.Items<StoryGenerationJob>().Clear();
+        }
+        await host.SendAsync(HttpMethod.Post, storyPath + "/trash", null, host.Parent, HttpStatusCode.OK);
+        Assert.True(StoredStory().IsDeleted);
+        Assert.Equal(StoredStory().TrashedAt!.Value.AddDays(15), StoredStory().RestoreDeadlineAt);
+        if (source == StorySource.Manual)
+            await host.SendAsync(HttpMethod.Get, storyPath, null, host.Parent, HttpStatusCode.NotFound);
+
+        var otherTrash = await host.SendAsync(HttpMethod.Get, trashPath, null, host.OtherParent, HttpStatusCode.OK);
+        Assert.Empty(otherTrash.GetProperty("items").EnumerateArray());
+        var trash = await host.SendAsync(HttpMethod.Get, trashPath, null, host.Parent, HttpStatusCode.OK);
+        Assert.Equal(storyId, trash.GetProperty("items").EnumerateArray().Single().GetProperty("storyId").GetInt32());
+
+        await host.SendAsync(HttpMethod.Post, storyPath + "/restore", null, host.Parent, HttpStatusCode.OK);
+        Assert.False(StoredStory().IsDeleted);
+        Assert.Null(StoredStory().TrashedAt);
+        if (source == StorySource.Manual)
+            await host.SendAsync(HttpMethod.Get, storyPath, null, host.Parent, HttpStatusCode.OK);
+
+        await host.SendAsync(HttpMethod.Post, storyPath + "/trash", null, host.Parent, HttpStatusCode.OK);
+        StoredStory().RestoreDeadlineAt = DateTime.UtcNow.AddMinutes(-1);
+        await host.SendAsync(HttpMethod.Post, storyPath + "/restore", null, host.Parent, HttpStatusCode.Conflict);
+        var expiredTrash = await host.SendAsync(HttpMethod.Get, trashPath, null, host.Parent, HttpStatusCode.OK);
+        Assert.Empty(expiredTrash.GetProperty("items").EnumerateArray());
+        Assert.True(StoredStory().IsDeleted);
+    }
+
     internal sealed class ApiHost(WebApplication app, HttpClient client, ParentAuthoringTestStore store,
         string parent, string otherParent, string child, string otherChild) : IAsyncDisposable
     {
@@ -384,6 +433,8 @@ public sealed class ParentManualApiFlowTests
             builder.Services.AddSingleton<StoryPlatform.Application.Features.Moderation.Interfaces.ICreatorPublicationService>(
                 new StoryPlatform.Application.Features.Moderation.Services.CreatorPublicationService(store.Uow.Object, queue, audit.Object));
             builder.Services.AddSingleton(store.Service);
+            builder.Services.AddSingleton(new ParentStoryTrashService(store.Uow.Object,
+                StoryPlatform.Application.Features.AccessControl.Services.AccessPolicy.Default(store.Uow.Object), audit.Object));
             builder.Services.AddSingleton<StoryPlatform.Application.Features.CreatorAuthoring.Interfaces.ICreatorAuthoringService>(store.Creator);
             // Strict: chỉ luồng Creator chạy qua host này; Creator dùng lượt của chính mình, không chạm lượt của hồ sơ trẻ.
             var creatorQuota = new Mock<StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService>(MockBehavior.Strict);

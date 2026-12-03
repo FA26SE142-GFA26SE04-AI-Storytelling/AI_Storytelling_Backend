@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -123,5 +125,63 @@ internal static class ReportedContentBuilder
             .OrderByDescending(version => version.Moderation.ReviewedAt)
             .ThenByDescending(version => version.VersionNo)
             .FirstOrDefault();
+    }
+
+    public static async Task SignMediaUrlsAsync(
+        IMediaStorage? mediaStorage,
+        ILogger? logger,
+        List<ReportedSceneDto> scenes,
+        List<ReportedListeningDto> listening,
+        TimeSpan lifetime,
+        CancellationToken cancellationToken)
+    {
+        if (mediaStorage is null) return;
+
+        var distinctPaths = scenes
+            .SelectMany(scene => scene.ImageUrls.Concat(scene.AudioUrls))
+            .Concat(listening.SelectMany(item => item.Options).Select(option => option.ImageUrl))
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Select(url => url!)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        if (distinctPaths.Count == 0) return;
+
+        using var gate = new SemaphoreSlim(8);
+        var pairs = await Task.WhenAll(distinctPaths.Select(async path =>
+        {
+            await gate.WaitAsync(cancellationToken);
+            try
+            {
+                if (Uri.TryCreate(path, UriKind.Absolute, out var uri))
+                    return (Path: path, Url: uri.Scheme == Uri.UriSchemeHttps ? path : null);
+                var signed = await mediaStorage.TryGetSignedUrlAsync(path, lifetime, logger, cancellationToken);
+                return (Path: path, Url: signed);
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }));
+        var map = pairs.ToDictionary(x => x.Path, x => x.Url, StringComparer.Ordinal);
+
+        foreach (var scene in scenes)
+        {
+            for (var i = 0; i < scene.ImageUrls.Count; i++)
+                scene.ImageUrls[i] = map.GetValueOrDefault(scene.ImageUrls[i]) ?? string.Empty;
+            for (var i = 0; i < scene.AudioUrls.Count; i++)
+                scene.AudioUrls[i] = map.GetValueOrDefault(scene.AudioUrls[i]) ?? string.Empty;
+            scene.ImageUrls.RemoveAll(string.IsNullOrWhiteSpace);
+            scene.AudioUrls.RemoveAll(string.IsNullOrWhiteSpace);
+        }
+
+        foreach (var interaction in listening)
+        {
+            foreach (var option in interaction.Options)
+            {
+                if (!string.IsNullOrWhiteSpace(option.ImageUrl))
+                    option.ImageUrl = map.GetValueOrDefault(option.ImageUrl);
+            }
+        }
     }
 }

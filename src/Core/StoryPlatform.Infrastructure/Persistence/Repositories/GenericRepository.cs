@@ -72,16 +72,24 @@ public class GenericRepository<T> : IGenericRepository<T> where T : class
         return await query.FirstOrDefaultAsync(predicate, cancellationToken);
     }
 
-    public virtual async Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedAsync(
+    public virtual Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedAsync(
         int pageIndex,
         int pageSize,
         Expression<Func<T, bool>>? filter = null,
         Func<IQueryable<T>, IOrderedQueryable<T>>? orderBy = null,
         string? includeProperties = null,
         CancellationToken cancellationToken = default)
-    {
-        IQueryable<T> query = _dbSet.AsNoTracking();
+        => GetPageAsync(_dbSet.AsNoTracking(), pageIndex, pageSize, filter, orderBy, includeProperties, cancellationToken);
 
+    public virtual Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedIncludingDeletedAsync(
+        int pageIndex, int pageSize, Expression<Func<T, bool>> filter,
+        Func<IQueryable<T>, IOrderedQueryable<T>> orderBy, CancellationToken cancellationToken = default)
+        => GetPageAsync(_dbSet.IgnoreQueryFilters().AsNoTracking(), pageIndex, pageSize, filter, orderBy, null, cancellationToken);
+
+    private static async Task<(IReadOnlyList<T> Items, int TotalCount)> GetPageAsync(
+        IQueryable<T> query, int pageIndex, int pageSize, Expression<Func<T, bool>>? filter,
+        Func<IQueryable<T>, IOrderedQueryable<T>>? orderBy, string? includeProperties, CancellationToken cancellationToken)
+    {
         if (filter != null)
         {
             query = query.Where(filter);
@@ -230,6 +238,9 @@ public class GenericRepository<T> : IGenericRepository<T> where T : class
     {
         return await _dbSet.AnyAsync(predicate, cancellationToken);
     }
+
+    public virtual Task<bool> ExistsIncludingDeletedAsync(Expression<Func<T, bool>> predicate, CancellationToken cancellationToken = default)
+        => _dbSet.IgnoreQueryFilters().AnyAsync(predicate, cancellationToken);
 
     public virtual IQueryable<T> Query()
     {

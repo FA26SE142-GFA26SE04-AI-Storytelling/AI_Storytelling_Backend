@@ -103,7 +103,8 @@ public class StoryService : IStoryService
         var (filterByAge, targetAge, targetAgeBand) = ResolveTargetAge(filter);
         // Thư viện cộng đồng: chỉ truyện Creator đã được duyệt và công khai. Không bao giờ trả bản nháp hay truyện đã lưu trữ.
         Expression<Func<DomainStory, bool>> predicate = s =>
-            !s.IsDeleted && s.Scope == StoryScope.Creator && s.IsPublished && s.Status == StoryStatus.Ready && s.ArchivedAt == null &&
+            !s.IsDeleted && s.Scope == StoryScope.Creator && s.IsPublished && s.Status == StoryStatus.Ready
+            && s.ArchivedAt == null && s.TrashedAt == null && s.WorkspaceRemovedAt == null &&
             (!filter.AuthorUserId.HasValue || s.AuthorUserId == filter.AuthorUserId.Value) &&
             (string.IsNullOrEmpty(filter.Genre) || s.Genre == filter.Genre) &&
             (string.IsNullOrEmpty(filter.AgeBand) || s.AgeBand == filter.AgeBand) &&

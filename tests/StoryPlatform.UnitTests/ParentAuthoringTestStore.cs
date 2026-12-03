@@ -130,5 +130,9 @@ namespace StoryPlatform.UnitTests;
                     if (order is not null) rows = order(rows);
                     return Task.FromResult<(IReadOnlyList<T>, int)>((rows.Skip((index - 1) * size).Take(size).ToList(), count));
                 });
+            repo.Setup(x => x.GetPagedIncludingDeletedAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Expression<Func<T, bool>>>(),
+                    It.IsAny<Func<IQueryable<T>, IOrderedQueryable<T>>>(), It.IsAny<CancellationToken>()))
+                .Returns<int, int, Expression<Func<T, bool>>, Func<IQueryable<T>, IOrderedQueryable<T>>, CancellationToken>(
+                    (index, size, filter, order, ct) => repo.Object.GetPagedAsync(index, size, filter, order, cancellationToken: ct));
         }
     }

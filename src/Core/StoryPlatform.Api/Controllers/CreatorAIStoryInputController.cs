@@ -40,6 +40,15 @@ public sealed class CreatorAIStoryInputController : ControllerBase
         return ToInputResult(result);
     }
 
+    [HttpGet("stories/{storyId:int}/saved-input")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<ApiResponse<CreatorSavedStoryInputDto?>>> GetSavedInput(
+        int storyId, CancellationToken cancellationToken)
+    {
+        var result = await _service.GetCreatorSavedInputAsync(GetCurrentUserId(), storyId, cancellationToken);
+        return Ok(ApiResponse<CreatorSavedStoryInputDto?>.Ok(result));
+    }
+
     [HttpGet("stories/{storyId:int}/requests/{requestId:int}")]
     public async Task<ActionResult<ApiResponse<AIStoryInputProgressDto>>> GetProgress(
         int storyId,

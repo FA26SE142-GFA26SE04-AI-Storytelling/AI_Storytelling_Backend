@@ -55,6 +55,10 @@ public class ModerationItem : BaseEntity
     public string? ProposedContentCategoryIds { get; set; }
 
     public string? DecisionReason { get; set; }
+    public string? DecisionOutcome { get; set; }
+    public string? ViolatedPartsJson { get; set; }
+    public int? TargetVersionId { get; set; }
+    public virtual StoryVersion? TargetVersion { get; set; }
     public string? EscalationReason { get; set; }
     public int? DecidedByUserId { get; set; }
     public virtual UserAccount? DecidedByUser { get; set; }

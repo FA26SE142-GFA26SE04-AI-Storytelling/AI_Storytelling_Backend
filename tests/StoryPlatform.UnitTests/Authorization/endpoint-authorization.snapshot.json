@@ -394,10 +394,10 @@
   "ChildReadingController.ReadAloudPractice#POST sessions/{sessionId:int}/read-aloud-practice/{interactionId:int}": [
     "child"
   ],
-  "ChildReadingController.SaveFreeAnswer#POST sessions/{sessionId:int}/free-answer/{interactionId:int}": [
+  "ChildReadingController.ReplayListening#POST sessions/{sessionId:int}/listening/{interactionId:int}/replay": [
     "child"
   ],
-  "ChildReadingController.ReplayListening#POST sessions/{sessionId:int}/listening/{interactionId:int}/replay": [
+  "ChildReadingController.SaveFreeAnswer#POST sessions/{sessionId:int}/free-answer/{interactionId:int}": [
     "child"
   ],
   "ChildReadingController.SaveListeningSteps#PATCH sessions/{sessionId:int}/listening/{interactionId:int}/steps": [
@@ -439,13 +439,13 @@
   "ChildRoadmapController.CancelEnrollment#POST {childProfileId:int}/enrollments/{enrollmentId:int}/cancel": [
     "User"
   ],
+  "ChildRoadmapController.Clear#DELETE {childProfileId:int}/items": [
+    "User"
+  ],
+  "ChildRoadmapController.Get#GET {childProfileId:int}": [
+    "User"
+  ],
   "ChildRoadmapController.GetEnrollment#GET {childProfileId:int}/enrollments/{enrollmentId:int}": [
-    "User"
-  ],
-  "ChildRoadmapController.ListEnrollments#GET {childProfileId:int}/enrollments": [
-    "User"
-  ],
-  "ChildRoadmapController.GetSkills#GET {childProfileId:int}/skills": [
     "User"
   ],
   "ChildRoadmapController.GetEnrollmentReport#GET {childProfileId:int}/enrollments/{enrollmentId:int}/report": [
@@ -454,10 +454,10 @@
   "ChildRoadmapController.GetRecommendations#GET {childProfileId:int}/recommendations": [
     "User"
   ],
-  "ChildRoadmapController.Clear#DELETE {childProfileId:int}/items": [
+  "ChildRoadmapController.GetSkills#GET {childProfileId:int}/skills": [
     "User"
   ],
-  "ChildRoadmapController.Get#GET {childProfileId:int}": [
+  "ChildRoadmapController.ListEnrollments#GET {childProfileId:int}/enrollments": [
     "User"
   ],
   "ChildRoadmapController.Remove#DELETE {childProfileId:int}/items/{itemId:int}": [
@@ -542,6 +542,9 @@
   "ContentReportReviewController.Archive#POST {itemId:int}/archive": [
     "Moderator"
   ],
+  "ContentReportReviewController.Decision#POST {itemId:int}/decision": [
+    "Moderator"
+  ],
   "ContentReportReviewController.Dismiss#POST {itemId:int}/dismiss": [
     "Moderator"
   ],
@@ -552,6 +555,9 @@
     "ContentCreator"
   ],
   "CreatorAIStoryInputController.GetProgress#GET stories/{storyId:int}/requests/{requestId:int}": [
+    "ContentCreator"
+  ],
+  "CreatorAIStoryInputController.GetSavedInput#GET stories/{storyId:int}/saved-input": [
     "ContentCreator"
   ],
   "CreatorAIStoryInputController.Retry#POST stories/{storyId:int}/requests/{requestId:int}/retry": [
@@ -817,6 +823,15 @@
     "ContentCreator"
   ],
   "CreatorStatisticsController.GetRevenue#GET revenue": [
+    "ContentCreator"
+  ],
+  "CreatorStoryTrashController.ListTrash#GET trash": [
+    "ContentCreator"
+  ],
+  "CreatorStoryTrashController.MoveToTrash#POST {storyId:int}/trash": [
+    "ContentCreator"
+  ],
+  "CreatorStoryTrashController.RestoreFromTrash#POST {storyId:int}/restore": [
     "ContentCreator"
   ],
   "CreatorTierController.Get#GET ": [
@@ -1124,6 +1139,15 @@
     "Administrator",
     "Moderator"
   ],
+  "ModerationRemovalRecordsController.GetRemovalRecords#GET removal-records": [
+    "Moderator"
+  ],
+  "ModerationRemovalRecordsController.GetSavedInputReview#GET stories/{storyId:int}/saved-input-review": [
+    "Moderator"
+  ],
+  "ModerationRemovalRecordsController.ReviewSavedInput#PUT stories/{storyId:int}/saved-input-review": [
+    "Moderator"
+  ],
   "ModerationRubricsController.Activate#POST {id:int}/activate": [
     "Administrator",
     "Moderator"
@@ -1425,6 +1449,15 @@
     "User"
   ],
   "ParentStorySummaryController.SetAnswered#PUT {childProfileId:int}/{summaryId:int}/questions/{questionId:int}/answered": [
+    "User"
+  ],
+  "ParentStoryTrashController.List#GET trash": [
+    "User"
+  ],
+  "ParentStoryTrashController.Move#POST {storyId:int}/trash": [
+    "User"
+  ],
+  "ParentStoryTrashController.Restore#POST {storyId:int}/restore": [
     "User"
   ],
   "ParentWishSuggestionsController.Get#GET {wishId:int}/suggestions": [

@@ -36,12 +36,15 @@ public class ModerationItemConfiguration : IEntityTypeConfiguration<ModerationIt
         builder.Property(x => x.ProposedContentCategoryIds).HasColumnType("jsonb");
 
         builder.Property(x => x.DecisionReason).HasColumnType("text");
+        builder.Property(x => x.DecisionOutcome).HasMaxLength(40);
+        builder.Property(x => x.ViolatedPartsJson).HasColumnType("jsonb");
         builder.Property(x => x.EscalationReason).HasMaxLength(1000);
         builder.Property(x => x.ClosedReason).HasMaxLength(50);
         builder.Property(x => x.RowVersion).IsConcurrencyToken();
 
         builder.HasOne(x => x.Story).WithMany().HasForeignKey(x => x.StoryId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.StoryVersion).WithMany().HasForeignKey(x => x.StoryVersionId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(x => x.TargetVersion).WithMany().HasForeignKey(x => x.TargetVersionId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.ContentReport).WithMany().HasForeignKey(x => x.ContentReportId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.StoryRating).WithMany().HasForeignKey(x => x.StoryRatingId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.ReadingRoadmap).WithMany().HasForeignKey(x => x.ReadingRoadmapId).OnDelete(DeleteBehavior.Restrict);

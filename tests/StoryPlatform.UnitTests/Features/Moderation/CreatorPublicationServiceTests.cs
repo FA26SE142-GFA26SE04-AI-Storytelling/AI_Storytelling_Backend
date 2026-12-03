@@ -340,4 +340,170 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal("Chấp thuận theo đề nghị tác giả", status.LatestDecisionReason);
         Assert.Equal(decidedAt, status.LatestDecidedAt);
     }
+
+    [Fact]
+    public async Task PublicationStatus_ExposesPriorApprovalsRemovalHistoryAndAllowedActions_WhenRemovedAndLocked()
+    {
+        var approvedAt = DateTime.UtcNow.AddDays(-5);
+        var removedAt = DateTime.UtcNow.AddHours(-2);
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Rejected;
+        h.Stories[0].ArchivedAt = removedAt;
+        h.Stories[0].ArchivedReason = ArchivedReason.Copyright;
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+        h.Stories[0].ViolatedPartsJson = "[\"content\",\"cover\"]";
+        h.Stories[0].ModerationTargetVersionId = VersionId;
+        h.Items.Add(new ModerationItem
+        {
+            Id = 201,
+            StoryId = StoryId,
+            StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.Approved,
+            DecidedByUserId = Moderator,
+            DecidedAt = approvedAt,
+            DecisionOutcome = "Approved"
+        });
+        h.Items.Add(new ModerationItem
+        {
+            Id = 202,
+            StoryId = StoryId,
+            StoryVersionId = VersionId,
+            TargetVersionId = VersionId,
+            ItemType = ModerationItemType.ContentReport,
+            Status = ModerationItemStatus.Archived,
+            DecidedByUserId = Moderator,
+            DecidedAt = removedAt,
+            DecisionOutcome = "RemoveAndLock",
+            ViolatedPartsJson = "[\"content\",\"cover\"]",
+            DecisionReason = "Sao chép từ sách thiếu nhi."
+        });
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.True(status.IsLocked);
+        Assert.Equal("RemoveAndLock", status.ModerationOutcome);
+        Assert.Equal(["content", "cover"], status.ViolatedParts);
+        Assert.Equal(VersionId, status.TargetVersionId);
+        Assert.Equal(1, status.TargetVersionNo);
+        Assert.False(status.AllowedActions.CanCreateRevision);
+        Assert.True(status.AllowedActions.CanViewRemovalReason);
+        Assert.False(status.AllowedActions.CanEditContent);
+        Assert.False(status.AllowedActions.CanEditMedia);
+        Assert.False(status.AllowedActions.CanEditCover);
+        Assert.False(status.AllowedActions.CanSubmitReview);
+        Assert.False(status.AllowedActions.CanResumeAi);
+        Assert.False(status.AllowedActions.CanReuseIdea);
+        Assert.True(status.AllowedActions.CanMoveToTrash);
+
+        var prior = Assert.Single(status.PriorApprovals);
+        Assert.Equal(201, prior.ItemId);
+        Assert.Equal(VersionId, prior.VersionId);
+        Assert.Equal(1, prior.VersionNo);
+        Assert.Equal(approvedAt, prior.ApprovedAt);
+        Assert.Equal("Nguyen Thi Lan", prior.DecidedByName);
+
+        var removal = Assert.Single(status.RemovalHistory);
+        Assert.Equal(202, removal.ItemId);
+        Assert.Equal("ContentReport", removal.DecisionType);
+        Assert.Equal("RemoveAndLock", removal.Outcome);
+        Assert.Equal("Copyright", removal.ArchivedReason);
+        Assert.Equal(["content", "cover"], removal.ViolatedParts);
+        Assert.Equal(1, removal.TargetVersionNo);
+        Assert.Equal("Sao chép từ sách thiếu nhi.", removal.Reason);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_LegacyArchivedStory_OverridesStalePublishedFlag()
+    {
+        h.Stories[0].IsPublished = true;
+        h.Stories[0].Status = StoryStatus.Rejected;
+        h.Stories[0].ArchivedAt = DateTime.UtcNow.AddDays(-10);
+        h.Stories[0].ArchivedReason = ArchivedReason.SafetyConcern;
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.None;
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.True(status.IsLocked);
+        Assert.False(status.IsPublished);
+        Assert.Equal("RemoveAndLock", status.ModerationOutcome);
+        Assert.False(status.AllowedActions.CanCreateRevision);
+        Assert.True(status.AllowedActions.CanViewRemovalReason);
+    }
+
+    [Fact]
+    public async Task CreateRevisionAsync_WhenModerationTargetIsStale_PreservesCurrentEdits()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        h.Stories[0].ModerationTargetVersionId = VersionId;
+        h.Stories[0].ViolatedPartsJson = "[\"content\"]";
+        var v1 = h.Versions[0];
+        v1.Content = "Nội dung V1 cần sửa.";
+        v1.IsCurrent = false;
+        var v2 = h.CloneVersion(VersionId, 51);
+        v2.VersionNo = 2;
+        v2.Content = "Bản nháp V2 khác.";
+        v2.IsCurrent = true;
+
+        var stale = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId }));
+        Assert.Equal("STALE_STORY_VERSION", stale.Message);
+        Assert.True(v2.IsCurrent);
+
+        var result = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = v2.Id });
+
+        Assert.NotEqual(VersionId, result.VersionId);
+        Assert.NotEqual(v2.Id, result.VersionId);
+        Assert.False(v2.IsCurrent);
+        var v3 = h.Versions.Single(v => v.Id == result.VersionId);
+        Assert.True(v3.IsCurrent);
+        Assert.Equal(3, v3.VersionNo);
+        Assert.Equal(v2.Id, v3.BaseVersionId);
+        Assert.Equal(v2.Content, v3.Content);
+    }
+
+    [Fact]
+    public async Task LockedStory_BlocksCreateRevisionAndRequestRemoval_With409StoryRemovedAndLocked()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Rejected;
+        h.Stories[0].ArchivedAt = DateTime.UtcNow.AddDays(-1);
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+
+        var ex1 = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId }));
+        var ex2 = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.RequestRemovalAsync(Creator, StoryId, new() { Reason = "Gỡ" }));
+
+        Assert.Equal("STORY_REMOVED_AND_LOCKED", ex1.ErrorCode);
+        Assert.Equal("STORY_REMOVED_AND_LOCKED", ex2.ErrorCode);
+    }
+
+    [Fact]
+    public async Task RequestEditAndResubmit_AfterCreatingRevision_SetsCanCreateRevisionFalseAndAllowsEditing()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        h.Stories[0].ModerationTargetVersionId = VersionId;
+        h.Stories[0].ViolatedPartsJson = "[\"content\"]";
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+
+        var beforeRevision = await service.GetStatusAsync(Creator, StoryId);
+        Assert.True(beforeRevision.AllowedActions.CanCreateRevision);
+        Assert.False(beforeRevision.AllowedActions.CanEditContent);
+
+        var revision = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId });
+
+        var afterRevision = await service.GetStatusAsync(Creator, StoryId);
+        Assert.Equal(revision.VersionId, afterRevision.VersionId);
+        Assert.Equal("None", afterRevision.ReviewStatus);
+        Assert.Equal("RequestEditAndResubmit", afterRevision.ModerationOutcome);
+        Assert.False(afterRevision.AllowedActions.CanCreateRevision);
+        Assert.True(afterRevision.AllowedActions.CanEditContent);
+        Assert.True(afterRevision.AllowedActions.CanEditMedia);
+        Assert.True(afterRevision.AllowedActions.CanResumeAi);
+    }
 }

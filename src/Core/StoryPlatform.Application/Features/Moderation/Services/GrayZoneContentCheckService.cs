@@ -42,7 +42,8 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
         if (user is null || user.IsDeleted || user.Status != AccountStatus.Active || user.LockedUntil > DateTime.UtcNow
             || story.Scope == StoryScope.Creator && (user.Role != UserRole.ContentCreator || story.AuthorUserId != userId))
             throw new ForbiddenException("AUTHORING_ACCESS_REQUIRED");
-        if (story.Scope == StoryScope.Creator && (story.IsPublished || story.ArchivedAt != null
+        StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+        if (story.Scope == StoryScope.Creator && (story.IsPublished
             || await uow.Repository<ModerationItem>().ExistsAsync(x => x.StoryId == storyId && !x.IsDeleted
                 // Reports retain the snapshot they were filed against. A report on an older
                 // version must not freeze safety checks for a new editable revision.

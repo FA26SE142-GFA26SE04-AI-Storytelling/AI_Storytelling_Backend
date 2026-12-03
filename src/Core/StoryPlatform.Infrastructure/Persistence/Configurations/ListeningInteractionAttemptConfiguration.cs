@@ -12,7 +12,8 @@ public class ListeningInteractionAttemptConfiguration : IEntityTypeConfiguration
 
         builder.HasKey(x => x.Id);
 
-        builder.Property(x => x.AnswerText).HasMaxLength(200);
+        // Tuổi 10 lưu JSON vị trí từng thẻ ở đây (~56 ký tự/thẻ), bảng so sánh 6 thẻ đã vượt 200.
+        builder.Property(x => x.AnswerText).HasMaxLength(2000);
         builder.Property(x => x.OrderedOptionIdsJson).HasMaxLength(200);
         builder.Property(x => x.IsSuperseded).HasDefaultValue(false);
         builder.Property(x => x.IsRedo).HasDefaultValue(false);

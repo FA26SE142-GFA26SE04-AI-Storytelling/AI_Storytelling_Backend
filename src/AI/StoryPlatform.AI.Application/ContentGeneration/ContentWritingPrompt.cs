@@ -10,7 +10,7 @@ internal static class ContentWritingPrompt
     {
         if (constraints.MinimumWords > 0)
         {
-            prompt += FormattableString.Invariant($"\nCount ONLY the storySections[].content body: {constraints.MinimumWords}-{constraints.MaximumWords} Unicode lexical units, target {target}. Whitespace-separated Vietnamese syllables count individually; do not use linguistic word segmentation. Exclude title, headings, description and lesson from this count. Aim near the target, not the upper bound. Do not pad by repeating sentences.");
+            prompt += FormattableString.Invariant($"\nCount ONLY the storySections[].content body: {constraints.MinimumWords}-{constraints.MaximumWords} Unicode lexical units, target {target}. Whitespace-separated Vietnamese syllables count individually; do not use linguistic word segmentation. Exclude title, headings, description and lesson from this count. Aim near the target, not the upper bound; your own count tends to run low, so when unsure finish slightly above the target rather than below the minimum. Do not pad by repeating sentences.");
             var opening = (int)Math.Round(target * .2);
             var ending = opening;
             prompt += FormattableString.Invariant($"\nPlan the body before writing: opening about {opening}, development about {target - opening - ending}, ending about {ending} lexical units. Distribute these budgets across the required sections; do not add a planning section to the output.");
@@ -39,6 +39,14 @@ internal static class ContentWritingPrompt
                 prompt += $"Remove approximately {delta.ToString(CultureInfo.InvariantCulture)} units by shortening repetition and nonessential description; preserve the main events and ending. ";
             else if (delta < 0 && feedback.FailedGateCodes.Contains("CONTENT_LENGTH_INVALID"))
                 prompt += $"Add approximately {(-delta).ToString(CultureInfo.InvariantCulture)} units through relevant actions and dialogue. ";
+            if (feedback.FailedGateCodes.Contains("CONTENT_LENGTH_INVALID") && delta != 0)
+            {
+                // AI hay đếm hụt nên sửa theo đúng mục tiêu thường rơi sát cận dưới; nhắm lệch về phía an toàn, vẫn trong khoảng cho phép.
+                var landing = delta < 0
+                    ? feedback.TargetWords + Math.Max(0, (feedback.MaximumWords - feedback.TargetWords) / 3)
+                    : feedback.TargetWords - Math.Max(0, (feedback.TargetWords - feedback.MinimumWords) / 3);
+                prompt += FormattableString.Invariant($"Plan the corrected body to land at about {landing} units, comfortably inside {feedback.MinimumWords}-{feedback.MaximumWords}; your own count tends to drift, so do not aim at the {(delta < 0 ? "minimum" : "maximum")} edge. ");
+            }
             prompt += "Resolve the listed failed gates while preserving all other constraints. Keep unaffected details, section order, characters, lesson and approved outline. Return the complete corrected story, not commentary or a patch.";
         }
         return prompt;

@@ -32,19 +32,22 @@
   "AdminPermissionsController.UpdateRolePermissions#PUT roles/{code}/permissions": [
     "Administrator"
   ],
-  "AdminStatisticsController.Content#GET content": [
+  "AdminStatisticsController.AiSafety#GET ai-safety": [
     "Administrator"
   ],
   "AdminStatisticsController.Creators#GET creators": [
     "Administrator"
   ],
-  "AdminStatisticsController.Credits#GET credits": [
+  "AdminStatisticsController.Learning#GET learning": [
+    "Administrator"
+  ],
+  "AdminStatisticsController.Meta#GET meta": [
+    "Administrator"
+  ],
+  "AdminStatisticsController.Overview#GET overview": [
     "Administrator"
   ],
   "AdminStatisticsController.Revenue#GET revenue": [
-    "Administrator"
-  ],
-  "AdminStatisticsController.Users#GET users": [
     "Administrator"
   ],
   "AiGenerationCapacityController.GetCapacity#GET capacity": [

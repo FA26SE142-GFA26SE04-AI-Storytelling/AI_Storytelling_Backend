@@ -138,7 +138,7 @@ public sealed class ContentGenerationServiceTests
         var store = RepairSource(); var source = store.Items<StoryVersion>().Single();
         var service = Service(store, new RepairAI(fail: true));
         await service.RetryAsync(1, 1, new() { RetryKey = "repair-timeout-01" });
-        Assert.True(await service.ProcessNextAsync());
+        await ProcessUntilTimeoutExhaustedAsync(store, service);
         var progress = await service.GetProgressAsync(1, 1);
         Assert.Equal("CONTENT_GENERATION_TIMEOUT", progress.LastErrorCode);
         Assert.Equal("failed_content", progress.CurrentStep);
@@ -499,10 +499,29 @@ public sealed class ContentGenerationServiceTests
             new FakeFailureFinalizer(store), new RecordingHandoffService(store),
             new ContentGenerationOptions { ContentExecutionBudgetSeconds = 6 });
         Assert.True(await service.ProcessNextAsync());
+        // Hết giờ lần đầu: job tự xếp lại, người dùng không thấy lỗi.
+        var job = store.Items<StoryGenerationJob>().Single();
+        Assert.Equal(GenerationJobStatus.Pending, job.Status);
+        Assert.Null(job.ErrorCode);
+        Assert.Null((await service.GetProgressAsync(1, 1)).LastErrorCode);
+        await ProcessUntilTimeoutExhaustedAsync(store, service);
         var progress = await service.GetProgressAsync(1, 1);
         Assert.Equal("CONTENT_GENERATION_TIMEOUT", progress.LastErrorCode);
+        Assert.Equal(job.MaxAttempts, job.AttemptNo);
         Assert.Null(progress.StableStoryVersionId);
         Assert.Single(store.Items<StoryVersion>());
+    }
+
+    private static async Task ProcessUntilTimeoutExhaustedAsync(FakeUnitOfWork store, ContentGenerationService service)
+    {
+        for (var guard = 0; guard < 10; guard++)
+        {
+            var pending = store.Items<StoryGenerationJob>().Where(x => x.Operation == GenerationJobOperation.GenerateContent &&
+                x.Status == GenerationJobStatus.Pending).ToArray();
+            if (pending.Length == 0) return;
+            foreach (var item in pending) item.NextAttemptAt = null;
+            Assert.True(await service.ProcessNextAsync());
+        }
     }
 
     [Fact]
@@ -975,7 +994,24 @@ public sealed class ContentGenerationServiceTests
         Assert.Equal(VersionEditType.Initial, versions[1].EditType);
         Assert.True(versions[2].IsCurrent);
         Assert.Equal(VersionEditType.AiRefined, versions[2].EditType);
-        Assert.Equal(new[] { "content", "safety", "refine", "safety" }, ai.Calls);
+        // Bản đầu trượt cổng độ dễ đọc nên chắc chắn phải viết lại: không gọi AI chấm an toàn cho bản đó.
+        Assert.Equal(new[] { "content", "refine", "safety" }, ai.Calls);
+    }
+
+    [Fact]
+    public async Task Last_draft_is_still_safety_checked_when_quality_never_passes()
+    {
+        var store = Seed();
+        var ai = new FakeAIClient();
+        var service = new ContentGenerationService(store, ai, new AlwaysFailReadabilityQualityEvaluator(),
+            new FakeFailureFinalizer(store), new RecordingHandoffService(store),
+            new ContentGenerationOptions { MaxContentRefinementAttempts = 2 });
+
+        Assert.True(await service.ProcessNextAsync());
+
+        // Hai bản đầu chắc chắn bị viết lại nên bỏ qua chấm an toàn; bản cuối (hết lượt viết lại) vẫn được chấm.
+        Assert.Equal(new[] { "content", "refine", "refine", "safety" }, ai.Calls);
+        Assert.Equal("CONTENT_QUALITY_NOT_MET", (await service.GetProgressAsync(1, 1)).LastErrorCode);
     }
 
     [Fact]

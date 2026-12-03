@@ -12,7 +12,8 @@ public static class MediaHttpResilience
         this IHttpClientBuilder client,
         MediaGenerationOptions options,
         int maxRetryAttempts = 3,
-        int retryBaseDelayMilliseconds = 500)
+        int retryBaseDelayMilliseconds = 500,
+        bool breakOnRateLimit = true)
     {
         var retryable = new PredicateBuilder<HttpResponseMessage>()
             .Handle<HttpRequestException>()
@@ -23,8 +24,8 @@ public static class MediaHttpResilience
         var circuitFailures = new PredicateBuilder<HttpResponseMessage>()
             .Handle<HttpRequestException>()
             .HandleResult(response =>
-                response.StatusCode is System.Net.HttpStatusCode.TooManyRequests or
-                    System.Net.HttpStatusCode.ServiceUnavailable);
+                response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable ||
+                (breakOnRateLimit && response.StatusCode == System.Net.HttpStatusCode.TooManyRequests));
 
         client.AddResilienceHandler("media", pipeline =>
         {

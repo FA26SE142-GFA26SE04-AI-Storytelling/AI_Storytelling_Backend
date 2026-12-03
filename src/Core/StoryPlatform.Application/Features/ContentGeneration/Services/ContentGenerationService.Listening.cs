@@ -72,18 +72,20 @@ public sealed partial class ContentGenerationService
                 receipt, (value, ct) => PersistListeningStateAsync(state, claimedToken, value, ct));
         }
 
+        var recoveringMedia = ListeningMediaRecovery.IsRecoveryJob(state.Job);
+        var next = recoveringMedia ? null : ListeningNext(scope, type, state.ListeningTargetAge);
         stopRenewal?.Invoke(); // Provider work is over; completion rotates the token and owns the short final transaction.
         await CompleteArtifactAsync(state, claimedToken, metadata, async () =>
         {
             if (!await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
                 await _listeningGenerator.InsertAsync(versionId, drafts, cancellationToken, targetAge: scope.TargetAge);
-            if (ListeningNext(scope, type, state.ListeningTargetAge) is null)
+            if (!recoveringMedia && next is null)
             {
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 var inspection = await _listeningGenerator.InspectAsync(scope, cancellationToken);
                 if (!inspection.Valid) throw new InvalidOperationException("LISTENING_PACKAGE_INVALID");
             }
-        }, ListeningNext(scope, type, state.ListeningTargetAge), cancellationToken);
+        }, next, cancellationToken);
     }
 
     private static ListeningJobState ReadListeningState(string? json) => string.IsNullOrWhiteSpace(json)

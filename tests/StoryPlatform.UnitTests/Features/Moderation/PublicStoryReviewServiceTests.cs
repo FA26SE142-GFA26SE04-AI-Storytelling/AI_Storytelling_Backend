@@ -728,6 +728,237 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
+    public async Task ApproveAsync_ReadingMediaOnly_DoesNotRequireInteraction()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Ai;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Items[0].Checklist = PublicReviewState.MergeChecklist(_h.Items[0].Checklist,
+            new Dictionary<string, bool> { [PublicReviewRequirements.Interaction] = false });
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        Assert.True(package.ReadingMediaOnly);
+        Assert.Null(package.Checklist.Interaction);
+        Assert.True(package.Checklist.AllPassed);
+        Assert.True((await ApproveDecisionAsync()).StoryPublished);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_ManualReadingMediaOnly_DoesNotRequireInteraction()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Items[0].Checklist = PublicReviewState.MergeChecklist(_h.Items[0].Checklist,
+            new Dictionary<string, bool> { [PublicReviewRequirements.Interaction] = false });
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        Assert.True(package.ReadingMediaOnly);
+        Assert.Null(package.Checklist.Interaction);
+        Assert.True(package.Checklist.AllPassed);
+        Assert.True((await ApproveDecisionAsync()).StoryPublished);
+    }
+
+    [Fact]
+    public async Task LegacyManualListening_RequiresInteractionChecklistAndCanApproveAfterPassing()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Stories[0].ReadingLevel = null;
+        _h.Stories[0].ListeningTargetAge = 6;
+        _h.Stories[0].ExperienceMode = "listening";
+        var interaction = _h.AddListening(1, PublicStoryReviewHarness.VersionId, ListeningInteractionType.Checkpoint, 10, "Thỏ thấy gì?", "Sợ", "Vui");
+        interaction.TargetAge = 6;
+        _h.Items[0].Checklist = PublicReviewState.MergeChecklist(_h.Items[0].Checklist,
+            new Dictionary<string, bool> { [PublicReviewRequirements.Interaction] = false });
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        Assert.False(package.ReadingMediaOnly);
+        Assert.False(package.Checklist.Interaction);
+        Assert.False(package.Checklist.AllPassed);
+        Assert.False(package.CanApprove);
+        Assert.Contains(package.ApproveBlockers, b => b.Code == ApproveBlockerCodes.ChecklistIncomplete);
+        await Assert.ThrowsAsync<BadRequestException>(ApproveDecisionAsync);
+
+        var updatedChecklist = await _h.Sut.SaveChecklistAsync(
+            PublicStoryReviewHarness.ModeratorId,
+            PublicStoryReviewHarness.ItemId,
+            new PublicReviewChecklistDto { Interaction = true });
+        Assert.True(updatedChecklist.Interaction);
+        Assert.True(updatedChecklist.AllPassed);
+        Assert.True((await ApproveDecisionAsync()).StoryPublished);
+    }
+
+    [Fact]
+    public async Task LegacyManualListening_AllowsRequestChangesOnListeningWithoutReadingMediaOnlyVerification()
+    {
+        _h.AddScene(1, 1);
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Stories[0].ReadingLevel = null;
+        _h.Stories[0].ListeningTargetAge = 6;
+        _h.Stories[0].ExperienceMode = "listening";
+        var interaction = _h.AddListening(1, PublicStoryReviewHarness.VersionId, ListeningInteractionType.Checkpoint, 10, "Thỏ thấy gì?", "Sợ", "Vui");
+        interaction.TargetAge = 6;
+
+        var request = new RequestChangesDto
+        {
+            GeneralNote = "Sửa câu hỏi tương tác nghe.",
+            ReadingMediaOnlyVerified = false,
+            Parts = [new ChangeRequestPartDto { PartType = "listening", PartId = 1, Note = "Câu hỏi chưa rõ." }]
+        };
+
+        var result = await RequestChangesDecisionAsync(request);
+
+        Assert.Equal("ChangesRequested", result.Decision);
+        using var feedback = JsonDocument.Parse(_h.Versions[0].Moderation.ReviewFeedback!);
+        Assert.False(feedback.RootElement.GetProperty("readingMediaOnlyVerified").GetBoolean());
+        Assert.Equal("listening", feedback.RootElement.GetProperty("parts")[0].GetProperty("partType").GetString());
+    }
+
+    [Fact]
+    public async Task LegacyManualListening_CombinedMode_RequiresInteractionAndAllowsRejectWithoutVerification()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Stories[0].ReadingLevel = null;
+        _h.Stories[0].ListeningTargetAge = 6;
+        _h.Stories[0].ExperienceMode = "combined";
+        _h.Items[0].Checklist =
+            "{\"safety\":true,\"ageFit\":true,\"education\":true,\"language\":true,"
+            + "\"copyright\":true,\"image\":true,\"audio\":true}";
+        var targetInteraction = _h.AddListening(1, PublicStoryReviewHarness.VersionId, ListeningInteractionType.Checkpoint, 10, "Bé nghe được gì?", "Mưa", "Nắng");
+        targetInteraction.TargetAge = 6;
+        var otherAgeInteraction = _h.AddListening(2, PublicStoryReviewHarness.VersionId, ListeningInteractionType.Checkpoint, 20, "Câu tuổi 7", "A", "B");
+        otherAgeInteraction.TargetAge = 7;
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        Assert.False(package.ReadingMediaOnly);
+        Assert.Null(package.Checklist.Interaction);
+        Assert.False(package.Checklist.AllPassed);
+        Assert.Contains(package.ApproveBlockers, b => b.Code == ApproveBlockerCodes.ChecklistIncomplete);
+        Assert.Single(package.ListeningInteractions);
+        Assert.Equal(1, package.ListeningInteractions[0].Id);
+
+        var rejected = await _h.Sut.RejectAsync(
+            PublicStoryReviewHarness.ModeratorId,
+            PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto
+            {
+                Reason = "Tương tác nghe chưa phù hợp.",
+                ViolatedParts = ["content"],
+                ReadingMediaOnlyVerified = false
+            });
+
+        Assert.Equal("RemoveAndLock", rejected.ModerationOutcome);
+        using var feedback = JsonDocument.Parse(_h.Versions[0].Moderation.ReviewFeedback!);
+        Assert.False(feedback.RootElement.GetProperty("readingMediaOnlyVerified").GetBoolean());
+    }
+
+    [Fact]
+    public async Task ManualReadingMediaOnlyWithReadingLevel_RemainsReadingMediaOnlyEvenIfExperienceModeIsListening()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Stories[0].ReadingLevel = 2;
+        _h.Stories[0].ListeningTargetAge = 6;
+        _h.Stories[0].ExperienceMode = "listening";
+        _h.Items[0].Checklist = PublicReviewState.MergeChecklist(_h.Items[0].Checklist,
+            new Dictionary<string, bool> { [PublicReviewRequirements.Interaction] = false });
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+
+        Assert.True(package.ReadingMediaOnly);
+        Assert.Null(package.Checklist.Interaction);
+        Assert.True(package.Checklist.AllPassed);
+    }
+
+    [Fact]
+    public async Task ManualReadingModeWithNullReadingLevel_RemainsReadingMediaOnly()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        _h.Stories[0].ReadingLevel = null;
+        _h.Stories[0].ListeningTargetAge = 6;
+        _h.Stories[0].ExperienceMode = "reading";
+        _h.Items[0].Checklist = PublicReviewState.MergeChecklist(_h.Items[0].Checklist,
+            new Dictionary<string, bool> { [PublicReviewRequirements.Interaction] = false });
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+
+        Assert.True(package.ReadingMediaOnly);
+        Assert.Null(package.Checklist.Interaction);
+        Assert.True(package.Checklist.AllPassed);
+    }
+
+    [Fact]
+    public async Task SaveChecklistAsync_ReadingMediaOnlyWithOnlyInteraction_ThrowsLearningNotApplicable()
+    {
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Manual;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _h.Sut.SaveChecklistAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+                new PublicReviewChecklistDto { Interaction = true }));
+
+        Assert.Equal("READING_MEDIA_ONLY_LEARNING_NOT_APPLICABLE", error.Message);
+    }
+
+    [Theory]
+    [InlineData("quiz")]
+    [InlineData("vocabulary")]
+    [InlineData("listening")]
+    public async Task RequestChangesAsync_ReadingMediaOnly_RejectsLearningTargets(string partType)
+    {
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Ai;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        var request = ValidChanges(readingMediaOnlyVerified: true);
+        request.Parts[0].PartType = partType;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(request));
+
+        Assert.Equal("READING_MEDIA_ONLY_LEARNING_NOT_APPLICABLE", error.Message);
+    }
+
+    [Fact]
+    public async Task RejectAsync_ReadingMediaOnly_RequiresVerificationAndKeepsReason()
+    {
+        _h.Stories[0].Scope = StoryScope.Creator;
+        _h.Stories[0].Source = StorySource.Ai;
+        _h.Stories[0].OutputMode = StoryOutputMode.ReadingMediaOnly;
+        const string reason = "Illustration violates copyright";
+        RejectRequestDto Request(bool verified) => new()
+        {
+            Reason = reason,
+            ViolatedParts = ["illustration"],
+            ReadingMediaOnlyVerified = verified
+        };
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _h.Sut.RejectAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, Request(false)));
+        Assert.Equal("READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED", error.Message);
+
+        var result = await _h.Sut.RejectAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, Request(true));
+        Assert.Equal("RemoveAndLock", result.ModerationOutcome);
+        using var feedback = JsonDocument.Parse(_h.Versions[0].Moderation.ReviewFeedback!);
+        Assert.Equal(reason, feedback.RootElement.GetProperty("reason").GetString());
+        Assert.True(feedback.RootElement.GetProperty("readingMediaOnlyVerified").GetBoolean());
+    }
+
+    [Fact]
     public async Task GetPackageAsync_MissingOrInactiveProposedLabels_BlocksApproval()
     {
         _h.MakeApprovable();
@@ -1131,8 +1362,9 @@ public class PublicStoryReviewServiceTests
             PublicStoryReviewHarness.ItemId,
             new RejectRequestDto { Reason = reason, ViolatedParts = ["content"] });
 
-    private static RequestChangesDto ValidChanges() => new()
+    private static RequestChangesDto ValidChanges(bool readingMediaOnlyVerified = false) => new()
     {
+        ReadingMediaOnlyVerified = readingMediaOnlyVerified,
         GeneralNote = "Cần sửa phần mở đầu.",
         Parts = new List<ChangeRequestPartDto>
         {

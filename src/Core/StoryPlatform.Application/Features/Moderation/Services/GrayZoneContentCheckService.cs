@@ -71,6 +71,8 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
         }
         var version = await uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == versionId && x.StoryId == storyId && x.IsCurrent, cancellationToken: ct)
             ?? throw new ConflictException("CURRENT_SAVED_VERSION_REQUIRED");
+        if (await GrayZoneGate.HasModeratorBlockAsync(uow, story, version, ct))
+            throw new ConflictException("SAFETY_MODERATION_REQUIRED");
         if (!evaluator.IsConfigured) throw new ConflictException("MODERATION_NOT_CONFIGURED");
         if (story.Scope == StoryScope.Creator && version.Moderation.ReviewStatus != VersionReviewStatus.None)
             throw new ConflictException("MODERATION_SOURCE_LOCKED");

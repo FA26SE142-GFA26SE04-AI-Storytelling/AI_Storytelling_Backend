@@ -204,6 +204,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
 
         var package = new PublicReviewPackageDto
         {
+            ReadingMediaOnly = StoryModerationPolicy.IsReadingMediaOnly(context.Story),
             ItemId = item.Id,
             StoryId = context.Story.Id,
             StoryVersionId = context.Version.Id,
@@ -357,7 +358,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
             Flags = flags,
             AllFlagsResolved = flags.All(flag => flag.Resolved),
             Progress = BuildProgress(item, content),
-            Checklist = BuildChecklist(item),
+            Checklist = BuildChecklist(item, StoryModerationPolicy.IsReadingMediaOnly(context.Story)),
             ApproveBlockers = blockers,
             CanApprove = blockers.Count == 0,
             SafetyScan = BuildSafetyScan(context.Version, flags),
@@ -546,7 +547,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         }).ToList();
     }
 
-    private static PublicReviewChecklistDto BuildChecklist(ModerationItem item)
+    private static PublicReviewChecklistDto BuildChecklist(ModerationItem item, bool readingMediaOnly)
     {
         var saved = PublicReviewState.GetChecklist(item.Checklist);
         bool? Get(string key) => saved.TryGetValue(key, out var value) ? value : null;
@@ -560,7 +561,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
             Copyright = Get(PublicReviewRequirements.Copyright),
             Image = Get(PublicReviewRequirements.Image),
             Audio = Get(PublicReviewRequirements.Audio),
-            Interaction = Get(PublicReviewRequirements.Interaction)
+            Interaction = readingMediaOnly ? null : Get(PublicReviewRequirements.Interaction),
+            InteractionRequired = !readingMediaOnly
         };
     }
 

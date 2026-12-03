@@ -1,5 +1,4 @@
 using StoryPlatform.Application.Abstractions.Persistence;
-using StoryPlatform.Application.Features.CreatorAuthoring.Services;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
@@ -69,16 +68,14 @@ public sealed class MediaReadinessService : IMediaReadinessService
     {
         var version = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(storyVersionId, ct);
         var story = version is null ? null : await _unitOfWork.Repository<Story>().GetByIdAsync(version.StoryId, ct);
-        var eligible = CreatorManualListeningService.UsesLegacyListening(story) ||
-            story is { OutputMode: StoryOutputMode.Learning } &&
-            (story.Source == StorySource.Ai ||
-             story is { Source: StorySource.Manual, Scope: StoryScope.Creator, ListeningTargetAge: not null });
-        var ages = eligible && ListeningInteractionGenerator.HasPlan(version?.Content, ListeningInteractionGenerator.ToAgeBand(story!.AgeBand))
-            ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story!.AgeBand), story.ListeningTargetAge).ToList() : [];
+        if (story is null) return [];
+        var ages = ListeningAgeSets.RequiredPlans(story, version?.Content).Select(x => x.TargetAge).ToHashSet();
+        if (ages.Count == 0) return [];
         var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
             x => x.ParentStoryPackageId == null && x.StoryVersionId == storyVersionId && x.TargetAge != null && !x.IsDeleted, cancellationToken: ct);
         interactions = interactions.Where(x => x.TargetAge.HasValue && ages.Contains(x.TargetAge.Value)).ToList();
-        var missing = ages.Where(age => interactions.All(x => x.TargetAge != age)).Select(age => $"age:{age}:listening-set").ToList();
+        var missing = ListeningAgeSets.MissingAges(story, version?.Content, interactions)
+            .Select(age => $"age:{age}:listening-set").ToList();
         if (interactions.Count == 0) return missing;
         var ids = interactions.Select(x => x.Id).ToList();
         var options = await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(

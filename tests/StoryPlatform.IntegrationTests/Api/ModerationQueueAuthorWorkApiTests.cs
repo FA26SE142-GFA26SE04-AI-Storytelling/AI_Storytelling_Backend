@@ -651,7 +651,17 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         var itemId = (await ReadJsonAsync(submitResp)).GetProperty("data").GetProperty("itemId").GetInt32();
 
         Assert.Equal(HttpStatusCode.OK, (await modClient.PostAsync($"/api/v1/ModerationQueue/{itemId}/claim", null)).StatusCode);
-        var rejectResp = await modClient.PostAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/reject", new { reason = "Chưa đạt chất lượng nội dung.", violatedParts = new[] { "content" } });
+        var rejectUrl = $"/api/v1/PublicStoryReview/{itemId}/reject";
+        const string reason = "Chưa đạt chất lượng nội dung.";
+        var missingParts = await modClient.PostAsJsonAsync(rejectUrl, new { reason });
+        Assert.Equal(HttpStatusCode.BadRequest, missingParts.StatusCode);
+
+        var rejectResp = await modClient.PostAsJsonAsync(rejectUrl, new
+        {
+            reason,
+            violatedParts = new[] { "content" },
+            targetVersionId = 9120
+        });
         Assert.Equal(HttpStatusCode.OK, rejectResp.StatusCode);
 
         var listResp = await creatorClient.GetAsync("/api/v1/creator/stories?pageIndex=1&pageSize=20");
@@ -662,5 +672,7 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         Assert.Equal("Rejected", row.GetProperty("status").GetString());
         Assert.False(row.GetProperty("isPublished").GetBoolean());
         Assert.Equal("Rejected", row.GetProperty("reviewStatus").GetString());
+        Assert.Equal("RemoveAndLock", row.GetProperty("moderationOutcome").GetString());
+        Assert.True(row.GetProperty("isLocked").GetBoolean());
     }
 }

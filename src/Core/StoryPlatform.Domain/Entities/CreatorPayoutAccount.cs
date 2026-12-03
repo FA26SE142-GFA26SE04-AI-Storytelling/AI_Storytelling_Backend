@@ -12,4 +12,7 @@ public class CreatorPayoutAccount : BaseEntity
     public string BankName { get; set; } = string.Empty;
     public string AccountNumber { get; set; } = string.Empty;
     public string AccountHolderName { get; set; } = string.Empty;
+
+    /// <summary>Thời điểm UTC gần nhất thông tin nhận tiền đã lưu thực sự thay đổi.</summary>
+    public DateTime? LastChangedAt { get; set; }
 }

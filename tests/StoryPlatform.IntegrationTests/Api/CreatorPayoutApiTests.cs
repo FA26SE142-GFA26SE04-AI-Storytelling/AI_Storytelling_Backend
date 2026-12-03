@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -42,13 +43,28 @@ public sealed class CreatorPayoutApiTests(ApiFactory factory) : IClassFixture<Ap
         var today = DateTime.UtcNow.AddHours(7).ToString("yyyy-MM-dd");
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PostAsJsonAsync(
             $"/api/v1/admin/creator-payouts/creators/{creator.Id}/mark-paid",
-            new { amountVnd = 655_000, bankTransactionCode = "", transferredOn = today })).StatusCode);
+            new
+            {
+                amountVnd = 655_000, bankTransactionCode = "", transferredOn = today,
+                expectedBankName = "Vietcombank", expectedAccountNumber = "0011000012345",
+                expectedAccountHolderName = "LE VAN A"
+            })).StatusCode);
         var paid = await AdminApi.PostDataAsync(admin, $"/api/v1/admin/creator-payouts/creators/{creator.Id}/mark-paid",
-            new { amountVnd = 655_000, bankTransactionCode = "FT26321999", transferredOn = today }, HttpStatusCode.OK);
+            new
+            {
+                amountVnd = 655_000, bankTransactionCode = "FT26321999", transferredOn = today,
+                expectedBankName = "Vietcombank", expectedAccountNumber = "0011000012345",
+                expectedAccountHolderName = "LE VAN A"
+            }, HttpStatusCode.OK);
         var payoutId = paid.GetProperty("payoutId").GetInt32();
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(
             $"/api/v1/admin/creator-payouts/creators/{creator.Id}/mark-paid",
-            new { amountVnd = 655_000, bankTransactionCode = "FT26321999", transferredOn = today })).StatusCode);
+            new
+            {
+                amountVnd = 655_000, bankTransactionCode = "FT26321999", transferredOn = today,
+                expectedBankName = "Vietcombank", expectedAccountNumber = "0011000012345",
+                expectedAccountHolderName = "LE VAN A"
+            })).StatusCode);
 
         mine = await AdminApi.GetDataAsync(creatorClient, "/api/v1/creator-payouts/me");
         Assert.Equal(0, mine.GetProperty("balanceVnd").GetInt64());
@@ -82,6 +98,99 @@ public sealed class CreatorPayoutApiTests(ApiFactory factory) : IClassFixture<Ap
             $"/api/v1/admin/creator-payouts/creators/{creator.Id}/mark-paid",
             new { amountVnd = 1, bankTransactionCode = "X", transferredOn = "2026-11-17" })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync("/api/v1/creator-payouts/me")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Creator_ChangesPayoutAccountAfterAdminReadDue_StaleRequestConflicts_CurrentRequestHeld()
+    {
+        var creator = await factory.AddUserAsync(UserRole.ContentCreator);
+        await SeedEarningAsync(creator.Id, 655_000);
+        var creatorClient = factory.ClientFor(creator);
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        const string accountUrl = "/api/v1/creator-payouts/me/account";
+        const string dueUrl = "/api/v1/admin/creator-payouts/due";
+        var markPaidUrl = $"/api/v1/admin/creator-payouts/creators/{creator.Id}/mark-paid";
+
+        Assert.Equal(HttpStatusCode.OK, (await creatorClient.PutAsJsonAsync(accountUrl,
+            new { bankName = "Vietcombank", accountNumber = "0011000012345", accountHolderName = "LE VAN A" })).StatusCode);
+        var original = (await AdminApi.GetDataAsync(admin, dueUrl)).EnumerateArray()
+            .Single(row => row.GetProperty("creatorUserId").GetInt32() == creator.Id);
+        Assert.Equal(HttpStatusCode.OK, (await creatorClient.PutAsJsonAsync(accountUrl,
+            new { bankName = "Vietcombank", accountNumber = "0011000054321", accountHolderName = "LE VAN A" })).StatusCode);
+
+        var request = new
+        {
+            amountVnd = original.GetProperty("balanceVnd").GetInt64(),
+            bankTransactionCode = "FT26321998",
+            transferredOn = DateTime.UtcNow.AddHours(7).ToString("yyyy-MM-dd"),
+            expectedBankName = original.GetProperty("bankName").GetString(),
+            expectedAccountNumber = original.GetProperty("accountNumber").GetString(),
+            expectedAccountHolderName = original.GetProperty("accountHolderName").GetString()
+        };
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(markPaidUrl, request)).StatusCode);
+
+        var current = (await AdminApi.GetDataAsync(admin, dueUrl)).EnumerateArray()
+            .Single(row => row.GetProperty("creatorUserId").GetInt32() == creator.Id);
+        var held = await admin.PostAsJsonAsync(markPaidUrl, request with
+        {
+            expectedAccountNumber = current.GetProperty("accountNumber").GetString()
+        });
+        Assert.Equal(HttpStatusCode.Conflict, held.StatusCode);
+        var error = await held.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Contains("tạm giữ chi trả đến", error.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task CreatorPayoutHold_FirstEntryCanBePaid_ChangedAccountCanBePaidAfterHoldDisabled()
+    {
+        const string accountUrl = "/api/v1/creator-payouts/me/account";
+        const string dueUrl = "/api/v1/admin/creator-payouts/due";
+        const string settingsUrl = "/api/v1/Payment/admin/settings";
+        var first = await factory.AddUserAsync(UserRole.ContentCreator);
+        var changed = await factory.AddUserAsync(UserRole.ContentCreator);
+        await SeedEarningAsync(first.Id, 300_000);
+        await SeedEarningAsync(changed.Id, 300_000);
+        using var firstClient = factory.ClientFor(first);
+        using var changedClient = factory.ClientFor(changed);
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+
+        var account = new { bankName = "ACB", accountNumber = "123456789", accountHolderName = "TEST CREATOR" };
+        var payment = new
+        {
+            amountVnd = 300_000, bankTransactionCode = "TEST-FIRST",
+            transferredOn = DateTime.UtcNow.AddHours(7).ToString("yyyy-MM-dd"),
+            expectedBankName = account.bankName, expectedAccountNumber = account.accountNumber,
+            expectedAccountHolderName = account.accountHolderName
+        };
+        Assert.Equal(HttpStatusCode.OK, (await firstClient.PutAsJsonAsync(accountUrl, account)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(
+            $"/api/v1/admin/creator-payouts/creators/{first.Id}/mark-paid", payment)).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await changedClient.PutAsJsonAsync(accountUrl, account)).StatusCode);
+        var updated = account with { accountNumber = "987654321" };
+        Assert.Equal(HttpStatusCode.OK, (await changedClient.PutAsJsonAsync(accountUrl, updated)).StatusCode);
+        var due = Assert.Single((await AdminApi.GetDataAsync(admin, dueUrl)).EnumerateArray(),
+            row => row.GetProperty("creatorUserId").GetInt32() == changed.Id);
+        Assert.True(due.TryGetProperty("holdUntil", out var holdUntil));
+        Assert.True(holdUntil.TryGetDateTime(out _));
+
+        var markPaid = $"/api/v1/admin/creator-payouts/creators/{changed.Id}/mark-paid";
+        var updatedPayment = payment with { expectedAccountNumber = updated.accountNumber, bankTransactionCode = "TEST-CHANGED" };
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync(markPaid, updatedPayment)).StatusCode);
+
+        var settings = (await AdminApi.GetDataAsync(admin, settingsUrl)).EnumerateObject()
+            .ToDictionary(property => property.Name, property => property.Value);
+        try
+        {
+            settings["payoutAccountChangeHoldDays"] = JsonSerializer.SerializeToElement(0);
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(settingsUrl, settings)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync(markPaid, updatedPayment)).StatusCode);
+        }
+        finally
+        {
+            settings["payoutAccountChangeHoldDays"] = JsonSerializer.SerializeToElement(3);
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(settingsUrl, settings)).StatusCode);
+        }
     }
 
     private Task SeedEarningAsync(int creatorUserId, long amount) =>

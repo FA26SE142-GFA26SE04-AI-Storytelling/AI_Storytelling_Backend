@@ -78,6 +78,7 @@ public class ResendEmailSender : IEmailSender
             AccountSecurityChange.PasswordChanged => "mật khẩu của tài khoản vừa được thay đổi",
             AccountSecurityChange.EmailChanged => "địa chỉ email của tài khoản vừa được thay đổi",
             AccountSecurityChange.AccountDeleted => "tài khoản của bạn vừa được xóa",
+            AccountSecurityChange.PayoutAccountChanged => "thông tin nhận tiền (tài khoản ngân hàng) của tài khoản vừa được thay đổi",
             _ => "tài khoản của bạn vừa có thay đổi về bảo mật"
         };
         var html = $"""

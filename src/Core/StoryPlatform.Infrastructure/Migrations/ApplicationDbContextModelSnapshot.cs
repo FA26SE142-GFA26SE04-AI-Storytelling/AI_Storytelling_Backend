@@ -1261,6 +1261,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("LastChangedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4246,6 +4249,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("PartnerWritingAssistPerDay")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PayoutAccountChangeHoldDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(3);
+
                     b.Property<int>("ReadingFundPercent")
                         .HasColumnType("integer");
 
@@ -4282,6 +4290,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_plan_settings_min_read_seconds", "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
 
+                            t.HasCheckConstraint("CK_plan_settings_payout_account_change_hold_days", "\"PayoutAccountChangeHoldDays\" BETWEEN 0 AND 30");
+
                             t.HasCheckConstraint("CK_plan_settings_valid_read_limits", "\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND 10 AND \"ValidReadsPerChildPerDay\" BETWEEN 1 AND 100 AND \"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND 3000");
                         });
 
@@ -4310,6 +4320,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             PartnerMonthlyAiCredits = 6,
                             PartnerMonthlySubmitCredits = 10,
                             PartnerWritingAssistPerDay = 40,
+                            PayoutAccountChangeHoldDays = 3,
                             ReadingFundPercent = 30,
                             TrialAiCredits = 1,
                             ValidReadsPerChildPerDay = 10,

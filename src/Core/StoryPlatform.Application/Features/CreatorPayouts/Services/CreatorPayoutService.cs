@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using StoryPlatform.Application.Abstractions.Communication;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Time;
@@ -35,28 +37,33 @@ public class CreatorPayoutService : ICreatorPayoutService
     private readonly INotificationService _notificationService;
 
     private readonly IAccessPolicy _accessPolicy;
+    private readonly ILogger<CreatorPayoutService>? _logger;
+    private readonly IEmailSender? _emailSender;
 
     public CreatorPayoutService(
         IUnitOfWork unitOfWork, ICreatorStatisticsService statistics, IAuditLogWriter auditLogWriter,
         INotificationService notificationService,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        ILogger<CreatorPayoutService>? logger = null,
+        IEmailSender? emailSender = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _statistics = statistics;
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
+        _logger = logger;
+        _emailSender = emailSender;
     }
 
-    /// <summary>Mức chi tối thiểu Admin đặt trong cấu hình gói (0 = không có mức tối thiểu).</summary>
-    private async Task<long> MinimumPayoutAsync(CancellationToken cancellationToken) =>
-        (await new PlanSettingsProvider(_unitOfWork).GetAsync(cancellationToken)).MinimumPayoutVnd;
+    private Task<PlanSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
+        new PlanSettingsProvider(_unitOfWork).GetAsync(cancellationToken);
 
     public async Task<CreatorPayoutOverviewDto> GetOverviewAsync(int creatorUserId, CancellationToken cancellationToken = default)
     {
         var creator = await RequireCreatorAsync(creatorUserId, cancellationToken);
         var account = await FindAccountAsync(creator.Id, cancellationToken);
-        var settings = await new PlanSettingsProvider(_unitOfWork).GetAsync(cancellationToken);
+        var settings = await GetSettingsAsync(cancellationToken);
         var entries = await _unitOfWork.Repository<CreatorBalanceEntry>().FindAsync(
             entry => entry.CreatorUserId == creator.Id, cancellationToken: cancellationToken);
         var periodIds = entries.Where(entry => entry.EarningPeriodId != null)
@@ -78,9 +85,10 @@ public class CreatorPayoutService : ICreatorPayoutService
             BalanceVnd = entries.Sum(entry => entry.AmountVnd),
             MinimumPayoutVnd = settings.MinimumPayoutVnd,
             PeriodCloseDay = settings.CreatorPeriodCloseDay,
+            AccountChangeHoldDays = settings.PayoutAccountChangeHoldDays,
             HasPayoutAccount = account != null,
             Reminder = account == null ? MissingAccountReminder : null,
-            PayoutAccount = account == null ? null : ToDto(account),
+            PayoutAccount = account == null ? null : ToDto(account, GetHoldUntil(account, settings, DateTime.UtcNow)),
             Payouts = entries
                 .Where(entry => entry.Type == CreatorBalanceEntryType.Payout)
                 .OrderByDescending(entry => entry.CreatedAt).ThenByDescending(entry => entry.Id)
@@ -132,6 +140,10 @@ public class CreatorPayoutService : ICreatorPayoutService
         var account = await FindAccountAsync(creator.Id, cancellationToken);
         var before = account == null ? null : AuditState(account);
         var now = DateTime.UtcNow;
+        var changed = account != null
+            && (!string.Equals(account.BankName, bankName, StringComparison.Ordinal)
+                || !string.Equals(account.AccountNumber, accountNumber, StringComparison.Ordinal)
+                || !string.Equals(account.AccountHolderName, holder, StringComparison.Ordinal));
         if (account == null)
         {
             account = new CreatorPayoutAccount { CreatorUserId = creator.Id, CreatedAt = now };
@@ -146,13 +158,42 @@ public class CreatorPayoutService : ICreatorPayoutService
         account.AccountNumber = accountNumber;
         account.AccountHolderName = holder;
         account.UpdatedAt = now;
+        if (changed)
+        {
+            account.LastChangedAt = now;
+        }
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         // Audit log ghi số tài khoản đã che, không ghi đủ số.
         await _auditLogWriter.LogAsync(
             creator.Id, "CreatorPayoutAccountUpdated", nameof(CreatorPayoutAccount), account.Id,
             before, AuditState(account), cancellationToken);
-        return ToDto(account);
+
+        var holdUntil = account.LastChangedAt == null
+            ? null
+            : GetHoldUntil(account, await GetSettingsAsync(cancellationToken), DateTime.UtcNow);
+        if (changed)
+        {
+            const AccountSecurityChange change = AccountSecurityChange.PayoutAccountChanged;
+            await _notificationService.CreateAsync(creator.Id, NotificationType.AccountSecurityChanged,
+                JsonSerializer.Serialize(new { change = change.ToString(), bankName, accountNumber = Mask(accountNumber), holdUntil }),
+                cancellationToken);
+
+            if (_emailSender != null)
+            {
+                try
+                {
+                    await _emailSender.SendAccountSecurityChangedEmailAsync(creator.Email, creator.FullName, change, cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    _logger?.LogWarning(ex, "Could not send payout account change email for creator {CreatorId}.", creator.Id);
+                }
+            }
+        }
+
+        return ToDto(account, holdUntil);
     }
 
     public async Task<IReadOnlyList<CreatorPayoutDueDto>> GetDueAsync(CancellationToken cancellationToken = default)
@@ -160,7 +201,9 @@ public class CreatorPayoutService : ICreatorPayoutService
         var balances = (await _unitOfWork.Repository<CreatorBalanceEntry>().GetAllAsync(cancellationToken))
             .GroupBy(entry => entry.CreatorUserId)
             .ToDictionary(group => group.Key, group => group.Sum(entry => entry.AmountVnd));
-        var minimum = await MinimumPayoutAsync(cancellationToken);
+        var settings = await GetSettingsAsync(cancellationToken);
+        var minimum = settings.MinimumPayoutVnd;
+        var now = DateTime.UtcNow;
         var dueIds = balances.Where(pair => pair.Value > 0 && pair.Value >= minimum)
             .Select(pair => pair.Key)
             .ToList();
@@ -190,7 +233,8 @@ public class CreatorPayoutService : ICreatorPayoutService
                     BalanceVnd = balances[creator.Id],
                     BankName = account.BankName,
                     AccountNumber = account.AccountNumber,
-                    AccountHolderName = account.AccountHolderName
+                    AccountHolderName = account.AccountHolderName,
+                    HoldUntil = GetHoldUntil(account, settings, now)
                 };
             })
             .OrderByDescending(row => row.BalanceVnd).ThenBy(row => row.CreatorUserId)
@@ -222,6 +266,15 @@ public class CreatorPayoutService : ICreatorPayoutService
             throw new BadRequestException("Ngày chuyển khoản không được sau hôm nay.");
         }
 
+        var expectedBankName = request.ExpectedBankName?.Trim() ?? string.Empty;
+        var expectedAccountNumber = new string((request.ExpectedAccountNumber ?? string.Empty)
+            .Where(c => !char.IsWhiteSpace(c)).ToArray());
+        var expectedAccountHolderName = request.ExpectedAccountHolderName?.Trim() ?? string.Empty;
+        if (expectedBankName.Length == 0 || expectedAccountNumber.Length == 0 || expectedAccountHolderName.Length == 0)
+        {
+            throw new BadRequestException("Cần gửi thông tin nhận tiền đã dùng để chuyển khoản.");
+        }
+
         await RequireActiveAdminAsync(adminUserId, cancellationToken);
         await RequireCreatorAsync(creatorUserId, cancellationToken);
 
@@ -239,13 +292,26 @@ public class CreatorPayoutService : ICreatorPayoutService
 
             var account = await FindAccountAsync(creator.Id, cancellationToken)
                           ?? throw new ConflictException("Nhà sáng tạo chưa nhập thông tin nhận tiền.");
+            if (!string.Equals(account.BankName, expectedBankName, StringComparison.Ordinal)
+                || !string.Equals(account.AccountNumber, expectedAccountNumber, StringComparison.Ordinal)
+                || !string.Equals(account.AccountHolderName, expectedAccountHolderName, StringComparison.Ordinal))
+            {
+                throw new ConflictException("Thông tin nhận tiền của nhà sáng tạo vừa thay đổi. Tải lại danh sách chi và kiểm tra tài khoản trước khi ghi nhận.");
+            }
+
+            var settings = await GetSettingsAsync(cancellationToken);
+            if (GetHoldUntil(account, settings, DateTime.UtcNow) is { } holdUntil)
+            {
+                throw new ConflictException($"Thông tin nhận tiền vừa được đổi; tạm giữ chi trả đến {holdUntil + VietnamTime.Offset:HH:mm dd/MM/yyyy}.");
+            }
+
             var balance = await GetBalanceAsync(creator.Id, cancellationToken);
             if (balance <= 0)
             {
                 throw new ConflictException("Số dư đã về 0; không ghi thêm lần chi.");
             }
 
-            var minimum = await MinimumPayoutAsync(cancellationToken);
+            var minimum = settings.MinimumPayoutVnd;
             if (balance < minimum)
             {
                 throw new ConflictException($"Số dư {balance:N0} đ chưa đạt mức chi tối thiểu {minimum:N0} đ.");
@@ -541,12 +607,24 @@ public class CreatorPayoutService : ICreatorPayoutService
         accountHolderName = account.AccountHolderName
     };
 
-    private static CreatorPayoutAccountDto ToDto(CreatorPayoutAccount account) => new()
+    private static DateTime? GetHoldUntil(CreatorPayoutAccount account, PlanSettings settings, DateTime now)
+    {
+        if (account.LastChangedAt is not { } changedAt || settings.PayoutAccountChangeHoldDays <= 0)
+        {
+            return null;
+        }
+
+        var holdUntil = changedAt.AddDays(settings.PayoutAccountChangeHoldDays);
+        return now < holdUntil ? holdUntil : null;
+    }
+
+    private static CreatorPayoutAccountDto ToDto(CreatorPayoutAccount account, DateTime? holdUntil) => new()
     {
         BankName = account.BankName,
         AccountNumber = account.AccountNumber,
         AccountHolderName = account.AccountHolderName,
-        UpdatedAt = account.UpdatedAt ?? account.CreatedAt
+        UpdatedAt = account.UpdatedAt ?? account.CreatedAt,
+        HoldUntil = holdUntil
     };
 
     private static CreatorPayoutDto ToDto(CreatorBalanceEntry payout, CreatorBalanceEntry? reversal) => new()

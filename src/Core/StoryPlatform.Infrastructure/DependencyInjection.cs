@@ -194,9 +194,11 @@ public static class DependencyInjection
         // Gemini REST providers — registered via HttpClient factory.
         // When Vertex AI is enabled, the VertexAuthDelegatingHandler injects a fresh
         // OAuth2 Bearer token on every request; otherwise x-goog-api-key is used per-provider.
+        // The image provider gate already applies quota cooldown and honors Retry-After.
         ConfigureMediaHttpClient(
             services.AddHttpClient<GeminiImageGenerationProvider>(client => client.Timeout = TimeSpan.FromMinutes(2)),
-            new MediaGenerationOptions { CircuitBreaker = mediaOptions.Images.CircuitBreaker }, 0, imageOptions.TransportRetryBaseDelayMs);
+            new MediaGenerationOptions { CircuitBreaker = mediaOptions.Images.CircuitBreaker }, 0,
+            imageOptions.TransportRetryBaseDelayMs, breakOnRateLimit: false);
         ConfigureMediaHttpClient(
             services.AddHttpClient<GeminiTtsProvider>(client => client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ttsOptions.TimeoutSeconds, 1, 600))),
             new MediaGenerationOptions { CircuitBreaker = mediaOptions.Audio.CircuitBreaker }, 0, ttsOptions.TransportRetryBaseDelayMs);
@@ -332,10 +334,11 @@ public static class DependencyInjection
         IHttpClientBuilder client,
         MediaGenerationOptions options,
         int retryCount,
-        int retryBaseDelayMilliseconds)
+        int retryBaseDelayMilliseconds,
+        bool breakOnRateLimit = true)
     {
         client.AddHttpMessageHandler<MediaCircuitOpenDelegatingHandler>();
-        client.AddMediaResiliencePipeline(options, retryCount, retryBaseDelayMilliseconds);
+        client.AddMediaResiliencePipeline(options, retryCount, retryBaseDelayMilliseconds, breakOnRateLimit);
         client.AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         client.AddHttpMessageHandler<MediaRateLimitDelegatingHandler>();
     }

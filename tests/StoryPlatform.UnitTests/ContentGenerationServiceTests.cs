@@ -772,6 +772,64 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
+    public async Task MediaRetryRepairsMissingAgeSetsInPlaceAndRequeuesMedia()
+    {
+        var store = MediaGenerationServiceTests.Seed();
+        var story = store.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Ai;
+        story.ChildProfileId = null;
+        story.AgeBand = "6-8";
+        story.OutputMode = StoryOutputMode.Learning;
+        story.Status = StoryStatus.MediaProcessing;
+        store.Items<UserAccount>().Single().Role = UserRole.ContentCreator;
+        var version = store.Items<StoryVersion>().Single();
+        version.Content = ListeningTestStory.Content;
+        var media = store.Items<StoryGenerationJob>().Single();
+        media.Status = GenerationJobStatus.Failed;
+        media.ErrorCode = "MEDIA_PACKAGE_INCOMPLETE";
+        var origin = SeedListening();
+        var accepted = origin.Items<StoryGenerationRequest>().Single();
+        var context = JsonSerializer.Deserialize<AIStoryInputContextSnapshot>(accepted.ContextSnapshotJson,
+            JsonSerializerOptions.Web)! with { AudienceScope = "Creator", CreatorUserId = 1, ChildProfileId = null };
+        accepted.ContextSnapshotJson = JsonSerializer.Serialize(context, JsonSerializerOptions.Web);
+        store.Seed(accepted);
+        media.GenerationRequestId = accepted.Id;
+        var vocabulary = origin.Items<StoryVocabulary>().Single();
+        vocabulary.StoryVersionId = version.Id;
+        store.Seed(vocabulary);
+        var quiz = origin.Items<QuizItem>().Single();
+        quiz.StoryVersionId = version.Id;
+        store.Seed(quiz);
+        store.Seed(new StoryGenerationJob { Id = 21, StoryId = 1, StoryVersionId = version.Id,
+            Operation = GenerationJobOperation.GenerateListeningInteraction, Status = GenerationJobStatus.Completed });
+        store.Seed(new MediaAsset { Id = 50, StoryVersionId = version.Id,
+            Type = MediaType.Illustration, Status = MediaStatus.Ready, IsCurrent = true });
+        var ai = new FakeAIClient();
+        var contentService = new ContentGenerationService(store, ai, new PassingQualityEvaluator(),
+            Moq.Mock.Of<IContentGenerationJobFailureFinalizer>(), Moq.Mock.Of<IStableVersionArtifactHandoffService>(), new());
+        var mediaService = MediaGenerationServiceTests.Create(store);
+
+        var content = await contentService.GetProgressAsync(1, 1);
+        Assert.Equal("failed", content.Listening);
+        Assert.Equal([6, 7, 8], content.MissingListeningAges);
+        Assert.Equal((await mediaService.GetProgressAsync(1, 1)).MissingListeningAges, content.MissingListeningAges);
+
+        Assert.Equal("Pending", (await mediaService.RetryAsync(1, 1)).JobStatus);
+        await mediaService.RetryAsync(1, 1);
+        Assert.Single(store.Items<StoryGenerationJob>(), x => x.Status == GenerationJobStatus.Pending);
+        for (var index = 0; index < 15; index++)
+            Assert.True(await contentService.ProcessNextAsync());
+
+        Assert.Equal(StoryStatus.MediaProcessing, story.Status);
+        Assert.Equal(GenerationJobStatus.Pending, media.Status);
+        Assert.Null(media.ErrorCode);
+        Assert.Equal(MediaStatus.Ready, store.Items<MediaAsset>().Single().Status);
+        Assert.Empty((await mediaService.GetProgressAsync(1, 1)).MissingListeningAges);
+        Assert.True((await contentService.GetProgressAsync(1, 1)).IsComplete);
+    }
+
+    [Fact]
     public async Task Progress_reports_failed_listening_type()
     {
         var store = SeedListening();

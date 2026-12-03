@@ -1,6 +1,7 @@
 using StoryPlatform.Application.Common;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
 using System.Text;
@@ -134,10 +135,16 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         var confirmed = MediaPackageConfirmation.IsConfirmed(version);
         var regeneration = await StoryRegenerationLimits.GetUsageAsync(_unitOfWork, _planSettings, storyId, cancellationToken);
         var listeningIssues = await GetListeningMediaIssuesAsync(job, version.MediaState.MediaPackageRevision, cancellationToken);
+        var missingListeningAges = MissingListeningAges(readiness);
+        var recoveringListening = job.Status == GenerationJobStatus.Failed && missingListeningAges.Count > 0
+            && await ListeningMediaRecovery.HasActiveJobAsync(_unitOfWork, storyId, versionId, cancellationToken);
+        var errorCode = recoveringListening ? null :
+            ListeningMediaRecovery.IsWaiting(job) ? ListeningMediaRecovery.IncompleteCode : job.ErrorCode;
         return new MediaGenerationProgress(
-            storyId, versionId, story.Status.ToString(), job.Status.ToString(), readiness.SceneCount,
+            storyId, versionId, story.Status.ToString(),
+            recoveringListening ? nameof(GenerationJobStatus.Pending) : job.Status.ToString(), readiness.SceneCount,
             readiness.ReadyIllustrations, readiness.ReadyAudio,
-            story.Status == StoryStatus.Ready && readiness.IsReady && confirmed, job.ErrorCode, readiness.RequiredIllustrations,
+            story.Status == StoryStatus.Ready && readiness.IsReady && confirmed, errorCode, readiness.RequiredIllustrations,
             readiness.MissingIllustrationBeatIds, readiness.MissingAudioSegmentIds,
             readiness.ManualReviewAssetIds, readiness.ScenesWithoutValidBeats)
         {
@@ -153,11 +160,21 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             ConfirmedAt = version.MediaState.MediaConfirmedAt,
             Issues = readiness.IsReady ? [] : await GetMediaIssuesAsync(job, version.MediaState.MediaPackageRevision, cancellationToken),
             ListeningIssues = listeningIssues,
+            MissingListeningAges = missingListeningAges,
             FailureMessage = listeningIssues.FirstOrDefault()?.Message,
             Images = await BranchProgressAsync(job, MediaType.Illustration, readiness.RequiredIllustrations, readiness.ReadyIllustrations, cancellationToken),
             Audio = await BranchProgressAsync(job, MediaType.TtsAudio, readiness.ReadyAudio + readiness.MissingAudioSegmentIds.Count, readiness.ReadyAudio, cancellationToken)
         };
     }
+
+    // Readiness ghi tuổi thiếu bộ tương tác dạng "age:{tuổi}:listening-set".
+    private static IReadOnlyList<int> MissingListeningAges(MediaReadinessResult readiness) =>
+        readiness.MissingListeningMedia
+            .Select(x => x.Split(':'))
+            .Where(x => x is ["age", _, "listening-set"])
+            .Select(x => int.TryParse(x[1], out var age) ? age : 0)
+            .Where(age => age > 0)
+            .ToArray();
 
     public async Task<StoryMediaPackage> GetPackageAsync(int userId, int storyId,
         CancellationToken cancellationToken = default)
@@ -310,7 +327,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 throw new ConflictException("MEDIA_JOB_RETRY_NOT_ALLOWED");
             await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.FullCreation, cancellationToken);
             var job = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(
-                    x => x.StoryId == storyId && x.Operation == GenerationJobOperation.GenerateMediaPackage,
+                    x => x.StoryId == storyId && x.Operation == GenerationJobOperation.GenerateMediaPackage
+                        && x.ParentStoryPackageId == null && !x.IsDeleted,
                     cancellationToken: cancellationToken))
                 .OrderByDescending(x => x.Id)
                 .FirstOrDefault()
@@ -324,6 +342,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             var version = await FreshAsync<StoryVersion>(versionId, cancellationToken);
             if (version is null || version.StoryId != storyId || !version.IsCurrent || string.IsNullOrWhiteSpace(version.Content))
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
+            await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
+            await ValidateParentContextAsync(story, versionId, cancellationToken);
+            if (await ListeningMediaRecovery.QueueAsync(_unitOfWork, story, version, job, userId,
+                _clock.GetUtcNow().UtcDateTime, cancellationToken))
+            {
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                return await GetProgressAsync(userId, storyId, cancellationToken);
+            }
             // Lần lỗi trước đã trả lượt của truyện viết tay: thử lại phải giữ lại 1 lượt (409 nếu hết); không tốn thêm nếu
             // truyện vẫn đang giữ hoặc đã trừ lượt (Luồng 2).
             if (story.Source == StorySource.Manual && _tokenQuota != null)
@@ -344,7 +370,6 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 _unitOfWork.Repository<MediaAsset>().Update(asset);
             }
 
-            await ValidateParentContextAsync(story, versionId, cancellationToken);
             job.RequestedByUserId = userId;
             // Branches remain terminal until preparation queues them atomically with the parent context.
             job.MediaContextId = null;
@@ -568,24 +593,38 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
     private async Task ProcessClaimedAsync(int jobId, string claimedToken, CancellationToken cancellationToken)
     {
+        var preparation = Stopwatch.StartNew();
         var state = await LoadStateAsync(jobId, claimedToken, cancellationToken);
         var request = state.Job.GenerationRequestId is int requestId
             ? await FreshAsync<StoryGenerationRequest>(requestId, cancellationToken)
             : null;
-        var quick = state.Story.Source == StorySource.Ai && UsesQuickGeneration(request?.ContextSnapshotJson);
+        var isAiStory = state.Story.Source == StorySource.Ai;
+        var quick = isAiStory && UsesQuickGeneration(request?.ContextSnapshotJson);
         var mediaContext = await GetOrCreateContextAsync(state, request, cancellationToken);
+        var segmentationStart = Stopwatch.GetTimestamp();
         var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken);
+        var segmentationElapsed = Stopwatch.GetElapsedTime(segmentationStart);
         await BindListeningInteractionsAsync(state, claimedToken, mediaContext, scenes, cancellationToken);
         await UpdateStageAsync(state.Job.Id, claimedToken, JobStage.MediaGenerating, cancellationToken);
 
-        foreach (var scene in scenes.OrderBy(x => x.SceneIndex))
+        var planningConcurrency = isAiStory && !quick ? Math.Clamp(_options.IllustrationPlanningConcurrency, 1, 4) : 1;
+        var layoutStart = Stopwatch.GetTimestamp();
+        foreach (var batch in scenes.OrderBy(x => x.SceneIndex).Chunk(planningConcurrency))
         {
-            await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, scene, cancellationToken, quick);
-            await PrepareSegmentsAsync(scene, cancellationToken);
+            await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, batch, cancellationToken, quick);
+            foreach (var scene in batch)
+                await PrepareSegmentsAsync(scene, cancellationToken);
         }
+        var layoutElapsed = Stopwatch.GetElapsedTime(layoutStart);
         if (CreatorMediaSelection.Mode(state.Job) == "choose")
             await PrepareCreatorChoiceAsync(state, mediaContext, claimedToken, scenes, cancellationToken);
         else await QueueBranchesAsync(state, mediaContext, claimedToken, cancellationToken);
+
+        _logger.LogInformation(
+            "Media preparation Story={StoryId} Version={VersionId} Job={JobId} Attempt={Attempt} Scenes={SceneCount} PlanningConcurrency={PlanningConcurrency} JobAgeAtClaimMs={JobAgeAtClaimMs} SegmentationMs={SegmentationMs} LayoutMs={LayoutMs} TotalMs={TotalMs}",
+            state.Story.Id, state.Version.Id, jobId, state.Job.AttemptNo, scenes.Count, planningConcurrency,
+            Math.Max(0, (state.Job.StartedAt - state.Job.CreatedAt).TotalMilliseconds),
+            segmentationElapsed.TotalMilliseconds, layoutElapsed.TotalMilliseconds, preparation.Elapsed.TotalMilliseconds);
     }
 
     private static bool UsesQuickGeneration(string? contextJson)
@@ -673,41 +712,75 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         return InteractionSceneBoundaryEnforcer.Enforce(blocks, selections, interactions, options);
     }
 
-    private async Task<IReadOnlyList<IllustrationBeat>> GetOrCreateBeatsAsync(
-        int jobId, string token, int versionId, MediaContext mediaContext, StoryScene scene,
+    private async Task<IReadOnlyDictionary<int, IReadOnlyList<IllustrationBeat>>> GetOrCreateBeatsAsync(
+        int jobId, string token, int versionId, MediaContext mediaContext, IReadOnlyList<StoryScene> scenes,
         CancellationToken cancellationToken, bool quick = false)
     {
-        var existing = await _unitOfWork.Repository<IllustrationBeat>().FindAsync(
-            x => x.StorySceneId == scene.Id, cancellationToken: cancellationToken);
-        if (existing.Count > 0)
+        var beatsByScene = new Dictionary<int, IReadOnlyList<IllustrationBeat>>();
+        var pending = new List<(StoryScene Scene, MediaAsset? LegacyAsset)>();
+        foreach (var scene in scenes)
         {
-            ValidateBeats(scene, existing.Select(x => new IllustrationBeatSelection(
-                x.BeatOrder, x.StartOffset, x.EndOffset, x.VisualFocus)).ToArray());
-            return existing;
-        }
+            var existing = await _unitOfWork.Repository<IllustrationBeat>().FindAsync(
+                x => x.StorySceneId == scene.Id, cancellationToken: cancellationToken);
+            if (existing.Count > 0)
+            {
+                ValidateBeats(scene, existing.Select(x => new IllustrationBeatSelection(
+                    x.BeatOrder, x.StartOffset, x.EndOffset, x.VisualFocus)).ToArray());
+                beatsByScene.Add(scene.Id, existing);
+                continue;
+            }
 
-        var legacyAsset = await _unitOfWork.Repository<MediaAsset>().FirstOrDefaultAsync(
-            x => x.ParentStoryPackageId == null && x.IsCurrent && x.StorySceneId == scene.Id && x.Type == MediaType.Illustration,
-            cancellationToken: cancellationToken);
-        IReadOnlyList<IllustrationBeatSelection> selections = [];
+            var legacyAsset = await _unitOfWork.Repository<MediaAsset>().FirstOrDefaultAsync(
+                x => x.ParentStoryPackageId == null && x.IsCurrent && x.StorySceneId == scene.Id && x.Type == MediaType.Illustration,
+                cancellationToken: cancellationToken);
+            pending.Add((scene, legacyAsset));
+        }
+        if (pending.Count == 0) return beatsByScene;
+
         var hasInteractions = await _unitOfWork.Repository<ListeningInteraction>().ExistsAsync(
             x => x.StoryVersionId == versionId && !x.IsDeleted && x.ParentStoryPackageId == null,
             cancellationToken);
         var maxBeats = hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
-        if (legacyAsset is null && !quick && maxBeats > 1)
+        var plans = new Dictionary<int, IReadOnlyList<IllustrationBeatSelection>>();
+        if (!quick && maxBeats > 1 && pending.Any(x => x.LegacyAsset is null))
         {
             await UpdateStageAsync(jobId, token, JobStage.MediaSegmenting, cancellationToken);
             var projectedContext = _contextProjector.Project(mediaContext.ContextJson);
-            try
-            {
-                selections = await _beatPlanner.PlanAsync(new IllustrationBeatPlanRequest(
-                    scene.SceneText, scene.VisualDescription, projectedContext, maxBeats), cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (MediaProviderContextException) { throw; }
-            catch (MediaProviderPrivacyException) { throw; }
-            catch { /* Planner unavailable: use one whole-scene beat below. */ }
+            // Only provider calls run concurrently. This service shares one scoped unit of work.
+            var plannedScenes = pending.Where(x => x.LegacyAsset is null).Select(x => x.Scene).ToArray();
+            var selections = await Task.WhenAll(plannedScenes.Select(scene =>
+                PlanIllustrationBeatsAsync(scene, projectedContext, maxBeats, cancellationToken)));
+            for (var index = 0; index < plannedScenes.Length; index++)
+                plans.Add(plannedScenes[index].Id, selections[index]);
         }
+
+        foreach (var (scene, legacyAsset) in pending)
+        {
+            var selections = plans.GetValueOrDefault(scene.Id) ?? [];
+            beatsByScene.Add(scene.Id, await PersistIllustrationBeatsAsync(
+                jobId, token, versionId, mediaContext.Id, scene, legacyAsset, selections, maxBeats, quick, cancellationToken));
+        }
+        return beatsByScene;
+    }
+
+    private async Task<IReadOnlyList<IllustrationBeatSelection>> PlanIllustrationBeatsAsync(
+        StoryScene scene, ProviderMediaContext context, int maxBeats, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _beatPlanner.PlanAsync(new IllustrationBeatPlanRequest(
+                scene.SceneText, scene.VisualDescription, context, maxBeats), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (MediaProviderContextException) { throw; }
+        catch (MediaProviderPrivacyException) { throw; }
+        catch { return []; }
+    }
+
+    private async Task<IReadOnlyList<IllustrationBeat>> PersistIllustrationBeatsAsync(
+        int jobId, string token, int versionId, int mediaContextId, StoryScene scene, MediaAsset? legacyAsset,
+        IReadOnlyList<IllustrationBeatSelection> selections, int maxBeats, bool quick, CancellationToken cancellationToken)
+    {
         if (selections.Count > maxBeats || !AreValidBeats(scene, selections))
         {
             if (!quick && maxBeats > 1)
@@ -716,7 +789,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             selections = [new IllustrationBeatSelection(1, 0, scene.SceneText.Length,
                 scene.VisualDescription ?? "Illustrate the scene's main moment")];
         }
-        await AssertFreshAsync(jobId, token, versionId, mediaContext.Id, cancellationToken);
+        await AssertFreshAsync(jobId, token, versionId, mediaContextId, cancellationToken);
         var beats = selections.Select(x => new IllustrationBeat
         {
             StorySceneId = scene.Id,

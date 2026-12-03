@@ -45,6 +45,7 @@ public partial class ContentReportReviewService
                 ViolatedParts = parts,
                 TargetVersionId = request.TargetVersionId,
                 ArchiveReason = request.ArchiveReason,
+                ReadingMediaOnlyVerified = request.ReadingMediaOnlyVerified,
                 Reason = request.Reason
             },
             cancellationToken);
@@ -70,6 +71,7 @@ public partial class ContentReportReviewService
         }
 
         var reason = RequireReason(request.Reason);
+        StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified);
         var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
 
@@ -292,6 +294,7 @@ public partial class ContentReportReviewService
                     reportId = report.Id,
                     storyId = story.Id,
                     unpublishedNow,
+                    readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(story),
                     reason
                 },
                 cancellationToken: cancellationToken);
@@ -455,6 +458,7 @@ public partial class ContentReportReviewService
                     reason,
                     archiveReason = archiveReason.ToString(),
                     storyArchivedNow = archiveNow,
+                    readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(story)
                 },
                 cancellationToken: cancellationToken);
 

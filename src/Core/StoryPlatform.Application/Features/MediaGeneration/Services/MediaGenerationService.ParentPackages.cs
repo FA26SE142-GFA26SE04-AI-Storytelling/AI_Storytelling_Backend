@@ -70,9 +70,9 @@ public sealed partial class MediaGenerationService
             {
                 if (c.Images || c.Listening)
                 {
-                    var beats = await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, scene, ct);
+                    var beatsByScene = await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, [scene], ct);
                     if (c.Images)
-                        foreach (var beat in beats)
+                        foreach (var beat in beatsByScene[scene.Id])
                         {
                             var spec = _specificationBuilder.Build(version.Id, scene.Id, scene.SceneIndex, scene.SceneText, scene.VisualDescription, _contextProjector.Project(context.ContextJson))
                                 .ForBeat(scene.SceneText[beat.StartOffset..beat.EndOffset], beat.VisualFocus);

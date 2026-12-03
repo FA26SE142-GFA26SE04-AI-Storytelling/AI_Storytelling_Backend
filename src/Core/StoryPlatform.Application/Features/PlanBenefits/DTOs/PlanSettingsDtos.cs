@@ -17,6 +17,7 @@ public class PlanSettingsDto
     public long MinimumPayoutVnd { get; set; }
     /// <summary>Ngày trong tháng (1-28, giờ Việt Nam) chốt kỳ thu nhập Creator của tháng trước.</summary>
     public int CreatorPeriodCloseDay { get; set; }
+    public int PayoutAccountChangeHoldDays { get; set; }
     public int MinimumReadSeconds { get; set; }
     public int ValidReadsPerStoryPerChildPerDay { get; set; }
     public int ValidReadsPerChildPerDay { get; set; }
@@ -52,6 +53,7 @@ public class UpdatePlanSettingsRequestDto
     public long? MinimumPayoutVnd { get; set; }
     /// <summary>Bỏ trống thì giữ ngày chốt hiện tại (client cũ chưa gửi trường này).</summary>
     public int? CreatorPeriodCloseDay { get; set; }
+    public int? PayoutAccountChangeHoldDays { get; set; }
     public int CreatorMonthlyAiCredits { get; set; }
     public int CreatorMonthlySubmitCredits { get; set; }
     public int PartnerMonthlyAiCredits { get; set; }

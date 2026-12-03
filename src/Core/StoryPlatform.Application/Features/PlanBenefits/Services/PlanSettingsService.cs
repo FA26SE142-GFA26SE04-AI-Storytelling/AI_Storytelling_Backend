@@ -38,6 +38,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.CreativeFundPercent = request.CreativeFundPercent;
         settings.MinimumPayoutVnd = request.MinimumPayoutVnd ?? settings.MinimumPayoutVnd;
         settings.CreatorPeriodCloseDay = request.CreatorPeriodCloseDay ?? settings.CreatorPeriodCloseDay;
+        settings.PayoutAccountChangeHoldDays = request.PayoutAccountChangeHoldDays ?? settings.PayoutAccountChangeHoldDays;
         settings.CreatorMonthlyAiCredits = request.CreatorMonthlyAiCredits;
         settings.CreatorMonthlySubmitCredits = request.CreatorMonthlySubmitCredits;
         settings.PartnerMonthlyAiCredits = request.PartnerMonthlyAiCredits;
@@ -72,6 +73,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
 
     /// <summary>Ngày chốt kỳ muộn nhất: tháng nào cũng có ngày 28.</summary>
     public const int MaxCreatorPeriodCloseDay = 28;
+    public const int MaxPayoutAccountChangeHoldDays = 30;
 
     /// <summary>Trần của mức chi tối thiểu cho Creator (VND).</summary>
     public const long MaxMinimumPayoutVnd = 1_000_000_000;
@@ -102,6 +104,11 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         if (request.CreatorPeriodCloseDay is < 1 or > MaxCreatorPeriodCloseDay)
         {
             throw new BadRequestException($"Ngày chốt kỳ thu nhập nhà sáng tạo phải từ 1 đến {MaxCreatorPeriodCloseDay}.");
+        }
+
+        if (request.PayoutAccountChangeHoldDays is < 0 or > MaxPayoutAccountChangeHoldDays)
+        {
+            throw new BadRequestException("Số ngày tạm giữ chi trả sau khi đổi thông tin nhận tiền phải từ 0 đến 30.");
         }
 
         if (request.MinimumReadSeconds is < 1 or > 3600)
@@ -158,6 +165,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         CreativeFundPercent = settings.CreativeFundPercent,
         MinimumPayoutVnd = settings.MinimumPayoutVnd,
         CreatorPeriodCloseDay = settings.CreatorPeriodCloseDay,
+        PayoutAccountChangeHoldDays = settings.PayoutAccountChangeHoldDays,
         CreatorMonthlyAiCredits = settings.CreatorMonthlyAiCredits,
         CreatorMonthlySubmitCredits = settings.CreatorMonthlySubmitCredits,
         PartnerMonthlyAiCredits = settings.PartnerMonthlyAiCredits,

@@ -216,4 +216,74 @@ public class ChildStoryBrowseServiceTests
         Assert.Equal(expectedIndex, page.PageIndex);
         Assert.Equal(expectedSize, page.PageSize);
     }
+
+    private ChildStoryBrowseService WithProgress()
+    {
+        var reader = new ParentReadingFeedbackService(_h.UnitOfWork.Object,
+            new Mock<StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces.IChildProfileAccessGuard>().Object);
+        return new ChildStoryBrowseService(_h.UnitOfWork.Object, _eligibility.Object, progress: reader);
+    }
+
+    private ReadingSession Session(int storyId, SessionStatus status, int minutesAgo, int pages = 0)
+    {
+        var session = _h.AddSession(status, storyId: storyId);
+        session.StartedAt = DateTime.UtcNow.AddMinutes(-minutesAgo);
+        session.PagesCompleted = pages;
+        return session;
+    }
+
+    private void OwnStory(int id) => _h.Stories.Add(new Story
+    {
+        Id = id, Title = $"Của bé {id}", Scope = StoryScope.Parent, AgeBand = "6-8", Status = StoryStatus.Ready,
+        AuthorUserId = 7, ChildProfileId = ReadingHarness.Child
+    });
+
+    [Fact]
+    public async Task SearchAsync_ReadingSource_OnlyStoriesWhoseLatestSessionIsUnfinished()
+    {
+        OwnStory(11); OwnStory(12); OwnStory(13);
+        AddCreatorStory(20, "Thư viện 20");
+        Session(10, SessionStatus.Reading, 30); Session(10, SessionStatus.Completed, 10);   // mới nhất đã xong
+        Session(11, SessionStatus.Completed, 30); Session(11, SessionStatus.Reading, 10);   // đọc lại, chưa xong
+        Session(20, SessionStatus.Abandoned, 10);                                           // thư viện, bỏ ngang
+        Session(13, SessionStatus.Reading, 10).IsDeleted = true;                            // phiên đã xóa
+        // 12: chưa đọc lần nào
+
+        var page = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto { Source = "reading" });
+
+        Assert.Equal(new[] { 11, 20 }, page.Items.Select(i => i.StoryId).OrderBy(id => id));
+        Assert.Equal(2, page.TotalCount);
+    }
+
+    [Fact]
+    public async Task SearchAsync_ReadingSource_LibraryBrowseOff_KeepsOnlyOwnStoriesWithoutThrowing()
+    {
+        OwnStory(11);
+        AddCreatorStory(20, "Thư viện 20");
+        Session(11, SessionStatus.Reading, 10); Session(20, SessionStatus.Reading, 10);
+
+        var page = await WithLibraryBrowse(enabled: false).SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto { Source = "reading" });
+
+        Assert.Equal(new[] { 11 }, page.Items.Select(i => i.StoryId));
+    }
+
+    [Fact]
+    public async Task SearchAsync_FillsInProgressLastPageTotalPagesAndCompletion()
+    {
+        OwnStory(11); OwnStory(12);
+        for (var i = 1; i <= 4; i++) _h.AddScene(i, $"Cảnh {i}");
+        Session(10, SessionStatus.Completed, 20, pages: 4);
+        Session(11, SessionStatus.Reading, 10, pages: 2);
+        _h.Progress.Add(new ReadingProgress { Id = 1, ChildProfileId = ReadingHarness.Child, StoryId = 11, LastPageRead = 3 });
+        _h.Progress.Add(new ReadingProgress { Id = 2, ChildProfileId = ReadingHarness.Child, StoryId = 10, LastPageRead = 4 });
+
+        var page = await WithProgress().SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto());
+
+        var done = page.Items.Single(i => i.StoryId == 10);
+        Assert.False(done.InProgress); Assert.Null(done.LastPage); Assert.Equal(4, done.TotalPages); Assert.Equal(100, done.CompletionPercent);
+        var reading = page.Items.Single(i => i.StoryId == 11);
+        Assert.True(reading.InProgress); Assert.Equal(3, reading.LastPage); Assert.Equal(4, reading.TotalPages); Assert.Equal(50, reading.CompletionPercent);
+        var unread = page.Items.Single(i => i.StoryId == 12);
+        Assert.False(unread.InProgress); Assert.Null(unread.LastPage); Assert.Null(unread.TotalPages); Assert.Null(unread.CompletionPercent);
+    }
 }

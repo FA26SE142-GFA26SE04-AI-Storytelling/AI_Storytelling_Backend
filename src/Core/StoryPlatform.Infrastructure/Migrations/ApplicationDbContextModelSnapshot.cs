@@ -7333,6 +7333,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<int?>("RoleId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -7356,6 +7359,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("Email")
                         .IsUnique();
+
+                    b.HasIndex("RoleId");
 
                     b.HasIndex("Username")
                         .IsUnique();
@@ -9716,6 +9721,16 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.UserAccount", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.Role", "AccessRole")
+                        .WithMany("Users")
+                        .HasForeignKey("RoleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("AccessRole");
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.UserSubscription", b =>
                 {
                     b.HasOne("StoryPlatform.Domain.Entities.PaymentTransaction", "Payment")
@@ -9806,6 +9821,8 @@ namespace StoryPlatform.Infrastructure.Migrations
             modelBuilder.Entity("StoryPlatform.Domain.Entities.Role", b =>
                 {
                     b.Navigation("Permissions");
+
+                    b.Navigation("Users");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryVersion", b =>

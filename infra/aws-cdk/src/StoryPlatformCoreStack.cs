@@ -21,6 +21,7 @@ public sealed class StoryPlatformCoreStack : Stack
 {
     // Cloudflare Tunnel connector, pinned to a release that is at least a few weeks old (multi-arch, includes arm64).
     public const string CloudflaredImage = "cloudflare/cloudflared:2026.9.3";
+    public const string CloudflaredTransportProtocol = "http2";
 
     public IVpc Vpc { get; }
     public DatabaseInstance Database { get; }
@@ -433,6 +434,11 @@ public sealed class StoryPlatformCoreStack : Stack
             Image = ContainerImage.FromRegistry(CloudflaredImage),
             // The image's entrypoint is "cloudflared --no-autoupdate"; "tunnel run" reads TUNNEL_TOKEN.
             Command = new[] { "tunnel", "run" },
+            // Use HTTP/2 over TCP to avoid tunnel registration failures over QUIC/UDP.
+            Environment = new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["TUNNEL_TRANSPORT_PROTOCOL"] = CloudflaredTransportProtocol
+            },
             Logging = LogDriver.AwsLogs(new AwsLogDriverProps { StreamPrefix = "cloudflared", LogGroup = ApiLogGroup }),
             Secrets = new System.Collections.Generic.Dictionary<string, Amazon.CDK.AWS.ECS.Secret>
             {

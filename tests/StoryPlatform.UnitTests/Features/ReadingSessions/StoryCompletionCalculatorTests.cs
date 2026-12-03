@@ -23,8 +23,12 @@ public class StoryCompletionCalculatorTests
         Assert.Equal(100, StoryCompletionCalculator.Percent([Item(4, 4, 3, 100, [Done("Checkpoint", true)])]));
 
     [Fact]
-    public void HalfRead_NoListeningRight_QuizNotDone_Is17() =>
-        Assert.Equal(17, StoryCompletionCalculator.Percent([Item(2, 4, 3, null, [Done("Checkpoint", false)])]));
+    public void HalfRead_WrongAnswerStillCountsAsDone_QuizNotDone_Is50() =>
+        Assert.Equal(50, StoryCompletionCalculator.Percent([Item(2, 4, 3, null, [Done("Checkpoint", false)])]));
+
+    [Fact]
+    public void QuizDoneWithLowScore_CountsAsDone() =>
+        Assert.Equal(100, StoryCompletionCalculator.Percent([Item(4, 4, 3, 20)]));
 
     [Fact]
     public void NoQuiz_DropsThatPart() =>
@@ -35,8 +39,8 @@ public class StoryCompletionCalculatorTests
     {
         var first = Item(1, 4, 0, null, [Done("Checkpoint", true)], [new ParentSkippedListeningDto(2, "Checkpoint", null, true, 1)]);
         var second = Item(3, 4, 0, null, [Done("Checkpoint", false)]);
-        // Đọc: max(25, 75) = 75; Nghe: max(1/2 = 50 (làm tròn 50), 0) = 50.
-        Assert.Equal(63, StoryCompletionCalculator.Percent([first, second]));
+        // Đọc: max(25, 75) = 75; Nghe (đã làm, kể cả sai): max(1/2 = 50, 1/1 = 100) = 100 -> (75 + 100) / 2 = 87.5 -> 88.
+        Assert.Equal(88, StoryCompletionCalculator.Percent([first, second]));
     }
 
     [Fact]

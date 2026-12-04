@@ -650,6 +650,47 @@ public sealed class StoryReviewListeningTests
     private static GenerateArtifactsRequestDto ListeningOnly => new() { IncludeVocabulary = false, IncludeQuiz = false, IncludeListening = true };
 
     [Fact]
+    public async Task RebuildingReturnedCreatorRevisionRetiresOnlyItsUntaggedListening()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        var story = uow.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        story.ListeningTargetAge = 6;
+        story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        story.ModerationTargetVersionId = 2;
+        uow.Items<UserAccount>().Single(x => x.Id == story.AuthorUserId).Role = UserRole.ContentCreator;
+        var request = uow.Items<StoryGenerationRequest>().Single();
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var snapshot = JsonSerializer.Deserialize<StoryPlatform.Application.Features.AIStoryInput.Models.AIStoryInputContextSnapshot>(
+            request.ContextSnapshotJson, json)!;
+        request.ContextSnapshotJson = JsonSerializer.Serialize(snapshot with
+        {
+            AudienceScope = "Creator", CreatorUserId = story.AuthorUserId, ChildProfileId = null, RequiredApprovalMode = "always_manual"
+        }, json);
+        var revision = uow.Items<StoryVersion>().Single();
+        revision.BaseVersionId = 2;
+        revision.EditType = VersionEditType.HumanEdited;
+        var legacy = new ListeningInteraction { Id = 900, StoryVersionId = revision.Id, Type = ListeningInteractionType.Checkpoint };
+        var option = new ListeningInteractionOption { Id = 901, ListeningInteractionId = legacy.Id };
+        var original = new ListeningInteraction { Id = 902, StoryVersionId = 2, Type = legacy.Type, TargetAge = 6 };
+        uow.Seed(legacy);
+        uow.Seed(option);
+        uow.Seed(original);
+
+        var result = await Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(story.AuthorUserId, story.Id, ListeningOnly with { StoryVersionId = revision.Id });
+
+        Assert.Equal(revision.Id, result.StoryVersionId);
+        Assert.True(legacy.IsDeleted);
+        Assert.True(option.IsDeleted);
+        Assert.False(original.IsDeleted);
+        var active = uow.Items<ListeningInteraction>().Where(x => x.StoryVersionId == revision.Id && !x.IsDeleted).ToArray();
+        Assert.Equal(5, active.Length);
+        Assert.All(active, x => Assert.Equal(6, x.TargetAge));
+    }
+
+    [Fact]
     public async Task Generate_artifacts_rebuilds_every_plan_type_and_clears_confirmation()
     {
         var uow = ListeningTestStory.SeedReviewStory();

@@ -542,12 +542,13 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
 
     /// <summary>
     /// Revision giữ nguyên nội dung nên neo và câu trích vẫn đúng. Chép theo Id để giữ thứ tự vùng;
-    /// không chép StorySceneId vì scene thuộc version cũ, Phase 5 của revision gắn lại.
+    /// Không chép liên kết scene hoặc hotspot có asset ID vì chúng thuộc media của version cũ.
     /// </summary>
     private async Task CopyListeningInteractionsAsync(int sourceVersionId, int revisionId, CancellationToken ct)
     {
         var interactions = (await uow.Repository<ListeningInteraction>().FindAsync(
-            x => x.StoryVersionId == sourceVersionId && !x.IsDeleted, cancellationToken: ct)).OrderBy(x => x.Id).ToArray();
+            x => x.StoryVersionId == sourceVersionId && x.ParentStoryPackageId == null && !x.IsDeleted,
+            cancellationToken: ct)).OrderBy(x => x.Id).ToArray();
         var ids = interactions.Select(x => x.Id).ToList(); // List: int[].Contains thành ReadOnlySpan, EF không dịch được
         var options = (await uow.Repository<ListeningInteractionOption>().FindAsync(
             x => ids.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct)).ToLookup(x => x.ListeningInteractionId);
@@ -555,18 +556,21 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         {
             var copy = await uow.Repository<ListeningInteraction>().AddAsync(new()
             {
-                StoryVersionId = revisionId, Type = x.Type, AnchorOffset = x.AnchorOffset, Kind = x.Kind, Prompt = x.Prompt,
+                StoryVersionId = revisionId, Type = x.Type, TargetAge = x.TargetAge, AnchorOffset = x.AnchorOffset, Kind = x.Kind, Prompt = x.Prompt,
                 SourceQuote = x.SourceQuote, SourceStart = x.SourceStart, SourceEnd = x.SourceEnd, CharacterName = x.CharacterName,
                 HiddenWord = x.HiddenWord, Hint = x.Hint, RevealOffset = x.RevealOffset, Explanation = x.Explanation,
-                MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.NoMatchFeedback, WaitFeedback = x.WaitFeedback
+                MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.NoMatchFeedback, WaitFeedback = x.WaitFeedback,
+                BlankIndex = x.BlankIndex, TargetLabel = x.TargetLabel, AcceptedOrdersJson = x.AcceptedOrdersJson,
+                RelationsJson = x.RelationsJson, LayoutJson = x.LayoutJson
             }, ct);
             await uow.SaveChangesAsync(ct); // option cần Id của bản chép
             foreach (var o in options[x.Id].OrderBy(o => o.SortOrder))
                 await uow.Repository<ListeningInteractionOption>().AddAsync(new()
                 {
-                    ListeningInteractionId = copy.Id, SortOrder = o.SortOrder, Text = o.Text, Feedback = o.Feedback, IsMatch = o.IsMatch,
+                    ListeningInteractionId = copy.Id, SortOrder = o.SortOrder, Role = o.Role, Text = o.Text,
+                    Feedback = o.Feedback, Counterpoint = o.Counterpoint, IsMatch = o.IsMatch,
                     CorrectOrder = o.CorrectOrder, SourceQuote = o.SourceQuote, SourceStart = o.SourceStart, SourceEnd = o.SourceEnd,
-                    ImageDescription = o.ImageDescription
+                    ImageDescription = o.ImageDescription, Speaker = o.Speaker, Emotion = o.Emotion
                 }, ct);
         }
     }

@@ -384,6 +384,31 @@ public class StoryPlatformCoreStackTests
     }
 
     [Fact]
+    public void Stack_ConfiguresCloudflaredToUseHttp2()
+    {
+        var template = SynthTemplate();
+        template.HasResourceProperties("AWS::ECS::TaskDefinition", Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
+        {
+            ["ContainerDefinitions"] = Match.ArrayWith(new object[]
+            {
+                Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["Name"] = "CloudflaredContainer",
+                    ["Environment"] = Match.ArrayWith(new object[]
+                    {
+                        Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
+                        {
+                            ["Name"] = "TUNNEL_TRANSPORT_PROTOCOL",
+                            ["Value"] = "http2"
+                        })
+                    })
+                })
+            })
+        }));
+        Assert.Equal("http2", StoryPlatformCoreStack.CloudflaredTransportProtocol);
+    }
+
+    [Fact]
     public void Stack_ApiContainerTrustsClientIpOnlyFromLoopbackTunnel()
     {
         var template = SynthTemplate();

@@ -46,6 +46,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<StoryVersion> StoryVersions => Set<StoryVersion>();
     public DbSet<StoryAuthoringOperation> StoryAuthoringOperations => Set<StoryAuthoringOperation>();
     public DbSet<StoryAssistanceTask> StoryAssistanceTasks => Set<StoryAssistanceTask>();
+    public DbSet<ParentOutlineExpansion> ParentOutlineExpansions => Set<ParentOutlineExpansion>();
     public DbSet<StoryAssistanceStep> StoryAssistanceSteps => Set<StoryAssistanceStep>();
     public DbSet<StoryGenerationJob> StoryGenerationJobs => Set<StoryGenerationJob>();
     public DbSet<StoryGenerationRequest> StoryGenerationRequests => Set<StoryGenerationRequest>();

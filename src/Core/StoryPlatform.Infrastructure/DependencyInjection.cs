@@ -117,6 +117,7 @@ public static class DependencyInjection
         services.AddScoped<StoryPlatform.Application.Features.WishCards.Interfaces.IWishCardMappingChangeReader, WishCardMappingChangeReader>();
         services.AddHttpClient<IModelModerationProvider, VertexGrayZoneModerationProvider>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
         services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
+        services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
         services.Configure<OutlineWorkerOptions>(configuration.GetSection(OutlineWorkerOptions.SectionName));
         services.AddSingleton<IOutlineJobFailureFinalizer, OutlineJobFailureFinalizer>();
         services.AddHostedService<OutlineGenerationWorker>();

@@ -18,6 +18,21 @@ public sealed class PlanUsageServiceTests
     private readonly PlanUsageService _sut;
     private int _nextId = 1;
 
+    [Fact]
+    public async Task Same_outline_across_sections_counts_once_per_story_and_day()
+    {
+        _uow.Seed(new StoryAssistanceTask { Id = 1, OwnerUserId = OwnerId, CreatedAt = Now });
+        _uow.Seed(new ParentOutlineExpansion { Id = 1, OwnerUserId = OwnerId, StoryId = 20,
+            OutlineHash = "same", SectionKey = "opening", CreatedAt = Now });
+        _uow.Seed(new ParentOutlineExpansion { Id = 2, OwnerUserId = OwnerId, StoryId = 20,
+            OutlineHash = "same", SectionKey = "events", CreatedAt = Now });
+        _uow.Seed(new ParentOutlineExpansion { Id = 3, OwnerUserId = OwnerId, StoryId = 20,
+            OutlineHash = "different", SectionKey = "ending", CreatedAt = Now });
+        _uow.Seed(new ParentOutlineExpansion { Id = 4, OwnerUserId = OwnerId, StoryId = 20,
+            OutlineHash = "yesterday", CreatedAt = Now.AddDays(-1) });
+        Assert.Equal(3, await _sut.CountWritingAssistsTodayAsync(OwnerId, Now));
+    }
+
     [Theory]
     [InlineData(PlanBenefitsDto.OpensRule, 4)]
     [InlineData(PlanBenefitsDto.ReadsRule, 3)]

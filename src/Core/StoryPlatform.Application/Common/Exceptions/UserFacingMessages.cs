@@ -153,6 +153,7 @@ public static partial class UserFacingMessages
         ["PARENT_MANUAL_USE_AUTHORING_API"] = UseNewScreen,
         ["PARENT_USE_PACKAGE_API"] = UseNewScreen,
         ["PARENT_STORY_FINALIZED"] = "Truyện đã hoàn tất nên không sửa được nữa.",
+        ["AUDIENCE_CONTEXT_STALE"] = "Thiết lập của bé (chính sách an toàn, độ tuổi hoặc ngôn ngữ) đã thay đổi sau khi bạn xác nhận nội dung. Hãy xác nhận lại nội dung cho bé rồi tạo lại tranh và giọng đọc.",
         ["PARENT_STORY_CHILD_REQUIRED"] = "Bạn cần chọn bé cho truyện này.",
         ["PARENT_SELF_CHECK_REQUIRED"] = "Bạn cần tự kiểm tra nội dung trước khi tiếp tục.",
         ["PARENT_CONTENT_REOPEN_REQUIRED"] = "Bạn cần mở lại nội dung để chỉnh sửa trước.",

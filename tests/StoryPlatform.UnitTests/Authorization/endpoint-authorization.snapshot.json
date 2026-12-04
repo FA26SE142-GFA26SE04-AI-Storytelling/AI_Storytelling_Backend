@@ -1388,6 +1388,21 @@
   "ParentAuthoringController.Workflow#GET {storyId:int}/workflow": [
     "User"
   ],
+  "ParentOutlineExpansionController.Cancel#POST {expansionId:int}/cancel": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Close#POST {expansionId:int}/close": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Create#POST ": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Draft#POST {expansionId:int}/draft": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Get#GET {expansionId:int}": [
+    "User"
+  ],
   "ParentPackageAssetsController.Get#GET {assetId:int}": [
     "User"
   ],
@@ -1968,6 +1983,15 @@
   ],
   "StoryCoverController.SetCover#PUT ": [
     "ContentCreator",
+    "User"
+  ],
+  "StoryOutlineTemplatesController.Get#GET ": [
+    "User"
+  ],
+  "StoryOutlineTemplatesController.GetById#GET {templateId}": [
+    "User"
+  ],
+  "StoryOutlineTemplatesController.Render#POST {templateId}/render": [
     "User"
   ],
   "StoryPackageConfirmationController.Confirm#POST ": [

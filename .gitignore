@@ -37,6 +37,7 @@ application_default_credentials.json
 # docs/api: only shared test guides; other local files there stay ignored
 !/docs/api/
 /docs/api/*
+!/docs/api/outline-expansion-api-test-guide.html
 !/docs/api/api-test-guide-buoc-1-7.html
 !/docs/api/HUONG_DAN_TEST_AUDIO_PHAT_AM_TU_VUNG.html
 !/docs/api/story-summary-api-test-guide.html

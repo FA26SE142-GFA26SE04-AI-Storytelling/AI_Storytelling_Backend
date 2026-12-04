@@ -85,7 +85,14 @@ public sealed record ParentPackageDto(int PackageId, int StoryId, int StoryVersi
     public int ListeningCount { get; init; }
 }
 public sealed record ParentPackagePreviewDto(ParentPackageDto Package, string Title, string Content,
-    ParentPackageManifest Manifest, object Vocabulary, object Quiz, object Listening, object Media);
+    ParentPackageManifest Manifest, object Vocabulary, object Quiz, object Listening, ParentPackagePreviewMediaDto[] Media)
+{
+    public ParentPackagePreviewSceneDto[] Scenes { get; init; } = [];
+}
+public sealed record ParentPackagePreviewSceneDto(int SceneIndex, string Text);
+public sealed record ParentPackagePreviewMediaDto(int AssetId, string Type, string Status, int? SceneIndex,
+    int? Order, string? Excerpt, string? PreviewUrl,
+    int? StoryVocabularyId = null, int? ListeningInteractionId = null, int? ListeningInteractionOptionId = null, string? AudioPartKey = null);
 public sealed record ParentPackageWorkState
 {
     public string[] Regenerate { get; init; } = [];

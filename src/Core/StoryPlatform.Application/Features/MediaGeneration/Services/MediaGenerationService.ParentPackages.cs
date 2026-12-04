@@ -70,7 +70,8 @@ public sealed partial class MediaGenerationService
             {
                 if (c.Images || c.Listening)
                 {
-                    var beats = await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, scene, ct);
+                    // Truyện tự viết: mỗi cảnh một ảnh. Cảnh đã có nhiều beat từ trước thì chỉ dùng beat đầu, không xóa dữ liệu cũ.
+                    var beats = (await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, scene, ct, singleBeat: true)).OrderBy(x => x.BeatOrder).Take(1).ToArray();
                     if (c.Images)
                         foreach (var beat in beats)
                         {
@@ -185,7 +186,10 @@ public sealed partial class MediaGenerationService
                 var failedForGood = false;
                 if (job?.ConcurrencyToken == token && p?.Status == "Generating")
                 {
-                    var retry = (ex is TransientMediaGenerationException || ex is TimeoutException or OperationCanceledException) && job.AttemptNo < job.MaxAttempts;
+                    var providerDeferred = IsProviderDeferral(ex);
+                    if (providerDeferred && job.AttemptNo > 0) job.AttemptNo--;
+                    var retry = providerDeferred ||
+                        (ex is TransientMediaGenerationException || ex is TimeoutException or OperationCanceledException) && job.AttemptNo < job.MaxAttempts;
                     job.Status = retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed; job.ErrorCode = PublicErrorCode(ex); job.LeaseExpiresAt = null;
                     job.NextAttemptAt = retry ? _clock.GetUtcNow().UtcDateTime.Add((ex as TransientMediaGenerationException)?.RetryAfter ?? TimeSpan.FromSeconds(60)) : null;
                     p.Status = retry ? "Generating" : "Failed"; p.LastErrorCode = job.ErrorCode; ParentStoryPackageService.Rotate(_unitOfWork, p);

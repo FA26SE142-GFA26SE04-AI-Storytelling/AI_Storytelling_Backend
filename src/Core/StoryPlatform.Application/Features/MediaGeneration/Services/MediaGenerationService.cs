@@ -344,7 +344,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 _unitOfWork.Repository<MediaAsset>().Update(asset);
             }
 
-            await ValidateParentContextAsync(story, versionId, cancellationToken);
+            await ValidateOrRefreshParentContextAsync(story, versionId, cancellationToken);
             job.RequestedByUserId = userId;
             // Branches remain terminal until preparation queues them atomically with the parent context.
             job.MediaContextId = null;
@@ -456,6 +456,34 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             await policy.AuthorizeAsync(userId, story, ct);
             if (!allowFinalizedReplay && await policy.IsLockedAsync(story.Id, ct)) throw new ConflictException("PARENT_STORY_FINALIZED");
         }
+    }
+
+    /// <summary>
+    /// Chỉ dùng khi phụ huynh bấm "Tạo lại media". Bối cảnh bé đã đổi so với lúc bắt đầu thì chỉ cho tạo tiếp khi phụ huynh ĐÃ xác nhận lại
+    /// nội dung theo thiết lập hiện tại của bé (bản xác nhận mới có dấu vân tay trùng bối cảnh hiện tại); khi đó cập nhật bối cảnh của gói media.
+    /// Chưa xác nhận lại thì vẫn chặn (AUDIENCE_CONTEXT_STALE): không bao giờ tạo media theo thiết lập mà chưa có người duyệt.
+    /// </summary>
+    private async Task ValidateOrRefreshParentContextAsync(Story story, int versionId, CancellationToken ct)
+    {
+        try { await ValidateParentContextAsync(story, versionId, ct); return; }
+        catch (StoryPlatform.Application.Features.CreatorAssistance.AssistanceException ex) when (ex.Code == "AUDIENCE_CONTEXT_STALE") { }
+        if (story.Scope != StoryScope.Parent || !ParentStoryContext.IsEditorStory(story) || _supervision is null || story.ChildProfileId is null)
+            throw new StoryPlatform.Application.Features.CreatorAssistance.AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        var fingerprint = await ParentAuthoringService.CurrentContextFingerprintAsync(_unitOfWork, story, ct);
+        var reconfirmed = await _unitOfWork.Repository<ParentStoryOperation>().ExistsAsync(x => x.StoryId == story.Id &&
+            x.Kind == "ContentConfirmation" && x.StoryVersionId == versionId && !x.IsDeleted && x.RevokedAt == null &&
+            x.ContextFingerprint == fingerprint, ct);
+        if (!reconfirmed) throw new StoryPlatform.Application.Features.CreatorAssistance.AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        // CaptureContextAsync kiểm lại đồng ý, trạng thái bé, chính sách hợp lệ trước khi nhận bối cảnh mới.
+        var fresh = await new ParentAssistanceAccessPolicy(_unitOfWork, _supervision).CaptureContextAsync(story, ct)
+            ?? throw new StoryPlatform.Application.Features.CreatorAssistance.AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        var context = (await _unitOfWork.Repository<MediaContext>().FindAsync(x => x.StoryVersionId == versionId, cancellationToken: ct))
+            .OrderByDescending(x => x.Revision).FirstOrDefault() ?? throw new ConflictException("MEDIA_CONTEXT_REQUIRED");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(context.ContextJson)!;
+        node["storyFacts"]!["acceptedContext"] = System.Text.Json.Nodes.JsonNode.Parse(fresh);
+        context.ContextJson = node.ToJsonString();
+        _unitOfWork.Repository<MediaContext>().Update(context);
+        _logger.LogInformation("Parent media context refreshed after re-confirmation Story={StoryId} Version={VersionId}", story.Id, versionId);
     }
 
     private async Task ValidateParentContextAsync(Story story, int versionId, CancellationToken ct)
@@ -573,6 +601,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             ? await FreshAsync<StoryGenerationRequest>(requestId, cancellationToken)
             : null;
         var quick = state.Story.Source == StorySource.Ai && UsesQuickGeneration(request?.ContextSnapshotJson);
+        // Truyện tự viết của phụ huynh: mỗi đoạn (cảnh) đúng một ảnh; luồng AI không đổi.
+        var singleBeat = state.Story.Source == StorySource.Manual && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(state.Story);
         var mediaContext = await GetOrCreateContextAsync(state, request, cancellationToken);
         var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken);
         await BindListeningInteractionsAsync(state, claimedToken, mediaContext, scenes, cancellationToken);
@@ -580,7 +610,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
         foreach (var scene in scenes.OrderBy(x => x.SceneIndex))
         {
-            await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, scene, cancellationToken, quick);
+            await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, scene, cancellationToken, quick, singleBeat);
             await PrepareSegmentsAsync(scene, cancellationToken);
         }
         if (CreatorMediaSelection.Mode(state.Job) == "choose")
@@ -675,7 +705,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
     private async Task<IReadOnlyList<IllustrationBeat>> GetOrCreateBeatsAsync(
         int jobId, string token, int versionId, MediaContext mediaContext, StoryScene scene,
-        CancellationToken cancellationToken, bool quick = false)
+        CancellationToken cancellationToken, bool quick = false, bool singleBeat = false)
     {
         var existing = await _unitOfWork.Repository<IllustrationBeat>().FindAsync(
             x => x.StorySceneId == scene.Id, cancellationToken: cancellationToken);
@@ -693,7 +723,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         var hasInteractions = await _unitOfWork.Repository<ListeningInteraction>().ExistsAsync(
             x => x.StoryVersionId == versionId && !x.IsDeleted && x.ParentStoryPackageId == null,
             cancellationToken);
-        var maxBeats = hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
+        // singleBeat (truyện tự viết của phụ huynh): mỗi cảnh một ảnh bao trùm cả cảnh, không nhờ AI chia beat.
+        var maxBeats = singleBeat ? 1 : hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
         if (legacyAsset is null && !quick && maxBeats > 1)
         {
             await UpdateStageAsync(jobId, token, JobStage.MediaSegmenting, cancellationToken);
@@ -771,6 +802,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         int jobId, string claimedToken, int storyId, int versionId, MediaContext mediaContext,
         MediaAsset asset, SceneSpecification baseSpecification, string pathStem, CancellationToken cancellationToken)
     {
+        _imageGenerationCompleted = false;
         // Failure-feedback history for this asset (reset when retrying).
         var failureHistory = new List<(string Code, string Reason)>();
         if (!string.IsNullOrWhiteSpace(asset.LastValidationReason)) failureHistory.Add(("PREVIOUS_VALIDATION_FAILED", asset.LastValidationReason));
@@ -861,7 +893,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {
-            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
+            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken,
+                providerDeferred: _parentMediaScope is not null && IsProviderDeferral(exception));
             throw;
         }
 

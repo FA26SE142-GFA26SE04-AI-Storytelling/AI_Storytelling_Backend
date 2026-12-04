@@ -18,6 +18,20 @@ public partial class ManualAuthoringService
         foreach (var reference in request.AssistanceReferences)
         {
             if (reference is null) throw new AssistanceException("INVALID_ASSISTANCE_REFERENCES", 400);
+            if (reference.Usage == "SectionDraftUsed")
+            {
+                var expansion = await _uow.Repository<ParentOutlineExpansion>().FirstOrDefaultAsync(x => x.Id == reference.TaskId &&
+                    x.OwnerUserId == user && x.StoryId == story.Id && !x.IsDeleted && x.Status == "Ready", cancellationToken: ct);
+                if (expansion is null) throw new AssistanceException("INVALID_ASSISTANCE_REFERENCES", 400);
+                await _policy.ValidateAssistanceContextAsync(story,
+                    StoryPlatform.Application.Features.CreatorAssistance.Services.AssistanceContextStorage.ServerContext(expansion.ContextJson), ct);
+                if (expansion.AudienceRevision != story.AudienceRevision || expansion.SourceRevisionToken != story.AuthoringRevisionToken)
+                    throw new AssistanceException("EDITOR_CONTEXT_STALE");
+                references.Add(new(expansion.Id, 0, reference.Usage, expansion.SnapshotHash,
+                    expansion.ResultJson is null ? null : Hash(System.Text.Encoding.UTF8.GetBytes(expansion.ResultJson)),
+                    expansion.Provider, expansion.Model, expansion.PromptVersion, "OutlineExpansion"));
+                continue;
+            }
             var task = await _uow.Repository<StoryAssistanceTask>().FirstOrDefaultAsync(x => x.Id == reference.TaskId &&
                 x.OwnerUserId == user && x.StoryId == story.Id && !x.IsDeleted, cancellationToken: ct);
             var step = await _uow.Repository<StoryAssistanceStep>().FirstOrDefaultAsync(x => x.Id == reference.StepId &&

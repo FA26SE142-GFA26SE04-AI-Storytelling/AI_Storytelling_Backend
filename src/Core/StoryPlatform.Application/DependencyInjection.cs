@@ -89,7 +89,10 @@ public static class DependencyInjection
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualLearningService>();
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualListeningService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAssistanceService>();
+        services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionService,
+            StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.OutlineExpansionService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.AuthoringGuideService>();
+        services.AddSingleton<StoryPlatform.Application.Features.ParentAuthoring.StoryOutlineTemplateService>();
         services.AddScoped<StoryPlatform.Application.Features.AuthoringGuideManagement.Interfaces.IAuthoringGuideManagementService,
             StoryPlatform.Application.Features.AuthoringGuideManagement.Services.AuthoringGuideManagementService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.AuthoringGuideCatalogSeeder>();

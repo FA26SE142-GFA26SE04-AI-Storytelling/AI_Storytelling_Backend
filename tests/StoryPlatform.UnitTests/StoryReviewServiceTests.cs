@@ -805,6 +805,112 @@ public sealed class StoryReviewServiceTests
         Assert.True((await new ProposalService(cache, store).ApplyProposalAsync(1, 1, created.ProposalId)).Success);
     }
 
+    [Fact]
+    public async Task GetStoryForReview_ParentGrayZone_ReturnsSafetyWarningsWithoutInternalMetadata()
+    {
+        var store = SeedContentReview();
+        var story = store.Items<Story>().Single();
+        story.Scope = StoryScope.Parent;
+        var version = store.Items<StoryVersion>().Single();
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = JsonSerializer.Serialize(new
+        {
+            assessment = new StoryPlatform.Application.Features.Moderation.GrayZoneAssessment(
+                ModerationZone.GrayZone,
+                "0123456789abcdef0123456789abcdef",
+                "phase3",
+                "policy-1",
+                "Vertex",
+                "gemini-internal",
+                52m,
+                [
+                    new("paragraph", "paragraph:0", "GZ03", "Cần phụ huynh xem lại ngữ cảnh (liên hệ test@example.com).", 0, 20),
+                    new("section", "title", "GZ04", "Tiêu đề cần lưu ý.", null, null)
+                ])
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        var dto = await Service(store).GetStoryForReviewAsync(1, 1);
+
+        Assert.Equal(2, dto.SafetyWarnings.Count);
+        Assert.Equal("GZ03", dto.SafetyWarnings[0].Category);
+        Assert.Equal("Cần phụ huynh xem lại ngữ cảnh (liên hệ [email]).", dto.SafetyWarnings[0].Reason);
+        Assert.Equal("paragraph", dto.SafetyWarnings[0].Kind);
+        Assert.Equal("paragraph:0", dto.SafetyWarnings[0].Name);
+        Assert.Equal(0, dto.SafetyWarnings[0].StartOffset);
+        Assert.Equal(20, dto.SafetyWarnings[0].EndOffset);
+        Assert.Null(dto.SafetyWarnings[1].StartOffset);
+        Assert.Null(dto.SafetyWarnings[1].EndOffset);
+
+        var json = JsonSerializer.Serialize(dto, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.DoesNotContain("gemini-internal", json);
+        Assert.DoesNotContain("\"provider\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"model\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"riskScore\"", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task GetStoryForReview_NonGrayZoneOrCreator_ReturnsEmptySafetyWarnings()
+    {
+        var store = SeedContentReview();
+        var story = store.Items<Story>().Single();
+        var version = store.Items<StoryVersion>().Single();
+        var assessment = new StoryPlatform.Application.Features.Moderation.GrayZoneAssessment(
+            ModerationZone.GrayZone,
+            "0123456789abcdef0123456789abcdef",
+            "phase3",
+            "policy-1",
+            "Vertex",
+            "gemini",
+            50m,
+            [new("paragraph", "paragraph:0", "GZ03", "Flagged", 0, 10)]);
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneFlags = JsonSerializer.Serialize(new { assessment }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        // Creator scope -> empty
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        store.Items<UserAccount>().Single().Role = UserRole.ContentCreator;
+        Assert.Empty((await Service(store).GetStoryForReviewAsync(1, 1)).SafetyWarnings);
+
+        // Parent scope but Safe -> empty (even if findings exist)
+        story.Scope = StoryScope.Parent;
+        story.ChildProfileId = 1;
+        store.Items<UserAccount>().Single().Role = UserRole.User;
+        version.Moderation.ModerationZone = ModerationZone.Safe;
+        version.Moderation.GrayZoneFlags = JsonSerializer.Serialize(
+            new { assessment = assessment with { Zone = ModerationZone.Safe } },
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.Empty((await Service(store).GetStoryForReviewAsync(1, 1)).SafetyWarnings);
+    }
+
+    [Fact]
+    public async Task ParentGrayZone_CanValidateAndApprove_WhileHardBlockRemainsBlocked()
+    {
+        var store = SeedContentReviewWithAllArtifacts();
+        var story = store.Items<Story>().Single();
+        var version = store.Items<StoryVersion>().Single();
+        version.SafetyScore = 95m;
+        version.Moderation.ModerationZone = ModerationZone.GrayZone;
+        version.Moderation.GrayZoneCleared = false;
+
+        var service = Service(store);
+        var validation = await service.ValidateAsync(1, 1);
+        Assert.True(validation.CanApprove);
+        Assert.DoesNotContain("SAFETY_MODERATION_REQUIRED", validation.Issues);
+
+        var approved = await service.ApproveAsync(1, 1);
+        Assert.True(approved.Success);
+        Assert.Single(store.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+
+        // HardBlock still blocks validation and approval
+        story.Status = StoryStatus.ContentReview;
+        version.Moderation.ModerationZone = ModerationZone.HardBlock;
+        var blocked = await service.ValidateAsync(1, 1);
+        Assert.False(blocked.CanApprove);
+        Assert.Contains("SAFETY_MODERATION_REQUIRED", blocked.Issues);
+        await Assert.ThrowsAsync<BadRequestException>(() => service.ApproveAsync(1, 1));
+    }
+
     private static StoryReviewService Service(
         FakeUnitOfWork unitOfWork,
         IAIStoryGenerationClient? aiClient = null,

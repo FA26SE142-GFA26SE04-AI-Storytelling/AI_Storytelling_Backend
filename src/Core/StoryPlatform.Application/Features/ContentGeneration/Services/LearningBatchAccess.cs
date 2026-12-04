@@ -28,14 +28,14 @@ public static class LearningBatchAccess
             if (package.StoryId != story.Id || package.StoryVersionId != version.Id || package.CreatedByUserId != actor || package.Status != "Generating")
                 throw new ConflictException("STALE_LEARNING_SOURCE");
             await ParentPackageContext.ValidateAsync(uow, guard, package, ct, true);
-            GrayZoneGate.EnsureCanContinue(story, version);
+            await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
             return package.ContextFingerprint;
         }
         if (story.IsDeleted || version.IsDeleted || !version.IsCurrent || version.StoryId != story.Id || string.IsNullOrWhiteSpace(version.Content) ||
             story.OutputMode != StoryOutputMode.Learning || story.Status is not (StoryStatus.Draft or StoryStatus.OutlineReview or StoryStatus.ContentReview))
             throw new ConflictException("STALE_LEARNING_SOURCE");
         await CreatorPublicationGuard.EnsureWritableAsync(uow, story.Id, version.Id, ct);
-        GrayZoneGate.EnsureCanContinue(story, version);
+        await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
         if (story.Scope == StoryScope.Creator)
         {
             await MediaStoryAccess.AuthorizeCreatorAsync(uow, story, actor, ct);

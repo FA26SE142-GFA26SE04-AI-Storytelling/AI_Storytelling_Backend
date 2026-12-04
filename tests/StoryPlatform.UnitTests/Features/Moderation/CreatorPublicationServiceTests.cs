@@ -2,6 +2,9 @@ using Moq;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ContentGeneration.Services;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
@@ -228,24 +231,68 @@ public sealed class CreatorPublicationServiceTests
             Status = ModerationItemStatus.ChangesRequested, CreatedByUserId = Creator
         });
         h.ListeningInteractions.Add(new() { Id = 7, StoryVersionId = VersionId, Type = ListeningInteractionType.Checkpoint, AnchorOffset = 9,
-            StorySceneId = 3, Kind = CheckpointKind.Emotion, Prompt = "first", SourceQuote = "q", SourceStart = 0, SourceEnd = 1, MatchFeedback = "ok" });
+            TargetAge = 6, StorySceneId = 3, HotspotJson = """{"assetId":3}""", Kind = CheckpointKind.Emotion, Prompt = "first",
+            SourceQuote = "q", SourceStart = 0, SourceEnd = 1, MatchFeedback = "ok" });
         h.ListeningInteractions.Add(new() { Id = 5, StoryVersionId = VersionId, Type = ListeningInteractionType.Checkpoint, AnchorOffset = 20, Prompt = "deleted", IsDeleted = true });
-        h.ListeningInteractions.Add(new() { Id = 8, StoryVersionId = VersionId, Type = ListeningInteractionType.EventOrdering, AnchorOffset = 30, Prompt = "second" });
+        h.ListeningInteractions.Add(new() { Id = 8, StoryVersionId = VersionId, Type = ListeningInteractionType.ProblemPlan,
+            TargetAge = 10, AnchorOffset = 30, Prompt = "second", AcceptedOrdersJson = "[[1,2,3]]" });
+        h.ListeningInteractions.Add(new() { Id = 9, StoryVersionId = VersionId, ParentStoryPackageId = 1, Prompt = "other package" });
         h.ListeningOptions.Add(new() { Id = 1, ListeningInteractionId = 7, SortOrder = 1, Text = "a", Feedback = "fa", IsMatch = true });
         h.ListeningOptions.Add(new() { Id = 2, ListeningInteractionId = 7, SortOrder = 2, Text = "old", IsDeleted = true });
-        h.ListeningOptions.Add(new() { Id = 3, ListeningInteractionId = 8, SortOrder = 1, Text = "e1", CorrectOrder = 2, SourceQuote = "x", SourceStart = 3, SourceEnd = 4, ImageDescription = "img" });
+        h.ListeningOptions.Add(new() { Id = 3, ListeningInteractionId = 8, SortOrder = 1, Text = "e1", CorrectOrder = 2, SourceQuote = "x",
+            SourceStart = 3, SourceEnd = 4, ImageDescription = "img", Role = ListeningOptionRole.Card, HotspotJson = """{"assetId":4}""" });
 
         var revision = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId });
 
         var copied = h.ListeningInteractions.Where(x => x.StoryVersionId == revision.VersionId).OrderBy(x => x.Id).ToArray();
         Assert.Equal(["first", "second"], copied.Select(x => x.Prompt!).ToArray());
+        Assert.Equal(new int?[] { 6, 10 }, copied.Select(x => x.TargetAge));
+        Assert.Equal("[[1,2,3]]", copied[1].AcceptedOrdersJson);
         Assert.All(copied, x => Assert.Null(x.StorySceneId)); // scene thuộc version cũ; Phase 5 gắn lại
+        Assert.All(copied, x => Assert.Null(x.HotspotJson));
         Assert.Equal((9, CheckpointKind.Emotion, "q", 0, 1, "ok"),
             (copied[0].AnchorOffset, copied[0].Kind!.Value, copied[0].SourceQuote, copied[0].SourceStart!.Value, copied[0].SourceEnd!.Value, copied[0].MatchFeedback));
         Assert.Equal(["a"], h.ListeningOptions.Where(x => x.ListeningInteractionId == copied[0].Id).Select(x => x.Text).ToArray());
         var eventOption = Assert.Single(h.ListeningOptions, x => x.ListeningInteractionId == copied[1].Id);
         Assert.Equal((2, "x", 3, 4, "img"), (eventOption.CorrectOrder!.Value, eventOption.SourceQuote, eventOption.SourceStart!.Value, eventOption.SourceEnd!.Value, eventOption.ImageDescription));
-        Assert.Equal(3, h.ListeningInteractions.Count(x => x.StoryVersionId == VersionId)); // bản cũ giữ nguyên
+        Assert.Equal(ListeningOptionRole.Card, eventOption.Role);
+        Assert.Null(eventOption.HotspotJson);
+        Assert.Equal(4, h.ListeningInteractions.Count(x => x.StoryVersionId == VersionId)); // bản cũ giữ nguyên
+    }
+
+    [Theory]
+    [InlineData(6, "6-8")]
+    [InlineData(9, "9-10")]
+    public async Task ReturnedAiRevisionKeepsCompletedLearningByTargetAge(int age, string ageBand)
+    {
+        var story = h.Stories.Single();
+        var source = h.Versions.Single();
+        story.IsPublished = false;
+        story.Source = StorySource.Ai;
+        story.OutputMode = StoryOutputMode.Learning;
+        story.AgeBand = ageBand;
+        story.ListeningTargetAge = age;
+        story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        story.ModerationTargetVersionId = source.Id;
+        source.Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        source.Content = string.Join("\n\n", Enumerable.Range(1, 8).Select(i => $"Lan kể cho Minh nghe câu chuyện số {i}."));
+        h.Vocabulary.Add(new() { Id = 1, StoryVersionId = source.Id, Term = "truyện", Definition = "Câu chuyện" });
+        h.Quizzes.Add(new() { Id = 1, StoryVersionId = source.Id, Question = "Ai kể chuyện?", CorrectAnswer = "Lan" });
+        var plan = ListeningInteractionPlanner.Create(age, new StoryBlockParser().Parse(source.Content));
+        Assert.NotEmpty(plan.Items);
+        h.ListeningInteractions.AddRange(plan.Items.Select((item, index) => new ListeningInteraction
+        {
+            Id = index + 1, StoryVersionId = source.Id, Type = item.Type, TargetAge = age
+        }));
+
+        var revision = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = source.Id });
+        var generation = new ContentGenerationService(h.UnitOfWork.Object, null!, null!, null!, null!, new());
+        var progress = await generation.GetProgressAsync(Creator, StoryId);
+
+        Assert.Equal(revision.VersionId, progress.StableStoryVersionId);
+        Assert.Equal("content_review", progress.StoryStatus);
+        Assert.True(progress.IsComplete);
+        Assert.Empty(progress.MissingListeningAges);
     }
 
     [Fact]

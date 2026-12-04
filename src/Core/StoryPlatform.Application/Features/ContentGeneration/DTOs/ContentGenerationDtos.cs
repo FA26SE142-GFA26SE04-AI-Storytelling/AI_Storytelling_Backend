@@ -38,6 +38,7 @@ public sealed class ContentGenerationProgressDto
     public string Vocabulary { get; init; } = "not_started";
     public string Quiz { get; init; } = "not_started";
     public string Listening { get; init; } = "not_started";
+    public IReadOnlyList<int> MissingListeningAges { get; init; } = [];
     public IReadOnlyList<ListeningGenerationDetailDto> ListeningDetails { get; init; } = [];
     public bool IsComplete { get; init; }
     public bool WaitingForModeration { get; init; }

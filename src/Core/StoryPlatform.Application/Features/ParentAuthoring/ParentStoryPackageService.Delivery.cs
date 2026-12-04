@@ -17,7 +17,7 @@ public sealed partial class ParentStoryPackageService
             if (p.Status != "Review" || !IsPackageCheckEligible(p, check) || await ActivePackageJob(p.Id, ct)) throw new ConflictException("PACKAGE_NOT_READY");
             await EnsureNoPackageModerationHoldAsync(p.Id, ct);
             var (_, version, _) = await ParentPackageContext.ValidateAsync(uow, guard, p, ct);
-            GrayZoneGate.EnsureCanContinue(await Owner(actor, storyId, ct), version);
+            await GrayZoneGate.EnsureCanContinueAsync(uow, await Owner(actor, storyId, ct), version, ct);
             if (RequiresAcknowledgement(check))
             {
                 if (!request.AcknowledgeAssessmentWarnings) throw new ConflictException("PACKAGE_ASSESSMENT_ACKNOWLEDGEMENT_REQUIRED");
@@ -58,7 +58,7 @@ public sealed partial class ParentStoryPackageService
                         ValidateDeliveryAcknowledgement(actor, p, check);
                         await ParentStoryPackageReader.ValidateManifestAsync(uow, p, ct);
                         var version = await uow.Repository<StoryVersion>().GetByIdAsync(p.StoryVersionId, ct) ?? throw new ConflictException("PARENT_PACKAGE_SOURCE_CHANGED");
-                        GrayZoneGate.EnsureCanContinue(story, version);
+                        await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
                         if (await uow.Repository<ParentStoryOperation>().ExistsAsync(x => x.StoryId == storyId && x.ChildProfileId == p.ChildProfileId &&
                             x.Kind == "FamilyConfirmation" && !x.IsDeleted && x.RevokedAt == null, ct)) throw new ConflictException("CHILD_ALREADY_HAS_GRANT");
                     }

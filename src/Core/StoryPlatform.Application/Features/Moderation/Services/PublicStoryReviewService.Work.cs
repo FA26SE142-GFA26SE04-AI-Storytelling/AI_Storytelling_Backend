@@ -120,7 +120,18 @@ public partial class PublicStoryReviewService
         Collect(PublicReviewRequirements.Copyright, input.Copyright);
         Collect(PublicReviewRequirements.Image, input.Image);
         Collect(PublicReviewRequirements.Audio, input.Audio);
-        Collect(PublicReviewRequirements.Interaction, input.Interaction);
+        var readingMediaOnly = StoryModerationPolicy.IsReadingMediaOnly(context.Story);
+        if (readingMediaOnly)
+        {
+            if (input.Interaction.HasValue && changes.Count == 0)
+            {
+                throw new BadRequestException("READING_MEDIA_ONLY_LEARNING_NOT_APPLICABLE");
+            }
+        }
+        else
+        {
+            Collect(PublicReviewRequirements.Interaction, input.Interaction);
+        }
 
         if (changes.Count == 0)
         {
@@ -128,11 +139,11 @@ public partial class PublicStoryReviewService
         }
 
         var item = context.Item;
-        var before = BuildChecklist(item);
+        var before = BuildChecklist(item, readingMediaOnly);
         item.Checklist = PublicReviewState.MergeChecklist(item.Checklist, changes);
         await SaveItemAsync(item, cancellationToken);
 
-        var after = BuildChecklist(item);
+        var after = BuildChecklist(item, readingMediaOnly);
         await _auditLogWriter.LogAsync(
             context.Actor.Id, "PublicStoryReviewChecklistSaved", nameof(ModerationItem), item.Id,
             beforeState: before, afterState: after, cancellationToken: cancellationToken);

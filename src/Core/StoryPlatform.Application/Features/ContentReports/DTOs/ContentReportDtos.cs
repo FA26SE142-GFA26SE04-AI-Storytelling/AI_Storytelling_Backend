@@ -33,6 +33,7 @@ public class ContentReportResultDto
 /// </summary>
 public class ContentReportDetailDto
 {
+    public bool ReadingMediaOnly { get; init; }
     public int ItemId { get; set; }
     public int ReportId { get; set; }
     public string Reason { get; set; } = string.Empty;
@@ -148,6 +149,7 @@ public class DismissReportRequestDto
 
 public class ArchiveReportRequestDto
 {
+    public bool ReadingMediaOnlyVerified { get; init; }
     /// <summary>Lý do gỡ: SafetyConcern, Copyright hoặc Inappropriate.</summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ArchivedReason ArchiveReason { get; set; }
@@ -162,6 +164,7 @@ public class ArchiveReportRequestDto
 
 public class ContentReportStoryDecisionDto
 {
+    public bool ReadingMediaOnlyVerified { get; init; }
     /// <summary>RequestEditAndResubmit hoặc RemoveAndLock.</summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public StoryModerationOutcome Outcome { get; set; }

@@ -17,6 +17,45 @@ namespace StoryPlatform.UnitTests;
 public sealed partial class MediaGenerationServiceTests
 {
     [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AiIllustrationPlanningHonorsConcurrencyAndQueuesEveryScene(int concurrency)
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A\n\nB\n\nC";
+        var starts = Enumerable.Range(0, 3)
+            .Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+            .ToArray();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var planner = new Mock<IIllustrationBeatPlanner>(MockBehavior.Strict);
+        planner.Setup(x => x.PlanAsync(It.IsAny<IllustrationBeatPlanRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(async (IllustrationBeatPlanRequest request, CancellationToken ct) =>
+            {
+                starts[request.SceneText.Trim()[0] - 'A'].SetResult();
+                await release.Task.WaitAsync(ct);
+                return new IllustrationBeatSelection[] { new(1, 0, request.SceneText.Length, request.SceneText.Trim()) };
+            });
+        var service = Create(store, planner: planner.Object,
+            options: new() { IllustrationPlanningConcurrency = concurrency });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var preparation = service.ProcessNextAsync(deadline.Token);
+        try
+        {
+            await Task.WhenAll(starts.Take(concurrency).Select(start => start.Task)).WaitAsync(deadline.Token);
+            Assert.False(starts[concurrency].Task.IsCompleted);
+        }
+        finally
+        {
+            release.SetResult();
+            await preparation;
+        }
+
+        Assert.True((await preparation).Success);
+        Assert.Equal(3, store.Items<MediaAssetGenerationTask>().Count);
+        Assert.Equal(new[] { "A", "B", "C" }, store.Items<IllustrationBeat>().OrderBy(x => x.Id).Select(x => x.VisualFocus));
+    }
+
+    [Theory]
     [InlineData(true, 1, 0, 1)]
     [InlineData(true, 2, 2, 2)]
     [InlineData(false, 1, 2, 3)]

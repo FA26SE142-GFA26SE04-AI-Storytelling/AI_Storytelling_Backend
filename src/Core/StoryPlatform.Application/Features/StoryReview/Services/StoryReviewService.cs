@@ -136,8 +136,36 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Lesson = version.Lesson ?? string.Empty,
             ReadabilityAlgorithm = readability.Algorithm,
             ReadabilityFkgl = version.ReadabilityFkgl ?? readability.Fkgl,
-            ReadabilityFre = version.ReadabilityFre ?? readability.Fre
+            ReadabilityFre = version.ReadabilityFre ?? readability.Fre,
+            SafetyWarnings = ReadSafetyWarnings(story, version)
         };
+    }
+
+    private static IReadOnlyList<StorySafetyWarningDto> ReadSafetyWarnings(Story story, StoryVersion version)
+    {
+        if (story.Scope != StoryScope.Parent)
+            return [];
+
+        var assessment = GrayZoneWorkflowService.ReadAssessment(version);
+        if (assessment is null || assessment.Zone != ModerationZone.GrayZone)
+            return [];
+
+        var zone = version.Moderation.ModerationZone ?? assessment.Zone;
+        if (zone != ModerationZone.GrayZone)
+            return [];
+
+        return (assessment.Findings ?? [])
+            .Where(f => f is not null)
+            .Select(f => new StorySafetyWarningDto
+            {
+                Category = f.Category ?? string.Empty,
+                Reason = GrayZoneEvaluator.Redact(f.Reason ?? string.Empty),
+                Kind = f.Kind ?? string.Empty,
+                Name = f.Name ?? string.Empty,
+                StartOffset = f.StartOffset,
+                EndOffset = f.EndOffset
+            })
+            .ToArray();
     }
 
     public async Task<StoryReviewDto> UpdateStoryAsync(int userId, int storyId, UpdateStoryRequestDto input, CancellationToken cancellationToken = default)
@@ -824,7 +852,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
         }
 
         // 3. Check Safety
-        var safetyPassed = !GrayZoneGate.IsBlocked(story, version);
+        var safetyPassed = !await GrayZoneGate.IsBlockedAsync(_unitOfWork, story, version, cancellationToken);
         if (!safetyPassed) issues.Add("SAFETY_MODERATION_REQUIRED");
         if (version.SafetyScore.HasValue && version.SafetyScore.Value <= 0)
         {

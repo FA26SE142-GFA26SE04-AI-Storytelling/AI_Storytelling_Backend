@@ -71,7 +71,8 @@ public sealed partial class MediaGenerationService
                 if (c.Images || c.Listening)
                 {
                     // Truyện tự viết: mỗi cảnh một ảnh. Cảnh đã có nhiều beat từ trước thì chỉ dùng beat đầu, không xóa dữ liệu cũ.
-                    var beats = (await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, scene, ct, singleBeat: true)).OrderBy(x => x.BeatOrder).Take(1).ToArray();
+                    var beatsByScene = await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, [scene], ct, singleBeat: true);
+                    var beats = beatsByScene[scene.Id].OrderBy(x => x.BeatOrder).Take(1).ToArray();
                     if (c.Images)
                         foreach (var beat in beats)
                         {
@@ -239,6 +240,6 @@ public sealed partial class MediaGenerationService
         var (story, version, _) = await ParentPackageContext.ValidateAsync(_unitOfWork, _supervision, package, ct, true);
         if (contextId is int id && !await _unitOfWork.Repository<MediaContext>().ExistsAsync(x => x.Id == id && x.ParentStoryPackageId == package.Id, ct))
             throw new ConflictException("STALE_MEDIA_RESULT");
-        GrayZoneGate.EnsureCanContinue(story, version);
+        await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, ct);
     }
 }

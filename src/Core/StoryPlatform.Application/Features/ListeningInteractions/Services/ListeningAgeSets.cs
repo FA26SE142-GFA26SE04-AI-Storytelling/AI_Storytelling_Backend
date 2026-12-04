@@ -1,5 +1,9 @@
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Contracts.AI.Models;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
+using StoryPlatform.Application.Features.ListeningInteractions.Models;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Domain.Entities;
 
 namespace StoryPlatform.Application.Features.ListeningInteractions.Services;
 
@@ -22,6 +26,34 @@ public static class ListeningAgeSets
 
     /// <summary>Chỉ dùng tuổi thật trong hồ sơ của bé; không đoán từ nhóm tuổi.</summary>
     public static int AgeFor(int? childAge) => childAge ?? NoAge;
+
+    internal static IEnumerable<ListeningInteractionPlan> RequiredPlans(Story story, string? content)
+    {
+        var eligible = CreatorManualListeningService.UsesLegacyListening(story)
+            || story.OutputMode == StoryOutputMode.Learning &&
+                (story.Source == StorySource.Ai || story is { Scope: StoryScope.Creator, ListeningTargetAge: not null });
+        if (!eligible || string.IsNullOrWhiteSpace(content))
+            yield break;
+
+        var blocks = new StoryBlockParser().Parse(content);
+        var band = ListeningInteractionGenerator.ToAgeBand(story.AgeBand);
+        foreach (var age in RequiredAgesFor(band, story.ListeningTargetAge))
+        {
+            var plan = ListeningInteractionPlanner.Create(age, blocks);
+            if (plan.Items.Count > 0) yield return plan;
+        }
+    }
+
+    internal static IReadOnlyList<int> MissingAges(Story story, string? content,
+        IReadOnlyList<ListeningInteraction> interactions) =>
+        RequiredPlans(story, content)
+            .Where(plan => story.Source == StorySource.Ai
+                ? plan.Items.Any(item => !HasType(interactions, plan.TargetAge, item.Type))
+                : !interactions.Any(item => item.TargetAge == plan.TargetAge))
+            .Select(plan => plan.TargetAge).ToArray();
+
+    internal static bool HasType(IReadOnlyList<ListeningInteraction> interactions, int age, ListeningInteractionType type) =>
+        interactions.Any(item => item.TargetAge == age && item.Type == type);
 
     private static int[] AgesIn(AgeBand band) => band == AgeBand.Age_6_8 ? [6, 7, 8] : [9, 10];
 }

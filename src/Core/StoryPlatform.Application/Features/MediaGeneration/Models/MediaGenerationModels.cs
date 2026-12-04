@@ -89,6 +89,8 @@ public sealed record MediaGenerationProgress(
     public DateTime? ConfirmedAt { get; init; }
     public IReadOnlyList<MediaGenerationIssue> Issues { get; init; } = [];
     public IReadOnlyList<ListeningMediaIssue> ListeningIssues { get; init; } = [];
+    /// <summary>Tuổi còn thiếu bộ tương tác nghe riêng; gói media không thể hoàn tất cho tới khi có đủ.</summary>
+    public IReadOnlyList<int> MissingListeningAges { get; init; } = [];
     public string? FailureMessage { get; init; }
     public string MediaMode { get; init; } = "auto";
     /// <summary>Số ảnh / số lần audio đã sinh lại và giới hạn của truyện; frontend khoá nút khi Remaining = 0.</summary>

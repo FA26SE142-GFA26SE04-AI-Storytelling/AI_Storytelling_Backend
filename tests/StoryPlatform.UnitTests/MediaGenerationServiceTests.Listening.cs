@@ -307,14 +307,16 @@ public sealed partial class MediaGenerationServiceTests
         ConfigureAge6Readiness(uow);
         uow.Items<ListeningInteraction>().Single(x => x.Id == 71).TargetAge = 6;
         var readiness = new MediaReadinessService(uow);
-        Assert.Equal(["age:7:listening-set", "age:8:listening-set"], (await readiness.CheckAsync(10, null)).MissingListeningMedia);
+        Assert.Equal(["age:6:listening-set", "age:7:listening-set", "age:8:listening-set"],
+            (await readiness.CheckAsync(10, null)).MissingListeningMedia);
         uow.Items<ListeningInteraction>().Single(x => x.Id == 71).StorySceneId = null;
         uow.Items<MediaAsset>().Single(x => x.Type == MediaType.ListeningImage &&
             x.ListeningInteractionOptionId == 90).ValidationStatus = ValidationStatus.Failed;
 
         var result = await readiness.CheckAsync(10, null);
         Assert.False(result.IsReady);
-        Assert.Equal(new[] { "age:7:listening-set", "age:8:listening-set", "71:scene", "71:o90:image" }, result.MissingListeningMedia);
+        Assert.Equal(new[] { "age:6:listening-set", "age:7:listening-set", "age:8:listening-set", "71:scene", "71:o90:image" },
+            result.MissingListeningMedia);
     }
 
     private static void ConfigureAge6Readiness(StoryReviewServiceTests.FakeUnitOfWork uow)
@@ -335,6 +337,20 @@ public sealed partial class MediaGenerationServiceTests
         var result = await new MediaReadinessService(uow).CheckAsync(10, null);
         Assert.Equal(["age:6:listening-set", "age:7:listening-set", "age:8:listening-set"], result.MissingListeningMedia);
         Assert.False(result.IsReady);
+    }
+
+    [Fact]
+    public async Task Progress_ReportsAgesMissingTheirListeningSet()
+    {
+        var uow = Seed();
+        SeedCheckpoint(uow);
+        Assert.True((await Create(uow).RunPackageAsync()).Success);
+        ConfigureAge6Readiness(uow);
+        uow.Items<ListeningInteraction>().Single(x => x.Id == 70).TargetAge = 6;
+
+        var progress = await Create(uow).GetProgressAsync(1, 1);
+
+        Assert.Equal([7, 8], progress.MissingListeningAges);
     }
 
     [Fact]

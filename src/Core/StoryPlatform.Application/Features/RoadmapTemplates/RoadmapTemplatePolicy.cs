@@ -12,7 +12,7 @@ public static class RoadmapTemplatePolicy
     /// <summary>Dưới số truyện này mỗi kỹ năng chỉ cảnh báo "Dữ liệu đánh giá ít" (tối thiểu 5 lượt).</summary>
     public const int MinStoriesPerSkillForEvidence = 5;
     public const int MinReadingLevel = 1;
-    public const int MaxReadingLevel = 10;
+    public const int MaxReadingLevel = 5;
     public const int MinDays = 1;
     public const int MaxDays = 30;
 }

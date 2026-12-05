@@ -400,6 +400,7 @@ Enum NotificationType {
   RoadmapTemplateReviewRequested
   ChildAgedUp
   ChildAgeRangeExceeded
+  PublicStoryReviewRequested
 }
 
 Enum PaymentStatus {

@@ -36,6 +36,7 @@ public static class NotificationGroups
         NotificationType.ContentReported
             or NotificationType.ModerationSlaWarning
             or NotificationType.RoadmapTemplateReviewRequested
+            or NotificationType.PublicStoryReviewRequested
             or NotificationType.ContentModerationResult => Moderation,
 
         NotificationType.ContentReportResolved

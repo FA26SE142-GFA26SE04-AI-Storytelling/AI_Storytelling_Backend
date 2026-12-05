@@ -41,6 +41,7 @@ public sealed class ContentReportHarness
     public readonly List<StoryCategory> StoryCategories = new();
     public readonly List<ContentCategory> ContentCategories = new();
     public readonly List<ReadingRoadmap> Roadmaps = new();
+    public readonly List<ReadingRoadmapCategory> RoadmapCategories = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
     public readonly List<SafetyPolicy> Policies = new();
     public readonly List<SafetyPolicyCategory> PolicyCategories = new();
@@ -89,6 +90,7 @@ public sealed class ContentReportHarness
         Back(StoryCategories);
         Back(ContentCategories);
         Back(Roadmaps);
+        Back(RoadmapCategories);
         Back(RoadmapItems);
 
         AddUser(AdminId, "admin_demo", UserRole.Administrator);
@@ -247,7 +249,6 @@ public sealed class ContentReportHarness
             Name = $"Bộ {id}",
             Description = $"Mô tả bộ {id}",
             AgeBand = ageBand,
-            MainCategoryId = mainCategoryId,
             ReadingLevelMin = 1,
             ReadingLevelMax = 3,
             DefaultDaysPerStory = 2,
@@ -256,6 +257,10 @@ public sealed class ContentReportHarness
             PublishedAt = publishedAt
         };
         Roadmaps.Add(roadmap);
+        RoadmapCategories.Add(new ReadingRoadmapCategory
+        {
+            Id = RoadmapCategories.Count + 1, ReadingRoadmapId = id, ContentCategoryId = mainCategoryId
+        });
         for (var position = 0; position < storyIds.Length; position++)
         {
             RoadmapItems.Add(new ReadingRoadmapItem

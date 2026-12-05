@@ -50,7 +50,7 @@ public sealed class SeedDataAlignmentTests
         var seed = Path.Combine(root!.FullName, "Database", "Seed");
 
         var roadmaps = Regex.Matches(File.ReadAllText(Path.Combine(seed, "40_reading_roadmaps.sql")),
-                @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+, \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
+                @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
             .ToDictionary(m => int.Parse(m.Groups[1].Value),
                 m => (Age: int.Parse(m.Groups[2].Value), Domain: Enum.Parse<SkillDomain>(m.Groups[3].Value)));
         Assert.Equal(14, roadmaps.Count);

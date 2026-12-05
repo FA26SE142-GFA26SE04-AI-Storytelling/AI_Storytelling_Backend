@@ -4817,9 +4817,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("MainCategoryId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -4867,11 +4864,42 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("CreatedByUserId");
 
-                    b.HasIndex("MainCategoryId");
-
                     b.HasIndex("PublishedByUserId");
 
                     b.ToTable("reading_roadmaps", (string)null);
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ContentCategoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("ReadingRoadmapId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContentCategoryId");
+
+                    b.HasIndex("ReadingRoadmapId", "ContentCategoryId")
+                        .IsUnique();
+
+                    b.ToTable("reading_roadmap_categories", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapItem", b =>
@@ -8964,12 +8992,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("StoryPlatform.Domain.Entities.ContentCategory", "MainCategory")
-                        .WithMany()
-                        .HasForeignKey("MainCategoryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("StoryPlatform.Domain.Entities.UserAccount", "PublishedByUser")
                         .WithMany()
                         .HasForeignKey("PublishedByUserId")
@@ -8981,9 +9003,26 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Navigation("CreatedByUser");
 
-                    b.Navigation("MainCategory");
-
                     b.Navigation("PublishedByUser");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapCategory", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.ContentCategory", "ContentCategory")
+                        .WithMany()
+                        .HasForeignKey("ContentCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.ReadingRoadmap", "ReadingRoadmap")
+                        .WithMany("Categories")
+                        .HasForeignKey("ReadingRoadmapId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ContentCategory");
+
+                    b.Navigation("ReadingRoadmap");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapItem", b =>
@@ -9987,6 +10026,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmap", b =>
                 {
+                    b.Navigation("Categories");
+
                     b.Navigation("Items");
 
                     b.Navigation("Skills");

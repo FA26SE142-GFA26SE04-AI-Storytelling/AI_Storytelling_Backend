@@ -9,7 +9,8 @@ public class SaveRoadmapRequestDto
     public string? Description { get; set; }
     /// <summary>Tùy chọn; nếu gửi phải khớp nhóm tuổi của TargetAge.</summary>
     public string? AgeBand { get; set; }
-    public int MainCategoryId { get; set; }
+    /// <summary>Danh sách chủ đề của bộ: 1 đến RoadmapCategories.MaxPerRoadmap chủ đề đang hoạt động.</summary>
+    public List<int> CategoryIds { get; set; } = new();
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; } = 1;
@@ -103,7 +104,7 @@ public class RoadmapDetailDto
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string AgeBand { get; set; } = string.Empty;
-    public RoadmapCategoryDto? MainCategory { get; set; }
+    public List<RoadmapCategoryDto> Categories { get; set; } = new();
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; }
@@ -196,7 +197,7 @@ public class RoadmapListItemDto
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
     public string AgeBand { get; set; } = string.Empty;
-    public RoadmapCategoryDto? MainCategory { get; set; }
+    public List<RoadmapCategoryDto> Categories { get; set; } = new();
     public int? TargetAge { get; set; }
     public RoadmapDomainDto? Domain { get; set; }
     public List<RoadmapSkillDto> Skills { get; set; } = new();

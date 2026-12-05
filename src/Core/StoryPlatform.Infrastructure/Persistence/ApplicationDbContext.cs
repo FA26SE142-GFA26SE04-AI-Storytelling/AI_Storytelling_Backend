@@ -78,6 +78,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ReadingRoadmap> ReadingRoadmaps => Set<ReadingRoadmap>();
     public DbSet<ReadingRoadmapItem> ReadingRoadmapItems => Set<ReadingRoadmapItem>();
     public DbSet<ReadingRoadmapSkill> ReadingRoadmapSkills => Set<ReadingRoadmapSkill>();
+    public DbSet<ReadingRoadmapCategory> ReadingRoadmapCategories => Set<ReadingRoadmapCategory>();
     public DbSet<ChildRoadmapItem> ChildRoadmapItems => Set<ChildRoadmapItem>();
     public DbSet<ChildRoadmapEnrollment> ChildRoadmapEnrollments => Set<ChildRoadmapEnrollment>();
 

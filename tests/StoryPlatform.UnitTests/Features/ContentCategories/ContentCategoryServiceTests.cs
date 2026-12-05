@@ -18,7 +18,7 @@ public class ContentCategoryServiceTests
     private readonly List<StoryCategory> _storyCategories = new();
     private readonly List<SafetyPolicyCategory> _policyCategories = new();
     private readonly List<WishCard> _wishCards = new();
-    private readonly List<ReadingRoadmap> _roadmaps = new();
+    private readonly List<ReadingRoadmapCategory> _roadmaps = new();
     private readonly List<ModerationItem> _moderationItems = new();
     private readonly ContentCategoryService _sut;
 
@@ -145,7 +145,7 @@ public class ContentCategoryServiceTests
             case "story": _storyCategories.Add(new StoryCategory { StoryId = 3, ContentCategoryId = 1 }); break;
             case "policy": _policyCategories.Add(new SafetyPolicyCategory { SafetyPolicyId = 2, ContentCategoryId = 1 }); break;
             case "wish": _wishCards.Add(new WishCard { Id = 4, ContentCategoryId = 1 }); break;
-            case "roadmap": _roadmaps.Add(new ReadingRoadmap { Id = 5, MainCategoryId = 1 }); break;
+            case "roadmap": _roadmaps.Add(new ReadingRoadmapCategory { Id = 5, ReadingRoadmapId = 5, ContentCategoryId = 1 }); break;
             case "proposal": _moderationItems.Add(new ModerationItem { Id = 6, ProposedContentCategoryIds = "[1,7]" }); break;
         }
 
@@ -165,7 +165,7 @@ public class ContentCategoryServiceTests
             .ReturnsAsync(category);
         _storyCategories.Add(new StoryCategory { StoryId = 3, ContentCategoryId = 2 });
         _wishCards.Add(new WishCard { Id = 4, ContentCategoryId = null });
-        _roadmaps.Add(new ReadingRoadmap { Id = 5, MainCategoryId = 2 });
+        _roadmaps.Add(new ReadingRoadmapCategory { Id = 5, ReadingRoadmapId = 5, ContentCategoryId = 2 });
         _moderationItems.Add(new ModerationItem { Id = 6, ProposedContentCategoryIds = "[11,21]" });
         _moderationItems.Add(new ModerationItem { Id = 7, ProposedContentCategoryIds = "not-json" });
 

@@ -55,8 +55,8 @@ public partial class RoadmapReviewService : IRoadmapReviewService
         var checklist = RoadmapReviewState.ReadChecklist(context.Item.ReviewProgress);
         var blockers = EvaluateApproveBlockers(context, checks, checklist);
         var roadmap = context.Roadmap;
-        var category = await _unitOfWork.Repository<ContentCategory>()
-            .GetByIdAsync(roadmap.MainCategoryId, cancellationToken);
+        var categories = (await RoadmapCategories.LoadAsync(
+            _unitOfWork, new[] { roadmap.Id }, cancellationToken)).GetValueOrDefault(roadmap.Id) ?? new List<RoadmapCategoryDto>();
         var creator = await _unitOfWork.Repository<UserAccount>()
             .GetByIdAsync(roadmap.CreatedByUserId, cancellationToken);
 
@@ -69,15 +69,7 @@ public partial class RoadmapReviewService : IRoadmapReviewService
                 Name = roadmap.Name,
                 Description = roadmap.Description,
                 AgeBand = RoadmapAge.ToText(roadmap.AgeBand),
-                MainCategory = category == null
-                    ? null
-                    : new RoadmapCategoryDto
-                    {
-                        Id = category.Id,
-                        Code = category.Code,
-                        DisplayName = category.DisplayName,
-                        Group = category.Group.ToString()
-                    },
+                Categories = categories,
                 ReadingLevelMin = roadmap.ReadingLevelMin,
                 ReadingLevelMax = roadmap.ReadingLevelMax,
                 DefaultDaysPerStory = roadmap.DefaultDaysPerStory,

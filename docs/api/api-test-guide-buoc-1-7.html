@@ -1201,7 +1201,7 @@ const STEPS = [
         "Moderator / Administrator Active → nếu không: 403.",
         "Bộ tồn tại → nếu không: 404; bộ đang Published, chưa Archive → nếu không: 400."]],
       ["Kết quả", [
-        "roadmapId, name, description, ageBand, mainCategory, readingLevelMin / Max, defaultDaysPerStory, publishedAt.",
+        "roadmapId, name, description, ageBand, categories, readingLevelMin / Max, defaultDaysPerStory, publishedAt.",
         "needsUpdate = true khi có truyện trong bộ đã bị Archive.",
         "stories: theo thứ tự position, mỗi truyện có storyId, days, title, ageBand, isArchived."]]
     ],
@@ -1299,7 +1299,7 @@ const STEPS = [
         "Giá trị khác → 400. pageIndex nhỏ nhất 1; pageSize được kẹp 1 đến 100."]],
       ["Điều kiện gọi", ["Moderator hoặc Administrator đang Active → nếu không: 403."]],
       ["Kết quả", [
-        "Mỗi dòng: id, name, ageBand, mainCategory, storyCount, status, người tạo, isMine, submittedAt, publishedAt.",
+        "Mỗi dòng: id, name, ageBand, categories, storyCount, status, người tạo, isMine, submittedAt, publishedAt.",
         "Nhóm Published / Orphaned có openCloneId: bản nhân bản đang mở (Nháp hoặc Chờ duyệt) của bộ đó.",
         "Nhóm Published có needsUpdate và retiredStoryCount (số truyện trong bộ đã bị Archive)."]]
     ],
@@ -1314,7 +1314,7 @@ const STEPS = [
     detail: [
       ["Điều kiện gọi", ["Moderator hoặc Administrator Active (403). Bộ tồn tại, chưa xóa (404). Xem được bộ ở mọi trạng thái, của bất kỳ ai."]],
       ["Kết quả", [
-        "Thông tin bộ: name, description, ageBand, mainCategory, readingLevelMin / Max, defaultDaysPerStory, status, người tạo, isMine, submittedAt, publishedAt, clonedFromId.",
+        "Thông tin bộ: name, description, ageBand, categories, readingLevelMin / Max, defaultDaysPerStory, status, người tạo, isMine, submittedAt, publishedAt, clonedFromId.",
         "stories: theo thứ tự, kèm số ngày.",
         "checks: kết quả 6 kiểm tra tự động (not_empty, stories_ready, age_match, level_in_range, no_duplicate_stories, combo_unique); canSubmit = bộ là Nháp và mọi kiểm tra đạt.",
         "lastReview: chỉ có khi người gọi là người tạo, bộ đang Nháp và lần duyệt gần nhất là Yêu cầu sửa / Từ chối (nhận xét, lý do, các phần cần sửa, người duyệt).",
@@ -1348,7 +1348,7 @@ const STEPS = [
         "name: bắt buộc, tối đa 200 ký tự sau khi trim.",
         "description: tùy chọn, tối đa 2000 ký tự.",
         "ageBand: bắt buộc, 6-8 hoặc 9-10.",
-        "mainCategoryId: nhãn tồn tại và đang hoạt động.",
+        "categoryIds: 1 đến 5 chủ đề tồn tại và đang hoạt động.",
         "readingLevelMin ≤ readingLevelMax, cả hai trong khoảng 1 đến 10.",
         "defaultDaysPerStory: 1 đến 30.",
         "Sai bất kỳ điều nào → 400."]],
@@ -1356,7 +1356,7 @@ const STEPS = [
       ["Xử lý", ["Tạo bộ Draft do người gọi sở hữu, chưa có truyện; ghi audit RoadmapTemplateCreated."]],
       ["Kết quả", ["Chi tiết bộ như GET /{id} (checks lúc này báo not_empty chưa đạt)."]]
     ],
-    body: '{ "name": "Bạn bè nhỏ", "description": "Tình bạn cho bé 6-8", "ageBand": "6-8", "mainCategoryId": 5, "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 2 }',
+    body: '{ "name": "Bạn bè nhỏ", "description": "Tình bạn cho bé 6-8", "ageBand": "6-8", "categoryIds": [5], "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 2 }',
     tests: [
       ["ok","Tạo Nháp hợp lệ","200, status Draft"],
       ["neg","Tên rỗng hoặc quá dài","400"],
@@ -1376,7 +1376,7 @@ const STEPS = [
       ["Xử lý", ["Ghi đè toàn bộ thông tin (gửi đủ các trường, trường bỏ trống như description sẽ bị xóa); ghi audit RoadmapTemplateUpdated (trước / sau)."]],
       ["Kết quả", ["Chi tiết bộ sau khi sửa, kèm checks tính lại."]]
     ],
-    body: '{ "name": "Bạn bè nhỏ (v2)", "ageBand": "6-8", "mainCategoryId": 5, "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 3 }',
+    body: '{ "name": "Bạn bè nhỏ (v2)", "ageBand": "6-8", "categoryIds": [5], "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 3 }',
     tests: [
       ["ok","Sửa Nháp của mình","200"],
       ["neg","Sửa bộ Published","409 \"Chỉ sửa được bộ ở trạng thái Nháp.\""],
@@ -2221,7 +2221,7 @@ const STEPS = [
         "readingLevel: bộ có khoảng mức đọc chứa giá trị này.",
         "contentCategoryId: chủ đề chính của bộ.",
         "pageIndex nhỏ nhất 1; pageSize được kẹp 1 đến 100."]],
-      ["Kết quả", ["Chỉ bộ Published, chưa Archive, mới công khai trước. Mỗi bộ: id, name, description, ageBand, mainCategory, readingLevelMin / Max, defaultDaysPerStory, storyCount, needsUpdate (có truyện đã bị gỡ), publishedAt."]]
+      ["Kết quả", ["Chỉ bộ Published, chưa Archive, mới công khai trước. Mỗi bộ: id, name, description, ageBand, categories, readingLevelMin / Max, defaultDaysPerStory, storyCount, needsUpdate (có truyện đã bị gỡ), publishedAt."]]
     ],
     body: null,
     tests: [
@@ -2360,9 +2360,9 @@ const OVERRIDES = [
   ["public-story-removals/{itemId}/decision", "rowVersion cũ", J({ approve: true, reason: "Đồng ý", rowVersion: -1 })],
   ["creator/stories/{storyId}/removal-requests", "Lý do rỗng", J({ reason: "" })],
   // Bước 6: bộ truyện mẫu
-  ["=/api/v1/RoadmapTemplate", "Tên rỗng", J({ name: "", description: "x", ageBand: "6-8", mainCategoryId: 5, readingLevelMin: 1, readingLevelMax: 3, defaultDaysPerStory: 2 })],
-  ["=/api/v1/RoadmapTemplate", "readingLevelMin lớn hơn", J({ name: "Bộ thử", ageBand: "6-8", mainCategoryId: 5, readingLevelMin: 5, readingLevelMax: 2, defaultDaysPerStory: 2 })],
-  ["=/api/v1/RoadmapTemplate", "Chủ đề không tồn tại", J({ name: "Bộ thử", ageBand: "6-8", mainCategoryId: 999999, readingLevelMin: 1, readingLevelMax: 3, defaultDaysPerStory: 2 })],
+  ["=/api/v1/RoadmapTemplate", "Tên rỗng", J({ name: "", description: "x", ageBand: "6-8", categoryIds: [5], readingLevelMin: 1, readingLevelMax: 3, defaultDaysPerStory: 2 })],
+  ["=/api/v1/RoadmapTemplate", "readingLevelMin lớn hơn", J({ name: "Bộ thử", ageBand: "6-8", categoryIds: [5], readingLevelMin: 5, readingLevelMax: 2, defaultDaysPerStory: 2 })],
+  ["=/api/v1/RoadmapTemplate", "Chủ đề không tồn tại", J({ name: "Bộ thử", ageBand: "6-8", categoryIds: [999999], readingLevelMin: 1, readingLevelMax: 3, defaultDaysPerStory: 2 })],
   ["=/api/v1/RoadmapTemplate/{id}/items", "Trùng một truyện", J({ items: [{ storyId: 13, days: 2 }, { storyId: 13, days: 2 }] })],
   ["=/api/v1/RoadmapTemplate/{id}/items", "days ngoài khoảng", J({ items: [{ storyId: 13, days: 999 }] })],
   ["RoadmapTemplate/{id}/archive", "Lý do dưới 3", J({ reason: "ab" })],
@@ -2587,9 +2587,9 @@ const SEEDAPI = [
   ["GET /api/v1/RoadmapTemplate?", { as: "moderator_demo1", url: "GET /api/v1/RoadmapTemplate?pageIndex=1&pageSize=20", note: "Seed: bộ 1 và 5 Published; 2 Nháp (moderator_demo1); 3 Chờ duyệt (moderator_demo2); 4 Archived; 6 Nháp (moderator_demo2)." }],
   ["=GET /api/v1/RoadmapTemplate/{id}", { as: "moderator_demo1", url: "GET /api/v1/RoadmapTemplate/1", note: "Bộ 1 gồm truyện 1." }],
   ["RoadmapTemplate/candidates", { as: "moderator_demo1", url: "GET /api/v1/RoadmapTemplate/candidates?ageBand=6-8", note: "Truyện Public Library đã công khai trong seed: 13, 14." }],
-  ["=POST /api/v1/RoadmapTemplate", { as: "moderator_demo1", url: "POST /api/v1/RoadmapTemplate", body: '{ "name": "Bạn bè nhỏ", "description": "Tình bạn cho bé 6-8", "ageBand": "6-8", "mainCategoryId": 5, "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 2 }', note: "Chủ đề 5 (FRIENDSHIP) × 6-8 chưa có bộ Published. Chủ đề 1 (ANIMALS) × 6-8 đã có bộ 1 Published." }],
+  ["=POST /api/v1/RoadmapTemplate", { as: "moderator_demo1", url: "POST /api/v1/RoadmapTemplate", body: '{ "name": "Bạn bè nhỏ", "description": "Tình bạn cho bé 6-8", "ageBand": "6-8", "categoryIds": [5], "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 2 }', note: "Chủ đề 5 (FRIENDSHIP) × 6-8 chưa có bộ Published. Chủ đề 1 (ANIMALS) × 6-8 đã có bộ 1 Published." }],
   ["PUT /api/v1/RoadmapTemplate/{id}/items", { as: "moderator_demo1", url: "PUT /api/v1/RoadmapTemplate/<NEW_ROADMAP_ID>/items", body: '{ "items": [ { "storyId": 13, "days": 2 }, { "storyId": 14, "days": null } ] }', note: "Dùng id Nháp vừa tạo. Truyện 13, 14 là hai truyện Public Library hợp lệ." }],
-  ["=PUT /api/v1/RoadmapTemplate/{id}", { as: "moderator_demo1", url: "PUT /api/v1/RoadmapTemplate/2", body: '{ "name": "Khám phá động vật 6-8 (bản sửa)", "ageBand": "6-8", "mainCategoryId": 1, "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 3 }', note: "Bộ 2 là Nháp của moderator_demo1. Bộ 1 đã Published nên sửa trực tiếp bị từ chối." }],
+  ["=PUT /api/v1/RoadmapTemplate/{id}", { as: "moderator_demo1", url: "PUT /api/v1/RoadmapTemplate/2", body: '{ "name": "Khám phá động vật 6-8 (bản sửa)", "ageBand": "6-8", "categoryIds": [1], "readingLevelMin": 1, "readingLevelMax": 3, "defaultDaysPerStory": 3 }', note: "Bộ 2 là Nháp của moderator_demo1. Bộ 1 đã Published nên sửa trực tiếp bị từ chối." }],
   ["RoadmapTemplate/{id}/submit", { as: "moderator_demo1", url: "POST /api/v1/RoadmapTemplate/<NEW_ROADMAP_ID>/submit", note: "Nháp mới có truyện 13, 14. Bộ 2 chứa truyện 1 (truyện riêng, không phải Public Library) nên gửi sẽ bị kiểm tự động chặn." }],
   ["RoadmapTemplate/{id}/withdraw", { as: "moderator_demo1", url: "POST /api/v1/RoadmapTemplate/<NEW_ROADMAP_ID>/withdraw", note: "Sau khi gửi duyệt và trước khi moderator_demo2 nhận mục." }],
   ["RoadmapTemplate/{id}/clone", { as: "moderator_demo2", url: "POST /api/v1/RoadmapTemplate/5/clone", note: "Bộ 5 Published (Khoa học 9-10) do moderator_demo1 tạo. Bộ 1 đã có bản nhân bản là bộ 2." }],

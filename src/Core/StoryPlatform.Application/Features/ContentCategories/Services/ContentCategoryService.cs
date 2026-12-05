@@ -165,8 +165,8 @@ public class ContentCategoryService : IContentCategoryService
         if (await _unitOfWork.Repository<WishCard>().ExistsAsync(
                 card => card.ContentCategoryId == contentCategoryId, cancellationToken))
             usages.Add("thẻ điều ước");
-        if (await _unitOfWork.Repository<ReadingRoadmap>().ExistsAsync(
-                roadmap => roadmap.MainCategoryId == contentCategoryId, cancellationToken))
+        if (await _unitOfWork.Repository<ReadingRoadmapCategory>().ExistsAsync(
+                link => link.ContentCategoryId == contentCategoryId, cancellationToken))
             usages.Add("lộ trình đọc");
 
         var proposals = await _unitOfWork.Repository<ModerationItem>().FindAsync(

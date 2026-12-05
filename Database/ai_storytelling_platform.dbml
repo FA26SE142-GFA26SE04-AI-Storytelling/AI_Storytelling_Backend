@@ -1844,6 +1844,19 @@ Table reading_roadmap_items {
   }
 }
 
+Table reading_roadmap_categories {
+  ContentCategoryId int [not null]
+  CreatedAt timestamptz [not null]
+  Id int [pk, not null, increment]
+  IsDeleted boolean [not null]
+  ReadingRoadmapId int [not null]
+  UpdatedAt timestamptz
+  Indexes {
+    ContentCategoryId
+    (ReadingRoadmapId, ContentCategoryId) [unique]
+  }
+}
+
 Table reading_roadmap_skills {
   CreatedAt timestamptz [not null]
   Id int [pk, not null, increment]
@@ -1870,7 +1883,6 @@ Table reading_roadmaps {
   Domain SkillDomain [note: 'EF PostgreSQL type: character varying(30)']
   Id int [pk, not null, increment]
   IsDeleted boolean [not null]
-  MainCategoryId int [not null]
   Name varchar(200) [not null]
   OutcomeGoal varchar(500)
   PublishedAt timestamptz
@@ -1885,7 +1897,6 @@ Table reading_roadmaps {
     ArchivedByUserId
     ClonedFromId [unique, note: '"Status" IN (\'Draft\', \'PendingReview\') AND NOT "IsDeleted"']
     CreatedByUserId
-    MainCategoryId
     PublishedByUserId
   }
 }
@@ -2875,11 +2886,12 @@ Ref: reading_progress.ChildProfileId > child_profiles.Id
 Ref: reading_progress.StoryId > stories.Id
 Ref: reading_roadmap_items.ReadingRoadmapId > reading_roadmaps.Id
 Ref: reading_roadmap_items.StoryId > stories.Id
+Ref: reading_roadmap_categories.ContentCategoryId > content_categories.Id
+Ref: reading_roadmap_categories.ReadingRoadmapId > reading_roadmaps.Id [delete: cascade]
 Ref: reading_roadmap_skills.ReadingRoadmapId > reading_roadmaps.Id [delete: cascade]
 Ref: reading_roadmaps.ArchivedByUserId > user_accounts.Id
 Ref: reading_roadmaps.ClonedFromId > reading_roadmaps.Id
 Ref: reading_roadmaps.CreatedByUserId > user_accounts.Id
-Ref: reading_roadmaps.MainCategoryId > content_categories.Id
 Ref: reading_roadmaps.PublishedByUserId > user_accounts.Id
 Ref: reading_schedule_windows.ReadingScheduleId > reading_schedules.Id [delete: cascade]
 Ref: reading_schedules.ChildProfileId > child_profiles.Id

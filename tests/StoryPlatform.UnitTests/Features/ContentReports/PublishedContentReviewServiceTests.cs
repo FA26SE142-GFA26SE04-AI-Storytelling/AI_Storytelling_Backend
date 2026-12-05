@@ -197,8 +197,8 @@ public class PublishedContentReviewServiceTests
         Assert.Equal("Liên hệ [email]", result.Description);
         Assert.Equal(new[] { ContentReportHarness.PrivateStoryId, PublicStory },
             result.Stories.Select(story => story.StoryId));
-        Assert.Equal("friendship", result.MainCategory!.Code);
-        Assert.Equal("LifeValue", result.MainCategory!.Group);
+        Assert.Equal("friendship", result.Categories.Single().Code);
+        Assert.Equal("LifeValue", result.Categories.Single().Group);
         _h.Audit.Verify(audit => audit.LogAsync(
             Moderator, "PublishedRoadmapOpened", nameof(ReadingRoadmap), 1,
             null, It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);

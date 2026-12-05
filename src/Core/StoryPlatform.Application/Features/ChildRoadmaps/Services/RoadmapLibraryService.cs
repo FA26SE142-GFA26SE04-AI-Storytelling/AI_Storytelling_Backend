@@ -87,13 +87,19 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
                 .Select(skill => skill.ReadingRoadmapId).ToList()
             : new List<int>();
 
+        var categoryRoadmapIds = filterByCategory
+            ? (await _unitOfWork.Repository<ReadingRoadmapCategory>().FindAsync(
+                    link => link.ContentCategoryId == categoryId && !link.IsDeleted, cancellationToken: cancellationToken))
+                .Select(link => link.ReadingRoadmapId).ToList()
+            : new List<int>();
+
         Expression<Func<ReadingRoadmap, bool>> filter = roadmap =>
             !roadmap.IsDeleted
             && roadmap.Status == RoadmapTemplateStatus.Published
             && roadmap.ArchivedAt == null
             && (!filterByAge || roadmap.AgeBand == ageValue)
             && (!filterByLevel || (roadmap.ReadingLevelMin <= level && roadmap.ReadingLevelMax >= level))
-            && (!filterByCategory || roadmap.MainCategoryId == categoryId)
+            && (!filterByCategory || categoryRoadmapIds.Contains(roadmap.Id))
             && (!filterByTarget || roadmap.TargetAge == targetValue)
             && (!filterByDomain || roadmap.Domain == domainValue)
             && (!filterBySkill || skillRoadmapIds.Contains(roadmap.Id));
@@ -108,8 +114,7 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         var items = await _unitOfWork.Repository<ReadingRoadmapItem>().FindAsync(
             item => roadmapIds.Contains(item.ReadingRoadmapId), cancellationToken: cancellationToken);
         var retired = await RoadmapNeedsUpdate.RetiredStoriesByRoadmapAsync(_unitOfWork, items, cancellationToken);
-        var categories = await LoadCategoriesAsync(
-            roadmaps.Select(roadmap => roadmap.MainCategoryId).Distinct().ToList(), cancellationToken);
+        var categories = await RoadmapCategories.LoadAsync(_unitOfWork, roadmapIds, cancellationToken);
 
         var skillRows = await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
             skill => roadmapIds.Contains(skill.ReadingRoadmapId) && !skill.IsDeleted,
@@ -136,7 +141,7 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         var stories = await _unitOfWork.Repository<Story>().FindAsync(
             story => storyIds.Contains(story.Id), cancellationToken: cancellationToken);
         var byId = stories.ToDictionary(story => story.Id);
-        var categories = await LoadCategoriesAsync(new List<int> { roadmap.MainCategoryId }, cancellationToken);
+        var categories = await RoadmapCategories.LoadAsync(_unitOfWork, new[] { roadmapId }, cancellationToken);
 
         var stepDtos = items.Select(item =>
         {
@@ -190,28 +195,12 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         return user;
     }
 
-    private async Task<Dictionary<int, RoadmapCategoryDto>> LoadCategoriesAsync(
-        List<int> categoryIds, CancellationToken cancellationToken)
-    {
-        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
-            category => categoryIds.Contains(category.Id), cancellationToken: cancellationToken);
-        return categories.ToDictionary(
-            category => category.Id,
-            category => new RoadmapCategoryDto
-            {
-                Id = category.Id,
-                Code = category.Code,
-                DisplayName = category.DisplayName,
-                Group = category.Group.ToString()
-            });
-    }
-
     private static RoadmapLibraryItemDto ToItem(
         ReadingRoadmap roadmap,
         IReadOnlyCollection<ReadingRoadmapItem> roadmapItems,
         IEnumerable<string> skillCodes,
         bool needsUpdate,
-        Dictionary<int, RoadmapCategoryDto> categories)
+        Dictionary<int, List<RoadmapCategoryDto>> categories)
     {
         var dto = new RoadmapLibraryItemDto();
         Fill(dto, roadmap, roadmapItems, skillCodes, needsUpdate, categories);
@@ -224,7 +213,7 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         IReadOnlyCollection<ReadingRoadmapItem> roadmapItems,
         IEnumerable<string> skillCodes,
         bool needsUpdate,
-        Dictionary<int, RoadmapCategoryDto> categories)
+        Dictionary<int, List<RoadmapCategoryDto>> categories)
     {
         var storyCount = roadmapItems.Count;
         dto.TargetAge = roadmap.TargetAge;
@@ -236,7 +225,7 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
         dto.Name = roadmap.Name;
         dto.Description = roadmap.Description;
         dto.AgeBand = RoadmapAge.ToText(roadmap.AgeBand);
-        dto.MainCategory = categories.GetValueOrDefault(roadmap.MainCategoryId);
+        dto.Categories = categories.GetValueOrDefault(roadmap.Id) ?? new List<RoadmapCategoryDto>();
         dto.ReadingLevelMin = roadmap.ReadingLevelMin;
         dto.ReadingLevelMax = roadmap.ReadingLevelMax;
         dto.DefaultDaysPerStory = roadmap.DefaultDaysPerStory;

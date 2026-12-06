@@ -81,7 +81,7 @@ public class SubscriptionPlanConfiguration : IEntityTypeConfiguration<Subscripti
             new SubscriptionPlan
             {
                 Id = 4,
-                Name = "Add-on",
+                Name = "Gói bổ sung",
                 PlanType = PlanType.AddOn,
                 PriceVnd = 29000,
                 AiCredits = 2,

@@ -25,7 +25,7 @@ public class PaymentServiceTests
     private const int AddOnPlanId = 4;
     private const int CreatorPackPlanId = 5;
     private const int CreatorId = 7;
-    private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Add-on.";
+    private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
 
     private readonly InMemoryUnitOfWork _store = new();
     private readonly Mock<IAuditLogWriter> _auditLogWriter = new();
@@ -340,8 +340,9 @@ public class PaymentServiceTests
         HasActivePlan();
         SeedTransaction(AddOnPlanId);
 
-        await Assert.ThrowsAsync<ConflictException>(
+        var exception = await Assert.ThrowsAsync<ConflictException>(
             () => _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId }));
+        Assert.Contains("giao dịch Gói bổ sung chờ thanh toán", exception.Message);
     }
 
     [Fact]

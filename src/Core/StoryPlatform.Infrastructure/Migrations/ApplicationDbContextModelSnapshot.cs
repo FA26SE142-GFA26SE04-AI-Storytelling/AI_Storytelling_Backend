@@ -7122,7 +7122,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = true,
                             IsDeleted = false,
                             MaxChildProfiles = 0,
-                            Name = "Add-on",
+                            Name = "Gói bổ sung",
                             PlanType = "AddOn",
                             PriceVnd = 29000,
                             SubmitCredits = 0,

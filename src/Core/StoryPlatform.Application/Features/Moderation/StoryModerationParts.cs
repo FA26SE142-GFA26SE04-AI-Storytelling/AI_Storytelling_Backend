@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.CreatorAuthoring.Services;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -117,6 +118,20 @@ public static class StoryModerationParts
 
 public static class StoryModerationPolicy
 {
+    public static bool IsReadingMediaOnly(Story story) =>
+        story is { Scope: StoryScope.Creator, OutputMode: StoryOutputMode.ReadingMediaOnly }
+        && !CreatorManualListeningService.UsesLegacyListening(story);
+
+    public static void VerifyReadingMediaOnlyDecision(Story story, bool verified, IEnumerable<ChangeRequestPartDto>? parts = null)
+    {
+        if (!IsReadingMediaOnly(story)) return;
+        if (parts?.Any(part => part.PartType?.Trim().ToLowerInvariant() is
+            PublicReviewRequirements.QuizPart or PublicReviewRequirements.VocabularyPart or PublicReviewRequirements.ListeningPart) == true)
+            throw new BadRequestException("READING_MEDIA_ONLY_LEARNING_NOT_APPLICABLE");
+        if (!verified)
+            throw new BadRequestException("READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED");
+    }
+
     /// <summary>
     /// Phân biệt truyện bị Moderator gỡ &amp; khóa (gồm cả dữ liệu archive cũ) với bản nháp AI do Creator tự từ chối.
     /// </summary>

@@ -74,7 +74,7 @@ public sealed class CreatorManualMediaService(IUnitOfWork uow, GrayZoneContentCh
             if (Source(story, version) != source || assessment is null || assessment.Fingerprint != checkedAssessment.Fingerprint ||
                 assessment.PolicyVersion != checkedAssessment.PolicyVersion || !await evaluator.CanReuseAsync(assessment, ct))
                 throw new ConflictException("CONTENT_MODERATION_CHECK_REQUIRED");
-            GrayZoneGate.EnsureCanContinue(story, version);
+            await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
             if (await uow.Repository<StoryGenerationJob>().ExistsAsync(x => x.StoryId == storyId &&
                 x.Operation != GenerationJobOperation.GrayZoneCheck &&
                 (x.Status == GenerationJobStatus.Pending || x.Status == GenerationJobStatus.Processing), ct))

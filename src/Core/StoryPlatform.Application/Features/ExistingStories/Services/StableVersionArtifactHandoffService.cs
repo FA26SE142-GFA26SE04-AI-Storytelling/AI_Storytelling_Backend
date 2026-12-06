@@ -85,7 +85,7 @@ public sealed class StableVersionArtifactHandoffService : IStableVersionArtifact
                           ?? throw new NotFoundException("StoryVersion", storyVersionId);
 
             ValidateHandoffContract(story, version);
-            GrayZoneGate.EnsureCanContinue(story, version);
+            await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
 
             if (story.OutputMode == StoryOutputMode.ReadingMediaOnly)
             {

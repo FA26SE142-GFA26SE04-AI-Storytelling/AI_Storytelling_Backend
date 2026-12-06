@@ -62,7 +62,7 @@ public class RealtimeActivityTests
     }
 
     [Fact]
-    public async Task NotificationHub_OnConnected_AddsAdultsAndRoles_AndSkipsChildTokens()
+    public async Task NotificationHub_OnConnected_AddsAdultsAndRoles_AndPutsChildTokensOnlyInTheirOwnGroup()
     {
         var addedGroups = new List<(string ConnId, string GroupName)>();
         var groups = new Mock<IGroupManager>();
@@ -100,7 +100,9 @@ public class RealtimeActivityTests
         childHub.SetContext(childContext.Object, groups.Object);
         await childHub.OnConnectedAsync();
 
-        Assert.Empty(addedGroups);
+        // Token của bé không vào nhóm người lớn/vai trò; chỉ vào nhóm riêng child:{id} (mã hồ sơ bé).
+        var only = Assert.Single(addedGroups);
+        Assert.Equal(("conn-child", NotificationHub.ChildGroup(99)), only);
     }
 
     [Fact]

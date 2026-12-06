@@ -165,4 +165,58 @@ public sealed class ParentManualMediaTests
         await Assert.ThrowsAnyAsync<Exception>(() => media.ConfirmAsync(1, content.StoryId, new(content.VersionId, 1)));
         Assert.Null(store.Items<StoryVersion>().Single().MediaState.MediaConfirmedAt);
     }
+
+    [Fact]
+    public async Task ParentManualGrayZoneAllowsCheckAndMediaWhileHardBlockStillBlocks()
+    {
+        var (store, parent, _, provider) = Setup();
+        provider.Setup(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GrayZoneScan scan, CancellationToken _) =>
+            {
+                var p = scan.Parts.First(x => x.Kind == "paragraph");
+                return new ModelModerationResult(60, "test", [new(p.Kind, p.Name, "GZ03", "Cần lưu ý ngữ cảnh")]) { RubricVersion = scan.RubricVersion };
+            });
+
+        var content = await Content(parent);
+        Assert.Empty(store.Items<ModerationItem>());
+        var version = store.Items<StoryVersion>().Single();
+        Assert.Equal(ModerationZone.GrayZone, version.Moderation.ModerationZone);
+        Assert.False(await GrayZoneGate.IsBlockedAsync(store.Uow.Object, store.Items<Story>().Single(), version, default));
+
+        var mediaJob = await parent.GenerateMediaAsync(1, content.StoryId, new()
+        {
+            OperationId = "generate-gray",
+            RevisionToken = content.Revision,
+            BaseVersionId = content.VersionId,
+            ContentConfirmationId = content.ConfirmationId
+        }, default);
+        Assert.True(mediaJob.JobId > 0);
+        Assert.Empty(store.Items<ModerationItem>());
+
+        // HardBlock must still block media generation
+        var (storeHard, parentHard, _, providerHard) = Setup();
+        providerHard.Setup(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GrayZoneScan scan, CancellationToken _) =>
+            {
+                var p = scan.Parts.First(x => x.Kind == "paragraph");
+                return new ModelModerationResult(100, "test", [new(p.Kind, p.Name, "violence", "Hard block")]) { RubricVersion = scan.RubricVersion };
+            });
+        var draftHard = await parentHard.CreateParentDraftAsync(1, new() { OperationId = "draft-hard", ChildProfileId = 3, ExperienceMode = "combined" }, default);
+        var savedHard = await parentHard.SaveContentAsync(1, draftHard.Story.StoryId, new()
+        {
+            OperationId = "save-hard",
+            RevisionToken = draftHard.Story.RevisionToken,
+            Title = "Buổi chiều",
+            Content = "Mẹ cùng con tưới cây. Hai mẹ con vui vẻ ngắm chiếc lá mới."
+        }, default);
+        var checkHard = await parentHard.CheckAsync(1, savedHard.Story.StoryId, new()
+        {
+            OperationId = "check-hard",
+            BaseVersionId = savedHard.Version.VersionId,
+            RevisionToken = savedHard.Story.RevisionToken
+        }, default);
+        Assert.False(checkHard.CanPrepare);
+        Assert.Contains("SAFETY_MODERATION_REQUIRED", checkHard.Errors);
+        Assert.True(await GrayZoneGate.IsBlockedAsync(storeHard.Uow.Object, storeHard.Items<Story>().Single(), storeHard.Items<StoryVersion>().Single(), default));
+    }
 }

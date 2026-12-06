@@ -4,6 +4,8 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Contracts.AI.Models;
+using StoryPlatform.Application.Features.ListeningInteractions.Models;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 
 namespace StoryPlatform.Application.Features.ContentGeneration.Services;
 
@@ -40,7 +42,21 @@ public sealed partial class ContentGenerationService
                  x.Operation == GenerationJobOperation.GenerateListeningInteraction) &&
                 x.Status == GenerationJobStatus.Failed, cancellationToken: ct))
                 .OrderByDescending(x => x.CompletedAt ?? x.StartedAt).ThenByDescending(x => x.Id).FirstOrDefault();
-            if (failed is null) throw new ConflictException("LEARNING_JOB_NOT_FAILED");
+            if (failed is null)
+            {
+                // Truyện tạo trước khi có bộ nghe theo tuổi: thiếu bộ nhưng không có job lỗi để chạy lại.
+                if (story.Status != StoryStatus.ContentReview || story.Source != StorySource.Ai ||
+                    await ListeningMediaRecovery.NextMissingAsync(_unitOfWork, story, version, ct) is not { } missing)
+                    throw new ConflictException("LEARNING_JOB_NOT_FAILED");
+                await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.FullCreation, ct);
+                await QueueMissingListeningAsync(root, version.Id, missing.Age, missing.Type, ct);
+                await _unitOfWork.Repository<StoryAuthoringOperation>().AddAsync(new()
+                {
+                    StoryId = storyId, StoryVersionId = version.Id, ActorUserId = userId, OperationId = operation,
+                    Kind = "learning-retry", RequestHash = hash, OperationResponseJson = JsonSerializer.Serialize(new { missing.Age })
+                }, ct);
+                return true;
+            }
             await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.FullCreation, ct);
             var batches = await _unitOfWork.Repository<LearningArtifactGenerationBatch>().FindAsync(x => x.RootJobId == root.Id, cancellationToken: ct);
             // Completed means that a batch passed its own checks, not necessarily the merged quiz checks.
@@ -86,5 +102,27 @@ public sealed partial class ContentGenerationService
             }, ct);
             return true;
         }, ct);
+    }
+
+    // Job thường của chuỗi nghe: hoàn tất sẽ nối tiếp các loại/tuổi còn thiếu và kiểm tra cả gói như lần tạo đầu.
+    private async Task QueueMissingListeningAsync(StoryGenerationJob root, int versionId, int age,
+        ListeningInteractionType type, CancellationToken ct)
+    {
+        var key = $"p3:{root.StoryId}:{versionId}:{OperationName(GenerationJobOperation.GenerateListeningInteraction)}:a{age}:{type}";
+        var existing = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.StoryVersionId == versionId &&
+            x.Operation == GenerationJobOperation.GenerateListeningInteraction && x.OperationKey == key, cancellationToken: ct);
+        if (existing is null)
+        {
+            await EnsureNextJobAsync(root, versionId, new NextArtifact(GenerationJobOperation.GenerateListeningInteraction, type, age), ct);
+            return;
+        }
+        // Job cùng khóa đã kết thúc nhưng bộ vẫn thiếu: mở lại thay vì bỏ qua âm thầm.
+        _unitOfWork.Repository<StoryGenerationJob>().Update(existing);
+        existing.Status = GenerationJobStatus.Pending; existing.Stage = JobStage.ContentArtifactPending;
+        existing.AttemptNo = 0; existing.MaxAttempts = 3; existing.ErrorCode = existing.FallbackMessage = null;
+        existing.LeaseExpiresAt = existing.CompletedAt = existing.NextAttemptAt = null;
+        existing.GenerationMetadataJson = JsonSerializer.Serialize(new ListeningJobState { TargetAge = age }, JsonOptions);
+        RotateToken(existing);
+        _unitOfWork.Repository<StoryGenerationJob>().Update(existing);
     }
 }

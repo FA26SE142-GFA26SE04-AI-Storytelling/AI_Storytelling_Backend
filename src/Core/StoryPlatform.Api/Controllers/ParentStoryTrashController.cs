@@ -17,8 +17,14 @@ public sealed class ParentStoryTrashController(ParentStoryTrashService service) 
         Ok(ApiResponse<PagedResult<CreatorTrashedStoryDto>>.Ok(await service.ListAsync(GetCurrentUserId(), pageIndex, pageSize, ct)));
 
     [HttpPost("{storyId:int}/trash")]
-    public async Task<ActionResult<ApiResponse<CreatorTrashActionResultDto>>> Move(int storyId, CancellationToken ct) =>
-        Ok(ApiResponse<CreatorTrashActionResultDto>.Ok(await service.MoveAsync(GetCurrentUserId(), storyId, ct)));
+    public async Task<ActionResult<ApiResponse<CreatorTrashActionResultDto>>> Move(
+        int storyId, CancellationToken ct, [FromQuery] bool confirm = false) =>
+        Ok(ApiResponse<CreatorTrashActionResultDto>.Ok(await service.MoveAsync(GetCurrentUserId(), storyId, ct, confirm)));
+
+    [HttpDelete("trash/{storyId:int}")]
+    public async Task<ActionResult<ApiResponse<bool>>> DeleteNow(
+        int storyId, CancellationToken ct, [FromQuery] bool confirm = false) =>
+        Ok(ApiResponse<bool>.Ok(await service.DeleteNowAsync(GetCurrentUserId(), storyId, ct, confirm)));
 
     [HttpPost("{storyId:int}/restore")]
     public async Task<ActionResult<ApiResponse<bool>>> Restore(int storyId, CancellationToken ct) =>

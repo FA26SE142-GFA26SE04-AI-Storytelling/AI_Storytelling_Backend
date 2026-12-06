@@ -90,6 +90,33 @@ public sealed class LearningBatchGenerationTests
         client.Verify(x=>x.GenerateVocabularyAsync(It.IsAny<GenerateVocabularyRequest>(),It.IsAny<CancellationToken>()),Times.Once);
         client.Verify(x=>x.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(),It.IsAny<CancellationToken>()),Times.Exactly(3));
     }
+    [Fact]
+    public async Task Retry_in_content_review_queues_missing_listening_age_set_without_failed_job()
+    {
+        var s = Seed(); s.Root.Status = GenerationJobStatus.Completed; s.Story.Status = StoryStatus.ContentReview;
+        s.Version.Content = StoryPlatform.UnitTests.Features.ListeningInteractions.ListeningTestStory.Content;
+        s.Store.Seed(new StoryVocabulary { Id = 1, StoryVersionId = 10, Term = "Thỏ", Definition = "Con vật nhỏ tai dài" });
+        s.Store.Seed(new QuizItem { Id = 1, StoryVersionId = 10, Type = QuizType.ShortAnswer, Question = "Ai giúp Thỏ?", CorrectAnswer = "Bác Gấu" });
+        // Bộ tạo trước khi có tương tác theo tuổi: không có TargetAge nên không phục vụ bé nào.
+        s.Store.Seed(new ListeningInteraction { Id = 1, StoryVersionId = 10, Type = ListeningInteractionType.Checkpoint, Prompt = "Cũ" });
+        using var provider = Provider(s.Store, Client().Object); using var scope = provider.CreateScope();
+        var service = new ContentGenerationService(s.Store, Client().Object, new Mock<IContentQualityEvaluator>().Object,
+            new Mock<IContentGenerationJobFailureFinalizer>().Object, new Mock<IStableVersionArtifactHandoffService>().Object,
+            new ContentGenerationOptions(), learningBatches: scope.ServiceProvider.GetRequiredService<ILearningBatchService>());
+        var before = await service.GetProgressAsync(1, 1);
+        Assert.Equal("failed_listening", before.CurrentStep);
+
+        var retry = new RetryContentGenerationRequestDto { RetryKey = "fill-missing-listening-ages" };
+        await service.RetryAsync(1, 1, retry);
+        await service.RetryAsync(1, 1, retry);
+
+        var queued = Assert.Single(s.Store.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.GenerateListeningInteraction);
+        Assert.Equal(GenerationJobStatus.Pending, queued.Status);
+        Assert.StartsWith("p3:1:10:listening:a6:", queued.OperationKey);
+        Assert.Equal(StoryStatus.ContentReview, s.Story.Status);
+        Assert.Equal("pending_listening", (await service.GetProgressAsync(1, 1)).CurrentStep);
+    }
+
     [Theory]
     [InlineData(true,"QUIZ_TYPE_COVERAGE_INVALID")]
     [InlineData(false,"QUIZ_QUESTION_RELEVANCE_INVALID")]

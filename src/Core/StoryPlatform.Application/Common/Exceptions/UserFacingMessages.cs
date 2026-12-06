@@ -122,6 +122,8 @@ public static partial class UserFacingMessages
         ["CREATOR_PUBLICATION_LOCKED"] = "Truyện đang trong quá trình xuất bản nên tạm thời không sửa được.",
         ["STORY_REMOVED_AND_LOCKED"] = "Truyện đã bị gỡ và khóa do vi phạm nên không thể chỉnh sửa hoặc gửi lại.",
         ["MODERATION_DECISION_INVALID"] = "Thông tin quyết định kiểm duyệt chưa hợp lệ. Vui lòng kiểm tra kết quả, phần vi phạm và phiên bản mục tiêu.",
+        ["READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED"] = "Hãy xác nhận lý do xử lý theo chế độ Chỉ đọc/nghe.",
+        ["READING_MEDIA_ONLY_LEARNING_NOT_APPLICABLE"] = "Từ vựng, câu hỏi đọc hiểu và tương tác khi nghe không áp dụng cho truyện Chỉ đọc/nghe.",
         ["IDEA_REUSE_NOT_PERMITTED"] = "Bạn chưa được phép dùng lại ý tưởng từ truyện này.",
         ["IDEA_REUSE_CHECK_REQUIRED"] = "Kiểm duyệt viên phải xác nhận không vi phạm bản quyền và không chứa nội dung nhạy cảm bị chặn trước khi cho phép dùng lại ý tưởng.",
         ["IDEA_REUSE_INPUT_VIOLATED"] = "Ý tưởng đầu vào của truyện này từng vi phạm nên không thể cấp quyền dùng lại.",
@@ -133,6 +135,9 @@ public static partial class UserFacingMessages
         ["TRASH_OPEN_RECORDS"] = "Truyện đang có yêu cầu kiểm duyệt, báo cáo hoặc khiếu nại chưa xử lý xong nên chưa thể chuyển vào thùng rác.",
         ["TRASH_RESTORE_EXPIRED"] = "Truyện đã hết hạn 15 ngày lưu giữ trong thùng rác hoặc đang được dọn dẹp vĩnh viễn nên không thể khôi phục.",
         ["TRASH_ALREADY_ACTIVE"] = "Truyện đang ở ngoài thùng rác rồi.",
+        ["STORY_USED_BY_CHILD"] = "Truyện này đã được bé đọc hoặc đã được chọn cho bé. Hãy xác nhận nếu bạn vẫn muốn xóa.",
+        ["STORY_NOT_IN_TRASH"] = "Truyện chưa nằm trong thùng rác nên không thể xóa ngay. Hãy chuyển vào thùng rác trước.",
+        ["TRASH_PURGE_FAILED"] = "Chưa thể xóa hẳn truyện lúc này. Vui lòng thử lại sau.",
         ["CREATOR_REVIEW_SERVICE_REQUIRED"] = UseNewScreen,
 
         // Tự viết, gói truyện của phụ huynh
@@ -209,6 +214,7 @@ public static partial class UserFacingMessages
         ["STALE_LEARNING_JOB"] = Stale,
         ["LISTENING_NOT_SUPPORTED"] = "Truyện này chưa hỗ trợ luyện nghe.",
         ["LISTENING_CONTEXT_MISSING"] = "Thiếu thiết lập luyện nghe cho truyện.",
+        ["LISTENING_PACKAGE_INCOMPLETE"] = "Truyện còn thiếu bộ tương tác nghe theo độ tuổi. Hãy thử lại để bổ sung.",
         ["LISTENING_OPTION_NOT_FOUND"] = "Không tìm thấy lựa chọn luyện nghe.",
         ["LISTENING_PROPOSAL_INVALID"] = "Đề xuất luyện nghe chưa hợp lệ.",
         ["LISTENING_PACKAGE_INVALID"] = "Gói luyện nghe chưa hợp lệ.",

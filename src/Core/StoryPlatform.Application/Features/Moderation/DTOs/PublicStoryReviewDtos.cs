@@ -5,6 +5,7 @@ namespace StoryPlatform.Application.Features.Moderation.DTOs;
 
 public class PublicReviewPackageDto
 {
+    public bool ReadingMediaOnly { get; init; }
     public int ItemId { get; set; }
     public int StoryId { get; set; }
     public int StoryVersionId { get; set; }
@@ -223,10 +224,11 @@ public class PublicReviewChecklistDto
     public bool? Image { get; set; }
     public bool? Audio { get; set; }
     public bool? Interaction { get; set; }
+    internal bool InteractionRequired { get; init; } = true;
 
     public bool AllPassed =>
         Safety == true && AgeFit == true && Education == true && Language == true
-        && Copyright == true && Image == true && Audio == true && Interaction == true;
+        && Copyright == true && Image == true && Audio == true && (!InteractionRequired || Interaction == true);
 }
 
 public class MarkPartViewedRequestDto
@@ -276,6 +278,7 @@ public class ChangeRequestPartDto
 
 public class RequestChangesDto
 {
+    public bool ReadingMediaOnlyVerified { get; init; }
     public string GeneralNote { get; set; } = string.Empty;
     public List<ChangeRequestPartDto> Parts { get; set; } = new();
     public List<string>? ViolatedParts { get; set; }
@@ -284,6 +287,7 @@ public class RequestChangesDto
 
 public class RejectRequestDto
 {
+    public bool ReadingMediaOnlyVerified { get; init; }
     public string Reason { get; set; } = string.Empty;
     public List<string>? ViolatedParts { get; set; }
     public int? TargetVersionId { get; set; }

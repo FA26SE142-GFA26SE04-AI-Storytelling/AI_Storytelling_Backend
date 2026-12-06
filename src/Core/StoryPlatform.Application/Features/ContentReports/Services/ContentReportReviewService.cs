@@ -94,6 +94,7 @@ public partial class ContentReportReviewService : IContentReportReviewService
 
         var detail = new ContentReportDetailDto
         {
+            ReadingMediaOnly = StoryModerationPolicy.IsReadingMediaOnly(story),
             ItemId = context.Item.Id,
             ReportId = report.Id,
             Reason = report.Reason.ToString(),

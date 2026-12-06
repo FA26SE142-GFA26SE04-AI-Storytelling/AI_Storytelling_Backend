@@ -825,6 +825,9 @@
   "CreatorStatisticsController.GetRevenue#GET revenue": [
     "ContentCreator"
   ],
+  "CreatorStoryTrashController.DeleteFromTrash#DELETE trash/{storyId:int}": [
+    "ContentCreator"
+  ],
   "CreatorStoryTrashController.ListTrash#GET trash": [
     "ContentCreator"
   ],
@@ -1449,6 +1452,9 @@
     "User"
   ],
   "ParentStorySummaryController.SetAnswered#PUT {childProfileId:int}/{summaryId:int}/questions/{questionId:int}/answered": [
+    "User"
+  ],
+  "ParentStoryTrashController.DeleteNow#DELETE trash/{storyId:int}": [
     "User"
   ],
   "ParentStoryTrashController.List#GET trash": [

@@ -30,7 +30,7 @@ public sealed class ParentStoryPackageReader(IUnitOfWork uow, IChildProfileAcces
             p.StoryId != grant.StoryId || p.StoryVersionId != grant.StoryVersionId || grant.ContextFingerprint != p.ContextFingerprint)
             throw new NotFoundException("Family confirmation", grantId);
         var (story, version, _) = await ParentPackageContext.ValidateAsync(uow, guard, p, ct);
-        GrayZoneGate.EnsureCanContinue(story, version);
+        await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
         await ValidateManifestAsync(uow, p, ct);
         return (p, grant, story, version);
     }

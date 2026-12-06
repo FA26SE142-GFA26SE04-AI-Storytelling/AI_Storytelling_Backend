@@ -56,14 +56,19 @@ public sealed class MediaHttpResilienceTests
         Assert.Equal(2, calls);
     }
 
-    [Fact]
-    public async Task Circuit_breaker_opens_after_configured_429_or_503_failures()
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, true, true)]
+    [InlineData(HttpStatusCode.TooManyRequests, false, false)]
+    public async Task Circuit_breaker_respects_rate_limit_handling(
+        HttpStatusCode failureStatus, bool breakOnRateLimit, bool shouldOpen)
     {
         var calls = 0;
         var handler = new MockHandler((request, cancellationToken) =>
         {
             calls++;
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            return Task.FromResult(new HttpResponseMessage(calls <= 2 ? failureStatus : HttpStatusCode.OK));
         });
         var options = new MediaGenerationOptions
         {
@@ -74,14 +79,23 @@ public sealed class MediaHttpResilienceTests
                 DurationOfBreakSeconds = 10
             }
         };
-        var client = CreateClient(handler, options, 0, 1);
+        using var client = CreateClient(handler, options, 0, 1, breakOnRateLimit);
 
         using var first = await client.GetAsync("https://example.test/media");
         using var second = await client.GetAsync("https://example.test/media");
-        await Assert.ThrowsAsync<BrokenCircuitException>(() =>
-            client.GetAsync("https://example.test/media"));
-
-        Assert.Equal(2, calls);
+        Assert.Equal(failureStatus, first.StatusCode);
+        Assert.Equal(failureStatus, second.StatusCode);
+        if (shouldOpen)
+        {
+            await Assert.ThrowsAsync<BrokenCircuitException>(() => client.GetAsync("https://example.test/media"));
+            Assert.Equal(2, calls);
+        }
+        else
+        {
+            using var next = await client.GetAsync("https://example.test/media");
+            Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+            Assert.Equal(3, calls);
+        }
     }
 
     [Fact]
@@ -108,12 +122,13 @@ public sealed class MediaHttpResilienceTests
         HttpMessageHandler handler,
         MediaGenerationOptions options,
         int retryCount,
-        int delayMilliseconds)
+        int delayMilliseconds,
+        bool breakOnRateLimit = true)
     {
         var services = new ServiceCollection();
         var builder = services.AddHttpClient("resilience-test")
             .ConfigurePrimaryHttpMessageHandler(() => handler);
-        builder.AddMediaResiliencePipeline(options, retryCount, delayMilliseconds);
+        builder.AddMediaResiliencePipeline(options, retryCount, delayMilliseconds, breakOnRateLimit);
         return services.BuildServiceProvider().GetRequiredService<IHttpClientFactory>()
             .CreateClient("resilience-test");
     }

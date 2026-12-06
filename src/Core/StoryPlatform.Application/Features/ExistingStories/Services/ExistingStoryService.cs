@@ -193,7 +193,7 @@ public sealed class ExistingStoryService : IExistingStoryService
                     InputStatus = ToInputStatus(existingRequest.Status),
                     ReasonCode = existingRequest.ReasonCode,
                     FallbackMessage = existingRequest.FallbackMessage,
-                    CanProceed = existingRequest.Status == GenerationInputStatus.InputAccepted && !GrayZoneGate.IsBlocked(existingStory, existingVersion)
+                    CanProceed = existingRequest.Status == GenerationInputStatus.InputAccepted && !await GrayZoneGate.IsBlockedAsync(_unitOfWork, existingStory, existingVersion, cancellationToken)
                 };
             }
         }

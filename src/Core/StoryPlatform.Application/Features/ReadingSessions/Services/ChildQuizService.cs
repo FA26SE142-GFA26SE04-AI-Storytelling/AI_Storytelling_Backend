@@ -23,17 +23,33 @@ public class ChildQuizService : IChildQuizService
     {
         var context = await LoadAsync(childProfileId, sessionId, ct);
         var runs = QuizRunCalculator.Split(context.Attempts);
+        var audio = await LoadAudioAsync(context.Items, ct);
         return new QuizDto
         {
             SessionId = context.Session.Id,
             TotalQuestions = context.Items.Count,
             BestPercent = QuizRunCalculator.BestPercent(runs, context.Items.Count),
-            Questions = context.Items.Select(item => new QuizQuestionDto
+            Questions = context.Items.Select(item =>
             {
-                QuizItemId = item.Id,
-                Type = item.Type.ToString(),
-                Question = item.Question,
-                Choices = QuizRules.ParseChoices(item.Type, item.Choices).ToList()
+                var choices = QuizRules.ParseChoices(item.Type, item.Choices).ToList();
+                audio.TryGetValue((item.Id, QuizAudioParts.Question), out var question);
+                return new QuizQuestionDto
+                {
+                    QuizItemId = item.Id,
+                    Type = item.Type.ToString(),
+                    Question = item.Question,
+                    Choices = choices,
+                    QuestionAudioUrl = question?.Url,
+                    QuestionWordTimings = WordTimingsOf(question),
+                    ChoiceAudios = Enumerable.Range(0, choices.Count)
+                        .Where(index => audio.ContainsKey((item.Id, QuizAudioParts.ChoiceKey(index))))
+                        .Select(index => new QuizChoiceAudioDto
+                        {
+                            Index = index,
+                            AudioUrl = audio[(item.Id, QuizAudioParts.ChoiceKey(index))].Url!,
+                            WordTimings = WordTimingsOf(audio[(item.Id, QuizAudioParts.ChoiceKey(index))])
+                        }).ToList()
+                };
             }).ToList()
         };
     }
@@ -112,13 +128,16 @@ public class ChildQuizService : IChildQuizService
 
             var runs = QuizRunCalculator.Split(attempts);
             var current = runs.Count == 0 ? new QuizRun(0, 0) : runs[^1];
+            var shownCorrect = isDoubleTap ? last!.IsCorrect == true : isCorrect;
+            var feedbackKey = shownCorrect ? QuizAudioParts.Correct : QuizAudioParts.NotMatched;
+            (await LoadAudioAsync([item], ct)).TryGetValue((item.Id, feedbackKey), out var feedbackAudio);
             return new QuizAnswerResultDto
             {
                 QuizItemId = item.Id,
-                IsCorrect = isDoubleTap ? last!.IsCorrect == true : isCorrect,
-                Feedback = (isDoubleTap ? last!.IsCorrect == true : isCorrect)
-                    ? ChildQuizPolicy.CorrectFeedback
-                    : ChildQuizPolicy.NotMatchedFeedback,
+                IsCorrect = shownCorrect,
+                Feedback = shownCorrect ? ChildQuizPolicy.CorrectFeedback : ChildQuizPolicy.NotMatchedFeedback,
+                FeedbackAudioUrl = feedbackAudio?.Url,
+                FeedbackWordTimings = WordTimingsOf(feedbackAudio),
                 RunCompleted = context.Items.Count > 0 && current.Answered == context.Items.Count,
                 CurrentPercent = QuizRunCalculator.Percent(current.Correct, context.Items.Count),
                 BestPercent = QuizRunCalculator.BestPercent(runs, context.Items.Count),
@@ -149,6 +168,34 @@ public class ChildQuizService : IChildQuizService
             BestPercent = QuizRunCalculator.BestPercent(runs, total),
             RunCompleted = total > 0 && current.Answered == total
         };
+    }
+
+    private static string? WordTimingsOf(MediaAsset? asset) =>
+        string.IsNullOrWhiteSpace(asset?.WordTimings) ? null : asset.WordTimings;
+
+    /// <summary>Audio dùng được của các câu đố, theo (câu, đoạn). Bỏ audio cũ hơn lần sửa cuối của câu đố.</summary>
+    private async Task<Dictionary<(int ItemId, string Key), MediaAsset>> LoadAudioAsync(
+        IReadOnlyList<QuizItem> items, CancellationToken ct)
+    {
+        var ids = items.Where(item => item.ParentStoryPackageId == null).Select(item => item.Id).ToList();
+        var result = new Dictionary<(int, string), MediaAsset>();
+        if (ids.Count == 0) return result;
+
+        var itemsById = items.ToDictionary(item => item.Id);
+        var assets = await _unitOfWork.Repository<MediaAsset>().FindAsync(
+            asset => asset.QuizItemId != null && ids.Contains(asset.QuizItemId.Value) && asset.Type == MediaType.QuizAudio
+                     && asset.ParentStoryPackageId == null && asset.IsCurrent && !asset.IsDeleted
+                     && asset.Status == MediaStatus.Ready && asset.ValidationStatus == ValidationStatus.Passed,
+            cancellationToken: ct);
+        foreach (var asset in assets
+                     .Where(asset => !string.IsNullOrWhiteSpace(asset.Url) && asset.AudioPartKey != null
+                                     && QuizAudioParts.IsFresh(asset, itemsById[asset.QuizItemId!.Value]))
+                     .OrderBy(asset => asset.CompletedAt ?? asset.CreatedAt).ThenBy(asset => asset.Id))
+        {
+            result[(asset.QuizItemId!.Value, asset.AudioPartKey!)] = asset;
+        }
+
+        return result;
     }
 
     private sealed record QuizContext(ReadingSession Session, IReadOnlyList<QuizItem> Items, IReadOnlyList<QuizAttempt> Attempts);

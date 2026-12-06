@@ -47,6 +47,9 @@ public sealed class MediaGenerationWorker : BackgroundService
                     // Rảnh thì tạo bù audio câu hướng dẫn cho truyện cũ, mỗi vòng một câu.
                     if (!result.JobFound)
                         backfilled = await processor.BackfillListeningInstructionAudioAsync(stoppingToken);
+                    // Rảnh nữa thì tạo giọng đọc cho câu đố sau truyện, mỗi vòng một đoạn.
+                    if (!result.JobFound && !backfilled)
+                        backfilled = await processor.BackfillQuizAudioAsync(stoppingToken);
                     // Rảnh nữa thì định vị bù khung đồ vật (sửa tên, lần lỗi trước, truyện cũ).
                     if (!result.JobFound && !backfilled)
                         backfilled = await processor.BackfillListeningHotspotsAsync(stoppingToken);

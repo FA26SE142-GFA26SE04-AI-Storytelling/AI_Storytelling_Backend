@@ -238,17 +238,6 @@ public partial class RoadmapReviewService : IRoadmapReviewService
             });
         }
 
-        var combo = checks.Single(check => check.Code == RoadmapCheckCodes.ComboUnique);
-        if (!combo.Passed)
-        {
-            blockers.Add(new RoadmapReviewBlockerDto
-            {
-                Code = RoadmapReviewPolicy.BlockerCodes.ComboTaken,
-                Message = combo.Message + " Hãy chọn Yêu cầu sửa.",
-                RelatedRoadmapId = combo.RelatedRoadmapId
-            });
-        }
-
         return blockers;
     }
 

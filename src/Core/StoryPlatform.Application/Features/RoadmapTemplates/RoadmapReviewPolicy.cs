@@ -33,6 +33,5 @@ public static class RoadmapReviewPolicy
         public const string OwnRoadmap = "own_roadmap";
         public const string ChecklistIncomplete = "checklist_incomplete";
         public const string StoriesNotReady = "stories_not_ready";
-        public const string ComboTaken = "combo_taken";
     }
 }

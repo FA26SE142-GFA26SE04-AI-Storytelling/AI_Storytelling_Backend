@@ -74,7 +74,10 @@ public sealed class ListeningAudioPartsAge8Tests
     [InlineData(T.InferenceQuestion, null, "text", true)]
     [InlineData(T.InferenceQuestion, null, "prompt", true)]
     [InlineData(T.InferenceQuestion, null, "explanation", false)]
-    [InlineData(T.InferenceQuestion, 20, "text", false)]     // đáp án không cần mốc
+    [InlineData(T.InferenceQuestion, 20, "text", true)]      // đáp án dạng câu chữ cũng tô theo giọng đọc
+    [InlineData(T.Checkpoint, 20, "text", true)]
+    [InlineData(T.Checkpoint, 20, "feedback", false)]
+    [InlineData(T.WhoSaidIt, 20, "text", false)]             // tên nhân vật, không cần mốc
     [InlineData(T.SentenceBuilder, null, "sentence:2", true)]
     [InlineData(T.SentenceBuilder, 10, "text", false)]
     [InlineData(T.CauseEffect, 30, "chain", false)]

@@ -267,6 +267,8 @@ public class ReadingInteractionOptionDto
     public string? ImageUrl { get; set; }
     /// <summary>Audio đọc chữ trên thẻ.</summary>
     public string? AudioUrl { get; set; }
+    /// <summary>Mốc thời gian từng chữ của AudioUrl (cùng định dạng WordTimingsJson); null nếu audio chưa có mốc.</summary>
+    public string? WordTimings { get; set; }
     /// <summary>Phản hồi khi chọn thẻ này; chỉ Checkpoint và PicturePrediction.</summary>
     public string? Feedback { get; set; }
     public string? FeedbackAudioUrl { get; set; }

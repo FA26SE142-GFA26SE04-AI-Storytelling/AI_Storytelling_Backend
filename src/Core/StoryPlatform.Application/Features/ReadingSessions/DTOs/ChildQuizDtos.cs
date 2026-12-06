@@ -17,6 +17,19 @@ public class QuizQuestionDto
     public string Question { get; set; } = string.Empty;
     /// <summary>Rỗng với tự luận ngắn.</summary>
     public List<string> Choices { get; set; } = new();
+    /// <summary>Giọng đọc câu hỏi; null khi chưa tạo xong (ẩn nút nghe).</summary>
+    public string? QuestionAudioUrl { get; set; }
+    /// <summary>Mốc thời gian từng chữ của câu hỏi, cùng định dạng WordTimingsJson của đoạn truyện; null nếu không có.</summary>
+    public string? QuestionWordTimings { get; set; }
+    /// <summary>Giọng đọc từng đáp án. Chỉ có phần tử cho đáp án đã có audio; Index là vị trí trong Choices.</summary>
+    public List<QuizChoiceAudioDto> ChoiceAudios { get; set; } = new();
+}
+
+public class QuizChoiceAudioDto
+{
+    public int Index { get; set; }
+    public string AudioUrl { get; set; } = string.Empty;
+    public string? WordTimings { get; set; }
 }
 
 public class SubmitQuizAnswerRequestDto
@@ -35,6 +48,9 @@ public class QuizAnswerResultDto
     public bool IsCorrect { get; set; }
     /// <summary>Lời khen hoặc gợi ý nhẹ nhàng; không bao giờ nêu đáp án.</summary>
     public string Feedback { get; set; } = string.Empty;
+    /// <summary>Giọng đọc lời phản hồi; null khi chưa tạo xong.</summary>
+    public string? FeedbackAudioUrl { get; set; }
+    public string? FeedbackWordTimings { get; set; }
     /// <summary>Lần làm hiện tại đã trả lời hết các câu.</summary>
     public bool RunCompleted { get; set; }
     public decimal CurrentPercent { get; set; }

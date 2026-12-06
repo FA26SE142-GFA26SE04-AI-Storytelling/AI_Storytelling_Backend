@@ -93,7 +93,7 @@ public class RoadmapReviewServiceTests
         Assert.Equal(item.Id, result.ItemId);
         Assert.Equal(1, result.Roadmap.Id);
         Assert.Equal(new[] { 10, 11, 13 }, result.Stories.Select(story => story.StoryId));
-        Assert.Equal(11, result.Checks.Count);
+        Assert.Equal(10, result.Checks.Count);
         Assert.Equal(7, result.Roadmap.TargetAge);
         Assert.Equal(["Sequencing"], result.Roadmap.Skills.Select(skill => skill.Code));
         Assert.All(result.Stories, story => Assert.True(story.FocusReady));
@@ -120,11 +120,10 @@ public class RoadmapReviewServiceTests
     }
 
     [Fact]
-    public async Task GetPackageAsync_ShowsStoryComboAndOwnRoadmapBlockers()
+    public async Task GetPackageAsync_ShowsStoryAndOwnRoadmapBlockers()
     {
         var item = AddClaimedReview(creatorId: Reviewer);
         _h.Stories.Single(story => story.Id == 10).IsPublished = false;
-        _h.AddSkillReadyRoadmap(9, RoadmapTemplateStatus.Published, Submitter, categoryId: 6);
 
         var result = await _sut.GetPackageAsync(Reviewer, item.Id);
 
@@ -132,9 +131,6 @@ public class RoadmapReviewServiceTests
             blocker => blocker.Code == RoadmapReviewPolicy.BlockerCodes.OwnRoadmap);
         Assert.Contains(result.Blockers,
             blocker => blocker.Code == RoadmapReviewPolicy.BlockerCodes.StoriesNotReady);
-        Assert.Contains(result.Blockers,
-            blocker => blocker.Code == RoadmapReviewPolicy.BlockerCodes.ComboTaken
-                       && blocker.RelatedRoadmapId == 9);
     }
 
     [Fact]
@@ -242,7 +238,7 @@ public class RoadmapReviewServiceTests
     }
 
     [Fact]
-    public async Task ApproveAsync_RejectsIncompleteChecklistChangedStoryComboAndOwnRoadmap()
+    public async Task ApproveAsync_RejectsIncompleteChecklistChangedStoryAndOwnRoadmap()
     {
         var item = AddClaimedReview();
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.ApproveAsync(Reviewer, item.Id));
@@ -251,10 +247,6 @@ public class RoadmapReviewServiceTests
         _h.Stories.Single(story => story.Id == 10).IsPublished = false;
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.ApproveAsync(Reviewer, item.Id));
         _h.Stories.Single(story => story.Id == 10).IsPublished = true;
-
-        _h.AddSkillReadyRoadmap(9, RoadmapTemplateStatus.Published, Submitter, categoryId: 6);
-        await Assert.ThrowsAsync<BadRequestException>(() => _sut.ApproveAsync(Reviewer, item.Id));
-        _h.Roadmaps.RemoveAll(roadmap => roadmap.Id == 9);
 
         _h.Roadmaps.Single().CreatedByUserId = Reviewer;
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.ApproveAsync(Reviewer, item.Id));

@@ -62,7 +62,7 @@ public class RoadmapTemplateServiceTests
         Assert.Equal("6-8", result.AgeBand);
         Assert.True(result.IsMine);
         Assert.False(result.CanSubmit);
-        Assert.Equal(11, result.Checks.Count);
+        Assert.Equal(10, result.Checks.Count);
         _h.Audit.Verify(audit => audit.LogAsync(
             Moderator, "RoadmapTemplateCreated", nameof(ReadingRoadmap), roadmap.Id,
             null, It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -604,7 +604,7 @@ public class RoadmapTemplateServiceTests
 
         var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(Moderator, 1));
 
-        Assert.Contains("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: “Truyện 13”.", ex.Message);
+        Assert.Contains("Truyện không có tương tác của kỹ năng “Trình tự” cho bé 7 tuổi: “Truyện 13”.", ex.Message);
     }
 
     [Fact]

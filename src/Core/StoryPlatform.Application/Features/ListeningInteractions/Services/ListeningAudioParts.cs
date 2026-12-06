@@ -27,10 +27,20 @@ public static class ListeningAudioParts
     public static bool NeedsWordTimings(ListeningInteractionType type, int? optionId, string? partKey) =>
         partKey is not null && (optionId is null
             ? HighlightKeys.Contains(partKey) || partKey.StartsWith(Sentence + ":", StringComparison.Ordinal)
-            : type == ListeningInteractionType.AlternateReading && partKey == Text ||
-                type == ListeningInteractionType.LogicPuzzle && partKey == Text ||
+            : partKey == Text && OptionTextHighlightTypes.Contains(type) ||
                 type == ListeningInteractionType.ConsequenceChain && partKey == Feedback) ||
             type == ListeningInteractionType.ParallelTracks && partKey?.StartsWith("track:", StringComparison.Ordinal) == true;
+
+    /// <summary>Loại có đáp án/thẻ là câu chữ mà app tô theo giọng đọc (trả qua ReadingInteractionOptionDto, ReadingLineDto hoặc ReadingFactDto).</summary>
+    private static readonly HashSet<ListeningInteractionType> OptionTextHighlightTypes =
+    [
+        ListeningInteractionType.AlternateReading, ListeningInteractionType.LogicPuzzle,
+        ListeningInteractionType.Checkpoint, ListeningInteractionType.PicturePrediction, ListeningInteractionType.EventOrdering,
+        ListeningInteractionType.InferenceQuestion, ListeningInteractionType.SceneTitle, ListeningInteractionType.ThoughtBubble,
+        ListeningInteractionType.CharacterTrial, ListeningInteractionType.FindWrongDetail, ListeningInteractionType.StoryEditor,
+        ListeningInteractionType.WhatIf, ListeningInteractionType.CompareTable, ListeningInteractionType.ProblemPlan,
+        ListeningInteractionType.ConsequenceChain, ListeningInteractionType.ParallelTracks
+    ];
 
     public static string SentenceKey(int orderIndex) => orderIndex == 0 ? Sentence : $"sentence:{orderIndex + 1}";
 

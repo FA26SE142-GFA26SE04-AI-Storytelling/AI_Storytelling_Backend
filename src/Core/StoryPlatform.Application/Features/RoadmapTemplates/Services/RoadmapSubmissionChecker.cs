@@ -72,7 +72,6 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
                 cancellationToken: cancellationToken))
             .Select(skill => skill.SkillCode).Distinct().ToList();
         checks.AddRange(await CheckSkillsAsync(roadmap, items, codes, byId, cancellationToken));
-        checks.Add(await CheckComboAsync(roadmap, codes, cancellationToken));
         return checks;
     }
 
@@ -113,14 +112,39 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
         var allowed = RoadmapSkillCatalog.TypesFor(codes);
         var ready = await RoadmapInteractionReadiness.LoadAsync(
             _unitOfWork, items.Select(item => item.StoryId).ToList(), targetAge, cancellationToken);
-        var notReady = items
-            .Where(item => item.FocusInteractionType is not { } focus
-                           || !allowed.Contains(focus) || !ready[item.StoryId].Contains(focus))
+        var focusProblems = new List<string>();
+        var noFocus = items.Where(item => !item.FocusInteractionType.HasValue)
             .Select(item => item.StoryId).ToList();
-        result.Add(notReady.Count == 0
+        if (noFocus.Count > 0)
+        {
+            focusProblems.Add($"Chưa chọn tương tác trọng tâm cho truyện: {Names(noFocus, byId)}.");
+        }
+
+        var outsideSkills = items
+            .Where(item => item.FocusInteractionType is { } focus && !allowed.Contains(focus))
+            .Select(item => item.StoryId).ToList();
+        if (outsideSkills.Count > 0)
+        {
+            focusProblems.Add(
+                $"Tương tác trọng tâm đã chọn không thuộc kỹ năng nào của bộ: {Names(outsideSkills, byId)}.");
+        }
+
+        var missingBySkill = items
+            .Where(item => item.FocusInteractionType is { } focus
+                           && allowed.Contains(focus) && !ready[item.StoryId].Contains(focus))
+            .GroupBy(item => string.Join(", ", skills
+                .Where(skill => skill.InteractionTypes.Contains(item.FocusInteractionType!.Value))
+                .Select(skill => $"“{skill.Name}”")));
+        foreach (var group in missingBySkill)
+        {
+            focusProblems.Add(
+                $"Truyện không có tương tác của kỹ năng {group.Key} cho bé {targetAge} tuổi: "
+                + $"{Names(group.Select(item => item.StoryId), byId)}. Hãy đổi tương tác trọng tâm hoặc thay truyện.");
+        }
+
+        result.Add(focusProblems.Count == 0
             ? Pass(RoadmapCheckCodes.FocusReady, "Mọi truyện có tương tác trọng tâm dùng được.")
-            : Fail(RoadmapCheckCodes.FocusReady,
-                $"Truyện chưa có tương tác trọng tâm dùng được cho bé {targetAge} tuổi: {Names(notReady, byId)}."));
+            : Fail(RoadmapCheckCodes.FocusReady, string.Join(" ", focusProblems)));
 
         var focusTypes = items.Where(item => item.FocusInteractionType.HasValue)
             .Select(item => item.FocusInteractionType!.Value).ToList();
@@ -139,46 +163,6 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
             : new RoadmapCheck(RoadmapCheckCodes.EnoughEvidence, false,
                 $"Dữ liệu đánh giá ít: {string.Join(", ", thin.Select(skill => skill.Name))}.", IsWarning: true));
         return result;
-    }
-
-    /// <summary>Trùng khi có bộ công khai khác cùng tuổi đích và cùng tập kỹ năng (bộ mẫu cũ không tuổi không chặn).</summary>
-    private async Task<RoadmapCheck> CheckComboAsync(
-        ReadingRoadmap roadmap, IReadOnlyList<string> codes, CancellationToken cancellationToken)
-    {
-        const string ok = "Không có bộ công khai trùng tuổi và kỹ năng.";
-        if (roadmap.TargetAge is not int age)
-        {
-            return Pass(RoadmapCheckCodes.ComboUnique, ok);
-        }
-
-        var roadmapId = roadmap.Id;
-        var sourceId = roadmap.ClonedFromId ?? 0;
-        var others = await _unitOfWork.Repository<ReadingRoadmap>().FindAsync(
-            other => other.Id != roadmapId
-                     && other.Id != sourceId
-                     && !other.IsDeleted
-                     && other.Status == RoadmapTemplateStatus.Published
-                     && other.ArchivedAt == null
-                     && other.TargetAge == age,
-            cancellationToken: cancellationToken);
-        var otherIds = others.Select(other => other.Id).ToList();
-        var otherSkills = otherIds.Count == 0
-            ? new List<ReadingRoadmapSkill>()
-            : (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
-                skill => otherIds.Contains(skill.ReadingRoadmapId) && !skill.IsDeleted,
-                cancellationToken: cancellationToken)).ToList();
-        var mine = codes.ToHashSet();
-        var existing = others.OrderBy(other => other.Id).FirstOrDefault(other => otherSkills
-            .Where(skill => skill.ReadingRoadmapId == other.Id).Select(skill => skill.SkillCode)
-            .ToHashSet().SetEquals(mine));
-        return existing == null
-            ? Pass(RoadmapCheckCodes.ComboUnique, ok)
-            : new RoadmapCheck(
-                RoadmapCheckCodes.ComboUnique,
-                false,
-                $"Đã có bộ công khai cùng tuổi và cùng kỹ năng (bộ {existing.Id}). "
-                + "Hãy Nhân bản bộ đó thay vì tạo bộ mới.",
-                existing.Id);
     }
 
     private static RoadmapCheck Pass(string code, string message) => new(code, true, message);

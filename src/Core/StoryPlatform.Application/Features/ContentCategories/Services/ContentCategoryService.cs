@@ -162,9 +162,6 @@ public class ContentCategoryService : IContentCategoryService
         if (await _unitOfWork.Repository<SafetyPolicyCategory>().ExistsAsync(
                 link => link.ContentCategoryId == contentCategoryId, cancellationToken))
             usages.Add("chính sách an toàn của trẻ");
-        if (await _unitOfWork.Repository<WishCard>().ExistsAsync(
-                card => card.ContentCategoryId == contentCategoryId, cancellationToken))
-            usages.Add("thẻ điều ước");
         if (await _unitOfWork.Repository<ReadingRoadmapCategory>().ExistsAsync(
                 link => link.ContentCategoryId == contentCategoryId, cancellationToken))
             usages.Add("lộ trình đọc");

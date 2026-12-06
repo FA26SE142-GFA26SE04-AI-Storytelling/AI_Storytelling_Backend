@@ -27,8 +27,6 @@ public static class NotificationGroups
         NotificationType.RoadmapStoryAdded
             or NotificationType.RoadmapStoryRemoved
             or NotificationType.RoadmapCompleted
-            or NotificationType.StoryWishSubmitted
-            or NotificationType.StoryWishExpiring
             or NotificationType.StorySummarySent
             or NotificationType.ChildAgedUp
             or NotificationType.ChildAgeRangeExceeded => Children,

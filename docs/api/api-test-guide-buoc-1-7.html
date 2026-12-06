@@ -126,14 +126,13 @@
           <li>Tài khoản: <b>admin_demo</b> (id 1, Administrator) · <b>parent_demo1</b> (id 2, Owner bé 1 và 2) · <b>parent_demo2</b> (id 3, Owner bé 3, 4, 11) · <b>parent_demo3</b> (id 4, Owner bé 6) · <b>moderator_demo1</b> (id 11) · <b>moderator_demo2</b> (id 12) · <b>creator_demo</b> (id 13, ContentCreator). parent_demo4 bị khóa, parent_demo5 chưa kích hoạt.</li>
           <li>Bé đăng nhập bằng <span class="code">POST /api/v1/ChildAccessCredential/easylogin/login</span> với <span class="code">{ "secret": "demo-qr-child-01" }</span> (đổi 01 thành 02 … 12 theo Id bé). Bé 1, 3, 11 là 6-8 tuổi; bé 2, 4, 6, 8, 12 là 9-10 tuổi; bé 5, 9, 10 đang Draft.</li>
           <li>Truyện: 1, 3 (Ready, Manual, truyện riêng) · 2 (Draft, có report Pending) · 6, 10 (Ready, AI) · 9 (Archived) · <b>13, 14 là truyện Public Library đã công khai</b> (creator_demo) · 11 (Ready, chưa gửi duyệt) · 12 (Draft).</li>
-          <li>Thẻ ước gắn sẵn cho truyện Creator (đều 6-8): truyện 16 = 1 Chú mèo, 26 Mèo Mun, 16 Tình bạn, 25 Biết lắng nghe · truyện 13 = 7 Trường học, 13 Chia sẻ, 16 Tình bạn · truyện 14 = 10 Giúp bạn, 16 Tình bạn · truyện 17 (đã gỡ) = 4 Chú thỏ, 16 Tình bạn. Điều ước 4 (bé 1, Pending) có gợi ý truyện 16. Dùng để xem storyImpact khi duyệt gỡ / công khai lại (Bước 1, API claim).</li>
           <li>Mục hàng đợi: 21 = duyệt truyện 14 (Pending) · 3 và 11 = report Pending · 4 = report truyện 6 đã Escalate · 5 = duyệt bộ mẫu 3 (moderator_demo1 đang giữ) · 1 = vùng xám truyện 4. Seed còn vài mục CommunitySubmission cũ (7, 13, 14, 16, 25, 27): luồng phụ huynh nộp Community đã gỡ, các mục này chỉ là dữ liệu cũ, không còn API nào xử lý.</li>
           <li>Bộ mẫu: 1 và 5 Published · 2 và 6 Nháp · 3 Chờ duyệt · 4 Archived. Nhãn nội dung: 1 ANIMALS … 5 FRIENDSHIP … 7 VIOLENCE, 8 SCARY_CONTENT.</li>
           <li>Lộ trình bé 1: bước 1 Completed, 2 Open (truyện 3), 3 và 4 Waiting (truyện 6, 10). Bé 3: bước 5 Open (truyện 6).</li>
           <li><b>Lưu ý:</b> nhiều test làm đổi trạng thái (nhận mục, Approve, Archive…). Chạy theo thứ tự trong trang, hoặc nạp lại seed khi cần chạy lại.</li>
         </ul>
       </div>
-      <div class="note">Các bước theo bảng thứ tự của bạn: <b>1</b> nền tảng hàng đợi · <b>2</b> WF-L5A duyệt truyện Public Library · <b>3</b> WF-L5B vùng xám · <b>4</b> WF-L4E report và rà soát (kèm hệ quả Archive) · <b>5</b> (đã gỡ: luồng phụ huynh nộp truyện lên thư viện cộng đồng WF-L4F bị bỏ, chỉ Content Creator đăng truyện công khai ở Bước 2) · <b>6</b> WF-L5I bộ truyện mẫu · <b>7</b> Administrator mời tài khoản Moderator. <b>Bổ sung theo luồng Moderator (MO1–MO10):</b> Bước 3 có thêm API Clear / Block vùng xám (GrayZoneReviewController) và bước rubric vùng xám (MO8, AD1) · <b>8</b> hướng dẫn sáng tác (MO10) · <b>9</b> thẻ ước và gắn thẻ cho truyện (Luồng 3A) · thông báo cho Moderator ở Bước 1. Phụ lục cuối trang là lộ trình đọc của trẻ (WF-L4A). Nhãn <span class="tag edge">Chưa có</span> hoặc \"CHƯA CÓ API\" nghĩa là chức năng chưa được code.</div>
+      <div class="note">Các bước theo bảng thứ tự của bạn: <b>1</b> nền tảng hàng đợi · <b>2</b> WF-L5A duyệt truyện Public Library · <b>3</b> WF-L5B vùng xám · <b>4</b> WF-L4E report và rà soát (kèm hệ quả Archive) · <b>5</b> (đã gỡ: luồng phụ huynh nộp truyện lên thư viện cộng đồng WF-L4F bị bỏ, chỉ Content Creator đăng truyện công khai ở Bước 2) · <b>6</b> WF-L5I bộ truyện mẫu · <b>7</b> Administrator mời tài khoản Moderator. <b>Bổ sung theo luồng Moderator (MO1–MO10):</b> Bước 3 có thêm API Clear / Block vùng xám (GrayZoneReviewController) và bước rubric vùng xám (MO8, AD1) · <b>8</b> hướng dẫn sáng tác (MO10) · thông báo cho Moderator ở Bước 1. Phụ lục cuối trang là lộ trình đọc của trẻ (WF-L4A). Nhãn <span class="tag edge">Chưa có</span> hoặc \"CHƯA CÓ API\" nghĩa là chức năng chưa được code.</div>
       <div class="box" id="vars">
         <h3>Giá trị động (tự thay khi copy)</h3>
         <p class="sub" style="margin:0 0 8px">Các giá trị chỉ có sau khi gọi API (revisionToken, id mục vừa tạo…) được viết dạng <span class="code">&lt;TÊN&gt;</span> trong request. Nhập giá trị thật vào ô dưới đây; khung JSON và nút Copy sẽ tự thay. Giá trị mặc định đúng cho database vừa nạp seed (id kế tiếp sau dữ liệu seed). Lưu trong trình duyệt.</p>
@@ -212,27 +211,17 @@ const STEPS = [
       ["Kết quả", ["Chi tiết mục kèm claimExpiresAt (= ClaimedAt + 2 giờ), rowVersion, flags, checklist, reviewProgress, storyImpact."]],
       ["storyImpact — truyện đang được dùng ở đâu (chỉ mục PublicStoryRemoval / PublicStoryReview)", [
         "Loại mục khác (ContentReport, GrayZoneStory, RoadmapTemplateReview…) hoặc mục không có storyId → storyImpact = null.",
-        "wishCards: các thẻ ước đang gắn với truyện (wishCardId, group, label, source = Moderator / Ai, isActive), theo nhóm rồi thứ tự hiển thị.",
-        "wishCards[].otherPublishedStoryCount: số truyện Creator KHÁC đang công khai (Ready, chưa Archive), CÙNG nhóm tuổi với truyện này, còn mang thẻ đó. Truyện riêng của phụ huynh không tính. 0 = gỡ truyện này thì thẻ hết truyện để gợi ý cho bé nhóm tuổi đó.",
-        "pendingWishCount: số điều ước Pending / Accepted có truyện trong danh sách gợi ý (chỉ trả con số, không trả id bé / phụ huynh).",
         "activeRoadmapItemCount: số mục lộ trình của bé đang Waiting / Open chứa truyện (chỉ con số).",
-        "wishCardsNeedReview: chỉ true ở mục PublicStoryReview khi truyện từng công khai (PublishedAt có giá trị) và đang có ít nhất một thẻ — nhắc rà lại thẻ vì nội dung bản mới có thể đã đổi. Mục PublicStoryRemoval luôn false.",
         "Chỉ đọc: không đổi dữ liệu, không chặn quyết định, không ghi audit riêng."]],
       ["Lưu ý", ["Quá 2 giờ chưa quyết định thì tác vụ quét nền trả mục về Pending; lúc đó ai cũng nhận lại được. Trước khi quét chạy, mục vẫn là Claimed nên claim lại trả 409."]]
     ],
     ui: [
       "Khối \"Ảnh hưởng nếu gỡ truyện này\" (mục PublicStoryRemoval) — đặt ngay trên nút Đồng ý / Từ chối gỡ.",
-      "Mỗi thẻ: \"{label} · {Nhân vật | Nơi chốn | Thử thách | Bài học} · gắn bởi {Moderator | AI}\"; thẻ isActive = false thêm \"(thẻ đã ẩn)\".",
-      "otherPublishedStoryCount = 0 → nhãn cảnh báo: \"Gỡ xong, thẻ này không còn truyện nào cùng độ tuổi để gợi ý. Nên gắn thẻ cho một truyện khác.\"",
-      "otherPublishedStoryCount > 0 → \"Còn {n} truyện khác cùng độ tuổi mang thẻ này.\"",
-      "wishCards rỗng → \"Truyện chưa gắn thẻ ước nào.\"",
-      "pendingWishCount > 0 → \"{n} điều ước đang chờ có truyện này trong gợi ý. Gỡ xong, truyện biến khỏi gợi ý của các điều ước đó (hệ thống không tự bù truyện khác).\"",
       "activeRoadmapItemCount > 0 → \"{n} mục lộ trình của bé đang chờ / đang mở có truyện này. Mục đang chờ sẽ tự bị bỏ qua khi tới lượt.\"",
-      "pendingWishCount = 0 và activeRoadmapItemCount = 0 → \"Không có điều ước hay lộ trình nào đang dùng truyện này.\"",
-      "Mục PublicStoryReview có wishCardsNeedReview = true → banner: \"Truyện từng được công khai và đang gắn {số thẻ} thẻ ước. Nội dung có thể đã đổi — hãy rà lại thẻ trước khi duyệt.\" kèm nút \"Rà thẻ ước\" (GET /api/v1/moderation/stories/{storyId}/wish-cards).",
+      "activeRoadmapItemCount = 0 → \"Không có lộ trình nào đang dùng truyện này.\"",
       "Không khóa nút quyết định trong mọi trường hợp: đây chỉ là thông tin."
     ],
-    resp: '// Trích data khi claim mục gỡ truyện 16 trên DB mới seed (seed đã gắn thẻ và có điều ước 4 gợi ý truyện 16)\n{\n  "id": <NEW_ITEM_ID>,\n  "itemType": "PublicStoryRemoval",\n  "status": "Claimed",\n  "storyId": 16,\n  "rowVersion": 1,\n  "flags": "{\\"requestReason\\":\\"Tôi muốn viết lại truyện này\\"}",\n  "storyImpact": {\n    "wishCards": [\n      { "wishCardId": 1, "group": "Character", "label": "Chú mèo", "source": "Moderator", "isActive": true, "otherPublishedStoryCount": 0 },\n      { "wishCardId": 26, "group": "Character", "label": "Mèo Mun", "source": "Moderator", "isActive": true, "otherPublishedStoryCount": 0 },\n      { "wishCardId": 16, "group": "Lesson", "label": "Tình bạn", "source": "Moderator", "isActive": true, "otherPublishedStoryCount": 2 },\n      { "wishCardId": 25, "group": "Lesson", "label": "Biết lắng nghe", "source": "Moderator", "isActive": true, "otherPublishedStoryCount": 0 }\n    ],\n    "pendingWishCount": 1,\n    "activeRoadmapItemCount": 0,\n    "wishCardsNeedReview": false\n  }\n}',
+    resp: '// Trích data khi claim mục gỡ truyện 16 trên DB mới seed \n{\n  "id": <NEW_ITEM_ID>,\n  "itemType": "PublicStoryRemoval",\n  "status": "Claimed",\n  "storyId": 16,\n  "rowVersion": 1,\n  "flags": "{\\"requestReason\\":\\"Tôi muốn viết lại truyện này\\"}",\n  "storyImpact": {\n    "activeRoadmapItemCount": 0\n  }\n}',
     warn: "Claim chỉ nhận mục đang Pending. Seed có 2 mục Claimed mà lượt nhận đã quá 2 giờ ngay khi nạp: mục 1 (GrayZoneStory, nhận 4 giờ trước) và mục 5 (duyệt bộ mẫu 3, nhận 6 giờ trước). Muốn dùng hai mục này phải claim lại; nếu tác vụ quét (ModerationSweepWorker) chưa trả mục về Pending thì claim trả 409 \"Mục này đã có người nhận hoặc đã xử lý xong.\" — chờ lượt quét kế tiếp hoặc chạy UPDATE moderation_items SET \"Status\" = 'Pending', \"ClaimedByUserId\" = NULL, \"ClaimedAt\" = NULL WHERE \"Id\" = <id>; rồi claim lại.",
     body: null,
     tests: [
@@ -241,9 +230,7 @@ const STEPS = [
       ["neg","Người tạo mục tự nhận mục của mình","403 \"Bạn không thể duyệt nội dung do chính mình tạo hoặc nộp.\""],
       ["neg","itemId không tồn tại","404"],
       ["edge","Mục Claimed quá 2 giờ rồi nhận lại","409 cho tới khi tác vụ quét nền trả mục về Pending; sau đó claim lại được 200"],
-      ["ok","storyImpact: claim mục gỡ truyện 16 (DB mới seed)","200, storyImpact.wishCards theo thứ tự = [1 Chú mèo (0), 26 Mèo Mun (0), 16 Tình bạn (2), 25 Biết lắng nghe (0)] (số trong ngoặc = otherPublishedStoryCount), pendingWishCount = 1, activeRoadmapItemCount = 0, wishCardsNeedReview = false"],
-      ["ok","storyImpact: claim mục 21 (duyệt công khai truyện 14, DB mới seed)","200, storyImpact.wishCards = [10 Giúp bạn (0), 16 Tình bạn (2)], wishCardsNeedReview = true (truyện 14 đã có PublishedAt và đang có thẻ)"],
-      ["edge","storyImpact: gỡ hết thẻ của truyện 14 rồi claim mục 21","200, storyImpact.wishCards = [], wishCardsNeedReview = false"],
+      ["ok","storyImpact: claim mục gỡ truyện 16 (DB mới seed)","200, storyImpact.activeRoadmapItemCount = 0"],
       ["ok","storyImpact: claim mục report (không phải mục truyện Creator)","200, storyImpact = null"]
     ] },
   { m: "GET", p: "/api/v1/ModerationQueue/{itemId}", role: "Moderator, Administrator",
@@ -256,7 +243,7 @@ const STEPS = [
         "Lượt nhận chưa quá 2 giờ → nếu quá: 409 (kể cả khi tác vụ quét chưa kịp trả mục về hàng đợi)."]],
       ["Xử lý", ["Không đổi dữ liệu mục; mỗi lần mở ghi audit ModerationItemOpened."]],
       ["Kết quả", ["Thông tin chung của mục (như một dòng trong danh sách) cộng rowVersion, flags, checklist, reviewProgress dạng JSON thô, và storyImpact (giống phản hồi claim: chỉ có ở PublicStoryRemoval / PublicStoryReview, null với loại khác). Nội dung truyện để duyệt lấy qua API riêng của từng loại mục."]],
-      ["storyImpact khi mở lại", ["Tính lại tại thời điểm mở, nên phản ánh thẻ vừa gắn / gỡ sau lúc claim. Ý nghĩa từng trường và nội dung hiển thị: xem API claim ngay trên."]]
+      ["storyImpact khi mở lại", ["Tính lại tại thời điểm mở. Ý nghĩa từng trường và nội dung hiển thị: xem API claim ngay trên."]]
     ],
     warn: CLAIM_WARN("POST /api/v1/ModerationQueue/{itemId}/claim", OWN_DENIED, OWN_EXPIRED),
     body: null,
@@ -264,9 +251,8 @@ const STEPS = [
       ["ok","Người đang giữ mục mở chi tiết","200"],
       ["neg","Moderator khác mở mục đang do người khác giữ","403"],
       ["neg","itemId không tồn tại","404"],
-      ["ok","storyImpact: mở lại mục gỡ truyện 16 đã claim","200, storyImpact giống lúc claim"],
-      ["edge","storyImpact: gắn thêm thẻ cho truyện 16 rồi mở lại","200, wishCards có thêm thẻ vừa gắn (số liệu tính lại lúc mở)"]
-    ] },
+      ["ok","storyImpact: mở lại mục gỡ truyện 16 đã claim","200, storyImpact giống lúc claim"]
+          ] },
   { m: "POST", p: "/api/v1/ModerationQueue/review-views", role: "Moderator, Administrator",
     what: "\"Xem để rà soát\": ghi nhận quyền đọc tạm 2 giờ (ghi audit). KHÔNG còn bắt buộc: GET /PublishedContentReview/stories/{id} và /roadmaps/{id} mở được mà không cần gọi API này. sourceTab = \"published_content\" (cần storyId, storyVersionId tùy chọn, không có readingRoadmapId) hoặc \"roadmap_templates\" (chỉ cần readingRoadmapId). Không thay cho claim và không cho quyền quyết định.",
     detail: [
@@ -399,7 +385,7 @@ const STEPS = [
         "Tạo mục PublicStoryRemoval (ưu tiên Low, SLA 72 giờ) gắn phiên bản hiện hành, lưu lý do vào Flags.requestReason.",
         "Truyện vẫn công khai cho tới khi Moderator đồng ý. Ghi audit CreatorRemovalRequested."]],
       ["Kết quả", ["storyId, versionId, itemId (dùng cho Moderator claim và decision), status = Pending, revisionToken."]],
-      ["Phía Moderator", ["Khi Moderator claim / mở mục này, phản hồi có storyImpact: thẻ ước đang gắn với truyện, thẻ nào sẽ hết truyện để gợi ý, số điều ước và mục lộ trình đang dùng truyện (xem Bước 1, API claim)."]]
+      ["Phía Moderator", ["Khi Moderator claim / mở mục này, phản hồi có storyImpact: số mục lộ trình của bé đang dùng truyện (xem Bước 1, API claim)."]]
     ],
     body: '{ "reason": "Tôi muốn viết lại truyện này" }',
     tests: [
@@ -414,9 +400,7 @@ const STEPS = [
       ["Body", ["approve: true (đồng ý gỡ) hoặc false (từ chối); reason: bắt buộc, tối đa 2000 ký tự; rowVersion: lấy từ phản hồi claim."]],
       ["Trước khi quyết định: xem ảnh hưởng", [
         "Đọc data.storyImpact trong phản hồi claim (hoặc GET /api/v1/ModerationQueue/{itemId}).",
-        "Thẻ có otherPublishedStoryCount = 0: gỡ xong, bé cùng độ tuổi chọn thẻ đó sẽ không còn truyện gợi ý → nên gắn thẻ cho truyện khác (POST /api/v1/moderation/stories/{storyId}/wish-cards, Bước 9). Không bắt buộc, không chặn decision.",
-        "pendingWishCount / activeRoadmapItemCount > 0: truyện sẽ biến khỏi gợi ý của các điều ước đó và mục lộ trình đang chờ tự bị bỏ qua khi tới lượt; hệ thống không tự bù truyện khác.",
-        "Đồng ý gỡ KHÔNG xóa thẻ ước của truyện: thẻ giữ nguyên để dùng lại nếu truyện được công khai lại (lúc đó mục PublicStoryReview có wishCardsNeedReview = true)."]],
+        "activeRoadmapItemCount > 0: mục lộ trình đang chờ của truyện tự bị bỏ qua khi tới lượt; hệ thống không tự bù truyện khác."]],
       ["Hệ thống kiểm lần lượt", [
         "Mục tồn tại (404) và là PublicStoryRemoval → nếu không: 400 NOT_A_REMOVAL_REQUEST.",
         "Người gọi đang giữ mục, claim chưa quá 2 giờ (403 / 409, giống GET /ModerationQueue/{itemId}).",
@@ -438,8 +422,7 @@ const STEPS = [
       ["neg","itemId không phải mục gỡ (vd 22 hoặc 23 = PublicStoryReview đã duyệt trong seed)","400 NOT_A_REMOVAL_REQUEST"],
       ["neg","Chưa claim mục (hoặc mục do Moderator khác giữ)","403 \"Bạn chỉ được đọc mục đang do chính mình nhận.\""],
       ["neg","Đã claim nhưng rowVersion cũ","409 STALE_REMOVAL_DECISION"],
-      ["neg","Thiếu lý do","400 DECISION_REASON_REQUIRED"],
-      ["edge","Đồng ý gỡ dù storyImpact có thẻ otherPublishedStoryCount = 0","200, status = Approved (không bị chặn); GET /api/v1/moderation/stories/16/wish-cards vẫn còn đủ thẻ"]
+      ["neg","Thiếu lý do","400 DECISION_REASON_REQUIRED"]
     ] },
   { m: "POST", p: "/api/v1/PublicStorySubmission/submit", role: "ContentCreator",
     what: "Gửi một phiên bản truyện để duyệt công khai. Tạo mục kiểm duyệt trong hàng đợi.",
@@ -1959,148 +1942,6 @@ const STEPS = [
   ]
 },
 {
-  id: "b9", title: "Bước 9 — Thẻ ước và gắn thẻ cho truyện (Luồng 3A)",
-  desc: "Moderator quản lý bộ thẻ ước mà trẻ chọn ở màn hình \"Bé ước\" (nhóm Character, Place, Challenge, Lesson, Desire, Event, Ending) và gắn thẻ cho truyện để hệ thống gợi ý truyện khớp điều ước (tạm thay AI). Thẻ không xóa, chỉ ẩn / hiện; muốn đổi nhóm thì tạo thẻ mới rồi ẩn thẻ cũ.",
-  flow: ["GET danh sách thẻ (lọc nhóm, đang hiện / đã ẩn).", "POST tạo thẻ, PUT sửa nhãn / hình / âm thanh / độ tuổi / nhãn nội dung / thứ tự.", "PUT /{id}/active ẩn hoặc hiện lại thẻ; trẻ chỉ thấy thẻ đang hiện, đúng độ tuổi và không bị chặn bởi Safety Policy.", "Gắn thẻ cho truyện: GET / POST / DELETE /api/v1/moderation/stories/{storyId}/wish-cards (chỉ nhóm Character, Place, Challenge, Lesson)."],
-  apis: [
-  { m: "GET", p: "/api/v1/moderation/wish-cards?group=&isActive=&pageIndex=1&pageSize=20", role: "Moderator, Administrator",
-    what: "Danh sách thẻ có phân trang, kèm trạng thái hiện / ẩn. isActive để trống = cả hai.",
-    detail: [
-      ["Điều kiện gọi (chung cho mọi API Bước 9)", ["Token Moderator hoặc Administrator (kiểm ở controller); vai trò khác, kể cả token bé → 403."]],
-      ["Bộ lọc", [
-        "group: Character, Place, Challenge, Lesson, Desire, Event, Ending; giá trị khác → 400 \"Nhóm thẻ không hợp lệ.\"",
-        "isActive: true / false / bỏ trống (cả hai).",
-        "pageIndex nhỏ nhất 1; pageSize được kẹp 1 đến 100."]],
-      ["Kết quả", ["Mỗi thẻ: id, group, label, imageUrl, audioUrl, ageBand (null = mọi tuổi), contentCategoryId, sortOrder, isActive, createdAt. Sắp theo nhóm, rồi sortOrder, rồi id."]]
-    ],
-    body: null,
-    tests: [
-      ["ok","Lấy toàn bộ thẻ (seed 24 thẻ)","200, totalCount = 24"],
-      ["ok","Lọc group=Character","200, chỉ thẻ nhân vật (seed: 1–4)"],
-      ["ok","Lọc isActive=false","200, chỉ thẻ đã ẩn"],
-      ["neg","group lạ (ví dụ Monster)","400 Nhóm thẻ không hợp lệ"],
-      ["neg","Gọi bằng token User","403"],
-      ["neg","Gọi bằng token bé","403"]
-    ] },
-  { m: "GET", p: "/api/v1/moderation/wish-cards/{id}", role: "Moderator, Administrator",
-    what: "Chi tiết một thẻ.",
-    detail: [
-      ["Xử lý và kết quả", ["Trả một thẻ với cùng các trường như danh sách, kể cả thẻ đang ẩn. Không tồn tại hoặc đã xóa → 404."]]
-    ],
-    body: null,
-    tests: [
-      ["ok","Mở thẻ 1","200"],
-      ["neg","id không tồn tại","404"]
-    ] },
-  { m: "POST", p: "/api/v1/moderation/wish-cards", role: "Moderator, Administrator",
-    what: "Tạo thẻ. label bắt buộc ≤ 100 ký tự, không trùng tên trong cùng nhóm (không phân biệt hoa thường). imageUrl bắt buộc là URL http/https tuyệt đối; audioUrl tùy chọn cùng quy tắc. ageBand 6-8 / 9-10 hoặc trống (mọi tuổi). contentCategoryId phải là nhãn còn hoạt động. Ghi audit.",
-    detail: [
-      ["Hệ thống kiểm lần lượt", [
-        "group hợp lệ → nếu không: 400.",
-        "label (sau khi trim) không rỗng, tối đa 100 ký tự → nếu không: 400.",
-        "imageUrl bắt buộc, URL tuyệt đối http / https → nếu không: 400; audioUrl để trống được, nếu có thì cùng quy tắc.",
-        "ageBand: 6-8, 9-10 hoặc trống → giá trị khác: 400.",
-        "contentCategoryId (nếu có) là nhãn tồn tại và đang hoạt động → nếu không: 400.",
-        "Không trùng label trong cùng nhóm (không phân biệt hoa thường) → nếu trùng: 409. Khác nhóm thì được trùng."]],
-      ["Xử lý", ["Tạo thẻ đang hiện (isActive = true), ghi người tạo; ghi audit WishCardCreated."]],
-      ["Kết quả", ["201 với thẻ vừa tạo. Bé thấy thẻ ngay nếu đúng tuổi và không bị Safety Policy chặn nhãn."]]
-    ],
-    body: '{ "group": "Character", "label": "Chú voi con", "imageUrl": "https://cdn.example.com/wish-cards/voi-con.png", "audioUrl": null, "ageBand": "6-8", "contentCategoryId": 1, "sortOrder": 5 }',
-    tests: [
-      ["ok","Tạo thẻ hợp lệ","201, isActive = true"],
-      ["neg","group lạ","400 Nhóm thẻ không hợp lệ"],
-      ["neg","label rỗng hoặc dài hơn 100","400"],
-      ["neg","Trùng nhãn trong cùng nhóm (\"chu meo\" ở Character)","409 Đã có thẻ cùng tên trong nhóm này"],
-      ["ok","Cùng nhãn nhưng khác nhóm","201"],
-      ["neg","imageUrl thiếu hoặc không phải http/https","400"],
-      ["neg","audioUrl dạng ftp://","400"],
-      ["neg","ageBand = 3-5","400"],
-      ["neg","contentCategoryId không tồn tại hoặc đã tắt","400"]
-    ] },
-  { m: "PUT", p: "/api/v1/moderation/wish-cards/{id}", role: "Moderator, Administrator",
-    what: "Sửa thẻ. Không đổi nhóm và không đổi trạng thái hiện / ẩn ở API này.",
-    detail: [
-      ["Hệ thống kiểm", [
-        "Thẻ tồn tại → nếu không: 404.",
-        "Các trường kiểm như khi tạo (400); label không trùng thẻ khác cùng nhóm (409)."]],
-      ["Xử lý", [
-        "Ghi đè label, imageUrl, audioUrl, ageBand, contentCategoryId, sortOrder: gửi đủ các trường, trường bỏ trống (audioUrl, ageBand, contentCategoryId) sẽ bị xóa.",
-        "Ghi audit WishCardUpdated (trước / sau)."]],
-      ["Kết quả", ["Thẻ sau khi sửa."]]
-    ],
-    body: '{ "label": "Chú mèo tam thể", "imageUrl": "https://cdn.example.com/wish-cards/chu-meo.png", "audioUrl": "https://cdn.example.com/wish-cards/chu-meo.mp3", "ageBand": null, "contentCategoryId": 1, "sortOrder": 1 }',
-    tests: [
-      ["ok","Sửa nhãn và thêm âm thanh cho thẻ 1","200"],
-      ["neg","Đổi nhãn trùng thẻ khác cùng nhóm","409"],
-      ["neg","URL hình không hợp lệ","400"],
-      ["neg","id không tồn tại","404"]
-    ] },
-  { m: "PUT", p: "/api/v1/moderation/wish-cards/{id}/active", role: "Moderator, Administrator",
-    what: "Ẩn hoặc hiện lại thẻ. Ẩn chỉ bỏ thẻ khỏi lựa chọn mới của trẻ, không xóa điều ước / gợi ý đã có.",
-    detail: [
-      ["Xử lý", [
-        "Thẻ tồn tại → nếu không: 404.",
-        "isActive giống trạng thái hiện tại: trả 200 ngay, không ghi gì.",
-        "Khác: đổi trạng thái, ghi audit WishCardVisibilityChanged."]],
-      ["Ảnh hưởng", ["Thẻ ẩn không còn trong GET /api/v1/child/wish-cards. Các lần gắn thẻ cho truyện, điều ước và gợi ý cũ dùng thẻ này vẫn giữ nguyên."]]
-    ],
-    body: '{ "isActive": false }',
-    tests: [
-      ["ok","Ẩn thẻ 1","200, isActive = false; bé không còn thấy thẻ ở GET /api/v1/child/wish-cards"],
-      ["ok","Hiện lại thẻ 1","200, isActive = true"],
-      ["edge","Ẩn thẻ đang được gắn cho truyện","Gắn thẻ cũ vẫn giữ, điều ước cũ không mất"],
-      ["neg","id không tồn tại","404"]
-    ] },
-  { m: "GET", p: "/api/v1/moderation/stories/{storyId}/wish-cards", role: "Moderator, Administrator",
-    what: "Các thẻ đang gắn cho một truyện, kèm nguồn gắn (Moderator hoặc Ai).",
-    detail: [
-      ["Xử lý", ["Truyện tồn tại, chưa xóa → nếu không: 404. Truyện ở bất kỳ phạm vi / trạng thái nào đều xem được."]],
-      ["Kết quả", ["Mỗi dòng: storyId, wishCardId, group, label, source (Moderator hoặc Ai). Sắp theo nhóm, sortOrder, rồi Id thẻ. Truyện chưa gắn thẻ → danh sách rỗng."]]
-    ],
-    body: null,
-    tests: [
-      ["ok","Truyện 1 (seed)","200, 3 thẻ: 1, 5, 9, source = Moderator"],
-      ["ok","Truyện chưa gắn thẻ","200, danh sách rỗng"]
-    ] },
-  { m: "POST", p: "/api/v1/moderation/stories/{storyId}/wish-cards", role: "Moderator, Administrator",
-    what: "Gắn một thẻ cho truyện (nguồn Moderator, ghi audit). Gắn lại thẻ đã có trả về bản ghi cũ, không tạo trùng.",
-    detail: [
-      ["Hệ thống kiểm lần lượt", [
-        "Truyện tồn tại (404); thẻ tồn tại (404).",
-        "Thẻ thuộc nhóm Character, Place, Challenge hoặc Lesson → Desire / Event / Ending: 400.",
-        "Thẻ đang ẩn vẫn gắn được."]],
-      ["Xử lý", [
-        "Đã gắn rồi: trả bản ghi cũ (giữ nguồn cũ, kể cả Ai), không ghi audit.",
-        "Chưa gắn: tạo bản ghi nguồn Moderator, ghi audit WishCardMatchAdded."]],
-      ["Kết quả", ["storyId, wishCardId, group, label, source."]],
-      ["Dùng để làm gì", [
-        "Hệ thống gợi ý truyện cho điều ước của bé dựa trên các thẻ gắn ở đây (tạm thay cho AI).",
-        "Các thẻ này cũng hiện trong storyImpact khi Moderator duyệt gỡ / duyệt công khai lại truyện Creator (Bước 1, API claim). Khi storyImpact báo một thẻ có otherPublishedStoryCount = 0, dùng API này gắn thẻ đó cho một truyện Creator khác cùng độ tuổi đang công khai."]]
-    ],
-    body: '{ "wishCardId": 10 }',
-    tests: [
-      ["ok","Gắn thẻ Challenge 10 cho truyện 1","200, source = Moderator"],
-      ["edge","Gắn lại thẻ đã gắn","200, không tạo bản ghi trùng"],
-      ["neg","Thẻ nhóm Desire / Event / Ending (ví dụ 17)","400 Chỉ gắn được thẻ nhân vật, nơi chốn, thử thách hoặc bài học"],
-      ["neg","wishCardId không tồn tại","404"],
-      ["neg","storyId không tồn tại","404"]
-    ] },
-  { m: "DELETE", p: "/api/v1/moderation/stories/{storyId}/wish-cards/{wishCardId}", role: "Moderator, Administrator",
-    what: "Gỡ thẻ khỏi truyện (ghi audit).",
-    detail: [
-      ["Xử lý", [
-        "Tìm bản ghi gắn đúng truyện và thẻ; không có → 404 (không kiểm riêng truyện hay thẻ tồn tại).",
-        "Gỡ bản ghi (gỡ được cả bản ghi nguồn Ai), ghi audit WishCardMatchRemoved."]],
-      ["Kết quả", ["200 không kèm dữ liệu; truyện không còn được gợi ý theo thẻ đó."]]
-    ],
-    body: null,
-    tests: [
-      ["ok","Gỡ thẻ 9 khỏi truyện 1","200; GET danh sách còn 1 và 5"],
-      ["neg","Thẻ chưa gắn cho truyện","404"]
-    ] }
-  ]
-},
-{
   id: "pl", title: "Phụ lục — Lộ trình đọc của trẻ (WF-L4A)",
   desc: "Phụ huynh (hoặc người giám sát có quyền giao truyện) sắp xếp danh sách truyện bé sẽ đọc lần lượt. Lộ trình chia theo chặng: các truyện của chặng hiện tại cùng mở (Open), các chặng sau chờ (Waiting); mỗi chặng đọc xong thì chặng kế mở. Có thể chép cả bộ truyện mẫu về. Bé xem lộ trình của mình ở màn hình \"Bố mẹ chọn cho em\".",
   flow: ["Phụ huynh thêm truyện (một hoặc nhiều bé), hoặc xem trước rồi chép bộ truyện mẫu.", "Hệ thống bỏ qua truyện không hợp lệ với từng bé (chủ đề bị chặn, sai độ tuổi, quá dài) và báo lý do.", "Bé xem lộ trình, đọc các truyện đang mở của chặng hôm nay.", "Đọc xong cả chặng → các bước Completed, chặng kế mở, phụ huynh nhận thông báo khi hết lộ trình (cần luồng đọc gọi bộ ghi nhận hoàn thành, chưa nối)."],
@@ -2414,21 +2255,6 @@ const OVERRIDES = [
   ["draft/preview", "Thiếu giá trị", J({ revisionToken: "<REVISION_TOKEN>", guideId: "opening-9", values: { person: "An" } })],
   ["=/api/v1/moderation/authoring-guides/draft", "sourceVersionId không tồn tại", J({ sourceVersionId: 999999 })],
   ["=/api/v1/moderation/authoring-guides/draft", "Tạo nháp từ sourceVersionId", J({ sourceVersionId: "<GUIDE_VERSION_ID>" })],
-  // Bước 9: thẻ ước
-  ["=/api/v1/moderation/wish-cards", "group lạ", J({ group: "Monster", label: "Quái vật", imageUrl: "https://cdn.example.com/x.png", sortOrder: 1 })],
-  ["=/api/v1/moderation/wish-cards", "label rỗng", J({ group: "Character", label: "", imageUrl: "https://cdn.example.com/x.png", sortOrder: 1 })],
-  ["=/api/v1/moderation/wish-cards", "Trùng nhãn", J({ group: "Character", label: "chu meo", imageUrl: "https://cdn.example.com/x.png", sortOrder: 9 })],
-  ["=/api/v1/moderation/wish-cards", "khác nhóm", J({ group: "Place", label: "Chu meo", imageUrl: "https://cdn.example.com/x.png", sortOrder: 9 })],
-  ["=/api/v1/moderation/wish-cards", "imageUrl thiếu", J({ group: "Character", label: "Chú voi con", imageUrl: "voi-con.png", sortOrder: 5 })],
-  ["=/api/v1/moderation/wish-cards", "audioUrl dạng ftp", J({ group: "Character", label: "Chú voi con", imageUrl: "https://cdn.example.com/voi.png", audioUrl: "ftp://cdn.example.com/voi.mp3", sortOrder: 5 })],
-  ["=/api/v1/moderation/wish-cards", "ageBand = 3-5", J({ group: "Character", label: "Chú voi con", imageUrl: "https://cdn.example.com/voi.png", ageBand: "3-5", sortOrder: 5 })],
-  ["=/api/v1/moderation/wish-cards", "contentCategoryId không", J({ group: "Character", label: "Chú voi con", imageUrl: "https://cdn.example.com/voi.png", contentCategoryId: 999999, sortOrder: 5 })],
-  ["=/api/v1/moderation/wish-cards/{id}", "Đổi nhãn trùng", J({ label: "Chu tho", imageUrl: "https://cdn.example.com/wish-cards/chu-meo.png", sortOrder: 1 })],
-  ["=/api/v1/moderation/wish-cards/{id}", "URL hình không", J({ label: "Chu meo", imageUrl: "khong-phai-url", sortOrder: 1 })],
-  ["wish-cards/{id}/active", "Hiện lại", J({ isActive: true })],
-  ["=/api/v1/moderation/stories/{storyId}/wish-cards", "Gắn lại thẻ đã gắn", J({ wishCardId: 1 })],
-  ["=/api/v1/moderation/stories/{storyId}/wish-cards", "nhóm Desire", J({ wishCardId: 17 })],
-  ["=/api/v1/moderation/stories/{storyId}/wish-cards", "wishCardId không tồn tại", J({ wishCardId: 999999 })],
   // Bước 4: hệ quả Archive
   ["(kích hoạt qua)", "Copyright / Inappropriate", J({ archiveReason: "Copyright", reason: "Sao chép nội dung có bản quyền" })],
   ["ModerationQueue/{itemId}/claim", "Người tạo mục tự nhận", J({ storyId: 13, readingRoadmapId: null, reason: "Inappropriate", description: "Rà soát chủ động", attachmentUrl: null })],
@@ -2466,11 +2292,6 @@ const OVERRIDES = [
   ["draft/items/{guideId}", "Dùng revisionToken cũ", J({ revisionToken: STALE_TOKEN, purposes: ["free"], supportGroup: "opening", itemType: "template", title: "Mẫu mở đầu buổi sáng", instruction: "Điền chi tiết, xem trước rồi chủ động chèn vào bản thảo.", example: null, templateText: "Sáng nay, {{person}} thử {{activity}}.", placeholderDefinitions: ["person", "activity"], order: 31 })],
   ["draft/preview", "revisionToken cũ", J({ revisionToken: STALE_TOKEN, guideId: "opening-9", values: { person: "An", activity: "đạp xe" } })],
   ["draft/publish", "revisionToken cũ", J({ revisionToken: STALE_TOKEN })],
-  // Bước 9: thẻ ước
-  ["=/api/v1/moderation/wish-cards/{id}", "id không tồn tại", J({ label: "Không có", imageUrl: "https://cdn.example.com/x.png", sortOrder: 1 })],
-  ["wish-cards/{id}/active", "Ẩn thẻ đang được gắn", J({ isActive: false })],
-  ["wish-cards/{id}/active", "id không tồn tại", J({ isActive: false })],
-  ["=/api/v1/moderation/stories/{storyId}/wish-cards", "storyId không tồn tại", J({ wishCardId: 1 })],
   // Phụ lục: lộ trình của trẻ
   ["ChildRoadmap/{childProfileId}/order", "Thiếu hoặc thừa", J({ stages: [[12]] })],
   ["ChildRoadmap/{childProfileId}/order", "Có chặng rỗng", J({ stages: [[3, 4], []] })],
@@ -2631,15 +2452,6 @@ const SEEDAPI = [
   ["draft/preview", { as: "moderator_demo1", url: "POST /api/v1/moderation/authoring-guides/draft/preview", note: "revisionToken lấy từ ô Giá trị động." }],
   ["draft/publish", { as: "moderator_demo1", url: "POST /api/v1/moderation/authoring-guides/draft/publish", note: "admin_demo cũng phát hành được." }],
   ["=DELETE /api/v1/moderation/authoring-guides/draft?revisionToken=", { as: "moderator_demo1", url: "DELETE /api/v1/moderation/authoring-guides/draft?revisionToken=<REVISION_TOKEN>", note: "Chỉ khi đang có nháp." }],
-  // Bước 9
-  ["GET /api/v1/moderation/wish-cards?", { as: "moderator_demo1", url: "GET /api/v1/moderation/wish-cards?pageIndex=1&pageSize=50", note: "Seed 24 thẻ: Character 1–4, Place 5–8, Challenge 9–12, Lesson 13–16, Desire 17–19, Event 20–22, Ending 23–24. Thẻ 12 gắn nhãn SCARY_CONTENT (8)." }],
-  ["=GET /api/v1/moderation/wish-cards/{id}", { as: "moderator_demo1", url: "GET /api/v1/moderation/wish-cards/1", note: "Thẻ 1 = Chu meo (Character)." }],
-  ["=POST /api/v1/moderation/wish-cards", { as: "moderator_demo1", url: "POST /api/v1/moderation/wish-cards", note: "Nhãn đã có trong nhóm Character: Chu meo, Co be phi hanh gia, Chu rong nho, Chu tho." }],
-  ["=PUT /api/v1/moderation/wish-cards/{id}", { as: "moderator_demo1", url: "PUT /api/v1/moderation/wish-cards/1", note: "Thẻ 1." }],
-  ["wish-cards/{id}/active", { as: "moderator_demo1", url: "PUT /api/v1/moderation/wish-cards/1/active", note: "Kiểm phía bé bằng GET /api/v1/child/wish-cards với token bé 1." }],
-  ["=GET /api/v1/moderation/stories/{storyId}/wish-cards", { as: "moderator_demo1", url: "GET /api/v1/moderation/stories/1/wish-cards", note: "Seed: truyện 1 gắn thẻ 1, 5, 9; truyện 3 gắn thẻ 2, 7." }],
-  ["=POST /api/v1/moderation/stories/{storyId}/wish-cards", { as: "moderator_demo1", url: "POST /api/v1/moderation/stories/1/wish-cards", body: '{ "wishCardId": 10 }', note: "Thẻ 10 = Giup ban (Challenge)." }],
-  ["=DELETE /api/v1/moderation/stories/{storyId}/wish-cards/{wishCardId}", { as: "moderator_demo1", url: "DELETE /api/v1/moderation/stories/1/wish-cards/9", note: "Thẻ 9 đang gắn cho truyện 1." }],
   ["GET /api/v1/Notification", { as: "moderator_demo1", url: "GET /api/v1/Notification?group=moderation", note: "Thông báo kiểm duyệt của moderator_demo1." }],
   // Phụ lục
   ["=POST /api/v1/ChildRoadmap/stories", { as: "parent_demo1", url: "POST /api/v1/ChildRoadmap/stories", body: '{ "storyId": 13, "childProfileIds": [1], "position": "End", "expectedDays": 3, "note": "Đọc trước giờ ngủ" }', note: "parent_demo1 là Owner bé 1. Lộ trình bé 1 trong seed: 1 Completed, 2 Open (truyện 3), 3 và 4 Waiting (truyện 6, 10)." }],
@@ -2664,13 +2476,10 @@ function seedFor(api) {
 }
 // Dữ liệu riêng của từng test case khi khác với dữ liệu mặc định của API: [pathPart, namePart, text]
 const TESTDATA = [
-  ["ModerationQueue/{itemId}/claim", "claim mục gỡ truyện 16 (DB mới seed)", "Seed đã gắn cho truyện 16 các thẻ 1 Chú mèo, 26 Mèo Mun, 16 Tình bạn, 25 Biết lắng nghe; điều ước 4 (bé 1, Pending) có gợi ý truyện 16. Đăng nhập creator_demo: POST /api/v1/creator/stories/16/removal-requests với { \"reason\": \"Tôi muốn viết lại truyện này\" } → data.itemId (28 trên DB mới seed). Đăng nhập moderator_demo1: POST /api/v1/ModerationQueue/28/claim. Tình bạn còn truyện 13 và 14 (đang công khai, 6-8) nên đếm 2; truyện 17 cũng mang Tình bạn nhưng đã gỡ nên không tính. Chú mèo còn ở truyện 1 nhưng đó là truyện riêng của phụ huynh nên không tính → 0."],
-  ["ModerationQueue/{itemId}/claim", "claim mục 21 (duyệt công khai truyện 14, DB mới seed)", "Seed đã gắn thẻ 10 Giúp bạn, 16 Tình bạn cho truyện 14 và đặt PublishedAt cho truyện 14. moderator_demo1 POST /api/v1/ModerationQueue/21/claim (mục 21 = PublicStoryReview truyện 14)."],
-  ["ModerationQueue/{itemId}/claim", "gỡ hết thẻ của truyện 14", "moderator_demo1 DELETE /api/v1/moderation/stories/14/wish-cards/10 và DELETE /api/v1/moderation/stories/14/wish-cards/16, rồi POST /api/v1/ModerationQueue/21/claim (nếu đã claim từ test trước thì GET /api/v1/ModerationQueue/21)."],
+  ["ModerationQueue/{itemId}/claim", "claim mục gỡ truyện 16 (DB mới seed)", "Đăng nhập creator_demo: POST /api/v1/creator/stories/16/removal-requests với { \"reason\": \"Tôi muốn viết lại truyện này\" } → data.itemId (28 trên DB mới seed). Đăng nhập moderator_demo1: POST /api/v1/ModerationQueue/28/claim. storyImpact.activeRoadmapItemCount = 0."],
   ["ModerationQueue/{itemId}/claim", "claim mục report", "moderator_demo1 POST /api/v1/ModerationQueue/3/claim (mục 3 = report Pending)."],
   ["GET /api/v1/ModerationQueue/{itemId}", "mở lại mục gỡ truyện 16", "Sau test claim mục gỡ truyện 16: moderator_demo1 GET /api/v1/ModerationQueue/28."],
-  ["GET /api/v1/ModerationQueue/{itemId}", "gắn thêm thẻ cho truyện 16", "moderator_demo1 POST /api/v1/moderation/stories/16/wish-cards với { \"wishCardId\": 9 } rồi GET /api/v1/ModerationQueue/28: có thêm thẻ 9 Bị lạc đường (Challenge), otherPublishedStoryCount = 0."],
-  ["public-story-removals/{itemId}/decision", "dù storyImpact", "Mục gỡ truyện 16 (28 trên DB mới seed) đã claim bằng moderator_demo1, storyImpact có thẻ 1 Chú mèo, 26 Mèo Mun, 25 Biết lắng nghe với otherPublishedStoryCount = 0. Body approve = true, rowVersion lấy từ phản hồi claim."],
+  ["public-story-removals/{itemId}/decision", "dù storyImpact", "Mục gỡ truyện 16 (28 trên DB mới seed) đã claim bằng moderator_demo1, storyImpact.activeRoadmapItemCount = 0. Body approve = true, rowVersion lấy từ phản hồi claim."],
   ["ModerationQueue/{itemId}/claim", "Moderator 2 nhận lại", "Sau khi moderator_demo1 đã nhận mục 21: đăng nhập moderator_demo2, POST /api/v1/ModerationQueue/21/claim."],
   ["ModerationQueue/{itemId}/claim", "Người tạo mục tự nhận", "Đăng nhập moderator_demo1, POST /api/v1/PublishedContentReview/review-items (truyện 13) để tự tạo mục rồi tự claim mục đó."],
   ["ModerationQueue/{itemId}/claim", "itemId không tồn tại", "POST /api/v1/ModerationQueue/999999/claim."],
@@ -2727,9 +2536,6 @@ const TESTDATA = [
   ["GET /api/v1/moderation/authoring-guides/versions", "pageIndex=0", "GET /api/v1/moderation/authoring-guides/versions?pageIndex=0."],
   ["draft/publish", "Parent render mẫu", "Đăng nhập parent_demo1, POST /api/v1/authoring-guides/dialogue-1/render { \"values\": { \"person\": \"An\", \"words\": \"Chào\" }, \"catalogVersion\": \"parent-vi-1\" }."],
   ["/api/v1/Notification", "người khác", "Đăng nhập moderator_demo1, PUT /api/v1/Notification/11/read (thông báo 11 thuộc parent_demo1)."],
-  ["moderation/stories/{storyId}/wish-cards", "storyId không tồn tại", "POST /api/v1/moderation/stories/999999/wish-cards { \"wishCardId\": 1 }."],
-  ["moderation/stories/{storyId}/wish-cards/{wishCardId}", "Thẻ chưa gắn", "DELETE /api/v1/moderation/stories/1/wish-cards/24."],
-  ["GET /api/v1/moderation/stories/{storyId}/wish-cards", "Truyện chưa gắn thẻ", "GET /api/v1/moderation/stories/11/wish-cards (truyện Creator 11 chưa gắn thẻ; 13, 14, 16, 17 đã gắn sẵn trong seed)."],
   ["(dùng lại) /api/v1/ContentReportReview", "Moderator quyết định mục đã Escalate", "Đăng nhập moderator_demo1, POST /api/v1/ContentReportReview/4/archive (mục 4 đã Escalate)."],
   // Bước 1: thông báo
   ["/api/v1/Notification", "unread-count", "Đăng nhập moderator_demo1, GET /api/v1/Notification/unread-count."],
@@ -2779,14 +2585,6 @@ const TESTDATA = [
   ["DELETE /api/v1/moderation/authoring-guides/draft/items", "guideId không có", "Đăng nhập moderator_demo1, DELETE /api/v1/moderation/authoring-guides/draft/items/khong-ton-tai?revisionToken=<REVISION_TOKEN>."],
   ["DELETE /api/v1/moderation/authoring-guides/draft/items", "revisionToken cũ", "Đăng nhập moderator_demo1, DELETE /api/v1/moderation/authoring-guides/draft/items/opening-9?revisionToken=00000000000000000000000000000000."],
   ["=/api/v1/moderation/authoring-guides/draft?revisionToken=", "revisionToken cũ", "Đăng nhập moderator_demo1, DELETE /api/v1/moderation/authoring-guides/draft?revisionToken=00000000000000000000000000000000."],
-  // Bước 9: thẻ ước
-  ["GET /api/v1/moderation/wish-cards?", "Lọc group=Character", "Đăng nhập moderator_demo1, GET /api/v1/moderation/wish-cards?group=Character&pageIndex=1&pageSize=20."],
-  ["GET /api/v1/moderation/wish-cards?", "Lọc isActive=false", "Đăng nhập moderator_demo1, GET /api/v1/moderation/wish-cards?isActive=false&pageIndex=1&pageSize=20."],
-  ["GET /api/v1/moderation/wish-cards?", "group lạ", "Đăng nhập moderator_demo1, GET /api/v1/moderation/wish-cards?group=Monster."],
-  ["GET /api/v1/moderation/wish-cards/{id}", "id không tồn tại", "Đăng nhập moderator_demo1, GET /api/v1/moderation/wish-cards/999999."],
-  ["wish-cards/{id}/active", "Ẩn thẻ đang được gắn", "Đăng nhập moderator_demo1, PUT /api/v1/moderation/wish-cards/9/active (thẻ 9 đang gắn cho truyện 1), rồi GET /api/v1/moderation/stories/1/wish-cards."],
-  ["wish-cards/{id}/active", "id không tồn tại", "Đăng nhập moderator_demo1, PUT /api/v1/moderation/wish-cards/999999/active."],
-  ["PUT /api/v1/moderation/wish-cards/{id}", "id không tồn tại", "Đăng nhập moderator_demo1, PUT /api/v1/moderation/wish-cards/999999."],
   // Admin
   ["StaffAccount/invite", "Email đã thuộc", "{ \"role\": \"Moderator\", \"fullName\": \"Trần Thị Hoa\", \"email\": \"parent1@example.com\", \"expertise\": \"Giáo viên\" } (parent1@example.com là parent_demo1)."],
   ["StaffAccount/{userId}/deactivate", "userId không phải Moderator", "POST /api/v1/StaffAccount/2/deactivate (id 2 là parent_demo1)."],
@@ -2860,10 +2658,7 @@ const CONTROLLER_ROUTES = BASE_CONTROLLERS.map(n => ["/api/v1/" + n, n + "Contro
   ["/api/v1/moderation/authoring-guides", "AuthoringGuideManagementController"],
   ["/api/v1/moderation/gray-zone-stories", "GrayZoneReviewController"],
   ["/api/v1/moderation/rubrics", "ModerationRubricsController"],
-  ["/api/v1/moderation/wish-cards", "WishCardManagementController"],
-  ["/api/v1/moderation/stories/{}/wish-cards", "WishCardMatchManagementController"],
   ["/api/v1/authoring-guides", "AuthoringGuidesController"],
-  ["/api/v1/child/wish-cards", "ChildWishCardsController"]
 ]);
 function controllerFor(api) {
   const m = api.p.match(/\/api\/v1\/[^\s?]*/);

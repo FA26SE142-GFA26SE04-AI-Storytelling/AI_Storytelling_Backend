@@ -82,8 +82,6 @@ public sealed class ChildRoadmapHarness
     public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
     public readonly List<ReadingRoadmapCategory> RoadmapCategories = new();
     public readonly List<ContentCategory> Categories = new();
-    public readonly List<StoryWish> Wishes = new();
-    public readonly List<StoryWishSuggestion> WishSuggestions = new();
 
     public ChildRoadmapHarness()
     {
@@ -107,8 +105,6 @@ public sealed class ChildRoadmapHarness
         Back(RoadmapSkills);
         Back(RoadmapCategories);
         Back(Categories);
-        Back(Wishes);
-        Back(WishSuggestions);
 
         AddChild(Child, ChildProfileStatus.Active);
         AddChild(OtherChild, ChildProfileStatus.Active);

@@ -15,7 +15,7 @@ using Xunit.Abstractions;
 namespace StoryPlatform.IntegrationTests.Api;
 
 /// <summary>
-/// Luồng 1, 3, 4: mỗi hồ sơ trẻ, truyện gia đình, điều ước thuộc một phụ huynh; truyện Creator thuộc một Creator.
+/// Luồng 1, 3, 4: mỗi hồ sơ trẻ, truyện gia đình thuộc một phụ huynh; truyện Creator thuộc một Creator.
 /// Quét mọi endpoint phụ huynh / Creator có id tài nguyên trên route (lấy từ bảng route của ứng dụng thật) và gọi bằng
 /// tài khoản cùng role nhưng không phải chủ: không endpoint nào được trả thành công, endpoint đọc phải trả 403 hoặc 404.
 /// </summary>
@@ -33,12 +33,12 @@ public sealed class CrossOwnerAccessApiTests(ApiFactory factory, ITestOutputHelp
     private static readonly string[] OwnedGroups =
         [PermissionCatalog.ParentGroup, PermissionCatalog.SharedGroup, PermissionCatalog.CreatorGroup];
 
-    private sealed record Owned(int ChildId, int FamilyStoryId, int WishId, int CreatorStoryId);
+    private sealed record Owned(int ChildId, int FamilyStoryId, int CreatorStoryId);
 
     private sealed record Probe(string Method, string Template, string Permission, string Caller, string Url);
 
     [Fact]
-    public async Task NonOwner_never_succeeds_on_another_owners_child_story_or_wish()
+    public async Task NonOwner_never_succeeds_on_another_owners_child_story()
     {
         var owned = await SeedOwnerAAsync();
         var callers = new Dictionary<string, HttpClient>
@@ -51,7 +51,6 @@ public sealed class CrossOwnerAccessApiTests(ApiFactory factory, ITestOutputHelp
         Assert.Contains(probes, p => p.Template.Contains("childProfileId", StringComparison.Ordinal));
         Assert.Contains(probes, p => p.Template.Contains("parent/stories/{storyId", StringComparison.Ordinal));
         Assert.Contains(probes, p => p.Template.Contains("creator/stories/{storyId", StringComparison.Ordinal));
-        Assert.Contains(probes, p => p.Template.Contains("wishes/{wishId", StringComparison.Ordinal));
 
         var failures = new List<string>();
         foreach (var probe in probes)
@@ -99,7 +98,6 @@ public sealed class CrossOwnerAccessApiTests(ApiFactory factory, ITestOutputHelp
                     "childProfileId" or "childId" => owned.ChildId.ToString(),
                     "id" when IsChildController(template) => owned.ChildId.ToString(),
                     "storyId" => storyId.ToString(),
-                    "wishId" => owned.WishId.ToString(),
                     _ => MissingId.ToString(),
                 });
                 yield return new Probe(method, template, permission!, caller, url);
@@ -108,7 +106,7 @@ public sealed class CrossOwnerAccessApiTests(ApiFactory factory, ITestOutputHelp
     }
 
     private static bool IsOwnedResource(string name) =>
-        name is "childProfileId" or "childId" or "storyId" or "wishId" or "id";
+        name is "childProfileId" or "childId" or "storyId" or "id";
 
     private static bool IsChildController(string template) =>
         Regex.IsMatch(template, "^api/v1/(ChildProfile|LearningProfile|SafetyPolicy|ChildAccessCredential|ReadingSchedule)/",
@@ -122,20 +120,14 @@ public sealed class CrossOwnerAccessApiTests(ApiFactory factory, ITestOutputHelp
         var family = await ApiSeed.ParentStoryAsync(factory, parentA.Id, child.Id, StoryStatus.Ready);
         return await factory.WithDbAsync(async db =>
         {
-            var wish = new StoryWish
-            {
-                ChildProfileId = child.Id, Status = StoryWishStatus.Pending,
-                SubmittedAt = DateTime.UtcNow, PendingSince = DateTime.UtcNow,
-            };
             var creatorStory = new Story
             {
                 AuthorUserId = creatorA.Id, Scope = StoryScope.Creator, Source = StorySource.Manual,
                 Status = StoryStatus.Draft, Title = "Truyện của Creator A", Language = "vi", ReadingLevel = 2,
             };
-            db.StoryWishes.Add(wish);
             db.Stories.Add(creatorStory);
             await db.SaveChangesAsync();
-            return new Owned(child.Id, family.Id, wish.Id, creatorStory.Id);
+            return new Owned(child.Id, family.Id, creatorStory.Id);
         });
     }
 

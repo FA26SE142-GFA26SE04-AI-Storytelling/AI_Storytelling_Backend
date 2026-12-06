@@ -287,19 +287,6 @@ public static partial class UserFacingMessages
         ["GUIDE_ITEM_TYPE_INVALID"] = "Loại mục hướng dẫn chưa hợp lệ.",
         ["GUIDE_PURPOSE_INVALID"] = "Mục đích của hướng dẫn chưa hợp lệ.",
 
-        // Điều ước và thẻ điều ước
-        ["WISH_ALREADY_HANDLED"] = "Điều ước này đã được xử lý rồi.",
-        ["WISH_CHILD_MISMATCH"] = "Điều ước không thuộc về bé đang chọn.",
-        ["WISH_GENERATION_NOT_STARTED"] = "Truyện cho điều ước này chưa được bắt đầu tạo.",
-        ["WISH_GENERATION_REQUEST_INVALID"] = Invalid,
-        ["WISH_GENERATION_LINK_CONFLICT"] = "Điều ước này đã gắn với một truyện khác.",
-        ["WISH_REQUIRES_NEW_PARENT_STORY"] = "Điều ước này cần một truyện mới do phụ huynh tạo.",
-        ["WISH_STORY_NOT_SUGGESTED"] = "Truyện này không nằm trong danh sách gợi ý cho điều ước.",
-        ["WISH_CARD_CATALOG_TOO_LARGE"] = "Danh sách thẻ điều ước quá lớn.",
-        ["WISH_CARD_MAPPING_STALE"] = Stale,
-        ["WISH_CARD_REQUEST_INVALID"] = Invalid,
-        ["WISH_CARD_SOURCE_STALE"] = Stale,
-
         // Trợ lý viết của Creator
         ["EDITOR_CONTEXT_STALE"] = "Nội dung trong trình soạn thảo vừa thay đổi. Bạn thử lại với nội dung mới nhé.",
         ["TASK_REVISION_CONFLICT"] = Stale,

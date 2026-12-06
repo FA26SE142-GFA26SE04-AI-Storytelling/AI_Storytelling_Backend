@@ -24,7 +24,6 @@ public class SafetyPolicy : BaseEntity
     public virtual UserAccount? ConsentedByUser { get; set; }
     public decimal? SafetyScoreThreshold { get; set; }
     public decimal? ReadabilityScoreThreshold { get; set; }
-    public bool StoryWishesEnabled { get; set; } = true;
     public bool AllowInteractiveStories { get; set; } = true;
     public bool ChildCreationEnabled { get; set; } = true;
     public ChildCreationMode ChildCreationMode { get; set; } = ChildCreationMode.ReviewFirst;

@@ -29,7 +29,7 @@ public class ChildRoadmapItem : BaseEntity
     public int? SourceReadingRoadmapId { get; set; }
     public virtual ReadingRoadmap? SourceReadingRoadmap { get; set; }
 
-    /// <summary>Đăng ký lộ trình mẫu mà dòng này thuộc về; null với truyện thêm tay, điều ước hoặc bộ chép trước khi có đăng ký.</summary>
+    /// <summary>Đăng ký lộ trình mẫu mà dòng này thuộc về; null với truyện thêm tay hoặc bộ chép trước khi có đăng ký.</summary>
     public int? EnrollmentId { get; set; }
     public virtual ChildRoadmapEnrollment? Enrollment { get; set; }
 

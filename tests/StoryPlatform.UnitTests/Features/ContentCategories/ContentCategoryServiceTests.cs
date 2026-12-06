@@ -17,7 +17,6 @@ public class ContentCategoryServiceTests
     private readonly Mock<IUnitOfWork> _unitOfWork = new();
     private readonly List<StoryCategory> _storyCategories = new();
     private readonly List<SafetyPolicyCategory> _policyCategories = new();
-    private readonly List<WishCard> _wishCards = new();
     private readonly List<ReadingRoadmapCategory> _roadmaps = new();
     private readonly List<ModerationItem> _moderationItems = new();
     private readonly ContentCategoryService _sut;
@@ -27,7 +26,6 @@ public class ContentCategoryServiceTests
         _unitOfWork.Setup(work => work.Repository<ContentCategory>()).Returns(_repository.Object);
         WireInMemory(_storyCategories);
         WireInMemory(_policyCategories);
-        WireInMemory(_wishCards);
         WireInMemory(_roadmaps);
         WireInMemory(_moderationItems);
         _sut = new ContentCategoryService(_unitOfWork.Object);
@@ -132,7 +130,6 @@ public class ContentCategoryServiceTests
     [Theory]
     [InlineData("story", "truyện")]
     [InlineData("policy", "chính sách an toàn")]
-    [InlineData("wish", "thẻ điều ước")]
     [InlineData("roadmap", "lộ trình đọc")]
     [InlineData("proposal", "hồ sơ gửi duyệt")]
     public async Task DeleteAsync_InUse_ThrowsConflictWithoutDeleting(string source, string expectedUsage)
@@ -144,7 +141,6 @@ public class ContentCategoryServiceTests
         {
             case "story": _storyCategories.Add(new StoryCategory { StoryId = 3, ContentCategoryId = 1 }); break;
             case "policy": _policyCategories.Add(new SafetyPolicyCategory { SafetyPolicyId = 2, ContentCategoryId = 1 }); break;
-            case "wish": _wishCards.Add(new WishCard { Id = 4, ContentCategoryId = 1 }); break;
             case "roadmap": _roadmaps.Add(new ReadingRoadmapCategory { Id = 5, ReadingRoadmapId = 5, ContentCategoryId = 1 }); break;
             case "proposal": _moderationItems.Add(new ModerationItem { Id = 6, ProposedContentCategoryIds = "[1,7]" }); break;
         }
@@ -164,7 +160,6 @@ public class ContentCategoryServiceTests
         _repository.Setup(repository => repository.GetByIdAsync(1, It.IsAny<CancellationToken>()))
             .ReturnsAsync(category);
         _storyCategories.Add(new StoryCategory { StoryId = 3, ContentCategoryId = 2 });
-        _wishCards.Add(new WishCard { Id = 4, ContentCategoryId = null });
         _roadmaps.Add(new ReadingRoadmapCategory { Id = 5, ReadingRoadmapId = 5, ContentCategoryId = 2 });
         _moderationItems.Add(new ModerationItem { Id = 6, ProposedContentCategoryIds = "[11,21]" });
         _moderationItems.Add(new ModerationItem { Id = 7, ProposedContentCategoryIds = "not-json" });

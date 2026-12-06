@@ -25,10 +25,6 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<LearningProfile> LearningProfiles => Set<LearningProfile>();
     public DbSet<LearningProfileTopic> LearningProfileTopics => Set<LearningProfileTopic>();
     public DbSet<ContentCategory> ContentCategories => Set<ContentCategory>();
-    public DbSet<WishCard> WishCards => Set<WishCard>();
-    public DbSet<StoryWishCardMatch> StoryWishCardMatches => Set<StoryWishCardMatch>();
-    public DbSet<StoryWishSuggestion> StoryWishSuggestions => Set<StoryWishSuggestion>();
-    public DbSet<StoryWish> StoryWishes => Set<StoryWish>();
     public DbSet<StorySummary> StorySummaries => Set<StorySummary>();
     public DbSet<StorySummaryFlag> StorySummaryFlags => Set<StorySummaryFlag>();
     public DbSet<ReadAloudRecording> ReadAloudRecordings => Set<ReadAloudRecording>();

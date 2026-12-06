@@ -181,7 +181,7 @@ public sealed class StoryTrashExpirationService(
 
     private async Task<bool> HasRetainedReferencesAsync(int storyId, CancellationToken ct)
     {
-        // These rows belong to event, reading, or wish history and may still have restricted foreign keys
+        // These rows belong to event or reading history and may still have restricted foreign keys
         // after a soft delete. Preserve the draft as a hidden record whenever that history refers to it.
         return await HasReference<EventSubmission>(x => x.StoryId == storyId || x.SimilarityReferenceStoryId == storyId)
             || await HasReference<EventStory>(x => x.StoryId == storyId)
@@ -195,10 +195,7 @@ public sealed class StoryTrashExpirationService(
             || await HasReference<ContentReport>(x => x.StoryId == storyId)
             || await HasReference<StoryRating>(x => x.StoryId == storyId)
             || await HasReference<ParentStoryOperation>(x => x.StoryId == storyId)
-            || await HasReference<ParentStoryPackage>(x => x.StoryId == storyId)
-            || await HasReference<StoryWishSuggestion>(x => x.StoryId == storyId)
-            || await HasReference<StoryWishCardMatch>(x => x.StoryId == storyId)
-            || await HasReference<StoryWish>(x => x.FulfilledStoryId == storyId || x.GeneratedStoryId == storyId);
+            || await HasReference<ParentStoryPackage>(x => x.StoryId == storyId);
 
         async Task<bool> HasReference<T>(System.Linq.Expressions.Expression<Func<T, bool>> predicate) where T : class
         {

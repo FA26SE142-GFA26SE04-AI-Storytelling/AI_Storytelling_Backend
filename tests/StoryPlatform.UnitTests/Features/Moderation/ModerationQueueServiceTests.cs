@@ -606,15 +606,15 @@ public class ModerationQueueServiceTests
         new(_unitOfWorkMock.Object, _auditLogWriterMock.Object, reader.Object);
 
     [Theory]
-    [InlineData(ModerationItemType.PublicStoryRemoval, false)]
-    [InlineData(ModerationItemType.PublicStoryReview, true)]
-    public async Task ClaimAsync_StoryItem_ReturnsStoryImpact(ModerationItemType type, bool checkRepublish)
+    [InlineData(ModerationItemType.PublicStoryRemoval)]
+    [InlineData(ModerationItemType.PublicStoryReview)]
+    public async Task ClaimAsync_StoryItem_ReturnsStoryImpact(ModerationItemType type)
     {
         var item = PendingItem(); item.ItemType = type;
         ReturnItem(item);
-        var impact = new StoryImpactDto { PendingWishCount = 2 };
+        var impact = new StoryImpactDto { ActiveRoadmapItemCount = 2 };
         var reader = new Mock<IStoryUsageImpactReader>();
-        reader.Setup(r => r.ReadAsync(2, checkRepublish, It.IsAny<CancellationToken>())).ReturnsAsync(impact);
+        reader.Setup(r => r.ReadAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(impact);
 
         var result = await WithImpact(reader).ClaimAsync(_moderatorA.Id, item.Id);
 
@@ -629,7 +629,7 @@ public class ModerationQueueServiceTests
         ReturnItem(item);
         var impact = new StoryImpactDto { ActiveRoadmapItemCount = 1 };
         var reader = new Mock<IStoryUsageImpactReader>();
-        reader.Setup(r => r.ReadAsync(2, false, It.IsAny<CancellationToken>())).ReturnsAsync(impact);
+        reader.Setup(r => r.ReadAsync(2, It.IsAny<CancellationToken>())).ReturnsAsync(impact);
 
         var result = await WithImpact(reader).OpenAsync(_moderatorA.Id, item.Id);
 

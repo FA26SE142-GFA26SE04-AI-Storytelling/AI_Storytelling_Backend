@@ -85,7 +85,6 @@ Enum ChildRoadmapEnrollmentStatus {
 Enum ChildRoadmapItemSource {
   Manual
   TemplateCopy
-  Wish
 }
 
 Enum ChildRoadmapItemStatus {
@@ -380,8 +379,6 @@ Enum NotificationType {
   RoadmapStoryAdded
   RoadmapStoryRemoved
   RoadmapCompleted
-  StoryWishSubmitted
-  StoryWishExpiring
   StorySummarySent
   SubscriptionExpiring
   StoryRatingPublished
@@ -550,21 +547,6 @@ Enum StoryStatus {
   MediaReview
 }
 
-Enum StoryWishKind {
-  Wish
-  Creation
-}
-
-Enum StoryWishStatus {
-  Draft
-  Pending
-  Accepted
-  Fulfilled
-  Declined
-  Expired
-  Cancelled
-}
-
 Enum SubscriptionStatus {
   Scheduled
   Active
@@ -646,21 +628,6 @@ Enum VersionReviewStatus {
   Approved
   ChangesRequested
   Rejected
-}
-
-Enum WishCardGroup {
-  Character
-  Place
-  Challenge
-  Lesson
-  Desire
-  Event
-  Ending
-}
-
-Enum WishCardMatchSource {
-  Ai
-  Moderator
 }
 
 Table achievements {
@@ -2048,7 +2015,6 @@ Table safety_policies {
   RewardsEnabled boolean [not null]
   SafetyScoreThreshold decimal(5,2)
   StoryLengthTarget int
-  StoryWishesEnabled boolean [not null]
   UpdatedAt timestamptz
   VoiceAnswersEnabled boolean [not null]
   VoiceConsentAt timestamptz
@@ -2541,76 +2507,6 @@ Table story_vocabulary {
   }
 }
 
-Table story_wish_card_matches {
-  CreatedAt timestamptz [not null]
-  CreatedByUserId int
-  Id int [pk, not null, increment]
-  IsDeleted boolean [not null]
-  Source WishCardMatchSource [not null, note: 'EF PostgreSQL type: character varying(20)']
-  StoryId int [not null]
-  UpdatedAt timestamptz
-  WishCardId int [not null]
-  Indexes {
-    WishCardId
-    (StoryId, WishCardId) [unique]
-  }
-}
-
-Table story_wish_suggestions {
-  CommunitySubmissionId int
-  CreatedAt timestamptz [not null]
-  Id int [pk, not null, increment]
-  IsDeleted boolean [not null]
-  MatchedCardIds varchar(100) [not null]
-  Rank int [not null]
-  Score int [not null]
-  StoryId int [not null]
-  StoryWishId int [not null]
-  UpdatedAt timestamptz
-  Indexes {
-    StoryId
-    (StoryWishId, Rank) [unique]
-    (StoryWishId, StoryId) [unique]
-  }
-}
-
-Table story_wishes {
-  ChallengeCardId int
-  CharacterCardId int
-  ChildProfileId int [not null]
-  CreatedAt timestamptz [not null]
-  DeclineReason varchar(500)
-  ExpiryWarnedAt timestamptz
-  FulfilledStoryId int
-  FulfilledWithExistingStory boolean [not null]
-  GeneratedStoryId int
-  GenerationRequestId int
-  Id int [pk, not null, increment]
-  IsDeleted boolean [not null]
-  Kind StoryWishKind [not null, note: 'EF PostgreSQL type: character varying(20)']
-  LessonCardId int
-  LessonLeftToParent boolean [not null]
-  PendingSince timestamptz
-  PlaceCardId int
-  ResolutionNote varchar(50)
-  ResolvedAt timestamptz
-  ResolvedByUserId int
-  Status StoryWishStatus [not null, note: 'EF PostgreSQL type: character varying(20)']
-  SubmittedAt timestamptz
-  UpdatedAt timestamptz
-  Indexes {
-    ChallengeCardId
-    CharacterCardId
-    ChildProfileId [unique, note: '"Status" = \'Draft\' AND "IsDeleted" = false']
-    FulfilledStoryId
-    GeneratedStoryId
-    LessonCardId
-    PlaceCardId
-    (Status, PendingSince)
-    (ChildProfileId, Status, SubmittedAt)
-  }
-}
-
 Table subscription_plans {
   AiCredits int [not null]
   Audience PlanAudience [not null, note: 'EF PostgreSQL type: character varying(20)']
@@ -2735,26 +2631,6 @@ Table vocabulary_notebook_entries {
   Indexes {
     StoryVocabularyId
     (ChildProfileId, StoryVocabularyId) [unique]
-  }
-}
-
-Table wish_cards {
-  AgeBand AgeBand [note: 'EF PostgreSQL type: character varying(30)']
-  AudioUrl varchar(500)
-  ContentCategoryId int
-  CreatedAt timestamptz [not null]
-  CreatedByUserId int
-  Group WishCardGroup [not null, note: 'EF PostgreSQL type: character varying(30)']
-  Id int [pk, not null, increment]
-  ImageUrl varchar(500) [not null]
-  IsActive boolean [not null]
-  IsDeleted boolean [not null]
-  Label varchar(100) [not null]
-  SortOrder int [not null]
-  UpdatedAt timestamptz
-  Indexes {
-    ContentCategoryId
-    (Group, IsActive, SortOrder)
   }
 }
 
@@ -2968,17 +2844,6 @@ Ref: story_versions.RestoredFromVersionId > story_versions.Id
 Ref: story_versions.StoryId > stories.Id
 Ref: story_vocabulary.ParentStoryPackageId > parent_story_packages.Id
 Ref: story_vocabulary.StoryVersionId > story_versions.Id
-Ref: story_wish_card_matches.StoryId > stories.Id
-Ref: story_wish_card_matches.WishCardId > wish_cards.Id
-Ref: story_wish_suggestions.StoryId > stories.Id
-Ref: story_wish_suggestions.StoryWishId > story_wishes.Id
-Ref: story_wishes.ChallengeCardId > wish_cards.Id
-Ref: story_wishes.CharacterCardId > wish_cards.Id
-Ref: story_wishes.ChildProfileId > child_profiles.Id
-Ref: story_wishes.FulfilledStoryId > stories.Id
-Ref: story_wishes.GeneratedStoryId > stories.Id
-Ref: story_wishes.LessonCardId > wish_cards.Id
-Ref: story_wishes.PlaceCardId > wish_cards.Id
 Ref: telemetry_logs.ReadingSessionId > reading_sessions.Id
 Ref: token_quota_configs.UserId > user_accounts.Id
 Ref: user_accounts.RoleId > roles.Id
@@ -2987,4 +2852,3 @@ Ref: user_subscriptions.PlanId > subscription_plans.Id
 Ref: user_subscriptions.UserId > user_accounts.Id
 Ref: vocabulary_notebook_entries.ChildProfileId > child_profiles.Id
 Ref: vocabulary_notebook_entries.StoryVocabularyId > story_vocabulary.Id
-Ref: wish_cards.ContentCategoryId > content_categories.Id

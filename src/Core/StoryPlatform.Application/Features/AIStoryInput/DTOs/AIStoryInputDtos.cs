@@ -7,6 +7,8 @@ public sealed class AIStoryInputContextDto
     public int ChildProfileId { get; init; }
     public string ChildNickname { get; init; } = string.Empty;
     public string AgeBand { get; init; } = string.Empty;
+    /// <summary>Tuổi chính xác của bé (theo hồ sơ); null khi hồ sơ chưa có ngày sinh.</summary>
+    public int? Age { get; init; }
     public int ReadingLevel { get; init; }
     public string DefaultVocabularyLevel { get; init; } = string.Empty;
     public IReadOnlyList<string> AvailableVocabularyLevels { get; init; } = [];

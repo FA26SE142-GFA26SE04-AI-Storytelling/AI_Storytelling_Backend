@@ -202,6 +202,19 @@ public class PublicStoryReviewServiceTests
         Assert.Equal("LifeValue", package.Story.Labels.Single().Group);
     }
 
+    [Theory]
+    [InlineData(7, 7)]
+    [InlineData(null, null)]
+    public async Task GetPackageAsync_ReportsThePinnedAgeAlongsideTheAgeBand(int? pinned, int? expected)
+    {
+        _h.Stories.Single(x => x.Id == PublicStoryReviewHarness.StoryId).ListeningTargetAge = pinned;
+
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+
+        Assert.Equal(expected, package.Story.Age);
+        Assert.Equal("6-8", package.Story.AgeBand);
+    }
+
     [Fact]
     public async Task GetPackageAsync_IncludesSubmitterIdentityWithoutEmail_SubmittedAt_AndSubmittedVersionTitle()
     {

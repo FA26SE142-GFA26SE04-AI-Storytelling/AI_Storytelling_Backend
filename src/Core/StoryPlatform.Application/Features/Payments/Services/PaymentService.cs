@@ -19,7 +19,7 @@ public class PaymentService : IPaymentService
 {
     private static readonly TimeSpan TransactionTtl = TimeSpan.FromMinutes(15);
 
-    private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Add-on.";
+    private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAuditLogWriter _auditLogWriter;
@@ -143,7 +143,7 @@ public class PaymentService : IPaymentService
         {
             throw new ConflictException(plan.PlanType switch
             {
-                PlanType.AddOn => "Bạn đang có một giao dịch Add-on chờ thanh toán. Hãy hoàn tất hoặc chờ giao dịch đó hết hạn.",
+                PlanType.AddOn => "Bạn đang có một giao dịch Gói bổ sung chờ thanh toán. Hãy hoàn tất hoặc chờ giao dịch đó hết hạn.",
                 PlanType.CreatorPack => "Bạn đang có một giao dịch Gói nhà sáng tạo chờ thanh toán. Hãy hoàn tất hoặc chờ giao dịch đó hết hạn.",
                 _ => "Bạn đang có một giao dịch gói chờ thanh toán. Hãy hoàn tất hoặc chờ giao dịch đó hết hạn."
             });

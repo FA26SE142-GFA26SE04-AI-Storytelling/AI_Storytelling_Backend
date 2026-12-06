@@ -24,7 +24,7 @@ namespace StoryPlatform.Application.Features.TokenQuota.Services;
 public partial class TokenQuotaService : ITokenQuotaService
 {
     private const string OutOfCreditsMessage =
-        "Bạn đã hết lượt tạo truyện AI. Hãy nâng lên Gói Sáng tạo hoặc mua Add-on để tạo thêm.";
+        "Bạn đã hết lượt tạo truyện AI. Hãy nâng lên Gói Sáng tạo hoặc mua Gói bổ sung để tạo thêm.";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAuditLogWriter? _auditLogWriter;

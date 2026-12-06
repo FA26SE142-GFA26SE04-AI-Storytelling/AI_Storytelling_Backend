@@ -31,6 +31,27 @@ public sealed partial class AIStoryInputServiceTests
         Assert.Equal(expected, Assert.Single(store.Items<Story>()).ListeningTargetAge);
     }
 
+    [Theory]
+    [InlineData("Heo Mít chia bánh cho Chuột Tin. Mít nói: “Mình chia bánh cho bạn nhé.”", null, null, new string[0])]
+    [InlineData("Heo Mít chia bánh cho Chuột Tin.", null, null, new[] { "NO_QUOTED_DIALOGUE" })]
+    [InlineData("một chú heo chia bánh cho bạn.", null, null, new[] { "NO_NAMED_CHARACTER", "NO_QUOTED_DIALOGUE" })]
+    [InlineData("một chú heo chia bánh cho bạn. \"Cảm ơn nhé\"", "specified", "Mít", new string[0])]
+    [InlineData("một chú heo chia bánh cho bạn.", "ai_suggested", null, new[] { "NO_NAMED_CHARACTER", "NO_QUOTED_DIALOGUE" })]
+    [InlineData("", null, null, new string[0])]
+    public void GetInputWarnings_ReportsMissingDialogueAndNamedCharacter(string topic, string? mode, string? character, string[] expected)
+    {
+        var service = new AIStoryInputService(CreateEligibleUnitOfWork(), new RuleBasedInputGuardrail(), CreateTokenQuotaService(CreateEligibleUnitOfWork()));
+        var warnings = service.GetInputWarnings(new() { Topic = topic, CharacterMode = mode, Characters = character is null ? null : [character] });
+        Assert.Equal(expected, warnings.Select(x => x.Code));
+    }
+
+    [Fact]
+    public void GetInputWarnings_SkipsReadingMediaOnlyStories()
+    {
+        var service = new AIStoryInputService(CreateEligibleUnitOfWork(), new RuleBasedInputGuardrail(), CreateTokenQuotaService(CreateEligibleUnitOfWork()));
+        Assert.Empty(service.GetInputWarnings(new() { Topic = "một chú heo chia bánh.", OutputMode = "reading_media_only" }));
+    }
+
     [Fact]
     public async Task Submit_LearningWithoutAge_RequiresChildAge()
     {

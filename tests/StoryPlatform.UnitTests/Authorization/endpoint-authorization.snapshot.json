@@ -2,6 +2,9 @@
   "AIStoryInputController.GetContext#GET children/{childProfileId:int}/context": [
     "User"
   ],
+  "AIStoryInputController.GetInputWarnings#POST input-warnings": [
+    "User"
+  ],
   "AIStoryInputController.GetProgress#GET stories/{storyId:int}/requests/{requestId:int}": [
     "User"
   ],
@@ -537,6 +540,9 @@
     "Moderator"
   ],
   "CreatorAIStoryInputController.GetContext#GET context": [
+    "ContentCreator"
+  ],
+  "CreatorAIStoryInputController.GetInputWarnings#POST input-warnings": [
     "ContentCreator"
   ],
   "CreatorAIStoryInputController.GetProgress#GET stories/{storyId:int}/requests/{requestId:int}": [

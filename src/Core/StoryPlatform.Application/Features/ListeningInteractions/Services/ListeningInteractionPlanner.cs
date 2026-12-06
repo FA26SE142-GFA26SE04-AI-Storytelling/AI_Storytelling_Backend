@@ -99,7 +99,7 @@ public static class ListeningInteractionPlanner
     // Dấu hiệu tên viết hoa trong văn bản tiếng Việt; bỏ các từ mở câu thông dụng.
     private static bool HasNamedCharacter(IReadOnlyList<StoryTextBlock> blocks) => CharacterNames(blocks).Any();
 
-    private static IEnumerable<string> CharacterNames(IReadOnlyList<StoryTextBlock> blocks)
+    public static IEnumerable<string> CharacterNames(IReadOnlyList<StoryTextBlock> blocks)
     {
         string[] sentenceWords = ["Một", "Ngày", "Hôm", "Sáng", "Chiều", "Tối", "Sau", "Khi", "Rồi", "Và", "Nhưng",
             "Cuối", "Trong", "Ngoài", "Bỗng", "Đó", "Đoạn", "Ai", "Con", "Các", "Có", "Không", "Cả", "Mọi", "Chúng", "Nó",
@@ -307,7 +307,7 @@ public static class ListeningInteractionPlanner
         System.Text.RegularExpressions.Regex.Matches(text, "[“\"][^”\"\n]+[”\"]").Count +
         text.Split('\n').Count(line => line.TrimStart() is { Length: > 0 } trimmed && trimmed[0] is '-' or '–' or '—');
 
-    private static bool HasDialogue(string text) =>
+    public static bool HasDialogue(string text) =>
         text.IndexOfAny(['"', '“', '”']) >= 0 ||
         text.Split('\n').Select(line => line.TrimStart()).Any(line => line.Length > 0 && line[0] is '-' or '–' or '—');
 }

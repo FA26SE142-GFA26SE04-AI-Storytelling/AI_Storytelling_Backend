@@ -123,6 +123,19 @@ public sealed class RetryAIStoryInputRequestDto : AIStoryCreativeInputDto
 public sealed record CreatorSavedStoryInputDto(
     string Topic, string Lesson, string? Genre, IReadOnlyList<string> Characters, string? Setting);
 
+/// <summary>Các trường ý tưởng cần để cảnh báo sớm; không bắt buộc trường nào vì người dùng có thể đang nhập dở.</summary>
+public sealed class AIStoryInputWarningsRequestDto
+{
+    [StringLength(5000)]
+    public string? Topic { get; init; }
+    [RegularExpression("^(specified|ai_suggested)$")]
+    public string? CharacterMode { get; init; }
+    public IReadOnlyList<string>? Characters { get; init; }
+    public string? OutputMode { get; init; }
+}
+
+public sealed record AIStoryInputWarningDto(string Code, string Message);
+
 public sealed class AIStoryInputProgressDto
 {
     public int StoryId { get; init; }

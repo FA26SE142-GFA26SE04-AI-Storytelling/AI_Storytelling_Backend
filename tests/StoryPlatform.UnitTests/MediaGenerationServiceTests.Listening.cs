@@ -150,7 +150,12 @@ public sealed partial class MediaGenerationServiceTests
         Assert.True((await Create(uow, tts: new TimedTtsProvider(WordTimings)).RunPackageAsync()).Success);
         var audio = uow.Items<MediaAsset>().Where(x => x.Type == MediaType.ListeningAudio).ToArray();
         Assert.Equal(WordTimings, audio.Single(x => x.AudioPartKey == ListeningAudioParts.Prompt).WordTimings);
-        Assert.All(audio.Where(x => x.AudioPartKey != ListeningAudioParts.Prompt), x => Assert.Null(x.WordTimings));
+        // Chữ trên đáp án (option-level text) cũng tô theo giọng đọc; các phần khác (phản hồi, câu cố định) thì không.
+        Assert.All(audio.Where(x => x.AudioPartKey == ListeningAudioParts.Text && x.ListeningInteractionOptionId is not null),
+            x => Assert.Equal(WordTimings, x.WordTimings));
+        Assert.All(audio.Where(x => x.AudioPartKey != ListeningAudioParts.Prompt &&
+                !(x.AudioPartKey == ListeningAudioParts.Text && x.ListeningInteractionOptionId is not null)),
+            x => Assert.Null(x.WordTimings));
     }
 
     [Fact]

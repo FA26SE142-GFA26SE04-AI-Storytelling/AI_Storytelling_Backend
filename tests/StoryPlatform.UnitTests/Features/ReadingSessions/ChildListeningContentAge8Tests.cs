@@ -122,6 +122,17 @@ public sealed class ChildListeningContentAge8Tests
     }
 
     [Fact]
+    public async Task Inference_AnswerWordTimings_AreSentWhenAvailable()
+    {
+        Inference();
+        const string timings = "[{\"word\":\"Vì\",\"start\":0,\"end\":0.2}]";
+        _h.Assets.Single(x => x.ListeningInteractionOptionId == 820 && x.AudioPartKey == ListeningAudioParts.Text).WordTimings = timings;
+        var options = (await Content()).Scenes[1].Interaction!.Options;
+        Assert.Equal(timings, options.Single(o => o.Id == 820).WordTimings);
+        Assert.All(options.Where(o => o.Id != 820), o => Assert.Null(o.WordTimings));
+    }
+
+    [Fact]
     public async Task Inference_ShowsPassageAndThreeAnswers_ButNeverCluesOrTheExplanation()
     {
         Inference();

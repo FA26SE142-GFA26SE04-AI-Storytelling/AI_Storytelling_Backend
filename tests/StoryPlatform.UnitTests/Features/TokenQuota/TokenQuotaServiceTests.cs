@@ -98,7 +98,7 @@ public class TokenQuotaServiceTests
 
         var exception = await Assert.ThrowsAsync<ConflictException>(() => _sut.EnsureWithinQuotaAsync(ChildId));
 
-        Assert.Contains("Add-on", exception.Message);
+        Assert.Contains("Gói bổ sung", exception.Message);
     }
 
     [Fact]

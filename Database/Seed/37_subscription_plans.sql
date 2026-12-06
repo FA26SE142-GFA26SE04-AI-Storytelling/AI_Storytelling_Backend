@@ -3,6 +3,6 @@ INSERT INTO subscription_plans ("Id", "Name", "PlanType", "Audience", "PriceVnd"
 VALUES
     (2, 'Gói Đọc', 'Reading', 'User', 49000, 0, 0, true, 4, 60, true, 60, 5, NOW() - INTERVAL '60 days', false),
     (3, 'Gói Sáng tạo', 'Creative', 'User', 99000, 4, 0, true, 4, NULL, true, 60, 20, NOW() - INTERVAL '60 days', false),
-    (4, 'Add-on', 'AddOn', 'User', 29000, 2, 0, true, 0, NULL, false, NULL, 0, NOW() - INTERVAL '60 days', false),
+    (4, 'Gói bổ sung', 'AddOn', 'User', 29000, 2, 0, true, 0, NULL, false, NULL, 0, NOW() - INTERVAL '60 days', false),
     (5, 'Gói Creator', 'CreatorPack', 'Creator', 99000, 6, 20, true, 0, NULL, false, NULL, 0, NOW() - INTERVAL '60 days', false)
 ON CONFLICT ("Id") DO NOTHING;

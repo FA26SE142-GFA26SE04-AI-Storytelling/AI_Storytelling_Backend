@@ -12,6 +12,7 @@ using StoryPlatform.Application.Features.AIStoryInput.Guardrails;
 using StoryPlatform.Application.Features.AIStoryInput.Interfaces;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
 using StoryPlatform.Application.Features.ChildProfiles.Safety;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
@@ -66,6 +67,25 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             context.MaximumLength, "always_manual", context.Snapshot.SafetyScoreThreshold!.Value,
             context.Snapshot.BlockedCategoryCodes, ["reading_media_only", "learning"])
         { RecommendedTargetLength = _learningOptions.Profile(context.AgeBand, readingLevel: context.ReadingLevel).TargetWords };
+    }
+
+    public IReadOnlyList<AIStoryInputWarningDto> GetInputWarnings(AIStoryInputWarningsRequestDto request)
+    {
+        var topic = request.Topic?.Trim();
+        // Truyện không có tương tác lúc nghe (chế độ chỉ đọc) thì không cần cảnh báo.
+        if (string.IsNullOrEmpty(topic) || string.Equals(request.OutputMode, "reading_media_only", StringComparison.OrdinalIgnoreCase))
+            return [];
+
+        var warnings = new List<AIStoryInputWarningDto>();
+        var specified = request.CharacterMode == "specified" && request.Characters?.Any(x => !string.IsNullOrWhiteSpace(x)) == true;
+        var named = specified || ListeningInteractionPlanner.CharacterNames([new("P1", 0, topic.Length, topic)]).Any();
+        if (!named)
+            warnings.Add(new("NO_NAMED_CHARACTER",
+                "Ý tưởng chưa có nhân vật có tên (viết hoa, ví dụ Mít, Tin). Truyện có thể thiếu các tương tác Nhập vai, Chữ cái trong tên nhân vật và Ai đã nói câu này. Bạn vẫn có thể tạo truyện."));
+        if (!ListeningInteractionPlanner.HasDialogue(topic))
+            warnings.Add(new("NO_QUOTED_DIALOGUE",
+                "Ý tưởng chưa có lời thoại trong dấu ngoặc kép (ví dụ: Mít nói: “Mình chia bánh cho bạn nhé.”). Truyện có thể thiếu các tương tác Nhập vai và Ai đã nói câu này. Bạn vẫn có thể tạo truyện."));
+        return warnings;
     }
 
     public async Task<AIStoryInputContextSnapshot> ResolveCreatorSnapshotAsync(int userId, string ageBand,

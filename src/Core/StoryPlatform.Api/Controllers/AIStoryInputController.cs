@@ -32,6 +32,11 @@ public sealed class AIStoryInputController : ControllerBase
         return Ok(ApiResponse<AIStoryInputContextDto>.Ok(result, "Tải context tạo truyện thành công."));
     }
 
+    [HttpPost("input-warnings")]
+    public ActionResult<ApiResponse<IReadOnlyList<AIStoryInputWarningDto>>> GetInputWarnings(
+        [FromBody] AIStoryInputWarningsRequestDto request) =>
+        Ok(ApiResponse<IReadOnlyList<AIStoryInputWarningDto>>.Ok(_service.GetInputWarnings(request)));
+
     [HttpPost("requests")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<AIStoryInputProgressDto>>> Submit(

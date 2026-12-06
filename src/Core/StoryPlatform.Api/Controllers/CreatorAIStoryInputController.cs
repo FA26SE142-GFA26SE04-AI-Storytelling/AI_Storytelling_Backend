@@ -30,6 +30,11 @@ public sealed class CreatorAIStoryInputController : ControllerBase
         var result = await _service.GetCreatorContextAsync(GetCurrentUserId(), ageBand, readingLevel, language, cancellationToken);
         return Ok(ApiResponse<CreatorAIStoryInputContextDto>.Ok(result));
     }
+    [HttpPost("input-warnings")]
+    public ActionResult<ApiResponse<IReadOnlyList<AIStoryInputWarningDto>>> GetInputWarnings(
+        [FromBody] AIStoryInputWarningsRequestDto request) =>
+        Ok(ApiResponse<IReadOnlyList<AIStoryInputWarningDto>>.Ok(_service.GetInputWarnings(request)));
+
     [HttpPost("requests")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<AIStoryInputProgressDto>>> Submit(

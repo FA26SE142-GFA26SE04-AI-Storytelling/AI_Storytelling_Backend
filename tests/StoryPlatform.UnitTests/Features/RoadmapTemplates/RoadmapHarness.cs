@@ -24,6 +24,7 @@ public sealed class RoadmapHarness
     public readonly List<ReadingRoadmap> Roadmaps = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
     public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
+    public readonly List<ReadingRoadmapCategory> RoadmapCategories = new();
     public readonly List<StoryVersion> Versions = new();
     public readonly List<ListeningInteraction> Interactions = new();
     public readonly List<ContentCategory> Categories = new();
@@ -37,6 +38,7 @@ public sealed class RoadmapHarness
         Back(Roadmaps);
         Back(RoadmapItems);
         Back(RoadmapSkills);
+        Back(RoadmapCategories);
         Back(Versions);
         Back(Interactions);
         Back(Categories);
@@ -163,7 +165,6 @@ public sealed class RoadmapHarness
             Name = $"Bộ {id}",
             Description = $"Mô tả bộ {id}",
             AgeBand = ageBand,
-            MainCategoryId = categoryId,
             ReadingLevelMin = 1,
             ReadingLevelMax = 3,
             DefaultDaysPerStory = 2,
@@ -172,6 +173,10 @@ public sealed class RoadmapHarness
             TargetAge = targetAge,
             Domain = domain
         };
+        RoadmapCategories.Add(new ReadingRoadmapCategory
+        {
+            Id = RoadmapCategories.Count + 1, ReadingRoadmapId = id, ContentCategoryId = categoryId
+        });
         foreach (var code in skills ?? [])
         {
             RoadmapSkills.Add(new ReadingRoadmapSkill

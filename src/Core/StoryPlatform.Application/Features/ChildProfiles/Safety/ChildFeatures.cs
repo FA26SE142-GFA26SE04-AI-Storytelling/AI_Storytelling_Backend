@@ -17,7 +17,6 @@ public static class ChildFeatures
     public const string Quiz = "child.quiz";
     public const string Notebook = "child.notebook";
     public const string LibraryBrowse = "child.library.browse";
-    public const string Wishes = "child.wishes";
     public const string Voice = "child.voice";
     public const string Reflection = "child.reflection";
     public const string Rewards = "child.rewards";
@@ -27,7 +26,6 @@ public static class ChildFeatures
         new(Quiz, LearningGroup, "Câu đố sau truyện"),
         new(Notebook, LearningGroup, "Sổ từ vựng"),
         new(LibraryBrowse, ExtraGroup, "Tìm truyện trong thư viện"),
-        new(Wishes, ExtraGroup, "Gửi điều ước"),
         new(Voice, ExtraGroup, "Đọc to và trả lời bằng giọng nói"),
         new(Reflection, ExtraGroup, "Cảm nhận sau truyện"),
         new(Rewards, ExtraGroup, "Phần thưởng và cây kiến thức"),
@@ -43,7 +41,6 @@ public static class ChildFeatures
             Quiz => policy.QuizEnabled,
             Notebook => policy.NotebookEnabled,
             LibraryBrowse => policy.LibraryBrowseEnabled,
-            Wishes => policy.StoryWishesEnabled,
             Voice => policy.VoiceAnswersEnabled,
             Reflection => policy.ReflectionEnabled,
             _ => policy.RewardsEnabled,

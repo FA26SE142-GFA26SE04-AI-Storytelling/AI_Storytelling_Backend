@@ -22,7 +22,7 @@ public class RoadmapLibraryItemDto
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string AgeBand { get; set; } = string.Empty;
-    public RoadmapCategoryDto? MainCategory { get; set; }
+    public List<RoadmapCategoryDto> Categories { get; set; } = new();
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; }

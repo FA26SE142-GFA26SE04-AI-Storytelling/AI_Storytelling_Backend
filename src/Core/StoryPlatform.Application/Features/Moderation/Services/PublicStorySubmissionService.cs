@@ -1,6 +1,13 @@
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
+using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Application.Features.AccessControl.Interfaces;
+using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
@@ -22,6 +29,10 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
     private readonly IGrayZoneEvaluator? _moderation;
     private readonly ITokenQuotaService? _tokenQuotaService;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly INotificationService? _notificationService;
+    private readonly INotificationRealtimePublisher? _notificationPublisher;
+    private readonly IAccessPolicy _accessPolicy;
+    private readonly ILogger<PublicStorySubmissionService>? _logger;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public PublicStorySubmissionService(
@@ -30,7 +41,11 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         IMediaReadinessService mediaReadinessService,
         IAuditLogWriter auditLogWriter, IGrayZoneEvaluator? moderation = null,
         ITokenQuotaService? tokenQuotaService = null,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        INotificationService? notificationService = null,
+        INotificationRealtimePublisher? notificationPublisher = null,
+        IAccessPolicy? accessPolicy = null,
+        ILogger<PublicStorySubmissionService>? logger = null)
     {
         _unitOfWork = unitOfWork;
         _queueService = queueService;
@@ -38,26 +53,32 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         _auditLogWriter = auditLogWriter; _moderation = moderation;
         _tokenQuotaService = tokenQuotaService;
         _activityPublisher = activityPublisher;
+        _notificationService = notificationService;
+        _notificationPublisher = notificationPublisher;
+        _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
+        _logger = logger;
     }
 
     public async Task<PublicStorySubmissionResultDto> SubmitAsync(int actorUserId, SubmitPublicStoryRequestDto request, CancellationToken cancellationToken = default)
     {
-        var result = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota: false, eventId: null, cancellationToken), cancellationToken);
+        var (result, notices) = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota: false, eventId: null, cancellationToken), cancellationToken);
         await PublishSubmissionActivityAsync("submitted", result, actorUserId, cancellationToken);
+        await PublishNoticesAsync(notices, result.ItemId, cancellationToken);
         return result;
     }
 
     public async Task<PublicStorySubmissionResultDto> SubmitForEventAsync(int actorUserId, SubmitPublicStoryRequestDto request, bool waiveSubmitQuota, int eventId, CancellationToken cancellationToken = default)
     {
-        var result = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota, eventId, cancellationToken), cancellationToken);
+        var (result, notices) = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(actorUserId, request, waiveSubmitQuota, eventId, cancellationToken), cancellationToken);
         if (!_unitOfWork.HasActiveTransaction)
         {
             await PublishSubmissionActivityAsync("submitted", result, actorUserId, cancellationToken);
+            await PublishNoticesAsync(notices, result.ItemId, cancellationToken);
         }
         return result;
     }
 
-    private async Task<PublicStorySubmissionResultDto> SubmitLockedAsync(
+    private async Task<(PublicStorySubmissionResultDto Result, List<(int RecipientId, NotificationDto Notice)> Notices)> SubmitLockedAsync(
         int actorUserId,
         SubmitPublicStoryRequestDto request,
         bool waiveSubmitQuota,
@@ -211,7 +232,71 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
             },
             cancellationToken);
 
-        return ToResult(item);
+        var notices = await StoreModeratorNoticesAsync(actor, story, item, cancellationToken);
+        return (ToResult(item), notices);
+    }
+
+    /// <summary>
+    /// Báo cho mọi Moderator đang hoạt động (có quyền duyệt truyện công khai) rằng có truyện mới chờ duyệt.
+    /// Chỉ lưu thông báo trong cùng transaction với yêu cầu; realtime đẩy sau khi commit.
+    /// </summary>
+    private async Task<List<(int RecipientId, NotificationDto Notice)>> StoreModeratorNoticesAsync(
+        UserAccount actor, Story story, ModerationItem item, CancellationToken cancellationToken)
+    {
+        var notices = new List<(int RecipientId, NotificationDto Notice)>();
+        if (_notificationService is null
+            || !await _accessPolicy.RoleHoldsAsync(RoleCodes.Moderator, Permissions.Review.PublicStory, cancellationToken))
+        {
+            return notices;
+        }
+
+        var now = DateTime.UtcNow;
+        var recipients = await _unitOfWork.Repository<UserAccount>().FindAsync(
+            user => user.Role == UserRole.Moderator
+                    && user.Status == AccountStatus.Active && !user.IsDeleted
+                    && (user.LockedUntil == null || user.LockedUntil <= now),
+            cancellationToken: cancellationToken);
+        if (recipients.Count == 0)
+        {
+            return notices;
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            itemId = item.Id,
+            itemType = ModerationItemType.PublicStoryReview.ToString(),
+            storyId = story.Id,
+            storyTitle = story.Title,
+            isResubmission = item.IsResubmission,
+            submittedByUserId = actor.Id
+        });
+        foreach (var recipient in recipients)
+        {
+            var notice = await _notificationService.CreateStoredAsync(
+                recipient.Id, NotificationType.PublicStoryReviewRequested, payload, cancellationToken);
+            notices.Add((recipient.Id, notice));
+        }
+
+        return notices;
+    }
+
+    private async Task PublishNoticesAsync(
+        List<(int RecipientId, NotificationDto Notice)> notices, int itemId, CancellationToken cancellationToken)
+    {
+        if (_notificationPublisher is null) return;
+        foreach (var (recipientId, notice) in notices)
+        {
+            try
+            {
+                await _notificationPublisher.PublishAsync(recipientId, notice, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex,
+                    "Public story review notification stored but realtime delivery failed for item {ItemId} and moderator {RecipientId}",
+                    itemId, recipientId);
+            }
+        }
     }
 
     public async Task<PublicStorySubmissionResultDto> WithdrawAsync(int actorUserId, int itemId, CancellationToken cancellationToken = default)

@@ -34,13 +34,11 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
     private readonly ITokenQuotaService _tokenQuotaService;
     private readonly StoryPlatform.Application.Features.CreatorAuthoring.CreatorAuthoringOptions _creatorOptions;
     private readonly StoryPlatform.Application.Features.ContentGeneration.LearningBatchOptions _learningOptions;
-    private readonly StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter? _wishAudit;
     private readonly IAccountAiActivityService _aiActivity;
 
     public AIStoryInputService(IUnitOfWork unitOfWork, IInputGuardrail inputGuardrail, ITokenQuotaService tokenQuotaService,
         StoryPlatform.Application.Features.CreatorAuthoring.CreatorAuthoringOptions? creatorOptions = null,
         StoryPlatform.Application.Features.ContentGeneration.LearningBatchOptions? learningOptions = null,
-        StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter? wishAudit = null,
         IAccountAiActivityService? aiActivity = null)
     {
         _unitOfWork = unitOfWork;
@@ -48,7 +46,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         _tokenQuotaService = tokenQuotaService;
         _creatorOptions = creatorOptions ?? new();
         _learningOptions = learningOptions ?? new();
-        _wishAudit = wishAudit;
         _aiActivity = aiActivity ?? new AccountAiActivityService(unitOfWork);
     }
 
@@ -112,9 +109,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var creator = request.CreatorAudience is not null;
         if (request.SourceStoryId.HasValue && (!creator || request.ExistingStoryId.HasValue))
             throw new BadRequestException("SOURCE_STORY_INVALID");
-        if (request.SourceWishId.HasValue && (creator || request.ExistingStoryId.HasValue ||
-            request.SourceWishId <= 0 || request.IdempotencyKey != StoryPlatform.Application.Features.StoryWishes.StoryWishDecisionPolicy.GenerationKey(request.SourceWishId.Value)))
-            throw new BadRequestException("WISH_GENERATION_REQUEST_INVALID");
         if (!creator && request.ChildProfileId <= 0) throw new BadRequestException("CHILD_REQUIRED");
         var context = creator
             ? await ResolveCreatorContextAsync(userId, request.CreatorAudience!, normalized.VocabularyLevel, normalized.Language, cancellationToken)
@@ -152,7 +146,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
 
         if (existing is not null)
         {
-            if (request.SourceWishId.HasValue) await ValidateWishReplayAsync(userId, request, existing, cancellationToken);
             if (existing.Story is null || existing.Story.Scope != (creator ? StoryScope.Creator : StoryScope.Parent))
                 throw new ConflictException("Idempotency key thuộc luồng tạo truyện khác.");
             if (!CryptographicOperations.FixedTimeEquals(
@@ -252,14 +245,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                     _unitOfWork, userId, request.SourceStoryId.Value, cancellationToken);
                 story.SourceStoryId = sourceStory.Id;
             }
-            StoryWish? sourceWish = null;
-            if (request.SourceWishId.HasValue)
-            {
-                await _unitOfWork.AcquireTransactionLockAsync(-request.ChildProfileId, cancellationToken);
-                sourceWish = await RequireSourceWishAsync(userId, request, cancellationToken);
-                if (sourceWish.Status != StoryWishStatus.Pending || sourceWish.GeneratedStoryId.HasValue || sourceWish.GenerationRequestId.HasValue)
-                    throw new ConflictException("WISH_ALREADY_HANDLED");
-            }
             if (!request.ExistingStoryId.HasValue)
             {
                 await _aiActivity.EnsureCanAdmitNewStoryAsync(userId, cancellationToken);
@@ -292,8 +277,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             }
             else if (creator) await _tokenQuotaService.IncrementCreatorUsageAsync(userId, story, cancellationToken);
             else await _tokenQuotaService.IncrementUsageAsync(request.ChildProfileId, story, cancellationToken);
-            if (sourceWish is not null)
-                await AcceptWishAsync(userId, sourceWish, story, generationRequest, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -307,7 +290,6 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 cancellationToken: cancellationToken);
             if (winner is not null)
             {
-                if (request.SourceWishId.HasValue) await ValidateWishReplayAsync(userId, request, winner, cancellationToken);
                 if (!string.Equals(winner.InputFingerprint, inputFingerprint, StringComparison.Ordinal))
                 {
                     throw new ConflictException("Idempotency key đã được sử dụng cho một nội dung khác.");

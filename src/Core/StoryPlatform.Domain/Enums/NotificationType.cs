@@ -29,10 +29,6 @@ public enum NotificationType
     RoadmapStoryAdded = 26,
     RoadmapStoryRemoved = 27,
     RoadmapCompleted = 28,
-    /// <summary>Trẻ gửi điều ước (WF-L2D story_wish_submitted).</summary>
-    StoryWishSubmitted = 29,
-    /// <summary>Điều ước chờ 6 ngày chưa ai xử lý (WF-L2D story_wish_expiring).</summary>
-    StoryWishExpiring = 30,
     /// <summary>Trẻ gửi tóm tắt cuối truyện (ghi âm hoặc đánh cờ) cho chủ hồ sơ.</summary>
     StorySummarySent = 31,
     /// <summary>Gói tháng còn không quá 3 ngày và chưa gia hạn (Luồng 2, 2g).</summary>
@@ -68,5 +64,7 @@ public enum NotificationType
     /// <summary>Bé vừa tròn tuổi mới theo tháng/năm sinh; tuổi (và nhóm tuổi nếu đổi) đã được cập nhật tự động.</summary>
     ChildAgedUp = 47,
     /// <summary>Bé đã quá 10 tuổi: hồ sơ vẫn dùng bộ nội dung của tuổi 10, phụ huynh cần biết (gửi một lần).</summary>
-    ChildAgeRangeExceeded = 48
+    ChildAgeRangeExceeded = 48,
+    /// <summary>Creator vừa gửi truyện công khai vào hàng chờ duyệt của Moderator.</summary>
+    PublicStoryReviewRequested = 49
 }

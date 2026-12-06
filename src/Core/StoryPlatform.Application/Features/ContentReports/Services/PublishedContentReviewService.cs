@@ -9,6 +9,7 @@ using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.RoadmapTemplates;
+using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -138,7 +139,8 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         var storyIds = items.Select(item => item.StoryId).ToList();
         var stories = await _unitOfWork.Repository<Story>().FindAsync(
             story => storyIds.Contains(story.Id), cancellationToken: cancellationToken);
-        var categories = await LoadCategoriesAsync([roadmap.MainCategoryId], cancellationToken);
+        var roadmapCategories = (await RoadmapCategories.LoadAsync(_unitOfWork, [roadmap.Id], cancellationToken))
+            .GetValueOrDefault(roadmap.Id) ?? [];
 
         var dto = new PublishedRoadmapDto
         {
@@ -146,7 +148,7 @@ public class PublishedContentReviewService : IPublishedContentReviewService
             Name = Mask(roadmap.Name) ?? string.Empty,
             Description = Mask(roadmap.Description),
             AgeBand = AgeText(roadmap.AgeBand),
-            MainCategory = categories.GetValueOrDefault(roadmap.MainCategoryId),
+            Categories = roadmapCategories.Select(ToLabel).ToList(),
             ReadingLevelMin = roadmap.ReadingLevelMin,
             ReadingLevelMax = roadmap.ReadingLevelMax,
             DefaultDaysPerStory = roadmap.DefaultDaysPerStory,
@@ -253,10 +255,15 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         var from = query.PublishedFrom ?? DateTime.MinValue;
         var filterTo = query.PublishedTo.HasValue;
         var to = query.PublishedTo ?? DateTime.MaxValue;
+        var categoryRoadmapIds = filterByCategory
+            ? (await _unitOfWork.Repository<ReadingRoadmapCategory>().FindAsync(
+                    link => link.ContentCategoryId == categoryId && !link.IsDeleted, cancellationToken: cancellationToken))
+                .Select(link => link.ReadingRoadmapId).ToList()
+            : new List<int>();
         Expression<Func<ReadingRoadmap, bool>> filter = roadmap =>
             !roadmap.IsDeleted && roadmap.Status == RoadmapTemplateStatus.Published && roadmap.ArchivedAt == null
             && (!filterByAge || roadmap.AgeBand == ageValue)
-            && (!filterByCategory || roadmap.MainCategoryId == categoryId)
+            && (!filterByCategory || categoryRoadmapIds.Contains(roadmap.Id))
             && (!filterFrom || roadmap.PublishedAt >= from)
             && (!filterTo || roadmap.PublishedAt <= to);
 
@@ -268,8 +275,7 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         var roadmapIds = roadmaps.Select(roadmap => roadmap.Id).ToList();
         var roadmapItems = await _unitOfWork.Repository<ReadingRoadmapItem>().FindAsync(
             item => roadmapIds.Contains(item.ReadingRoadmapId), cancellationToken: cancellationToken);
-        var categories = await LoadCategoriesAsync(
-            roadmaps.Select(roadmap => roadmap.MainCategoryId).Distinct().ToList(), cancellationToken);
+        var categories = await RoadmapCategories.LoadAsync(_unitOfWork, roadmapIds, cancellationToken);
         var retired = await RoadmapNeedsUpdate.RetiredStoriesByRoadmapAsync(
             _unitOfWork, roadmapItems, cancellationToken);
         var items = roadmaps.Select(roadmap => new PublishedContentItemDto
@@ -281,12 +287,17 @@ public class PublishedContentReviewService : IPublishedContentReviewService
             PublishedAt = roadmap.PublishedAt,
             StoryCount = roadmapItems.Count(item => item.ReadingRoadmapId == roadmap.Id),
             NeedsUpdate = retired.ContainsKey(roadmap.Id),
-            Labels = categories.TryGetValue(roadmap.MainCategoryId, out var label)
-                ? [label]
-                : []
+            Labels = (categories.GetValueOrDefault(roadmap.Id) ?? []).Select(ToLabel).ToList()
         }).ToList();
         return new PagedResult<PublishedContentItemDto>(items, total, pageIndex, pageSize);
     }
+
+    private static ReportedLabelDto ToLabel(RoadmapCategoryDto category) => new()
+    {
+        Code = category.Code,
+        DisplayName = category.DisplayName,
+        Group = category.Group
+    };
 
     private async Task<Dictionary<int, ReportedLabelDto>> LoadCategoriesAsync(
         List<int> categoryIds, CancellationToken cancellationToken)

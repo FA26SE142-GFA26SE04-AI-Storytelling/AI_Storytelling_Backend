@@ -60,9 +60,7 @@ public partial class RoadmapTemplateService
         var roadmapIds = roadmaps.Select(roadmap => roadmap.Id).ToList();
         var roadmapItems = await _unitOfWork.Repository<ReadingRoadmapItem>().FindAsync(
             item => roadmapIds.Contains(item.ReadingRoadmapId), cancellationToken: cancellationToken);
-        var categoryIds = roadmaps.Select(roadmap => roadmap.MainCategoryId).Distinct().ToList();
-        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
-            category => categoryIds.Contains(category.Id), cancellationToken: cancellationToken);
+        var categoriesByRoadmap = await RoadmapCategories.LoadAsync(_unitOfWork, roadmapIds, cancellationToken);
         var creatorIds = roadmaps.Select(roadmap => roadmap.CreatedByUserId).Distinct().ToList();
         var creators = await _unitOfWork.Repository<UserAccount>().FindAsync(
             user => creatorIds.Contains(user.Id), cancellationToken: cancellationToken);
@@ -95,22 +93,13 @@ public partial class RoadmapTemplateService
 
         var items = roadmaps.Select(roadmap =>
         {
-            var category = categories.FirstOrDefault(candidate => candidate.Id == roadmap.MainCategoryId);
             var creator = creators.FirstOrDefault(candidate => candidate.Id == roadmap.CreatedByUserId);
             return new RoadmapListItemDto
             {
                 Id = roadmap.Id,
                 Name = roadmap.Name,
                 AgeBand = RoadmapAge.ToText(roadmap.AgeBand),
-                MainCategory = category == null
-                    ? null
-                    : new RoadmapCategoryDto
-                    {
-                        Id = category.Id,
-                        Code = category.Code,
-                        DisplayName = category.DisplayName,
-                        Group = category.Group.ToString()
-                    },
+                Categories = categoriesByRoadmap.GetValueOrDefault(roadmap.Id) ?? new List<RoadmapCategoryDto>(),
                 TargetAge = roadmap.TargetAge,
                 Domain = RoadmapSkillDtos.DomainOrNull(roadmap.Domain),
                 Skills = RoadmapSkillDtos.ForCodes(skillRows

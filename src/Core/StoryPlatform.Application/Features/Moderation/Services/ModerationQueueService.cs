@@ -459,7 +459,7 @@ public class ModerationQueueService : IModerationQueueService
         }
 
         return await _storyImpactReader.ReadAsync(
-            item.StoryId.Value, item.ItemType == ModerationItemType.PublicStoryReview, cancellationToken);
+            item.StoryId.Value, cancellationToken);
     }
 
     private static ModerationItemSummaryDto MapSummary(ModerationItem item, DateTime now) =>

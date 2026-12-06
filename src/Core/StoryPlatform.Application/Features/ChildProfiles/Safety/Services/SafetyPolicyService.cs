@@ -319,7 +319,6 @@ public class SafetyPolicyService : ISafetyPolicyService
         policy.ParentalGateEnabled = request.ParentalGateEnabled;
         policy.ReadabilityScoreThreshold = request.ReadabilityScoreThreshold;
         policy.SafetyScoreThreshold = request.SafetyScoreThreshold;
-        policy.StoryWishesEnabled = request.StoryWishesEnabled;
         policy.AllowInteractiveStories = request.AllowInteractiveStories;
         policy.ChildCreationEnabled = request.ChildCreationEnabled;
         policy.ChildCreationMode = request.ChildCreationMode;
@@ -380,7 +379,6 @@ public class SafetyPolicyService : ISafetyPolicyService
         policy.ParentalGateEnabled,
         policy.SafetyScoreThreshold,
         policy.ReadabilityScoreThreshold,
-        policy.StoryWishesEnabled,
         policy.AllowInteractiveStories,
         policy.ChildCreationEnabled,
         ChildCreationMode = policy.ChildCreationMode.ToString(),
@@ -403,7 +401,6 @@ public class SafetyPolicyService : ISafetyPolicyService
         ConsentedByUserId = policy.ConsentedByUserId,
         SafetyScoreThreshold = policy.SafetyScoreThreshold,
         ReadabilityScoreThreshold = policy.ReadabilityScoreThreshold,
-        StoryWishesEnabled = policy.StoryWishesEnabled,
         AllowInteractiveStories = policy.AllowInteractiveStories,
         ChildCreationEnabled = policy.ChildCreationEnabled,
         ChildCreationMode = policy.ChildCreationMode.ToString(),

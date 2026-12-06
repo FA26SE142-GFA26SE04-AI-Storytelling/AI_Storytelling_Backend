@@ -80,9 +80,8 @@ public sealed class ChildRoadmapHarness
     public readonly List<ReadingRoadmap> Roadmaps = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
     public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
+    public readonly List<ReadingRoadmapCategory> RoadmapCategories = new();
     public readonly List<ContentCategory> Categories = new();
-    public readonly List<StoryWish> Wishes = new();
-    public readonly List<StoryWishSuggestion> WishSuggestions = new();
 
     public ChildRoadmapHarness()
     {
@@ -104,9 +103,8 @@ public sealed class ChildRoadmapHarness
         Back(Roadmaps);
         Back(RoadmapItems);
         Back(RoadmapSkills);
+        Back(RoadmapCategories);
         Back(Categories);
-        Back(Wishes);
-        Back(WishSuggestions);
 
         AddChild(Child, ChildProfileStatus.Active);
         AddChild(OtherChild, ChildProfileStatus.Active);
@@ -243,13 +241,17 @@ public sealed class ChildRoadmapHarness
             Name = $"Bộ {id}",
             Description = $"Mô tả bộ {id}",
             AgeBand = age,
-            MainCategoryId = categoryId,
             ReadingLevelMin = 1,
             ReadingLevelMax = 3,
             DefaultDaysPerStory = 2,
             Status = status,
             CreatedByUserId = ModeratorId
         };
+        RoadmapCategories.Add(new ReadingRoadmapCategory
+        {
+            Id = RoadmapCategories.Count + 1, ReadingRoadmapId = id, ContentCategoryId = categoryId
+        });
+
         if (status == RoadmapTemplateStatus.Published)
         {
             roadmap.PublishedAt = DateTime.UtcNow.AddDays(-2);

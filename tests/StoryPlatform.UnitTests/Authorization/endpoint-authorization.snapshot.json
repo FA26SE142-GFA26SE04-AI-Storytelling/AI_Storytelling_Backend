@@ -484,21 +484,6 @@
   "ChildStorySummaryController.SendRecording#POST recording": [
     "child"
   ],
-  "ChildWishesController.ListCards#GET /api/v1/child/wish-cards": [
-    "child"
-  ],
-  "ChildWishesController.ListMine#GET ": [
-    "child"
-  ],
-  "ChildWishesController.SelectCard#PUT draft/cards": [
-    "child"
-  ],
-  "ChildWishesController.StartDraft#POST draft": [
-    "child"
-  ],
-  "ChildWishesController.Submit#POST draft/submit": [
-    "child"
-  ],
   "ContentCategoryController.CreateContentCategory#POST ": [
     "Moderator"
   ],
@@ -1481,30 +1466,6 @@
   "ParentStoryTrashController.Restore#POST {storyId:int}/restore": [
     "User"
   ],
-  "ParentWishSuggestionsController.Get#GET {wishId:int}/suggestions": [
-    "User"
-  ],
-  "ParentWishesController.CreateStory#POST {wishId:int}/create-story": [
-    "User"
-  ],
-  "ParentWishesController.Decline#POST {wishId:int}/decline": [
-    "User"
-  ],
-  "ParentWishesController.Get#GET {wishId:int}": [
-    "User"
-  ],
-  "ParentWishesController.GetGenerationForm#GET {wishId:int}/generation-form": [
-    "User"
-  ],
-  "ParentWishesController.GetGenerationProgress#GET {wishId:int}/generation": [
-    "User"
-  ],
-  "ParentWishesController.List#GET ": [
-    "User"
-  ],
-  "ParentWishesController.UseExisting#POST {wishId:int}/use-existing": [
-    "User"
-  ],
   "ParentalGateController.Verify#POST verify": [
     "anonymous",
     "child",
@@ -2045,45 +2006,5 @@
   ],
   "TokenQuotaController.ListAdjustments#GET admin/adjustments": [
     "Administrator"
-  ],
-  "WishCardManagementController.Create#POST ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.Get#GET {id:int}": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.List#GET ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.SetActive#PUT {id:int}/active": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.Update#PUT {id:int}": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.Add#POST ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.Coverage#GET coverage": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.List#GET ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.MatchWithAi#POST ai-match": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.Remove#DELETE {wishCardId:int}": [
-    "Administrator",
-    "Moderator"
   ]
 }

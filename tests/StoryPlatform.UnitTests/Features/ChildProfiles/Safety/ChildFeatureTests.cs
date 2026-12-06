@@ -25,15 +25,15 @@ public class ChildFeatureTests
 {
     private static readonly SafetyPolicy AllOff = new()
     {
-        QuizEnabled = false, NotebookEnabled = false, LibraryBrowseEnabled = false, StoryWishesEnabled = false,
+        QuizEnabled = false, NotebookEnabled = false, LibraryBrowseEnabled = false,
         VoiceAnswersEnabled = false, ReflectionEnabled = false, RewardsEnabled = false
     };
 
     [Fact]
-    public void Catalog_has_the_seven_codes_in_order()
+    public void Catalog_has_the_six_codes_in_order()
     {
         Assert.Equal(
-            ["child.quiz", "child.notebook", "child.library.browse", "child.wishes", "child.voice", "child.reflection", "child.rewards"],
+            ["child.quiz", "child.notebook", "child.library.browse", "child.voice", "child.reflection", "child.rewards"],
             ChildFeatures.All.Select(f => f.Code));
     }
 
@@ -122,7 +122,6 @@ public class ChildFeatureTests
     {
         ["ChildQuizController"] = ChildFeatures.Quiz,
         ["ChildNotebookController"] = ChildFeatures.Notebook,
-        ["ChildWishesController"] = ChildFeatures.Wishes,
         ["ChildStoryReflectionController"] = ChildFeatures.Reflection,
         ["ChildRewardsController"] = ChildFeatures.Rewards,
     };

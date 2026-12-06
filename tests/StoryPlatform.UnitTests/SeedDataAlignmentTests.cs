@@ -31,7 +31,7 @@ public sealed class SeedDataAlignmentTests
         var runner = File.ReadAllText(Path.Combine(database, "Seed-Database.ps1"));
         Assert.Contains(@"(?<order>\d{2,3})", runner);
 
-        var sql = File.ReadAllText(Path.Combine(database, "Seed", "100_child_roadmap_enrollments.sql"));
+        var sql = File.ReadAllText(Path.Combine(database, "Seed", "96_child_roadmap_enrollments.sql"));
         Assert.Contains("INSERT INTO child_roadmap_enrollments", sql);
         // Bé An (1) có bước chờ chép từ bộ 5 trong khi đang đọc truyện khác: NotStarted. Bé Chi (3) có bước mở chép từ bộ 5: InProgress.
         Assert.Matches(@"\(1, 1, 5, 'NotStarted'", sql);
@@ -50,12 +50,12 @@ public sealed class SeedDataAlignmentTests
         var seed = Path.Combine(root!.FullName, "Database", "Seed");
 
         var roadmaps = Regex.Matches(File.ReadAllText(Path.Combine(seed, "40_reading_roadmaps.sql")),
-                @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+, \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
+                @"\n\s*\((\d+), '[^']*', '[^']*', '[^']*', \d+,[\s\S]*?(\d+), '(\w+)', '[^']*'\)")
             .ToDictionary(m => int.Parse(m.Groups[1].Value),
                 m => (Age: int.Parse(m.Groups[2].Value), Domain: Enum.Parse<SkillDomain>(m.Groups[3].Value)));
         Assert.Equal(14, roadmaps.Count);
 
-        var skillRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "99_reading_roadmap_skills.sql")),
+        var skillRows = Regex.Matches(File.ReadAllText(Path.Combine(seed, "95_reading_roadmap_skills.sql")),
             @"\(\d+, (\d+), '(\w+)'").Select(m => (Roadmap: int.Parse(m.Groups[1].Value), Code: m.Groups[2].Value)).ToList();
         Assert.Equal(16, skillRows.Count);
         foreach (var (roadmapId, code) in skillRows)
@@ -193,26 +193,6 @@ public sealed class SeedDataAlignmentTests
             .Select(row => StringLiteral(row["Speaker"])));
         Assert.Equal(["vui", "sợ", "háo hức"], options.Where(row => row["ListeningInteractionId"] == "938").OrderBy(row => int.Parse(row["Id"]))
             .Select(row => StringLiteral(row["Emotion"])));
-    }
-
-    [Fact]
-    public void SeedWishGeneration_HasFreshParentEntryPoints_WithoutFabricatedAiRequests()
-    {
-        var inserts = ReadInserts();
-        var cards = Rows(inserts, "wish_cards").ToDictionary(x => x["Id"]);
-        var wishes = Rows(inserts, "story_wishes");
-        foreach (var id in new[] { "4", "5" })
-        {
-            var wish = Assert.Single(wishes, x => x["Id"] == id);
-            Assert.Equal("Pending", StringLiteral(wish["Status"]));
-            Assert.Equal("Wish", StringLiteral(wish["Kind"]));
-            Assert.Equal("NULL", wish["FulfilledStoryId"]);
-            Assert.Equal("Character", StringLiteral(cards[wish["CharacterCardId"]]["Group"]));
-            Assert.Equal("Place", StringLiteral(cards[wish["PlaceCardId"]]["Group"]));
-            Assert.Equal("Challenge", StringLiteral(cards[wish["ChallengeCardId"]]["Group"]));
-        }
-        Assert.Equal("Biết lắng nghe", StringLiteral(cards["25"]["Label"]));
-        Assert.Equal("Mèo Mun", StringLiteral(cards["26"]["Label"]));
     }
 
     [Fact]

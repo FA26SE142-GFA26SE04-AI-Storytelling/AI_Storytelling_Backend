@@ -306,18 +306,6 @@ public class ChildRoadmapServiceBranchTests
         _h.UnitOfWork.Verify(u => u.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // ---- AddForWishAsync ----
-
-    [Fact]
-    public async Task AddForWishAsync_SuspendedChild_ThrowsConflict()
-    {
-        _h.Children.Single(child => child.Id == Child).Status = ChildProfileStatus.Suspended;
-
-        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.AddForWishAsync(Owner, Child, 10));
-
-        Assert.Equal("Hồ sơ của bé đang không hoạt động nên chưa thêm được truyện.", error.Message);
-    }
-
     // ---- helpers ----
 
     private static AddRoadmapStoryRequestDto Add(int storyId, params int[] children) =>

@@ -11,7 +11,6 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddAIApplication(this IServiceCollection services)
     {
-        services.AddScoped<WishCards.MatchWishCardsHandler>();
         services.AddScoped<CreatorAssistance.CreatorAssistanceHandler>();
         services.AddScoped<OutlineExpansion.OutlineExpansionHandler>();
         services.AddScoped<Moderation.EvaluateGrayZoneHandler>();

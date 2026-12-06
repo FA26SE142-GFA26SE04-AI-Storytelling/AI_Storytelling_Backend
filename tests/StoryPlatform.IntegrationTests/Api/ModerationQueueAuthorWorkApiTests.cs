@@ -476,7 +476,7 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
             name = "Lộ trình nghiệm thu",
             description = "Mô tả lộ trình",
             ageBand = "6-8",
-            mainCategoryId = 906,
+            categoryIds = new[] { 906 },
             readingLevelMin = 1,
             readingLevelMax = 3,
             defaultDaysPerStory = 5,

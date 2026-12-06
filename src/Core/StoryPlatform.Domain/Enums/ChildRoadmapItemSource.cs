@@ -4,6 +4,5 @@ namespace StoryPlatform.Domain.Enums;
 public enum ChildRoadmapItemSource
 {
     Manual = 1,
-    TemplateCopy = 2,
-    Wish = 3
+    TemplateCopy = 2
 }

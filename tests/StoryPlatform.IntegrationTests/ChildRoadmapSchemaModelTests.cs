@@ -18,7 +18,7 @@ public sealed class ChildRoadmapSchemaModelTests
         Assert.Equal(
             new[] { "BlockedTopic", "WrongAge", "TooLong", "StoryUnavailable", "SourceDeleted", "DataDeleted" },
             Enum.GetNames<ChildRoadmapSkipReason>());
-        Assert.Equal(new[] { "Manual", "TemplateCopy", "Wish" }, Enum.GetNames<ChildRoadmapItemSource>());
+        Assert.Equal(new[] { "Manual", "TemplateCopy" }, Enum.GetNames<ChildRoadmapItemSource>());
     }
 
     [Fact]

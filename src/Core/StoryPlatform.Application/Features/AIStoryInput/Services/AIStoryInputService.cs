@@ -1028,6 +1028,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         ChildProfileId = context.Snapshot.ChildProfileId ?? throw new InvalidOperationException("CHILD_REQUIRED"),
         ChildNickname = context.ChildNickname,
         AgeBand = context.AgeBand,
+        Age = context.ChildAge,
         ReadingLevel = context.ReadingLevel,
         DefaultVocabularyLevel = context.VocabularyLevel,
         AvailableVocabularyLevels = VocabularyLevels,

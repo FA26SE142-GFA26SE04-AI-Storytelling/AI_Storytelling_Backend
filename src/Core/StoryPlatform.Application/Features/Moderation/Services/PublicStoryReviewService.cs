@@ -36,6 +36,10 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
 
     /// <summary>Đường dẫn media trong gói duyệt sống 1 giờ; mỗi lần mở lại gói hoặc sau mỗi thao tác sẽ được ký lại.</summary>
     private static readonly TimeSpan ReviewMediaUrlLifetime = TimeSpan.FromHours(1);
+    // Chỉ dùng lại link cũ tối đa 30 phút (link sống 1 giờ) nên không bao giờ trả link sắp hết hạn.
+    private static readonly TimeSpan SignedUrlReuse = TimeSpan.FromMinutes(30);
+    private const int MaxCachedSignedUrls = 5000;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Url, DateTime ReuseUntil)> SignedUrlCache = new();
 
     public PublicStoryReviewService(
         IUnitOfWork unitOfWork,
@@ -224,6 +228,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
                 Description = context.Story.Description,
                 Genre = context.Story.Genre,
                 AgeBand = context.Story.AgeBand,
+                Age = context.Story.ListeningTargetAge,
                 ReadingLevel = context.Story.ReadingLevel,
                 VocabularyLevel = context.Story.VocabularyLevel,
                 Language = context.Story.Language,
@@ -436,7 +441,16 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         // Gói cũ có thể lưu sẵn địa chỉ https ngoài kho: giữ nguyên. Địa chỉ tuyệt đối khác thì không đưa ra ngoài.
         if (Uri.TryCreate(path, UriKind.Absolute, out var uri))
             return uri.Scheme == Uri.UriSchemeHttps ? path : null;
-        return await _mediaStorage!.GetSignedUrlAsync(path, ReviewMediaUrlLifetime, cancellationToken);
+        // Mỗi lần chấm tiêu chí FE tải lại cả gói; dùng lại link đã ký của cùng một tệp để khỏi gọi kho lưu trữ lại hàng chục lần.
+        var now = DateTime.UtcNow;
+        if (SignedUrlCache.TryGetValue(path, out var cached) && cached.ReuseUntil > now) return cached.Url;
+        var signed = await _mediaStorage!.GetSignedUrlAsync(path, ReviewMediaUrlLifetime, cancellationToken);
+        if (SignedUrlCache.Count >= MaxCachedSignedUrls)
+            foreach (var stale in SignedUrlCache.Where(x => x.Value.ReuseUntil <= now).Select(x => x.Key).ToList())
+                SignedUrlCache.TryRemove(stale, out _);
+        if (SignedUrlCache.Count < MaxCachedSignedUrls)
+            SignedUrlCache[path] = (signed, now + SignedUrlReuse);
+        return signed;
     }
 
     private static MediaAsset? FindAudio(ReviewContent content, int segmentId) =>

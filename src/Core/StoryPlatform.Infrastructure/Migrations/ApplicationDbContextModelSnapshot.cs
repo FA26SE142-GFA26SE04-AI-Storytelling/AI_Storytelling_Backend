@@ -3149,6 +3149,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<int?>("QuizItemId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("ReferenceImageAssetId")
                         .HasColumnType("integer");
 
@@ -3218,6 +3221,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("ListeningInteractionOptionId");
 
+                    b.HasIndex("QuizItemId")
+                        .HasFilter("\"QuizItemId\" IS NOT NULL");
+
                     b.HasIndex("ReplacesMediaAssetId")
                         .IsUnique()
                         .HasFilter("\"ReplacesMediaAssetId\" IS NOT NULL AND \"ReplacementResolvedAt\" IS NULL AND \"IsDeleted\" = false");
@@ -3257,6 +3263,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_media_assets_interaction_required_for_listening_audio", "\"Type\" <> 'ListeningAudio' OR \"ListeningInteractionId\" IS NOT NULL");
 
                             t.HasCheckConstraint("CK_media_assets_option_required_for_listening_image", "\"Type\" <> 'ListeningImage' OR \"ListeningInteractionOptionId\" IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_media_assets_quiz_item_required_for_quiz_audio", "\"Type\" <> 'QuizAudio' OR \"QuizItemId\" IS NOT NULL");
 
                             t.HasCheckConstraint("CK_media_assets_segment_must_be_null_for_illustration", "\"Type\" <> 'Illustration' OR \"StorySegmentId\" IS NULL");
 
@@ -8234,6 +8242,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasForeignKey("ParentStoryPackageId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("StoryPlatform.Domain.Entities.QuizItem", "QuizItem")
+                        .WithMany()
+                        .HasForeignKey("QuizItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("StoryPlatform.Domain.Entities.MediaAsset", null)
                         .WithMany()
                         .HasForeignKey("ReplacesMediaAssetId")
@@ -8265,6 +8278,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("ListeningInteraction");
 
                     b.Navigation("ListeningInteractionOption");
+
+                    b.Navigation("QuizItem");
 
                     b.Navigation("StoryScene");
 

@@ -77,6 +77,84 @@ public class ChildQuizServiceTests
         Assert.Equal(50m, quiz.BestPercent);
     }
 
+    private MediaAsset AddQuizAudio(int itemId, string key, string? timings = null, MediaStatus status = MediaStatus.Ready,
+        DateTime? createdAt = null)
+    {
+        var asset = new MediaAsset
+        {
+            Id = 7000 + _h.Assets.Count, StoryVersionId = ReadingHarness.Version, QuizItemId = itemId, Type = MediaType.QuizAudio,
+            AudioPartKey = key, Status = status, ValidationStatus = ValidationStatus.Passed,
+            Url = $"https://cdn.test/quiz-{itemId}-{key}.mp3", WordTimings = timings, CreatedAt = createdAt ?? DateTime.UtcNow
+        };
+        _h.Assets.Add(asset);
+        return asset;
+    }
+
+    [Fact]
+    public async Task GetQuizAsync_ReturnsQuestionAndChoiceAudioWithWordTimings_ForQuestionsThatHaveIt()
+    {
+        TwoQuestions();
+        AddQuizAudio(1, QuizAudioParts.Question, "[{\"w\":\"Nhân\"}]");
+        AddQuizAudio(1, QuizAudioParts.ChoiceKey(1), "[{\"w\":\"Chú\"}]");
+        AddQuizAudio(1, QuizAudioParts.Correct);
+        var session = Finished();
+
+        var quiz = await _sut.GetQuizAsync(ReadingHarness.Child, session.Id);
+
+        var first = quiz.Questions[0];
+        Assert.Equal("https://cdn.test/quiz-1-question.mp3", first.QuestionAudioUrl);
+        Assert.Equal("[{\"w\":\"Nhân\"}]", first.QuestionWordTimings);
+        var choice = Assert.Single(first.ChoiceAudios);
+        Assert.Equal(1, choice.Index);
+        Assert.Equal("https://cdn.test/quiz-1-choice:1.mp3", choice.AudioUrl);
+        Assert.Equal("[{\"w\":\"Chú\"}]", choice.WordTimings);
+        Assert.Null(quiz.Questions[1].QuestionAudioUrl);
+        Assert.Empty(quiz.Questions[1].ChoiceAudios);
+    }
+
+    [Fact]
+    public async Task GetQuizAsync_IgnoresAudioThatIsNotReadyOrOlderThanTheLastQuestionEdit()
+    {
+        var item = AddQuiz(1, QuizType.MultipleChoice, "Nhân vật chính là ai?", "Chú Thỏ", "[\"Chú Thỏ\",\"Chú Rùa\"]");
+        item.UpdatedAt = DateTime.UtcNow;
+        AddQuizAudio(1, QuizAudioParts.Question, createdAt: DateTime.UtcNow.AddHours(-1));
+        AddQuizAudio(1, QuizAudioParts.ChoiceKey(0), status: MediaStatus.Failed);
+        var session = Finished();
+
+        var quiz = await _sut.GetQuizAsync(ReadingHarness.Child, session.Id);
+
+        Assert.Null(quiz.Questions[0].QuestionAudioUrl);
+        Assert.Empty(quiz.Questions[0].ChoiceAudios);
+    }
+
+    [Theory]
+    [InlineData("Chú Thỏ", QuizAudioParts.Correct)]
+    [InlineData("Chú Rùa", QuizAudioParts.NotMatched)]
+    public async Task SubmitAnswerAsync_ReturnsTheFeedbackAudioMatchingTheResult(string given, string expectedKey)
+    {
+        TwoQuestions();
+        AddQuizAudio(1, QuizAudioParts.Correct, "[1]");
+        AddQuizAudio(1, QuizAudioParts.NotMatched, "[2]");
+        var session = Finished();
+
+        var result = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, given));
+
+        Assert.Equal($"https://cdn.test/quiz-1-{expectedKey}.mp3", result.FeedbackAudioUrl);
+        Assert.Equal(expectedKey == QuizAudioParts.Correct ? "[1]" : "[2]", result.FeedbackWordTimings);
+    }
+
+    [Fact]
+    public async Task SubmitAnswerAsync_WithoutAudio_ReturnsNullAudioFields()
+    {
+        TwoQuestions();
+        var session = Finished();
+
+        var result = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Thỏ"));
+
+        Assert.Null(result.FeedbackAudioUrl);
+        Assert.Null(result.FeedbackWordTimings);
+    }
+
     [Fact]
     public async Task GetQuizAsync_StoryWithoutQuestions_ReturnsEmptyQuiz()
     {

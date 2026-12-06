@@ -43,7 +43,14 @@ public class MediaAsset : BaseEntity
     public int? ListeningInteractionOptionId { get; set; }
     public virtual ListeningInteractionOption? ListeningInteractionOption { get; set; }
 
-    /// <summary>ListeningAudio: prompt, wait, match, noMatch, hint (mức tương tác) hoặc text, feedback (mức option).</summary>
+    /// <summary>QuizAudio: giọng đọc của một câu đố sau truyện.</summary>
+    public int? QuizItemId { get; set; }
+    public virtual QuizItem? QuizItem { get; set; }
+
+    /// <summary>
+    /// ListeningAudio: prompt, wait, match, noMatch, hint (mức tương tác) hoặc text, feedback (mức option).
+    /// QuizAudio: question, choice:{n}, correct, notMatched.
+    /// </summary>
     public string? AudioPartKey { get; set; }
 
     public MediaType Type { get; set; }

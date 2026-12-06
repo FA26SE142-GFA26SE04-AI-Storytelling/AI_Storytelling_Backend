@@ -32,6 +32,9 @@ public class MediaAssetConfiguration : IEntityTypeConfiguration<MediaAsset>
             table.HasCheckConstraint(
                 "CK_media_assets_option_required_for_listening_image",
                 "\"Type\" <> 'ListeningImage' OR \"ListeningInteractionOptionId\" IS NOT NULL");
+            table.HasCheckConstraint(
+                "CK_media_assets_quiz_item_required_for_quiz_audio",
+                "\"Type\" <> 'QuizAudio' OR \"QuizItemId\" IS NOT NULL");
         });
 
         builder.HasKey(x => x.Id);
@@ -99,6 +102,13 @@ public class MediaAssetConfiguration : IEntityTypeConfiguration<MediaAsset>
             .WithMany()
             .HasForeignKey(x => x.ListeningInteractionOptionId)
             .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne(x => x.QuizItem)
+            .WithMany()
+            .HasForeignKey(x => x.QuizItemId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.HasIndex(x => x.QuizItemId)
+            .HasFilter("\"QuizItemId\" IS NOT NULL");
 
         builder.Property(x => x.AudioPartKey).HasMaxLength(30);
         builder.HasIndex(x => x.ListeningInteractionId)

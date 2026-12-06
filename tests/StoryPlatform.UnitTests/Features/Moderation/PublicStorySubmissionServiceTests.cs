@@ -8,6 +8,7 @@ using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -50,6 +51,32 @@ public class PublicStorySubmissionServiceTests
         _h.UnitOfWork.Verify(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
         _h.UnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
         Assert.Single(_h.Items);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_NotifiesEveryActiveModerator()
+    {
+        var queue = new ModerationQueueService(_h.UnitOfWork.Object, _h.Audit.Object);
+        _h.Notifications.Setup(service => service.CreateStoredAsync(
+                It.IsAny<int>(), NotificationType.PublicStoryReviewRequested, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NotificationDto { Id = 1, Type = nameof(NotificationType.PublicStoryReviewRequested) });
+        var sut = new PublicStorySubmissionService(_h.UnitOfWork.Object, queue, _readiness.Object, _h.Audit.Object,
+            tokenQuotaService: _h.Quota, notificationService: _h.Notifications.Object);
+
+        var result = await sut.SubmitAsync(Creator, new SubmitPublicStoryRequestDto { StoryId = StoryId, StoryVersionId = V1, ContentCategoryIds = [5] });
+
+        var moderatorIds = _h.Users.Where(user => user.Role == UserRole.Moderator && user.Status == AccountStatus.Active && !user.IsDeleted)
+            .Select(user => user.Id).ToList();
+        Assert.NotEmpty(moderatorIds);
+        foreach (var id in moderatorIds)
+        {
+            _h.Notifications.Verify(service => service.CreateStoredAsync(
+                id, NotificationType.PublicStoryReviewRequested,
+                It.Is<string>(payload => payload.Contains($"\"itemId\":{result.ItemId}") && payload.Contains($"\"storyId\":{StoryId}")),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+        _h.Notifications.Verify(service => service.CreateStoredAsync(
+            Creator, It.IsAny<NotificationType>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     private ModerationItem AddItem(int id, ModerationItemStatus status, int versionId = V1, DateTime? decidedAt = null)

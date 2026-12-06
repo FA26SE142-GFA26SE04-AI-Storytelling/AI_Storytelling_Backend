@@ -163,7 +163,7 @@ public sealed class AuthoringGuideManagementTests
 
         var published = await h.Service.GetVersionAsync(Moderator, h.Catalog.PublishedVersionId!.Value, Ct);
         Assert.Equal(30, published.Items.Length);
-        Assert.Equal("Mẫu diễn đạt 1", published.Items.Single(x => x.Id == "opening-1").Title);
+        Assert.Equal("Mở đầu: ai cùng ai làm gì", published.Items.Single(x => x.Id == "opening-1").Title);
         Assert.Equal(21, (await h.Store.Guides.GetAsync("vi", "free", null, 1, 100, Ct)).TotalCount);
         h.Audit.Verify(x => x.LogAsync(It.IsAny<int?>(), "AuthoringGuideItemUpserted", nameof(AuthoringGuideCatalogVersion),
             It.IsAny<int>(), It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
@@ -577,7 +577,7 @@ public sealed class AuthoringGuideManagementTests
         var draft = (await h.Service.GetVersionAsync(Moderator, draftId, Ct)).Items.Single(x => x.Id == "opening-1");
         Assert.Equal(("Mở đầu mới", "Nhãn person"), (draft.Title, draft.PlaceholderDefinitions[0].Label));
         var published = (await h.Service.GetVersionAsync(Moderator, publishedId, Ct)).Items.Single(x => x.Id == "opening-1");
-        Assert.Equal(("Mẫu diễn đạt 1", "Ai?"), (published.Title, published.PlaceholderDefinitions[0].Label));
+        Assert.Equal(("Mở đầu: ai cùng ai làm gì", "Ai?"), (published.Title, published.PlaceholderDefinitions[0].Label));
         Assert.Equal(publishedRows, ItemRows(h, publishedId));
     }
 }

@@ -27,8 +27,6 @@ public static class NotificationGroups
         NotificationType.RoadmapStoryAdded
             or NotificationType.RoadmapStoryRemoved
             or NotificationType.RoadmapCompleted
-            or NotificationType.StoryWishSubmitted
-            or NotificationType.StoryWishExpiring
             or NotificationType.StorySummarySent
             or NotificationType.ChildAgedUp
             or NotificationType.ChildAgeRangeExceeded => Children,
@@ -36,6 +34,7 @@ public static class NotificationGroups
         NotificationType.ContentReported
             or NotificationType.ModerationSlaWarning
             or NotificationType.RoadmapTemplateReviewRequested
+            or NotificationType.PublicStoryReviewRequested
             or NotificationType.ContentModerationResult => Moderation,
 
         NotificationType.ContentReportResolved

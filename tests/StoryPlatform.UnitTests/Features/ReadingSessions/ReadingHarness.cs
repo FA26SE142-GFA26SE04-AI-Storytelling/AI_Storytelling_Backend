@@ -42,9 +42,7 @@ public sealed class ReadingHarness
     public readonly List<SafetyPolicy> Policies = new();
     public readonly List<SafetyPolicyCategory> PolicyCategories = new();
     public readonly List<StoryCategory> StoryCategories = new();
-    public readonly List<WishCard> WishCards = new();
     public readonly List<ContentCategory> Categories = new();
-    public readonly List<StoryWish> StoryWishes = new();
     public readonly List<UserAccount> Users = new();
     public readonly List<ReadAloudRecording> ReadAloudRecordings = new();
     public readonly List<StoryReflection> Reflections = new();
@@ -54,8 +52,6 @@ public sealed class ReadingHarness
     public readonly List<ListeningInteractionOption> ListeningOptions = new();
     public readonly List<ListeningInteractionAttempt> ListeningAttempts = new();
 
-    public readonly List<StoryWishCardMatch> CardMatches = new();
-    public readonly List<StoryWishSuggestion> Suggestions = new();
     public readonly List<LearningProfile> LearningProfiles = new();
     public Story AddLibraryStory(int id, string title, DateTime? createdAt = null, int? readingLevel = null)
     {
@@ -69,25 +65,15 @@ public sealed class ReadingHarness
         return story;
     }
 
-    public void Match(int storyId, params int[] cardIds)
-    {
-        foreach (var cardId in cardIds)
-        {
-            CardMatches.Add(new StoryWishCardMatch
-            {
-                Id = CardMatches.Count + 1, StoryId = storyId, WishCardId = cardId, Source = WishCardMatchSource.Moderator
-            });
-        }
-    }
     public ReadingHarness()
     {
-        Back(CardMatches); Back(Suggestions); Back(LearningProfiles);
+        Back(LearningProfiles);
         Back(Children); Back(ChildSessions); Back(Stories); Back(Versions); Back(Scenes); Back(Segments);
         Back(Assets); Back(Beats); Back(Sessions); Back(Progress); Back(Vocabulary); Back(Notebook); Back(Telemetry);
         Back(ModerationItems); Back(Quizzes); Back(Attempts); Back(Achievements); Back(Badges); Back(KnowledgeTrees);
         Back(Policies); Back(PolicyCategories); Back(StoryCategories); Back(RoadmapItems);
-        Back(WishCards); Back(Categories);
-        Back(Reflections); Back(ReadAloudRecordings); Back(StoryWishes); Back(Users); Back(Summaries); Back(SummaryFlags);
+        Back(Categories);
+        Back(Reflections); Back(ReadAloudRecordings); Back(Users); Back(Summaries); Back(SummaryFlags);
         Back(ListeningInteractions); Back(ListeningOptions); Back(ListeningAttempts);
 
         Children.Add(new ChildProfile
@@ -219,19 +205,6 @@ public sealed class ReadingHarness
         };
         Assets.Add(asset);
         return asset;
-    }
-
-    public WishCard AddCard(
-        WishCardGroup group, string label, int sortOrder = 0, AgeBand? ageBand = null,
-        int? categoryId = null, bool isActive = true)
-    {
-        var card = new WishCard
-        {
-            Id = WishCards.Count + 1, Group = group, Label = label, ImageUrl = $"https://cdn.test/{WishCards.Count + 1}.png",
-            SortOrder = sortOrder, AgeBand = ageBand, ContentCategoryId = categoryId, IsActive = isActive
-        };
-        WishCards.Add(card);
-        return card;
     }
 
     public ContentCategory AddCategory(int id, string code, bool isActive = true)

@@ -152,7 +152,6 @@ public sealed class Luong1SchemaAlignmentModelTests
             contentCategory.FindProperty(nameof(ContentCategory.DefaultBlockedAgeBands))!.GetColumnType());
 
         var safetyPolicy = context.Model.FindEntityType(typeof(SafetyPolicy))!;
-        Assert.NotNull(safetyPolicy.FindProperty(nameof(SafetyPolicy.StoryWishesEnabled)));
         Assert.NotNull(safetyPolicy.FindProperty(nameof(SafetyPolicy.AllowInteractiveStories)));
         Assert.NotNull(safetyPolicy.FindProperty(nameof(SafetyPolicy.ChildCreationEnabled)));
         Assert.NotNull(safetyPolicy.FindProperty(nameof(SafetyPolicy.ChildCreationMode)));

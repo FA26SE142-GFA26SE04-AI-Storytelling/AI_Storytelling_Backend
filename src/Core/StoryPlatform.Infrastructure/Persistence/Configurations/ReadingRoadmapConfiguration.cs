@@ -24,7 +24,6 @@ public class ReadingRoadmapConfiguration : IEntityTypeConfiguration<ReadingRoadm
         builder.Property(x => x.Domain).HasConversion<string>().HasMaxLength(30);
         builder.Property(x => x.OutcomeGoal).HasMaxLength(500);
 
-        builder.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => x.MainCategoryId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.PublishedByUser).WithMany().HasForeignKey(x => x.PublishedByUserId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.ArchivedByUser).WithMany().HasForeignKey(x => x.ArchivedByUserId).OnDelete(DeleteBehavior.Restrict);
@@ -33,6 +32,8 @@ public class ReadingRoadmapConfiguration : IEntityTypeConfiguration<ReadingRoadm
         builder.HasMany(x => x.Items).WithOne(x => x.ReadingRoadmap)
             .HasForeignKey(x => x.ReadingRoadmapId).OnDelete(DeleteBehavior.Restrict);
         builder.HasMany(x => x.Skills).WithOne(x => x.ReadingRoadmap)
+            .HasForeignKey(x => x.ReadingRoadmapId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasMany(x => x.Categories).WithOne(x => x.ReadingRoadmap)
             .HasForeignKey(x => x.ReadingRoadmapId).OnDelete(DeleteBehavior.Cascade);
 
         builder.HasIndex(x => x.ClonedFromId)

@@ -18,7 +18,6 @@ public class SafetyPolicyDto
     public int? ConsentedByUserId { get; set; }
     public decimal? SafetyScoreThreshold { get; set; }
     public decimal? ReadabilityScoreThreshold { get; set; }
-    public bool StoryWishesEnabled { get; set; }
     public bool AllowInteractiveStories { get; set; }
     public bool ChildCreationEnabled { get; set; }
     public string ChildCreationMode { get; set; } = string.Empty;
@@ -63,7 +62,6 @@ public class SetSafetyPolicyRequestDto
     [Range(typeof(decimal), "0", "100", ErrorMessage = "Ngưỡng readability phải nằm trong khoảng 0 đến 100.")]
     public decimal? ReadabilityScoreThreshold { get; set; }
 
-    public bool StoryWishesEnabled { get; set; } = true;
     public bool AllowInteractiveStories { get; set; } = true;
     public bool ChildCreationEnabled { get; set; } = true;
 

@@ -145,6 +145,70 @@ public sealed partial class ParentStoryPackageTests
         Assert.Single(f.Store.Items<StoryVersion>());
     }
 
+    [Fact]
+    public async Task Image_provider_quota_waits_without_exhausting_package_or_asset_attempts()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (p, job) = await QueueMedia(f, new(Images: true));
+        var image = new ScriptedImage { FailuresRemaining = job.MaxAttempts };
+        var media = MediaWorker(f, new ScriptedVoice(), image);
+        for (var i = 0; i < job.MaxAttempts; i++)
+        {
+            var result = await media.ProcessNextAsync(default);
+            Assert.False(result.Success);
+            Assert.Equal("GEMINI_IMAGE_HTTP_429", result.ErrorCode);
+            Assert.Equal(GenerationJobStatus.Pending, job.Status);
+            Assert.Equal("Generating", p.Status);
+            Assert.Equal(0, job.AttemptNo);
+            Assert.All(f.Store.Items<MediaAsset>().Where(a => a.Type == MediaType.Illustration),
+                asset => Assert.Equal(0, asset.AttemptCount));
+            job.NextAttemptAt = DateTime.UtcNow.AddMinutes(-1);
+        }
+        var completed = await media.ProcessNextAsync(default);
+        Assert.True(completed.Success, completed.ErrorCode);
+        Assert.NotEmpty(JsonSerializer.Deserialize<ParentPackageManifest>(p.ManifestJson, ParentPackageContext.Json)!.MediaAssetIds);
+    }
+
+    [Fact]
+    public async Task Preview_links_each_ready_image_to_its_scene_while_media_is_still_running()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (p, job) = await QueueMedia(f, new(Images: true));
+        var image = new ScriptedImage { FailCall = 2 };
+        var media = MediaWorker(f, new ScriptedVoice(), image);
+        var first = await media.ProcessNextAsync(default);
+        Assert.False(first.Success);
+        Assert.Equal(GenerationJobStatus.Pending, job.Status);
+        var preview = await f.Packages.PreviewAsync(1, f.StoryId, p.Id, default);
+        Assert.NotEmpty(preview.Scenes);
+        var readyImage = Assert.Single(preview.Media.Where(x => x.Type == "Illustration" && x.Status == "Ready"));
+        Assert.NotNull(readyImage.SceneIndex);
+        Assert.False(string.IsNullOrWhiteSpace(readyImage.Excerpt));
+        Assert.Contains(readyImage.AssetId, preview.Manifest.MediaAssetIds);
+        Assert.NotNull(readyImage.PreviewUrl);
+        var unfinished = Assert.Single(preview.Media.Where(x => x.Type == "Illustration" && x.Status != "Ready"));
+        Assert.Null(unfinished.PreviewUrl);
+        Assert.DoesNotContain(unfinished.AssetId, preview.Manifest.MediaAssetIds);
+    }
+
+    [Fact]
+    public async Task Preview_still_opens_when_optional_scene_metadata_cannot_be_loaded()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (p, _) = await QueueMedia(f, new(Images: true));
+        Assert.True((await MediaWorker(f, new ScriptedVoice()).ProcessNextAsync(default)).Success);
+        var beatRepository = Mock.Get(f.Store.Uow.Object.Repository<IllustrationBeat>());
+        beatRepository.Setup(x => x.FindAsync(
+            It.IsAny<System.Linq.Expressions.Expression<Func<IllustrationBeat, bool>>>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Optional metadata unavailable"));
+        var preview = await f.Packages.PreviewAsync(1, f.StoryId, p.Id, default);
+        Assert.Equal(f.Saved.Version.Content, preview.Content);
+        Assert.NotEmpty(preview.Manifest.MediaAssetIds);
+        Assert.Equal(preview.Manifest.MediaAssetIds.Length, preview.Media.Length);
+        Assert.Contains(preview.Media, item => item.Type == "Illustration");
+    }
+
     [Theory]
     [InlineData("quota", true, "GEMINI_TTS_HTTP_429")]
     [InlineData("timeout", true, "MEDIA_PROVIDER_TIMEOUT")]
@@ -250,10 +314,13 @@ public sealed partial class ParentStoryPackageTests
     {
         public int Calls;
         public bool FailOnce;
+        public int FailCall = -1;
+        public int FailuresRemaining;
         public Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
         {
             Calls++;
-            if (FailOnce && Calls == 1) throw new TransientMediaGenerationException("GEMINI_IMAGE_HTTP_429", retryAfter: TimeSpan.FromSeconds(180));
+            if (FailOnce && Calls == 1 || Calls == FailCall || FailuresRemaining-- > 0)
+                throw new TransientMediaGenerationException("GEMINI_IMAGE_HTTP_429", retryAfter: TimeSpan.FromSeconds(180));
             return Task.FromResult(new GeneratedMedia([1, 2, 3], "image/png"));
         }
     }

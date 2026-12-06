@@ -67,10 +67,6 @@ using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 using StoryPlatform.Application.Features.ChildRoadmaps.Services;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
-using StoryPlatform.Application.Features.WishCards.Interfaces;
-using StoryPlatform.Application.Features.WishCards.Services;
-using StoryPlatform.Application.Features.StoryWishes.Interfaces;
-using StoryPlatform.Application.Features.StoryWishes.Services;
 
 namespace StoryPlatform.Application;
 
@@ -78,7 +74,6 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
-        services.AddScoped<WishCardAiMatchService>();
         services.AddScoped<ICreatorAuthoringService, CreatorAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageService>();
@@ -89,7 +84,10 @@ public static class DependencyInjection
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualLearningService>();
         services.AddScoped<Features.CreatorAuthoring.Services.CreatorManualListeningService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAssistanceService>();
+        services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionService,
+            StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.OutlineExpansionService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.AuthoringGuideService>();
+        services.AddSingleton<StoryPlatform.Application.Features.ParentAuthoring.StoryOutlineTemplateService>();
         services.AddScoped<StoryPlatform.Application.Features.AuthoringGuideManagement.Interfaces.IAuthoringGuideManagementService,
             StoryPlatform.Application.Features.AuthoringGuideManagement.Services.AuthoringGuideManagementService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.AuthoringGuideCatalogSeeder>();
@@ -176,14 +174,6 @@ public static class DependencyInjection
         services.AddScoped<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver, StoryPlatform.Application.Features.Stories.Services.StoryCoverResolver>();
         services.AddScoped<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverService, StoryPlatform.Application.Features.Stories.Services.StoryCoverService>();
         services.AddScoped<IChildReadingService, ChildReadingService>();
-        services.AddScoped<IWishCardManagementService, WishCardManagementService>();
-        services.AddScoped<IChildWishCardService, ChildWishCardService>();
-        services.AddScoped<IStoryWishNotifier, StoryWishNotifier>();
-        services.AddScoped<IWishCardMatchService, WishCardMatchService>();
-        services.AddScoped<IStoryWishSuggestionService, StoryWishSuggestionService>();
-        services.AddScoped<IStoryWishService, StoryWishService>();
-        services.AddScoped<IParentStoryWishService, ParentStoryWishService>();
-        services.AddScoped<IStoryWishSweepService, StoryWishSweepService>();
         services.AddScoped<IChildRewardService, ChildRewardService>();
         services.AddScoped<IParentReadingFeedbackService, ParentReadingFeedbackService>();
         services.AddScoped<IChildStoryProgressReader, ParentReadingFeedbackService>();

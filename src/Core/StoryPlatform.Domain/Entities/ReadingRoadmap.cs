@@ -13,9 +13,6 @@ public class ReadingRoadmap : BaseEntity
     public string? Description { get; set; }
     public AgeBand AgeBand { get; set; }
 
-    public int MainCategoryId { get; set; }
-    public virtual ContentCategory? MainCategory { get; set; }
-
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }
     public int DefaultDaysPerStory { get; set; } = 1;
@@ -46,4 +43,5 @@ public class ReadingRoadmap : BaseEntity
 
     public virtual ICollection<ReadingRoadmapItem> Items { get; set; } = new List<ReadingRoadmapItem>();
     public virtual ICollection<ReadingRoadmapSkill> Skills { get; set; } = new List<ReadingRoadmapSkill>();
+    public virtual ICollection<ReadingRoadmapCategory> Categories { get; set; } = new List<ReadingRoadmapCategory>();
 }

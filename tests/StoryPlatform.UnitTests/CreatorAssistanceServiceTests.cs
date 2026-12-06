@@ -526,7 +526,7 @@ internal sealed class AssistanceStore
     public static AssistanceAiResult Options() => new() { ResultType = "Options", Options = [new("a", "Cooperation", "Friends work together"), new("b", "Persistence", "Try again")], Provider = "fake", Model = "test" };
     public AssistanceStore(CreatorAssistanceOptions? limits = null, int? writingAssistPerDay = null)
     {
-        Register<UserAccount>(); Register<Story>(); Register<StoryVersion>(); Register<StoryAuthoringOperation>(); Register<AuditLog>(); Register<ModerationItem>(); Register<StoryAssistanceTask>(); Register<StoryAssistanceStep>();
+        Register<UserAccount>(); Register<Story>(); Register<StoryVersion>(); Register<StoryAuthoringOperation>(); Register<AuditLog>(); Register<ModerationItem>(); Register<StoryAssistanceTask>(); Register<StoryAssistanceStep>(); Register<ParentOutlineExpansion>();
         Register<StoryGenerationJob>(); Register<MediaContext>(); Register<ContentCategory>();
         Register<StoryGenerationRequest>(); Register<LearningArtifactGenerationBatch>(); Register<ParentStoryPackage>();
         Uow.Setup(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>())).Returns<CancellationToken>(async ct =>

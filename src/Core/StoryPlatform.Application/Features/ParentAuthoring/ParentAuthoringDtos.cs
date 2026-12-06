@@ -64,6 +64,6 @@ public sealed record ParentPreparationDto(int PreparationId, int StoryId, int St
 }
 public sealed record ParentFamilyConfirmationDto(int ConfirmationId, int StoryId, int StoryVersionId,
     int ChildProfileId, int PreparationId, DateTime ConfirmedAt)
-{ public int? ParentStoryPackageId { get; init; } }
+{ public int? ParentStoryPackageId { get; init; } public string? Title { get; init; } }
 public sealed record ParentOperationDto(int Id, string Kind, int? StoryVersionId, bool SourceIsCurrent,
     DateTime? RevokedAt, System.Text.Json.JsonElement Result);

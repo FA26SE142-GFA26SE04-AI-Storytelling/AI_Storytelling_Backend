@@ -153,6 +153,7 @@ public static partial class UserFacingMessages
         ["PARENT_MANUAL_USE_AUTHORING_API"] = UseNewScreen,
         ["PARENT_USE_PACKAGE_API"] = UseNewScreen,
         ["PARENT_STORY_FINALIZED"] = "Truyện đã hoàn tất nên không sửa được nữa.",
+        ["AUDIENCE_CONTEXT_STALE"] = "Thiết lập của bé (chính sách an toàn, độ tuổi hoặc ngôn ngữ) đã thay đổi sau khi bạn xác nhận nội dung. Hãy xác nhận lại nội dung cho bé rồi tạo lại tranh và giọng đọc.",
         ["PARENT_STORY_CHILD_REQUIRED"] = "Bạn cần chọn bé cho truyện này.",
         ["PARENT_SELF_CHECK_REQUIRED"] = "Bạn cần tự kiểm tra nội dung trước khi tiếp tục.",
         ["PARENT_CONTENT_REOPEN_REQUIRED"] = "Bạn cần mở lại nội dung để chỉnh sửa trước.",
@@ -285,19 +286,6 @@ public static partial class UserFacingMessages
         ["GUIDE_GROUP_INVALID"] = "Nhóm hướng dẫn chưa hợp lệ.",
         ["GUIDE_ITEM_TYPE_INVALID"] = "Loại mục hướng dẫn chưa hợp lệ.",
         ["GUIDE_PURPOSE_INVALID"] = "Mục đích của hướng dẫn chưa hợp lệ.",
-
-        // Điều ước và thẻ điều ước
-        ["WISH_ALREADY_HANDLED"] = "Điều ước này đã được xử lý rồi.",
-        ["WISH_CHILD_MISMATCH"] = "Điều ước không thuộc về bé đang chọn.",
-        ["WISH_GENERATION_NOT_STARTED"] = "Truyện cho điều ước này chưa được bắt đầu tạo.",
-        ["WISH_GENERATION_REQUEST_INVALID"] = Invalid,
-        ["WISH_GENERATION_LINK_CONFLICT"] = "Điều ước này đã gắn với một truyện khác.",
-        ["WISH_REQUIRES_NEW_PARENT_STORY"] = "Điều ước này cần một truyện mới do phụ huynh tạo.",
-        ["WISH_STORY_NOT_SUGGESTED"] = "Truyện này không nằm trong danh sách gợi ý cho điều ước.",
-        ["WISH_CARD_CATALOG_TOO_LARGE"] = "Danh sách thẻ điều ước quá lớn.",
-        ["WISH_CARD_MAPPING_STALE"] = Stale,
-        ["WISH_CARD_REQUEST_INVALID"] = Invalid,
-        ["WISH_CARD_SOURCE_STALE"] = Stale,
 
         // Trợ lý viết của Creator
         ["EDITOR_CONTEXT_STALE"] = "Nội dung trong trình soạn thảo vừa thay đổi. Bạn thử lại với nội dung mới nhé.",

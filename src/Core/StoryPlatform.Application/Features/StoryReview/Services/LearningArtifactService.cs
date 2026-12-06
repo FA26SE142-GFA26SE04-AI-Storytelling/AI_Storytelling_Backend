@@ -330,11 +330,21 @@ public sealed class LearningArtifactService : ILearningArtifactService
         foreach (var type in outsidePlan)
             await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, age);
         }
+        if (targetAge is null && count > 0 && story.Scope == StoryScope.Creator &&
+            story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit &&
+            version.EditType == VersionEditType.HumanEdited && version.BaseVersionId.HasValue)
+        {
+            // Earlier revisions copied untagged rows. Retire them after rebuilding all required age sets
+            // so the media worker only processes the replacement interactions.
+            var legacy = await _listening.LoadSavedAsync(version.Id, cancellationToken);
+            foreach (var type in legacy.Select(x => x.Type).Distinct())
+                await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, targetAge: null);
+        }
         return count;
     }
 
     private async Task<int> ReplaceListeningAsync(
-        int storyId, int versionId, ListeningInteractionType type, IReadOnlyList<ListeningInteractionDraft> drafts, CancellationToken cancellationToken, int targetAge)
+        int storyId, int versionId, ListeningInteractionType type, IReadOnlyList<ListeningInteractionDraft> drafts, CancellationToken cancellationToken, int? targetAge)
     {
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try

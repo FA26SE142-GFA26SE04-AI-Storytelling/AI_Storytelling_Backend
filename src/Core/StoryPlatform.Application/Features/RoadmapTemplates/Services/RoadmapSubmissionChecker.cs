@@ -37,7 +37,7 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
         checks.Add(notReady.Count == 0
             ? Pass(RoadmapCheckCodes.StoriesReady, "Mọi truyện là thư viện công khai đang công khai.")
             : Fail(RoadmapCheckCodes.StoriesReady,
-                $"Truyện không phải thư viện công khai đang công khai: {Ids(notReady)}."));
+                $"Truyện không phải thư viện công khai đang công khai: {Names(notReady, byId)}."));
 
         var ageText = RoadmapAge.ToText(roadmap.AgeBand);
         var wrongAge = items
@@ -46,7 +46,7 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
         checks.Add(wrongAge.Count == 0
             ? Pass(RoadmapCheckCodes.AgeMatch, "Độ tuổi từng truyện trùng độ tuổi của bộ.")
             : Fail(RoadmapCheckCodes.AgeMatch,
-                $"Truyện lệch độ tuổi {ageText} của bộ: {Ids(wrongAge)}."));
+                $"Truyện lệch độ tuổi {ageText} của bộ: {Names(wrongAge, byId)}."));
 
         var wrongLevel = items
             .Where(item => byId.TryGetValue(item.StoryId, out var story)
@@ -58,27 +58,27 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
             ? Pass(RoadmapCheckCodes.LevelInRange, "Reading level từng truyện nằm trong khoảng của bộ.")
             : Fail(RoadmapCheckCodes.LevelInRange,
                 $"Truyện thiếu hoặc lệch reading level {roadmap.ReadingLevelMin}-{roadmap.ReadingLevelMax}: "
-                + $"{Ids(wrongLevel)}."));
+                + $"{Names(wrongLevel, byId)}."));
 
         var duplicated = items.GroupBy(item => item.StoryId).Where(group => group.Count() > 1)
             .Select(group => group.Key).ToList();
         checks.Add(duplicated.Count == 0
             ? Pass(RoadmapCheckCodes.NoDuplicateStories, "Không có truyện trùng.")
-            : Fail(RoadmapCheckCodes.NoDuplicateStories, $"Truyện bị trùng trong bộ: {Ids(duplicated)}."));
+            : Fail(RoadmapCheckCodes.NoDuplicateStories, $"Truyện bị trùng trong bộ: {Names(duplicated, byId)}."));
 
         var roadmapId = roadmap.Id;
         var codes = (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
                 skill => skill.ReadingRoadmapId == roadmapId && !skill.IsDeleted,
                 cancellationToken: cancellationToken))
             .Select(skill => skill.SkillCode).Distinct().ToList();
-        checks.AddRange(await CheckSkillsAsync(roadmap, items, codes, cancellationToken));
+        checks.AddRange(await CheckSkillsAsync(roadmap, items, codes, byId, cancellationToken));
         checks.Add(await CheckComboAsync(roadmap, codes, cancellationToken));
         return checks;
     }
 
     private async Task<List<RoadmapCheck>> CheckSkillsAsync(
         ReadingRoadmap roadmap, IReadOnlyList<ReadingRoadmapItem> items, IReadOnlyList<string> codes,
-        CancellationToken cancellationToken)
+        IReadOnlyDictionary<int, Story> byId, CancellationToken cancellationToken)
     {
         var skills = RoadmapSkillCatalog.All.Where(skill => codes.Contains(skill.Code)).ToList();
         var valid = roadmap.TargetAge is int age && roadmap.Domain is { } domain && codes.Count > 0
@@ -120,7 +120,7 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
         result.Add(notReady.Count == 0
             ? Pass(RoadmapCheckCodes.FocusReady, "Mọi truyện có tương tác trọng tâm dùng được.")
             : Fail(RoadmapCheckCodes.FocusReady,
-                $"Truyện chưa có tương tác trọng tâm dùng được cho bé {targetAge} tuổi: {Ids(notReady)}."));
+                $"Truyện chưa có tương tác trọng tâm dùng được cho bé {targetAge} tuổi: {Names(notReady, byId)}."));
 
         var focusTypes = items.Where(item => item.FocusInteractionType.HasValue)
             .Select(item => item.FocusInteractionType!.Value).ToList();
@@ -183,5 +183,10 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
 
     private static RoadmapCheck Pass(string code, string message) => new(code, true, message);
     private static RoadmapCheck Fail(string code, string message) => new(code, false, message);
-    private static string Ids(IEnumerable<int> ids) => string.Join(", ", ids.Distinct().OrderBy(id => id));
+    /// <summary>Tên truyện để người soạn nhận ra truyện nào lỗi; thiếu truyện thì ghi "Truyện #id".</summary>
+    private static string Names(IEnumerable<int> ids, IReadOnlyDictionary<int, Story> byId) => string.Join(", ",
+        ids.Distinct().OrderBy(id => id).Select(id =>
+            byId.TryGetValue(id, out var story) && !string.IsNullOrWhiteSpace(story.Title)
+                ? $"“{story.Title.Trim()}”"
+                : $"Truyện #{id}"));
 }

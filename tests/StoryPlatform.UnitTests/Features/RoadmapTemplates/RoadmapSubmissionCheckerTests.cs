@@ -151,7 +151,7 @@ public class RoadmapSubmissionCheckerTests
         var check = Get(await Evaluate(roadmap), RoadmapCheckCodes.FocusReady);
 
         Assert.False(check.Passed);
-        Assert.Equal("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: 11, 13.", check.Message);
+        Assert.Equal("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: “Truyện 11”, “Truyện 13”.", check.Message);
     }
 
     [Fact]

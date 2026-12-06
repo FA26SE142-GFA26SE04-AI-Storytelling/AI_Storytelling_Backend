@@ -80,7 +80,11 @@ public sealed class ParentAssistanceAccessPolicy(IUnitOfWork uow, IChildProfileA
     public async Task ValidateContextAsync(Story story, string? snapshot, CancellationToken ct)
     {
         var prior = snapshot is null ? null : JsonSerializer.Deserialize<ParentAssistanceContext>(snapshot, Json);
-        if (snapshot is null || snapshot != await CaptureContextAsync(story, ct, prior?.TargetChildProfileId))
+        if (prior is null) throw new AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        // So sánh theo nội dung, không so chuỗi: ảnh chụp lưu trong cột jsonb (MediaContext) bị Postgres đổi thứ tự khoá và cách viết ký tự,
+        // nên chuỗi đọc lại không bao giờ trùng chuỗi chụp mới dù bối cảnh không đổi. Fingerprint đã băm toàn bộ dữ liệu bối cảnh (bé, chính sách, đồng ý...).
+        var current = JsonSerializer.Deserialize<ParentAssistanceContext>((await CaptureContextAsync(story, ct, prior.TargetChildProfileId))!, Json);
+        if (current is null || current.Fingerprint != prior.Fingerprint || current.TargetChildProfileId != prior.TargetChildProfileId || current.AgeBand != prior.AgeBand)
             throw new AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
     }
 }

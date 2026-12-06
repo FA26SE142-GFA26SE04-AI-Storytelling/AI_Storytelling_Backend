@@ -57,6 +57,8 @@ public class PublicReviewStoryDto
     public string? Description { get; set; }
     public string? Genre { get; set; }
     public string AgeBand { get; set; } = string.Empty;
+    /// <summary>Tuổi cụ thể 6–10 mà truyện nhắm tới (đã ghim khi tạo); null khi truyện không ghim tuổi, lúc đó dùng AgeBand.</summary>
+    public int? Age { get; set; }
     public int? ReadingLevel { get; set; }
     public string? VocabularyLevel { get; set; }
     public string Language { get; set; } = string.Empty;

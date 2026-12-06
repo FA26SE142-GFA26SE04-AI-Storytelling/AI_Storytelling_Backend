@@ -39,7 +39,7 @@ public class RoadmapTemplateServiceTests
         Name = "  Bộ tình bạn  ",
         Description = "  Học cách chia sẻ  ",
         AgeBand = "6-8",
-        MainCategoryId = 5,
+        CategoryIds = [5],
         ReadingLevelMin = 1,
         ReadingLevelMax = 3,
         DefaultDaysPerStory = 2,
@@ -85,7 +85,15 @@ public class RoadmapTemplateServiceTests
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
 
         request = ValidRequest();
-        request.MainCategoryId = 7;
+        request.CategoryIds = [7];
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
+
+        request = ValidRequest();
+        request.CategoryIds = [];
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
+
+        request = ValidRequest();
+        request.CategoryIds = [5, 6, 5, 6, 5, 6, 1, 2, 3, 4, 8];
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreateAsync(Moderator, request));
 
         request = ValidRequest();
@@ -107,7 +115,7 @@ public class RoadmapTemplateServiceTests
         request.AgeBand = "9-10";
         request.TargetAge = 9;
         request.SkillCodes = ["Inconsistency"];
-        request.MainCategoryId = 6;
+        request.CategoryIds = [6, 5];
 
         var result = await _sut.UpdateAsync(Moderator, 1, request);
 
@@ -115,7 +123,7 @@ public class RoadmapTemplateServiceTests
         Assert.Equal("9-10", result.AgeBand);
         Assert.Equal(9, result.TargetAge);
         Assert.Equal(["Inconsistency"], result.Skills.Select(skill => skill.Code));
-        Assert.Equal(6, result.MainCategory!.Id);
+        Assert.Equal([6, 5], result.Categories.Select(category => category.Id));
     }
 
     [Fact]
@@ -394,7 +402,7 @@ public class RoadmapTemplateServiceTests
         int? age = 8, string? domain = "Thinking", params string[] skills) => new()
     {
         Name = "Thám tử nhí",
-        MainCategoryId = 5,
+        CategoryIds = [5],
         ReadingLevelMin = 1,
         ReadingLevelMax = 3,
         DefaultDaysPerStory = 2,
@@ -596,7 +604,7 @@ public class RoadmapTemplateServiceTests
 
         var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SubmitAsync(Moderator, 1));
 
-        Assert.Contains("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: 13.", ex.Message);
+        Assert.Contains("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: “Truyện 13”.", ex.Message);
     }
 
     [Fact]

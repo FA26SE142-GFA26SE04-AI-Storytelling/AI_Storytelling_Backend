@@ -185,8 +185,8 @@ public class RoadmapLibraryServiceTests
             { AgeBand = "6-8", ReadingLevel = 3, ContentCategoryId = 5 });
 
         var row = Assert.Single(result.Items);
-        Assert.Equal("friendship", row.MainCategory!.Code);
-        Assert.Equal("LifeValue", row.MainCategory!.Group);
+        Assert.Equal("friendship", row.Categories.Single().Code);
+        Assert.Equal("LifeValue", row.Categories.Single().Group);
         Assert.Equal(3, row.StoryCount);
         Assert.True(row.NeedsUpdate);
     }

@@ -113,10 +113,9 @@ public static class DependencyInjection
         services.AddSingleton<IAiServiceIdTokenProvider, GoogleAiServiceIdTokenProvider>();
         services.AddTransient<AiServiceIdTokenHandler>();
         services.AddHttpClient<IAIStoryGenerationClient, AIStoryGenerationClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
-        services.AddHttpClient<StoryPlatform.Application.Features.WishCards.Interfaces.IWishCardMatchingAiClient, WishCardMatchingAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
-        services.AddScoped<StoryPlatform.Application.Features.WishCards.Interfaces.IWishCardMappingChangeReader, WishCardMappingChangeReader>();
         services.AddHttpClient<IModelModerationProvider, VertexGrayZoneModerationProvider>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
         services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
+        services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
         services.Configure<OutlineWorkerOptions>(configuration.GetSection(OutlineWorkerOptions.SectionName));
         services.AddSingleton<IOutlineJobFailureFinalizer, OutlineJobFailureFinalizer>();
         services.AddHostedService<OutlineGenerationWorker>();
@@ -314,9 +313,6 @@ public static class DependencyInjection
         services.Configure<ModerationSweepWorkerOptions>(
             configuration.GetSection(ModerationSweepWorkerOptions.SectionName));
         services.AddHostedService<ModerationSweepWorker>();
-        services.Configure<StoryWishSweepWorkerOptions>(
-            configuration.GetSection(StoryWishSweepWorkerOptions.SectionName));
-        services.AddHostedService<StoryWishSweepWorker>();
         services.Configure<ChildAgeRefreshWorkerOptions>(
             configuration.GetSection(ChildAgeRefreshWorkerOptions.SectionName));
         services.AddHostedService<ChildAgeRefreshWorker>();

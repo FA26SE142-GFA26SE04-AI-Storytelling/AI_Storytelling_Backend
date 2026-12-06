@@ -61,6 +61,6 @@ public sealed record AssistanceCommandResult(int TaskId, int StepId, int TaskRev
 
 public sealed record AssistanceReference(int TaskId, int StepId, string Usage);
 public sealed record AssistanceProvenanceReference(int TaskId, int StepId, string Usage, string SnapshotHash,
-    string? ResultHash, string? Provider, string? Model, string? PromptVersion);
+    string? ResultHash, string? Provider, string? Model, string? PromptVersion, string? Kind = null);
 public sealed record AssistanceProvenance(int SchemaVersion, AssistanceProvenanceReference[] NewReferences,
     int? BaseVersionId, int? RestoredFromVersionId, string? RestoredSourceSummary = null);

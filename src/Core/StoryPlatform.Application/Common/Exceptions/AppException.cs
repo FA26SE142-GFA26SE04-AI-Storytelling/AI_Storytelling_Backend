@@ -20,7 +20,7 @@ public class NotFoundException : AppException
     private static readonly Dictionary<string, string> EntityNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Story"] = "truyện", ["Story draft"] = "bản nháp truyện", ["StoryVersion"] = "phiên bản truyện",
-        ["Current story version"] = "phiên bản hiện tại của truyện", ["StoryWish"] = "điều ước",
+        ["Current story version"] = "phiên bản hiện tại của truyện",
         ["StoryGenerationRequest"] = "yêu cầu tạo truyện", ["StorySegment"] = "đoạn truyện",
         ["IllustrationBeat"] = "khung tranh", ["MediaAsset"] = "hình ảnh hoặc âm thanh", ["Media asset"] = "hình ảnh hoặc âm thanh",
         ["Media job"] = "lượt tạo hình ảnh và giọng đọc", ["Media generation job"] = "lượt tạo hình ảnh và giọng đọc",

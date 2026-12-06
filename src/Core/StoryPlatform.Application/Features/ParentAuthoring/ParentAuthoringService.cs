@@ -15,6 +15,8 @@ using StoryPlatform.Application.Features.ManualAuthoring.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Application.Features.CreatorAssistance.DTOs;
+using StoryPlatform.Contracts.AI.OutlineExpansion;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -31,6 +33,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
     private readonly GrayZoneContentCheckService? _moderation;
     private readonly IMediaContextBuilder? _mediaContexts;
     private readonly IMediaGenerationService? _media;
+    private readonly Microsoft.Extensions.Logging.ILogger<ParentAuthoringService>? _logger;
     private readonly IGrayZoneEvaluator? _evaluator;
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity;
 
@@ -42,10 +45,12 @@ public sealed class ParentAuthoringService : ManualAuthoringService
         IMediaContextBuilder? mediaContexts = null, IMediaGenerationService? media = null, IGrayZoneEvaluator? evaluator = null,
         StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver? covers = null,
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null)
+        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
+        Microsoft.Extensions.Logging.ILogger<ParentAuthoringService>? logger = null)
         : base(uow, options, previews, new ParentManualAuthoringPolicy(uow, guard), covers)
     {
         _tokenQuota = tokenQuota;
+        _logger = logger;
         _uow = uow; _guard = guard; _segments = segments; _moderation = moderation;
         _mediaContexts = mediaContexts; _media = media; _evaluator = evaluator;
         _policy = new ParentManualAuthoringPolicy(uow, guard);
@@ -213,8 +218,9 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             // Sinh media cho truyện tự viết tốn 1 lượt cho cả truyện (Luồng 2); trừ khi media hoàn tất, lỗi thì trả.
             if (locked.Source == StorySource.Manual && _tokenQuota != null)
                 await _tokenQuota.HoldStoryCreditOnceAsync(id, ct);
+            var outlineContext = await BuildOutlineContextAsync(version, locked.AuthorUserId, ct);
             var contextJson = _mediaContexts!.Build(new MediaContextBuildRequest(version.Id, version.Title, version.Content!, version.Lesson,
-                null, null, null, null, contextSnapshot));
+                outlineContext.Opening, outlineContext.Development, outlineContext.Ending, outlineContext.Accepted, contextSnapshot));
             await _uow.Repository<MediaContext>().AddAsync(new MediaContext { StoryVersionId = version.Id, Revision = 1, ContextJson = contextJson }, ct);
             MediaPackageConfirmation.Invalidate(version);
             _uow.Repository<StoryVersion>().Update(version);
@@ -283,7 +289,8 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             return new ParentFamilyConfirmationDto(operation.Id, id, version.Id, package.ChildProfileId, package.PreparationId, DateTime.UtcNow);
         }, ct);
 
-    public async Task<ParentPreparationDto> ReadChildPackageAsync(int childId, int confirmationId, CancellationToken ct)
+    /// <param name="includeMedia">false khi chỉ cần kiểm tra truyện còn đọc được (danh sách thư viện): bỏ bước dựng và ký lại toàn bộ gói media lần thứ hai.</param>
+    public async Task<ParentPreparationDto> ReadChildPackageAsync(int childId, int confirmationId, CancellationToken ct, bool includeMedia = true)
     {
         var grant = await _uow.Repository<ParentStoryOperation>().GetByIdAsync(confirmationId, ct);
         if (grant is null || grant.IsDeleted || grant.Kind != "FamilyConfirmation" || grant.RevokedAt.HasValue)
@@ -303,7 +310,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
         var version = await _uow.Repository<StoryVersion>().GetByIdAsync(decision.StoryVersionId, ct)
             ?? throw new NotFoundException("StoryVersion", decision.StoryVersionId);
         await ValidatePreparationMediaAsync(story, version, preparation, ct);
-        return await WithMediaAsync(story, preparation, grant.ActorUserId, ct);
+        return includeMedia ? await WithMediaAsync(story, preparation, grant.ActorUserId, ct) : preparation;
     }
 
     public Task<bool> RevokeFamilyAsync(int user, int id, ParentFamilyRevokeRequest request, CancellationToken ct) =>
@@ -338,10 +345,15 @@ public sealed class ParentAuthoringService : ManualAuthoringService
         {
             var grant = JsonSerializer.Deserialize<ParentFamilyConfirmationDto>(row.ResultJson, Json)!;
             if (grant.ChildProfileId != childId || result.Any(x => x.StoryId == grant.StoryId)) continue;
-            try { await ReadChildPackageAsync(childId, grant.ConfirmationId, ct); result.Add(grant); }
-            catch (ForbiddenException) { }
-            catch (ConflictException) { }
-            catch (NotFoundException) { }
+            try { var prep = await ReadChildPackageAsync(childId, grant.ConfirmationId, ct, includeMedia: false); result.Add(grant with { Title = prep.Title }); }
+            // Truyện không còn hợp lệ với bé (quyền đã đổi, media chưa xong, bối cảnh của bé đã đổi sau khi giao...): ẩn riêng truyện này,
+            // không làm lỗi cả thư viện của bé. Ghi lại lý do để phụ huynh/nhà phát triển biết vì sao truyện không hiện.
+            catch (Exception ex) when (ex is ForbiddenException or ConflictException or NotFoundException
+                or StoryPlatform.Application.Features.CreatorAssistance.AssistanceException)
+            {
+                if (_logger is not null) Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(_logger, "Child library skipped Story={StoryId} Confirmation={ConfirmationId} Child={ChildId}: {Reason}",
+                    grant.StoryId, grant.ConfirmationId, childId, ex.Message);
+            }
         }
         return result;
     }
@@ -449,13 +461,19 @@ public sealed class ParentAuthoringService : ManualAuthoringService
     private sealed record PolicyTerm(string Code, string Name, PolicyRule RuleValue)
     { public PolicyRule Rule => RuleValue; }
     private sealed record Context(SafetyPolicy? Policy, LearningProfile? Learning, PolicyTerm[] Rules, string Fingerprint);
-    private async Task<Context> ContextAsync(Story story, CancellationToken ct, ParentPreparationDto? pinned = null)
+    private Task<Context> ContextAsync(Story story, CancellationToken ct, ParentPreparationDto? pinned = null) => ContextAsync(_uow, story, ct, pinned);
+
+    /// <summary>Dấu vân tay bối cảnh hiện tại của bé, dùng để biết bản xác nhận nội dung còn đúng với thiết lập bé hiện tại không.</summary>
+    internal static async Task<string> CurrentContextFingerprintAsync(IUnitOfWork uow, Story story, CancellationToken ct) =>
+        (await ContextAsync(uow, story, ct)).Fingerprint;
+
+    private static async Task<Context> ContextAsync(IUnitOfWork uow, Story story, CancellationToken ct, ParentPreparationDto? pinned = null)
     {
-        var child = await _uow.Repository<ChildProfile>().GetByIdAsync(story.ChildProfileId!.Value, ct) ?? throw new NotFoundException("ChildProfile", story.ChildProfileId.Value);
-        var policy = await _uow.Repository<SafetyPolicy>().FirstOrDefaultAsync(x => x.ChildProfileId == child.Id, cancellationToken: ct);
-        var learning = await _uow.Repository<LearningProfile>().FirstOrDefaultAsync(x => x.ChildProfileId == child.Id, cancellationToken: ct);
-        var assignments = policy is null ? [] : await _uow.Repository<SafetyPolicyCategory>().FindAsync(x => x.SafetyPolicyId == policy.Id, cancellationToken: ct);
-        var categories = await _uow.Repository<ContentCategory>().FindAsync(x => x.IsActive, cancellationToken: ct);
+        var child = await uow.Repository<ChildProfile>().GetByIdAsync(story.ChildProfileId!.Value, ct) ?? throw new NotFoundException("ChildProfile", story.ChildProfileId.Value);
+        var policy = await uow.Repository<SafetyPolicy>().FirstOrDefaultAsync(x => x.ChildProfileId == child.Id, cancellationToken: ct);
+        var learning = await uow.Repository<LearningProfile>().FirstOrDefaultAsync(x => x.ChildProfileId == child.Id, cancellationToken: ct);
+        var assignments = policy is null ? [] : await uow.Repository<SafetyPolicyCategory>().FindAsync(x => x.SafetyPolicyId == policy.Id, cancellationToken: ct);
+        var categories = await uow.Repository<ContentCategory>().FindAsync(x => x.IsActive, cancellationToken: ct);
         // SafetyPolicyService materializes the optional age preset when policy is created.
         // Respect the saved policy; do not reapply a preset the owner deliberately disabled.
         var rules = categories.OrderBy(x => x.Id).Select(x => new PolicyTerm(x.Code, x.DisplayName,
@@ -501,5 +519,56 @@ public sealed class ParentAuthoringService : ManualAuthoringService
         }
         return result.ToArray();
     }
+
+    private async Task<(string? Opening, string? Development, string? Ending, string? Accepted)> BuildOutlineContextAsync(
+        StoryVersion version, int ownerUserId, CancellationToken ct)
+    {
+        // A later save/restore carries no new references, so walk the version ancestry to keep the outline context.
+        var expansionIdSet = new HashSet<int>();
+        var visited = new HashSet<int>();
+        var cursor = version;
+        for (var hop = 0; cursor is not null && hop < 50 && visited.Add(cursor.Id); hop++)
+        {
+            var provenanceJson = cursor.AuthoringMetadata.AssistanceProvenanceJson;
+            if (!string.IsNullOrWhiteSpace(provenanceJson))
+            {
+                var provenance = JsonSerializer.Deserialize<AssistanceProvenance>(provenanceJson, Json);
+                foreach (var reference in provenance?.NewReferences ?? [])
+                    if (reference.Usage == "SectionDraftUsed" && reference.Kind == "OutlineExpansion")
+                        expansionIdSet.Add(reference.TaskId);
+            }
+            var parentId = cursor.RestoredFromVersionId ?? cursor.BaseVersionId;
+            cursor = parentId is int id
+                ? await _uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == id && x.StoryId == version.StoryId && !x.IsDeleted, cancellationToken: ct)
+                : null;
+        }
+        var expansionIds = expansionIdSet.OrderBy(x => x).ToArray();
+        if (expansionIds.Length == 0) return (null, null, null, null);
+        var sections = new Dictionary<string, OutlineSection>(StringComparer.Ordinal);
+        foreach (var expansionId in expansionIds)
+        {
+            var expansion = await _uow.Repository<ParentOutlineExpansion>().FirstOrDefaultAsync(x => x.Id == expansionId &&
+                x.StoryId == version.StoryId && x.OwnerUserId == ownerUserId && !x.IsDeleted &&
+                (x.Status == "Ready" || x.Status == "Closed") && x.ResultJson != null, cancellationToken: ct);
+            if (expansion is null) continue;
+            var outline = JsonSerializer.Deserialize<OutlineInput>(expansion.OutlineJson, Json);
+            if (outline?.Sections is null) continue;
+            foreach (var section in outline.Sections)
+                sections.TryAdd(section.SupportGroup, section);
+        }
+        if (sections.Count == 0) return (null, null, null, null);
+        string? Join(params string[] groups)
+        {
+            var lines = groups.Where(sections.ContainsKey).SelectMany(group => sections[group].Lines)
+                .Select(line => $"{line.Label}: {line.Value}").ToArray();
+            return lines.Length == 0 ? null : string.Join("\n", lines)[..Math.Min(6000, string.Join("\n", lines).Length)];
+        }
+        var accepted = sections.Values.SelectMany(section => section.Lines)
+            .Where(line => line.Key is "person" or "companion" or "place")
+            .Select(line => new { line.Key, line.Value }).Distinct().ToArray();
+        return (Join("starting_point", "opening"), Join("events", "emotion", "dialogue", "transition"),
+            Join("ending"), accepted.Length == 0 ? null : JsonSerializer.Serialize(accepted, Json));
+    }
+
     private static string Digest(object value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value, Json))));
 }

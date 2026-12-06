@@ -62,7 +62,6 @@ public static class Permissions
         public const string RoadmapTemplateAuthor = "template.roadmap.author";
         public const string RubricManage = "rubric.manage";
         public const string GuideManage = "guide.manage";
-        public const string WishCardManage = "wishcard.manage";
     }
 
     public static class Admin

@@ -122,8 +122,12 @@ public class PlanUsageService(IUnitOfWork unitOfWork) : IPlanUsageService
     public async Task<int> CountWritingAssistsTodayAsync(int userId, DateTime utcNow, CancellationToken cancellationToken = default)
     {
         var dayStart = VietnamTime.StartOfDayUtc(utcNow);
-        return await unitOfWork.Repository<StoryAssistanceTask>().CountAsync(
+        var tasks = await unitOfWork.Repository<StoryAssistanceTask>().CountAsync(
             task => task.OwnerUserId == userId && task.CreatedAt >= dayStart, cancellationToken);
+        var expansions = await unitOfWork.Repository<ParentOutlineExpansion>().FindAsync(
+            expansion => expansion.OwnerUserId == userId && expansion.CreatedAt >= dayStart,
+            cancellationToken: cancellationToken);
+        return tasks + expansions.Select(expansion => (expansion.StoryId, expansion.OutlineHash)).Distinct().Count();
     }
 
     /// <summary>Lần mở đầu tiên của mỗi truyện thư viện trên mọi hồ sơ trẻ của tài khoản.</summary>

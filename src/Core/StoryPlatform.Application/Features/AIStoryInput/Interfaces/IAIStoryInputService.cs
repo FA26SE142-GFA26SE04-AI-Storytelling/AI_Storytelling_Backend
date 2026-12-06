@@ -11,6 +11,9 @@ public interface IAIStoryInputService
     Task<AIStoryInputProgressDto> SubmitCreatorAsync(int userId, SubmitCreatorAIStoryInputRequestDto request, CancellationToken cancellationToken = default);
     Task<AIStoryInputContextDto> GetContextAsync(int userId, int childProfileId, CancellationToken cancellationToken = default);
 
+    /// <summary>Cảnh báo ý tưởng dễ làm truyện thiếu tương tác; chỉ đọc, không chặn việc tạo truyện.</summary>
+    IReadOnlyList<AIStoryInputWarningDto> GetInputWarnings(AIStoryInputWarningsRequestDto request);
+
     Task<AIStoryInputProgressDto> SubmitAsync(int userId, SubmitAIStoryInputRequestDto request, CancellationToken cancellationToken = default);
 
     Task<CreatorSavedStoryInputDto?> GetCreatorSavedInputAsync(int userId, int storyId, CancellationToken cancellationToken = default);

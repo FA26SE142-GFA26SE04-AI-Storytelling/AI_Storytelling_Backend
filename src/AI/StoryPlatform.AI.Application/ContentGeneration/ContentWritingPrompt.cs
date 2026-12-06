@@ -27,6 +27,8 @@ internal static class ContentWritingPrompt
             prompt += "\nCore evaluates readability on the exact saved text, including section headings. Keep headings very short or omit optional headings; headings must not make otherwise short sentences exceed the readability targets.";
             prompt += FormattableString.Invariant($"\nAim for about {sentenceTarget} lexical units per sentence, with roughly {(int)Math.Ceiling((double)target / sentenceTarget)} complete sentences across the body. This is a planning aid, not an extra output field. Use sentence-ending punctuation; commas alone do not split long sentences.");
         }
+        // Listening RolePlay/WhoSaidIt are planned only from quoted speech, so spoken lines must stay as direct quotes.
+        prompt += "\nWrite character speech as direct dialogue inside double quotation marks, for example: Mít said, “Mình chia bánh cho bạn nhé.” Keep each spoken line short (at most 12 words) and attribute it to a named character. If the story idea (topic) or outline contains quoted speech, keep those lines verbatim as direct quotes in the story body; never turn them into reported speech. Put at least two spoken lines in paragraphs before the final paragraph, not only in the last one.";
         if (feedback is not null)
         {
             if (feedback.Readability is { } measured && feedback.FailedGateCodes.Contains("CONTENT_READABILITY_NOT_MET"))

@@ -13,6 +13,7 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.Auth.DTOs;
 using StoryPlatform.Application.Features.Auth.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Sessions.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 
 namespace StoryPlatform.Application.Features.Auth.Services;
@@ -28,6 +29,7 @@ public class AuthService : IAuthService
     private readonly IEmailSender _emailSender;
     private readonly IChildSessionRevoker _childSessionRevoker;
     private readonly INotificationService _notificationService;
+    private readonly IMediaStorage _mediaStorage;
 
     public AuthService(
         IUnitOfWork unitOfWork,
@@ -35,7 +37,8 @@ public class AuthService : IAuthService
         IJwtTokenGenerator jwtTokenGenerator,
         IEmailSender emailSender,
         IChildSessionRevoker childSessionRevoker,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        IMediaStorage mediaStorage)
     {
         _unitOfWork = unitOfWork;
         _passwordHasher = passwordHasher;
@@ -43,6 +46,7 @@ public class AuthService : IAuthService
         _emailSender = emailSender;
         _childSessionRevoker = childSessionRevoker;
         _notificationService = notificationService;
+        _mediaStorage = mediaStorage;
     }
 
     public async Task<AuthResponseDto> LoginAsync(LoginRequestDto request, CancellationToken cancellationToken = default)
@@ -231,7 +235,7 @@ public class AuthService : IAuthService
             throw new NotFoundException("Tài khoản", userId);
         }
 
-        return MapToUserProfileDto(user);
+        return await MapToUserProfileDtoAsync(user, cancellationToken);
     }
 
     public async Task<UserProfileDto> UpdateProfileAsync(
@@ -248,10 +252,14 @@ public class AuthService : IAuthService
             throw new BadRequestException("Họ và tên không được để trống.");
         }
 
-        var avatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl)
-            ? null
-            : request.AvatarUrl.Trim();
-        if (avatarUrl != null
+        // Ảnh đã tải lên chỉ đổi qua upload/xóa avatar; AvatarUrl trong request (thường là link ký trả về lần trước) bị bỏ qua.
+        var keepStoredAvatar = IsStoredAvatar(user.AvatarUrl);
+        var avatarUrl = keepStoredAvatar
+            ? user.AvatarUrl
+            : string.IsNullOrWhiteSpace(request.AvatarUrl)
+                ? null
+                : request.AvatarUrl.Trim();
+        if (!keepStoredAvatar && avatarUrl != null
             && !(Uri.TryCreate(avatarUrl, UriKind.Absolute, out var uri)
                  && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)))
         {
@@ -266,7 +274,7 @@ public class AuthService : IAuthService
         await WriteAuthAuditAsync(user.Id, "UPDATE_PROFILE", user.Id, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        return MapToUserProfileDto(user);
+        return await MapToUserProfileDtoAsync(user, cancellationToken);
     }
 
     public async Task LogoutAsync(int userId, LogoutRequestDto request, CancellationToken cancellationToken = default)
@@ -785,7 +793,7 @@ public class AuthService : IAuthService
             RefreshToken = rawRefreshToken,
             TokenType = "Bearer",
             ExpiresInSeconds = _jwtTokenGenerator.ExpiresInSeconds,
-            User = MapToUserProfileDto(user)
+            User = await MapToUserProfileDtoAsync(user, cancellationToken)
         };
     }
 
@@ -861,8 +869,89 @@ public class AuthService : IAuthService
         }, cancellationToken);
     }
 
-    private static UserProfileDto MapToUserProfileDto(UserAccount user)
+    /// <summary>Đổi ảnh đại diện bằng ảnh tải lên: lưu vào kho media, xóa ảnh cũ (nếu là ảnh đã tải lên).</summary>
+    public async Task<UserProfileDto> UploadAvatarAsync(int userId, byte[] content, string? contentType,
+        CancellationToken cancellationToken = default)
     {
+        var userRepo = _unitOfWork.Repository<UserAccount>();
+        var user = await userRepo.GetByIdAsync(userId, cancellationToken)
+                   ?? throw new NotFoundException("Tài khoản", userId);
+
+        if (content.Length == 0 || content.Length > AvatarMaxBytes)
+        {
+            throw new BadRequestException("Ảnh đại diện phải nhỏ hơn 2 MB.");
+        }
+
+        var extension = AvatarExtensionOf(content);
+        if (extension == null)
+        {
+            throw new BadRequestException("Ảnh đại diện chỉ nhận JPG, PNG hoặc WebP.");
+        }
+
+        var mime = extension switch { "png" => "image/png", "webp" => "image/webp", _ => "image/jpeg" };
+        var previous = user.AvatarUrl;
+        var path = $"{AvatarStoragePrefix}{userId}/{Guid.NewGuid():N}.{extension}";
+        await using (var stream = new MemoryStream(content))
+        {
+            await _mediaStorage.UploadAsync(path, stream, mime, cancellationToken);
+        }
+
+        user.AvatarUrl = path;
+        user.UpdatedAt = DateTime.UtcNow;
+        userRepo.Update(user);
+        await WriteAuthAuditAsync(user.Id, "UPDATE_AVATAR", user.Id, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await DeleteStoredAvatarAsync(previous, cancellationToken);
+
+        return await MapToUserProfileDtoAsync(user, cancellationToken);
+    }
+
+    /// <summary>Gỡ ảnh đại diện (cả ảnh tải lên lẫn đường dẫn cũ).</summary>
+    public async Task<UserProfileDto> RemoveAvatarAsync(int userId, CancellationToken cancellationToken = default)
+    {
+        var userRepo = _unitOfWork.Repository<UserAccount>();
+        var user = await userRepo.GetByIdAsync(userId, cancellationToken)
+                   ?? throw new NotFoundException("Tài khoản", userId);
+
+        var previous = user.AvatarUrl;
+        user.AvatarUrl = null;
+        user.UpdatedAt = DateTime.UtcNow;
+        userRepo.Update(user);
+        await WriteAuthAuditAsync(user.Id, "UPDATE_AVATAR", user.Id, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await DeleteStoredAvatarAsync(previous, cancellationToken);
+
+        return await MapToUserProfileDtoAsync(user, cancellationToken);
+    }
+
+    private const string AvatarStoragePrefix = "account-avatars/";
+    private const int AvatarMaxBytes = 2 * 1024 * 1024;
+    private static readonly TimeSpan AvatarLinkLifetime = TimeSpan.FromHours(12);
+
+    private static bool IsStoredAvatar(string? avatar) =>
+        avatar != null && avatar.StartsWith(AvatarStoragePrefix, StringComparison.Ordinal);
+
+    /// <summary>Đuôi ảnh theo đầu file thật (không tin Content-Type); null nếu không phải JPG, PNG hay WebP.</summary>
+    private static string? AvatarExtensionOf(byte[] c)
+    {
+        if (c.Length >= 3 && c[0] == 0xFF && c[1] == 0xD8 && c[2] == 0xFF) return "jpg";
+        if (c.Length >= 8 && c[0] == 0x89 && c[1] == 0x50 && c[2] == 0x4E && c[3] == 0x47) return "png";
+        if (c.Length >= 12 && c[0] == 'R' && c[1] == 'I' && c[2] == 'F' && c[3] == 'F' && c[8] == 'W' && c[9] == 'E' && c[10] == 'B' && c[11] == 'P') return "webp";
+        return null;
+    }
+
+    private async Task DeleteStoredAvatarAsync(string? avatar, CancellationToken cancellationToken)
+    {
+        if (!IsStoredAvatar(avatar)) return;
+        try { await _mediaStorage.DeleteAsync(avatar!, cancellationToken); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* ảnh mồ côi không chặn việc đổi ảnh */ }
+    }
+
+    private async Task<UserProfileDto> MapToUserProfileDtoAsync(UserAccount user, CancellationToken cancellationToken)
+    {
+        var avatar = IsStoredAvatar(user.AvatarUrl)
+            ? await _mediaStorage.TryGetSignedUrlAsync(user.AvatarUrl, AvatarLinkLifetime, null, cancellationToken)
+            : user.AvatarUrl;
         return new UserProfileDto
         {
             Id = user.Id,
@@ -870,7 +959,7 @@ public class AuthService : IAuthService
             Email = user.Email,
             FullName = user.FullName,
             PhoneNumber = user.PhoneNumber,
-            AvatarUrl = user.AvatarUrl,
+            AvatarUrl = avatar,
             Role = user.Role.ToString(),
             Status = user.Status.ToString()
         };

@@ -17,6 +17,9 @@ public interface IAuthService
     Task<AuthResponseDto> RefreshTokenAsync(RefreshTokenRequestDto request, CancellationToken cancellationToken = default);
     Task<UserProfileDto> GetCurrentUserProfileAsync(int userId, CancellationToken cancellationToken = default);
     Task<UserProfileDto> UpdateProfileAsync(int userId, UpdateProfileRequestDto request, CancellationToken cancellationToken = default);
+    /// <summary>Đổi ảnh đại diện bằng ảnh tải lên (JPG, PNG, WebP, tối đa 2 MB).</summary>
+    Task<UserProfileDto> UploadAvatarAsync(int userId, byte[] content, string? contentType, CancellationToken cancellationToken = default);
+    Task<UserProfileDto> RemoveAvatarAsync(int userId, CancellationToken cancellationToken = default);
     Task LogoutAsync(int userId, LogoutRequestDto request, CancellationToken cancellationToken = default);
     Task LogoutAllDevicesAsync(int userId, CancellationToken cancellationToken = default);
     Task ForgotPasswordAsync(ForgotPasswordRequestDto request, CancellationToken cancellationToken = default);

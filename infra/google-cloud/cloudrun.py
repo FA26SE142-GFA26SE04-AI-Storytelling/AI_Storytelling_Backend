@@ -290,7 +290,7 @@ def deploy(args):
         "RUNTIME_SERVICE_ACCOUNT": args.runtime, "MODEL": args.model,
         "INTERNAL_KEY_SECRET": args.secret, "SECRET_VERSION": args.secret_version,
         "MIN_INSTANCES": "0",
-        "MAX_INSTANCES": "2",
+        "MAX_INSTANCES": "4",
         "ASPNETCORE_ENVIRONMENT": "Production" if args.environment == "production" else "Staging",
     }
     # All substitutions are identifiers, never secret contents or arbitrary YAML.
@@ -336,7 +336,7 @@ def deploy_candidate(args, values):
         subprocess.run([GCLOUD, 'run', 'deploy', args.service, '--project=' + args.project,
                         '--region=' + args.region, '--image=' + args.image, '--service-account=' + args.runtime,
                         '--no-traffic', '--tag=' + tag, '--revision-suffix=' + suffix, '--port=8080',
-                        '--cpu=1', '--memory=1Gi', '--concurrency=4', '--timeout=300',
+                        '--cpu=1', '--memory=1Gi', '--concurrency=16', '--timeout=300',
                         '--min-instances=' + values['MIN_INSTANCES'], '--max-instances=' + values['MAX_INSTANCES'],
                         '--ingress=all', '--invoker-iam-check', '--env-vars-file=' + str(path),
                         '--set-secrets=AI__InternalApiKey=' + args.secret + ':' + args.secret_version,

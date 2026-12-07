@@ -171,6 +171,25 @@ public sealed class CreatorMediaUploadTests
     }
 
     [Fact]
+    public async Task SetCover_AcceptsAPackageIllustrationOfThisStory_AndRejectsStaleOrForeignPackages()
+    {
+        var f=new Fixture(); await f.Initialize(); await f.Fill();
+        var version=f.Store.Items<StoryVersion>().Single(x=>x.IsCurrent);
+        var source=f.Store.Items<MediaAsset>().First(x=>x.Type==MediaType.Illustration && x.Status==MediaStatus.Ready && x.IllustrationBeatId!=null && x.IsCurrent);
+        ParentStoryPackage Package(int id,int storyId,string status)=>new(){ Id=id, StoryId=storyId, StoryVersionId=version.Id, Status=status };
+        MediaAsset Asset(int id,int packageId)=>new(){ Id=id, StoryVersionId=version.Id, ParentStoryPackageId=packageId, Type=MediaType.Illustration, Status=MediaStatus.Ready, IsCurrent=true, IllustrationBeatId=source.IllustrationBeatId, Url=source.Url };
+        f.Store.Seed(Package(50,1,"Review")); f.Store.Seed(Package(51,1,"Stale")); f.Store.Seed(Package(52,999,"Review"));
+        f.Store.Seed(Asset(900,50)); f.Store.Seed(Asset(901,51)); f.Store.Seed(Asset(902,52));
+        var story=f.Store.Items<Story>().Single();
+        var cover=new StoryCoverService(f.Store);
+
+        await cover.SetCoverAsync(1,1,new(900));
+        Assert.Equal("scene:900",story.CoverImageUrl);
+        await Assert.ThrowsAsync<BadRequestException>(() => cover.SetCoverAsync(1,1,new(901)));
+        await Assert.ThrowsAsync<BadRequestException>(() => cover.SetCoverAsync(1,1,new(902)));
+    }
+
+    [Fact]
     public async Task CoverReference_ParsesAndRejectsMalformedValues()
     {
         Assert.True(StoryCover.TryParse("scene:12#crop=0.1,0.2,0.5,0.5", out var id, out var tail));

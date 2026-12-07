@@ -84,6 +84,8 @@ public sealed record CreatorDraftDto(int StoryId, int AuthorUserId, string Title
     public bool HasSavedInput { get; init; }
     public bool CanReuseIdea { get; init; }
     public bool CanMoveToTrash { get; init; }
+    /// <summary>Số bé đang có quyền đọc truyện này qua gói đã giao (truyện phụ huynh tự soạn); 0 khi chưa giao hoặc đã thu hồi hết.</summary>
+    public int DeliveredChildCount { get; init; }
     public DateTime? TrashedAt { get; init; }
     public DateTime? RestoreDeadlineAt { get; init; }
 

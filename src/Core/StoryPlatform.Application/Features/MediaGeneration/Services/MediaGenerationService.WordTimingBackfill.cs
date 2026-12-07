@@ -26,7 +26,8 @@ public sealed partial class MediaGenerationService
         if (_audioWordAligner is null) return false;
         var now = _clock.GetUtcNow().UtcDateTime;
         var interactions = _unitOfWork.Repository<ListeningInteraction>().Query();
-        var optionTextTypes = ListeningAudioParts.OptionTextHighlightTypes;
+        // List thay vì mảng: trên .NET 10 mảng.Contains trong truy vấn bị hiểu là phiên bản ReadOnlySpan mà EF Core không dịch được.
+        var optionTextTypes = ListeningAudioParts.OptionTextHighlightTypes.ToList();
         var candidates = _unitOfWork.Repository<MediaAsset>().Query()
             .Where(a => !a.IsDeleted && a.IsCurrent && a.ParentStoryPackageId == null && a.Status == MediaStatus.Ready &&
                 a.Url != null && (a.WordTimings == null || a.WordTimings == "") && a.Provider == GeminiTtsProviderName &&

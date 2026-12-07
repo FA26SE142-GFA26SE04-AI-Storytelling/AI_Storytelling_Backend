@@ -181,8 +181,9 @@ public sealed class StoryPlatformCoreStack : Stack
 
         ApiTaskDefinition = new FargateTaskDefinition(this, "ApiTaskDefinition", new FargateTaskDefinitionProps
         {
-            Cpu = 256,
-            MemoryLimitMiB = 1024,
+            // Demo sizing after CPU saturation; reduce to 256/1024 after the demo.
+            Cpu = 1024,
+            MemoryLimitMiB = 2048,
             RuntimePlatform = new RuntimePlatform
             {
                 CpuArchitecture = CpuArchitecture.ARM64,

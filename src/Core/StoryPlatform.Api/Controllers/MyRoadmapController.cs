@@ -6,7 +6,7 @@ using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 
 namespace StoryPlatform.Api.Controllers;
 
-/// <summary>Mục "Bố mẹ chọn cho em" trên Journey Map, phía trẻ.</summary>
+/// <summary>Mục "Bố mẹ chọn cho bé" trên Journey Map, phía trẻ.</summary>
 [Authorize(Policy = "ChildSession")]
 public class MyRoadmapController : BaseApiController
 {
@@ -22,6 +22,6 @@ public class MyRoadmapController : BaseApiController
     public async Task<ActionResult<ApiResponse<MyRoadmapDto>>> Get(CancellationToken cancellationToken)
     {
         var result = await _myRoadmapService.GetAsync(GetCurrentUserId(), cancellationToken);
-        return HandleResult(result, "Lấy mục Bố mẹ chọn cho em thành công.");
+        return HandleResult(result, "Lấy mục Bố mẹ chọn cho bé thành công.");
     }
 }

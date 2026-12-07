@@ -49,7 +49,7 @@ public sealed class ChildStorySummaryControllerTests
         using var stream = new MemoryStream([1, 2, 3]);
         var form = new StorySummaryQuestionForm
         {
-            SceneId = 4, BeatOrder = 2, Text = "Em hỏi bố mẹ",
+            SceneId = 4, BeatOrder = 2, Text = "Bé hỏi bố mẹ",
             Audio = withAudio ? new FormFile(stream, 0, 3, "audio", "question.webm") { Headers = new HeaderDictionary(), ContentType = "audio/webm" } : null
         };
         var response = await Controller(service.Object).Ask(5, form, default);

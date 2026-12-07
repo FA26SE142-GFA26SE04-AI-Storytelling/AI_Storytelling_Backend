@@ -116,6 +116,7 @@ public class ChildFeatureTests
         ["ChildReadingController.ReadAloudPractice"] = ChildFeatures.Voice,
         ["ChildReadingController.SaveFreeAnswer"] = ChildFeatures.Voice,
         ["ChildStorySummaryController.SendRecording"] = ChildFeatures.Voice,
+        ["ChildQuizController.Transcribe"] = ChildFeatures.Voice,
     };
 
     private static readonly Dictionary<string, string> GatedControllers = new()

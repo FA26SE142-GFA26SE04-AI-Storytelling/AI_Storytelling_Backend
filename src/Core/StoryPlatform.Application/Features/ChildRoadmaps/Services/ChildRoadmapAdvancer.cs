@@ -65,7 +65,10 @@ public class ChildRoadmapAdvancer : IChildRoadmapAdvancer
                 }
 
                 var story = await _unitOfWork.Repository<Story>().GetByIdAsync(step.StoryId, cancellationToken);
-                var unavailable = await _eligibility.EvaluateAsync(child, story, cancellationToken);
+                // Truyện tự viết đã ghim xác nhận gia đình: dùng quy tắc chọn tay và đòi xác nhận còn hiệu lực.
+                var unavailable = step.FamilyConfirmationId is int pinned
+                    ? await EvaluatePinnedAsync(child, story, pinned, cancellationToken)
+                    : await _eligibility.EvaluateAsync(child, story, cancellationToken);
                 changed = true;
                 if (unavailable.HasValue)
                 {
@@ -97,5 +100,19 @@ public class ChildRoadmapAdvancer : IChildRoadmapAdvancer
         }
 
         return opened;
+    }
+
+    /// <summary>Truyện tự viết ghim xác nhận gia đình: bị thu hồi thì không còn đọc được, ngoài ra theo quy tắc phụ huynh chọn tay.</summary>
+    private async Task<ChildRoadmapSkipReason?> EvaluatePinnedAsync(
+        ChildProfile child, Story? story, int confirmationId, CancellationToken cancellationToken)
+    {
+        var childId = child.Id;
+        var active = await _unitOfWork.Repository<ParentStoryOperation>().ExistsAsync(
+            grant => grant.Id == confirmationId && grant.Kind == "FamilyConfirmation" && grant.ChildProfileId == childId
+                     && grant.RevokedAt == null && !grant.IsDeleted,
+            cancellationToken);
+        return active
+            ? await _eligibility.EvaluateForParentSelectionAsync(child, story, cancellationToken)
+            : ChildRoadmapSkipReason.StoryUnavailable;
     }
 }

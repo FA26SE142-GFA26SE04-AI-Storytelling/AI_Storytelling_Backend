@@ -1,12 +1,12 @@
 namespace StoryPlatform.Application.Features.ChildRoadmaps;
 
-/// <summary>Hằng số của màn hình "Bố mẹ chọn cho em".</summary>
+/// <summary>Hằng số của màn hình "Bố mẹ chọn cho bé".</summary>
 public static class MyRoadmapPolicy
 {
     public const int DoneLimit = 50;
 }
 
-/// <summary>Truyện đang mở trong mục "Bố mẹ chọn cho em".</summary>
+/// <summary>Truyện đang mở trong mục "Bố mẹ chọn cho bé".</summary>
 public class MyRoadmapOpenStoryDto
 {
     public int StoryId { get; set; }

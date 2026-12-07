@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
@@ -14,14 +15,17 @@ public class ChildRoadmapProgressRecorder : IChildRoadmapProgressRecorder
     private readonly IChildRoadmapNotifier _notifier;
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly IChildRewardService _rewards;
+    private readonly IRealtimeActivityPublisher? _activityPublisher;
 
     public ChildRoadmapProgressRecorder(
         IUnitOfWork unitOfWork,
         IChildRoadmapAdvancer advancer,
         IChildRoadmapNotifier notifier,
         IAuditLogWriter auditLogWriter,
-        IChildRewardService rewards)
+        IChildRewardService rewards,
+        IRealtimeActivityPublisher? activityPublisher = null)
     {
+        _activityPublisher = activityPublisher;
         _unitOfWork = unitOfWork;
         _advancer = advancer;
         _notifier = notifier;
@@ -45,10 +49,12 @@ public class ChildRoadmapProgressRecorder : IChildRoadmapProgressRecorder
 
         var childId = session.ChildProfileId;
         var storyId = session.StoryId;
+        var familyId = session.FamilyConfirmationId;
         var repository = _unitOfWork.Repository<ChildRoadmapItem>();
         var hasCandidate = await repository.ExistsAsync(
             item => item.ChildProfileId == childId
                     && item.StoryId == storyId
+                    && (item.FamilyConfirmationId == null || item.FamilyConfirmationId == familyId)
                     && (item.Status == ChildRoadmapItemStatus.Open || item.Status == ChildRoadmapItemStatus.Waiting),
             cancellationToken);
         if (!hasCandidate)
@@ -67,6 +73,7 @@ public class ChildRoadmapProgressRecorder : IChildRoadmapProgressRecorder
             var candidates = await repository.FindAsync(
                 item => item.ChildProfileId == childId
                         && item.StoryId == storyId
+                        && (item.FamilyConfirmationId == null || item.FamilyConfirmationId == familyId)
                         && (item.Status == ChildRoadmapItemStatus.Open || item.Status == ChildRoadmapItemStatus.Waiting),
                 cancellationToken: cancellationToken);
             var match = candidates.OrderBy(item => item.Status == ChildRoadmapItemStatus.Open ? 0 : 1)
@@ -141,6 +148,26 @@ public class ChildRoadmapProgressRecorder : IChildRoadmapProgressRecorder
             throw;
         }
 
+        await PublishProgressAsync(childId, storyId, cancellationToken);
         return new RoadmapCompletionResult(step!, newBadges);
+    }
+
+    /// <summary>Báo cho chủ hồ sơ để trang Lộ trình tự tải lại; chỉ là tín hiệu best-effort, REST vẫn là nguồn chính.</summary>
+    private async Task PublishProgressAsync(int childId, int storyId, CancellationToken cancellationToken)
+    {
+        if (_activityPublisher == null) return;
+        try
+        {
+            var child = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childId, cancellationToken);
+            if (child == null) return;
+            await _activityPublisher.PublishToUserAsync(
+                child.OwnerUserId,
+                new RealtimeActivityEvent(RealtimeTopics.ChildRoadmap, "progress", childId, storyId),
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Tín hiệu realtime không được làm hỏng việc ghi tiến độ đã commit.
+        }
     }
 }

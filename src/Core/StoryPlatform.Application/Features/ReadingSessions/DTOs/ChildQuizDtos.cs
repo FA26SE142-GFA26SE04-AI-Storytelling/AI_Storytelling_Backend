@@ -38,6 +38,12 @@ public class SubmitQuizAnswerRequestDto
     public string? Answer { get; set; }
 }
 
+/// <summary>Lời bé nói đã chuyển thành chữ để điền vào ô trả lời; bé đọc lại, sửa rồi mới gửi. Rỗng khi nghe chưa rõ.</summary>
+public class QuizTranscriptDto
+{
+    public string Text { get; set; } = string.Empty;
+}
+
 public class QuizAnswerResultDto
 {
     /// <summary>EXP vừa nhận cho câu này (0 nếu câu đã từng đúng hoặc chưa khớp).</summary>

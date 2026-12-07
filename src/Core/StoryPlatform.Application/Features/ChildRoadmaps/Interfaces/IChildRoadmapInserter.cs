@@ -3,7 +3,7 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
 
 public sealed record NewRoadmapStep(int StoryId, int? ExpectedDays, string? Note,
-    RoadmapPhase? Phase = null, ListeningInteractionType? Focus = null);
+    RoadmapPhase? Phase = null, ListeningInteractionType? Focus = null, int? FamilyConfirmationId = null);
 
 public sealed record InsertRequest(
     int ChildProfileId,

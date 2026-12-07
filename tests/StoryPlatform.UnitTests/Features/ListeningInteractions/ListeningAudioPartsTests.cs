@@ -29,7 +29,7 @@ public sealed class ListeningAudioPartsTests
             TargetAge = 7, Prompt = "Tìm bác Gấu", MatchFeedback = "Con tìm giỏi quá!" };
         var parts = ListeningAudioParts.For(interaction, []);
         Assert.Contains(parts, x => x.PartKey == ListeningAudioParts.Prompt);
-        Assert.Contains(parts, x => x.PartKey == ListeningAudioParts.RetryLookClose && x.Text == "Em hãy nhìn kĩ lại nhé.");
+        Assert.Contains(parts, x => x.PartKey == ListeningAudioParts.RetryLookClose && x.Text == "Bé hãy nhìn kĩ lại nhé.");
     }
 
     [Fact]
@@ -83,17 +83,17 @@ public sealed class ListeningAudioPartsTests
                 [Option(11, 1, 2, "Buồn", "Thỏ không buồn."), Option(10, 1, 1, "Vui", "Thỏ vui lắm.")])));
     }
 
-    private const string FillBlankInstruction = "i:instruction:Em hãy nghe câu rồi điền chữ còn thiếu vào chỗ trống nhé!";
-    private const string OrderingInstruction = "i:instruction:Em hãy chạm vào các thẻ theo đúng thứ tự chuyện xảy ra trong truyện nhé!";
+    private const string FillBlankInstruction = "i:instruction:Bé hãy nghe câu rồi điền chữ còn thiếu vào chỗ trống nhé!";
+    private const string OrderingInstruction = "i:instruction:Bé hãy chạm vào các thẻ theo đúng thứ tự chuyện xảy ra trong truyện nhé!";
 
     [Fact]
     public void RolePlay_ReadsInstructionWithCharacterAndMatch() =>
-        Assert.Equal(["i:instruction:Em hãy đóng vai Thỏ, nghe mẫu rồi nói theo câu này nhé!", "i:match:Giỏi quá!"], Keys(ListeningAudioParts.For(
+        Assert.Equal(["i:instruction:Bé hãy đóng vai Thỏ, nghe mẫu rồi nói theo câu này nhé!", "i:match:Giỏi quá!"], Keys(ListeningAudioParts.For(
             new ListeningInteraction { Id = 2, Type = ListeningInteractionType.RolePlay, CharacterName = " Thỏ ", MatchFeedback = "Giỏi quá!" }, [])));
 
     [Fact]
     public void RolePlay_WithoutCharacter_UsesGenericInstruction() =>
-        Assert.Equal("Em hãy nghe mẫu rồi nói theo câu này nhé!",
+        Assert.Equal("Bé hãy nghe mẫu rồi nói theo câu này nhé!",
             ListeningAudioParts.InstructionFor(new ListeningInteraction { Type = ListeningInteractionType.RolePlay }));
 
     [Theory]

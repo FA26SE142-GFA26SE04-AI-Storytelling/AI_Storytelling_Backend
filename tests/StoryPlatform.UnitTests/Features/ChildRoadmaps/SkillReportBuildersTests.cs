@@ -59,23 +59,22 @@ public class SkillReportBuildersTests
     }
 
     [Fact]
-    public void FewerThanFiveTurns_IsInsufficientButStillShowsTheObservedScore()
+    public void FewTurns_StillGetAScoreAndALabel()
     {
         var result = Profile("Inference", Inference([100, 100, 50, 50]));
 
-        Assert.Equal(SkillLabels.InsufficientData, result.Label);
-        Assert.Null(result.Score);
+        Assert.Equal(SkillLabels.Developing, result.Label);
+        Assert.Equal(75, result.Score);
         Assert.Equal(75, result.ObservedScore);
         Assert.Equal(4, result.ValidTurns);
     }
 
     [Fact]
-    public void FiveTurnsFromOneStory_IsInsufficient()
+    public void ASingleScoredTurn_IsEnoughToShowANumber()
     {
-        var result = Profile("Inference", Inference([100, 100, 100, 100, 100], storyCount: 1));
+        var result = Profile("Inference", Inference([100], storyCount: 1));
 
-        Assert.Equal(SkillLabels.InsufficientData, result.Label);
-        Assert.Equal(1, result.StoryCount);
+        Assert.Equal((SkillLabels.Good, 100.0, 1, 1), (result.Label, result.Score, result.ValidTurns, result.StoryCount));
     }
 
     [Fact]

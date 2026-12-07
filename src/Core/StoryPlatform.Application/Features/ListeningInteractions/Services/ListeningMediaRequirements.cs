@@ -56,6 +56,11 @@ public static class ListeningMediaRequirements
             or ListeningInteractionType.CharacterLetter ||
         interaction is { Type: ListeningInteractionType.Checkpoint, Kind: CheckpointKind.Literal };
 
+    /// <summary>Loại có đáp án là một nhân vật: ảnh vẽ riêng chân dung nhân vật đó, không lấy cảnh truyện.</summary>
+    public static bool UsesCharacterPortrait(ListeningInteraction interaction) =>
+        interaction.Type is ListeningInteractionType.WhoSaidIt or ListeningInteractionType.RelationshipMap
+            or ListeningInteractionType.CharacterLetter;
+
     public static IEnumerable<ListeningInteractionOption> ImageOptions(ListeningInteraction interaction,
         IReadOnlyList<ListeningInteractionOption> options) => options
         .Where(x => x.ListeningInteractionId == interaction.Id && !x.IsDeleted && HasOptionImages(interaction) &&

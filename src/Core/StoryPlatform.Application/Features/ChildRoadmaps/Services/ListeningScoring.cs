@@ -10,6 +10,9 @@ public static class SkillReportPolicy
     public const int WindowDays = 30;
     public const int MinTurns = 5;
     public const int MinStories = 2;
+    /// <summary>Hồ sơ kỹ năng của bé hiện số liệu ngay từ lượt có điểm đầu tiên; MinTurns/MinStories chỉ còn để cảnh báo mẫu nhỏ khi so sánh trước/sau.</summary>
+    public const int ProfileMinTurns = 1;
+    public const int ProfileMinStories = 1;
     public const double GoodAt = 80;
     public const double DevelopingAt = 60;
     public const int MaxReadingLevelGap = 1;

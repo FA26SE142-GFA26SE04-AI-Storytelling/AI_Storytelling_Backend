@@ -146,4 +146,27 @@ public sealed partial class MediaGenerationServiceTests
         Assert.False(await service.BackfillWordTimingsAsync());
         Assert.Equal(1, aligner.Calls);
     }
+    [Fact]
+    public async Task WordTimingBackfill_PicturePredictionOption_BackfillsAnswerTextButNotFeedback()
+    {
+        var uow = Seed();
+        uow.Seed(new ListeningInteraction { Id = 7021, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.PicturePrediction,
+            AnchorOffset = FirstBlockEnd, StorySceneId = 600, Prompt = "Điều gì nổi lên?" });
+        uow.Seed(new ListeningInteractionOption { Id = 7022, ListeningInteractionId = 7021, SortOrder = 1, Text = "Những bong bóng nước" });
+        MediaAsset Part(int id, string part) => new()
+        {
+            Id = id, StoryVersionId = 10, ListeningInteractionId = 7021, ListeningInteractionOptionId = 7022, AudioPartKey = part,
+            Type = MediaType.ListeningAudio, Status = MediaStatus.Ready, IsCurrent = true, Url = $"opt-{id}.wav", Provider = "GeminiTTS"
+        };
+        var text = Part(7023, "text");
+        var feedback = Part(7024, "feedback");
+        uow.Seed(text); uow.Seed(feedback);
+        var aligner = new FakeWordAligner("những", "bong", "bóng", "nước");
+        var service = Create(uow, storage: new ReadableStorage(), aligner: aligner);
+
+        Assert.True(await service.BackfillWordTimingsAsync());
+        Assert.NotNull(text.WordTimings);
+        Assert.Null(feedback.WordTimings);
+        Assert.False(await service.BackfillWordTimingsAsync());
+    }
 }

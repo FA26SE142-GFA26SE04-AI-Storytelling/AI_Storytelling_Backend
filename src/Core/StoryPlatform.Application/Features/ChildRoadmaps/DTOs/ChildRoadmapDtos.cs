@@ -71,6 +71,9 @@ public static class ChildRoadmapSkipCodes
     public const string TooLong = "too_long";
     public const string StoryUnavailable = "story_unavailable";
     public const string AlreadyInRoadmap = "already_in_roadmap";
+    public const string FamilyConfirmationRequired = "family_confirmation_required";
+    public const string FamilyStoryNoInteraction = "family_story_no_interaction";
+    public const string FamilyStorySkillMismatch = "family_story_skill_mismatch";
 }
 
 public class AddRoadmapStoryRequestDto

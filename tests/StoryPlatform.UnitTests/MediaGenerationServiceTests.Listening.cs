@@ -384,7 +384,7 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Empty(result.MissingListeningMedia);
     }
 
-    private const string OrderingInstruction = "Em hãy chạm vào các thẻ theo đúng thứ tự chuyện xảy ra trong truyện nhé!";
+    private const string OrderingInstruction = "Bé hãy chạm vào các thẻ theo đúng thứ tự chuyện xảy ra trong truyện nhé!";
 
     // Tương tác có media từ trước khi có câu hướng dẫn: đã có audio thẻ, chưa có audio "instruction".
     private static void SeedOldOrdering(StoryReviewServiceTests.FakeUnitOfWork uow, int id = 74, int? packageId = null,
@@ -438,7 +438,7 @@ public sealed partial class MediaGenerationServiceTests
 
         Assert.True(await Create(uow, tts: tts).BackfillListeningInstructionAudioAsync());
 
-        Assert.Equal(["Em hãy nhìn tranh rồi chọn chữ còn thiếu trong tên bạn nhé!"], tts.Inputs);
+        Assert.Equal(["Bé hãy nhìn tranh rồi chọn chữ còn thiếu trong tên bạn nhé!"], tts.Inputs);
         Assert.DoesNotContain("Na", tts.Inputs.Single());
         Assert.Equal(MediaStatus.Ready, Assert.Single(InstructionAudio(uow)).Status);
     }

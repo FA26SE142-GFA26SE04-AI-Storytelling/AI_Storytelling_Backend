@@ -769,6 +769,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("ExpectedDays")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("FamilyConfirmationId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("FocusInteractionType")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
@@ -831,6 +834,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.HasIndex("AddedByUserId");
 
                     b.HasIndex("EnrollmentId");
+
+                    b.HasIndex("FamilyConfirmationId");
 
                     b.HasIndex("RemovedByUserId");
 

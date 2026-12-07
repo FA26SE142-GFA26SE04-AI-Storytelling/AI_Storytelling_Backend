@@ -84,7 +84,8 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             catch (AppException) { aiReason = "CHILD_REFERENCE_UNAVAILABLE"; }
         }
         return new(draft, story.ChildProfileId, story.WritingPurpose ?? "free",
-            locked, locked ? "PARENT_STORY_FINALIZED" : null, aiReason is null, aiReason);
+            locked, locked ? "PARENT_STORY_FINALIZED" : null, aiReason is null, aiReason,
+            await BlockedCategoryCodesAsync(story, ct));
     }
 
     public async Task<IReadOnlyList<ParentOperationDto>> WorkflowAsync(int user, int id, CancellationToken ct)
@@ -116,11 +117,34 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             if (story.AgeBand != age) { story.AgeBand = age; story.AudienceRevision++; }
             if (child is not null) story.TargetAge = child.Age;
             story.WritingPurpose = request.Purpose ?? story.WritingPurpose;
+            if (request.Genre is not null) story.Genre = await ResolveGenreAsync(story, request.Genre, ct);
             if ((await CurrentAsync(id, ct))?.MediaState.MediaPackageRevision > 0) story.Status = StoryStatus.Draft;
             story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
             _uow.Repository<Story>().Update(story);
             return await GetParentDraftAsync(user, id, ct);
         }, ct);
+
+    /// <summary>Thể loại phải là danh mục đang bật (không phải cảnh báo an toàn); truyện soạn cho một bé thì không được là danh mục bé đang bị chặn.</summary>
+    private async Task<string> ResolveGenreAsync(Story story, string genre, CancellationToken ct)
+    {
+        var name = genre.Trim();
+        if (name.Length == 0) return string.Empty;
+        var categories = await _uow.Repository<ContentCategory>().FindAsync(
+            x => x.IsActive && !x.IsDeleted && x.Group != ContentCategoryGroup.SafetyWarning, cancellationToken: ct);
+        var match = categories.FirstOrDefault(x => string.Equals(x.DisplayName, name, StringComparison.OrdinalIgnoreCase))
+            ?? throw new BadRequestException("GENRE_INVALID");
+        if (story.ChildProfileId.HasValue && (await ContextAsync(story, ct)).Rules.Any(x => x.Code == match.Code && x.Rule == PolicyRule.Blocked))
+            throw new BadRequestException("GENRE_BLOCKED_FOR_CHILD");
+        return match.DisplayName;
+    }
+
+    /// <summary>Mã danh mục bé đang bị chặn, để giao diện ẩn các thể loại đó khỏi ô chọn. Truyện chưa gắn bé thì không có.</summary>
+    private async Task<IReadOnlyList<string>> BlockedCategoryCodesAsync(Story story, CancellationToken ct)
+    {
+        if (!story.ChildProfileId.HasValue) return [];
+        try { return (await ContextAsync(story, ct)).Rules.Where(x => x.Rule == PolicyRule.Blocked).Select(x => x.Code).ToArray(); }
+        catch (AppException) { return []; }
+    }
 
     public async Task<ParentCheckDto> CheckAsync(int user, int id, ParentCheckRequest request, CancellationToken ct)
     {

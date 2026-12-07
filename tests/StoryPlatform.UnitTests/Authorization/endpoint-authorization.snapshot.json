@@ -169,6 +169,13 @@
     "Moderator",
     "User"
   ],
+  "AuthController.RemoveAvatar#DELETE me/avatar": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
   "AuthController.RequestEmailChange#POST change-email": [
     "User"
   ],
@@ -198,6 +205,13 @@
     "User"
   ],
   "AuthController.UpdateProfile#PUT me": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
+  "AuthController.UploadAvatar#POST me/avatar": [
     "Administrator",
     "ContentCreator",
     "CreatorApplicant",
@@ -374,6 +388,9 @@
     "child"
   ],
   "ChildQuizController.SubmitAnswer#POST sessions/{sessionId:int}/answers": [
+    "child"
+  ],
+  "ChildQuizController.Transcribe#POST sessions/{sessionId:int}/transcribe": [
     "child"
   ],
   "ChildReadingController.Complete#POST sessions/{sessionId:int}/complete": [

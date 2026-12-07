@@ -30,6 +30,7 @@ public class AuthServiceTests
     private readonly Mock<IEmailSender> _emailSenderMock = new();
     private readonly Mock<IChildSessionRevoker> _childSessionRevokerMock = new();
     private readonly Mock<INotificationService> _notificationServiceMock = new();
+    private readonly Mock<StoryPlatform.Application.Features.MediaStorage.Interfaces.IMediaStorage> _mediaStorageMock = new();
     private readonly AuthService _sut;
 
     [Fact]
@@ -56,7 +57,7 @@ public class AuthServiceTests
         _sut = new AuthService(
             _unitOfWorkMock.Object, _passwordHasherMock.Object, _jwtGeneratorMock.Object,
             _emailSenderMock.Object, _childSessionRevokerMock.Object,
-            _notificationServiceMock.Object);
+            _notificationServiceMock.Object, _mediaStorageMock.Object);
     }
 
     private static UserAccount CreateUser(string password = "hashed-password") => new()
@@ -1620,5 +1621,87 @@ public class AuthServiceTests
                 FullName = "An",
                 AvatarUrl = "javascript:alert(1)"
             }));
+    }
+
+    private static byte[] Png(int extra = 16) => new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }.Concat(new byte[extra]).ToArray();
+
+    [Fact]
+    public async Task UploadAvatarAsync_Png_StoresPathAndReturnsSignedLink()
+    {
+        var user = CreateUser();
+        _userRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        string? uploaded = null;
+        _mediaStorageMock.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), "image/png", It.IsAny<CancellationToken>()))
+            .Callback<string, Stream, string, CancellationToken>((path, _, _, _) => uploaded = path).ReturnsAsync("ok");
+        _mediaStorageMock.Setup(s => s.GetSignedUrlAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://signed.example/avatar");
+
+        var result = await _sut.UploadAvatarAsync(1, Png(), "image/png");
+
+        Assert.StartsWith("account-avatars/1/", uploaded);
+        Assert.EndsWith(".png", uploaded);
+        Assert.Equal(uploaded, user.AvatarUrl);
+        Assert.Equal("https://signed.example/avatar", result.AvatarUrl);
+        _auditLogRepoMock.Verify(r => r.AddAsync(It.Is<AuditLog>(log => log.Action == "UPDATE_AVATAR"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UploadAvatarAsync_ReplacesAndDeletesThePreviousUploadedImage()
+    {
+        var user = CreateUser();
+        user.AvatarUrl = "account-avatars/1/old.png";
+        _userRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+        _mediaStorageMock.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync("ok");
+
+        await _sut.UploadAvatarAsync(1, Png(), "image/png");
+
+        _mediaStorageMock.Verify(s => s.DeleteAsync("account-avatars/1/old.png", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0, 0, 0, 0, 0, 0 })]   // GIF
+    [InlineData(new byte[] { 0x3C, 0x73, 0x76, 0x67, 0x3E, 0, 0, 0, 0, 0, 0, 0 })]      // SVG/text
+    public async Task UploadAvatarAsync_NotJpgPngWebp_ThrowsBadRequestEvenIfContentTypeSaysImage(byte[] content)
+    {
+        var user = CreateUser();
+        _userRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UploadAvatarAsync(1, content, "image/png"));
+        _mediaStorageMock.Verify(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task UploadAvatarAsync_Over2Mb_ThrowsBadRequest()
+    {
+        var user = CreateUser();
+        _userRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UploadAvatarAsync(1, Png(2 * 1024 * 1024), "image/png"));
+    }
+
+    [Fact]
+    public async Task RemoveAvatarAsync_ClearsAvatarAndDeletesUploadedImage()
+    {
+        var user = CreateUser();
+        user.AvatarUrl = "account-avatars/1/old.png";
+        _userRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+
+        var result = await _sut.RemoveAvatarAsync(1);
+
+        Assert.Null(user.AvatarUrl);
+        Assert.Null(result.AvatarUrl);
+        _mediaStorageMock.Verify(s => s.DeleteAsync("account-avatars/1/old.png", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdateProfileAsync_UserWithUploadedAvatar_KeepsItAndIgnoresRequestAvatarUrl()
+    {
+        var user = CreateUser();
+        user.AvatarUrl = "account-avatars/1/a.png";
+        _userRepoMock.Setup(r => r.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+
+        await _sut.UpdateProfileAsync(1, new UpdateProfileRequestDto { FullName = "An", AvatarUrl = "https://signed.example/avatar?sig=1" });
+
+        Assert.Equal("account-avatars/1/a.png", user.AvatarUrl);
     }
 }

@@ -89,7 +89,7 @@ public static class SkillProfileBuilder
                     dto.ObservedScore = Math.Round(valid.Average(item => item.Score!.Value), 1);
                 }
 
-                if (valid.Count >= SkillReportPolicy.MinTurns && dto.StoryCount >= SkillReportPolicy.MinStories)
+                if (valid.Count >= SkillReportPolicy.ProfileMinTurns && dto.StoryCount >= SkillReportPolicy.ProfileMinStories)
                 {
                     dto.Score = dto.ObservedScore;
                     var average = valid.Average(item => item.Score!.Value);
@@ -100,7 +100,7 @@ public static class SkillProfileBuilder
                 else
                 {
                     dto.Label = SkillLabels.InsufficientData;
-                    dto.Note = $"Cần ít nhất {SkillReportPolicy.MinTurns} lượt từ {SkillReportPolicy.MinStories} truyện trong {SkillReportPolicy.WindowDays} ngày.";
+                    dto.Note = $"Chưa có lượt có điểm nào trong {SkillReportPolicy.WindowDays} ngày gần đây.";
                 }
 
                 break;

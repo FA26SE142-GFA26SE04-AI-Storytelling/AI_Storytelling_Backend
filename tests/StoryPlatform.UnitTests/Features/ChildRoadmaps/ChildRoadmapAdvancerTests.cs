@@ -297,4 +297,30 @@ public class ChildRoadmapAdvancerTests
     {
         Assert.Null(await _sut.AdvanceAsync(999));
     }
+
+    [Fact]
+    public async Task Advance_PinnedEditorStoryWithActiveConfirmation_Opens()
+    {
+        _h.AddEditorStory(20);
+        _h.AddFamilyGrant(5, 20, Child);
+        _h.AddItem(1, Child, 20, ChildRoadmapItemStatus.Waiting).FamilyConfirmationId = 5;
+
+        var opened = await _sut.AdvanceAsync(Child);
+
+        Assert.Equal(ChildRoadmapItemStatus.Open, Assert.IsType<ChildRoadmapItem>(opened).Status);
+    }
+
+    [Fact]
+    public async Task Advance_PinnedEditorStoryWithRevokedConfirmation_IsSkipped()
+    {
+        _h.AddEditorStory(20);
+        _h.AddFamilyGrant(5, 20, Child, revoked: true);
+        _h.AddItem(1, Child, 20, ChildRoadmapItemStatus.Waiting).FamilyConfirmationId = 5;
+
+        await _sut.AdvanceAsync(Child);
+
+        var item = Item(1);
+        Assert.Equal(ChildRoadmapItemStatus.Skipped, item.Status);
+        Assert.Equal(ChildRoadmapSkipReason.StoryUnavailable, item.SkipReason);
+    }
 }

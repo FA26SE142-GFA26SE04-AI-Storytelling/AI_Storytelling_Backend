@@ -25,6 +25,7 @@ public class ChildRoadmapItemConfiguration : IEntityTypeConfiguration<ChildRoadm
         builder.Property(x => x.FocusInteractionType).HasConversion<string>().HasMaxLength(40);
         builder.HasOne(x => x.Enrollment).WithMany().HasForeignKey(x => x.EnrollmentId).OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(x => x.EnrollmentId);
+        builder.HasIndex(x => x.FamilyConfirmationId);
 
         builder.HasOne(x => x.ChildProfile).WithMany().HasForeignKey(x => x.ChildProfileId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.Story).WithMany().HasForeignKey(x => x.StoryId).OnDelete(DeleteBehavior.Restrict);

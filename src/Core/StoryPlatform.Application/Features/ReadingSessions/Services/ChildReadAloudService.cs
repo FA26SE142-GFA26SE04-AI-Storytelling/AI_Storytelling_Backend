@@ -175,9 +175,8 @@ public class ChildReadAloudService : IChildReadAloudService
         return (session, package);
     }
 
-    // Kiểm quyền giọng nói và file, nhận dạng, so khớp; ghi telemetry số đếm và bản ghi lần đọc gần nhất.
-    private async Task<ReadAloudResultDto> ScoreAsync(int childProfileId, ReadingSession session, string text,
-        int? segmentId, int? interactionId, ReadAloudRequest request, CancellationToken ct, bool softFeedback = false, int? lineId = null)
+    // Kiểm quyền giọng nói của hồ sơ và file âm thanh trước khi nhận dạng.
+    private async Task EnsureVoiceAllowedAsync(int childProfileId, ReadAloudRequest request, CancellationToken ct)
     {
         var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
             existing => existing.ChildProfileId == childProfileId && !existing.IsDeleted, cancellationToken: ct);
@@ -200,6 +199,38 @@ public class ChildReadAloudService : IChildReadAloudService
         {
             throw new BadRequestException(ReadAloudPolicy.UnsupportedAudioMessage);
         }
+    }
+
+    public async Task<QuizTranscriptDto> TranscribeQuizAnswerAsync(
+        int childProfileId, int sessionId, ReadAloudRequest request, CancellationToken ct = default)
+    {
+        var session = await _unitOfWork.Repository<ReadingSession>().GetByIdAsync(sessionId, ct);
+        if (session == null || session.IsDeleted || session.ChildProfileId != childProfileId)
+        {
+            throw new NotFoundException("Phiên đọc", sessionId);
+        }
+
+        if (session.Status == SessionStatus.ForceExited || session.ForceExitRequestedAt != null)
+        {
+            throw new ForbiddenException(ReadingSessionInterruptPolicy.ChildMessage);
+        }
+
+        if (session.Status != SessionStatus.Completed)
+        {
+            throw new ConflictException(ChildQuizPolicy.ReadFirstMessage);
+        }
+
+        await EnsureVoiceAllowedAsync(childProfileId, request, ct);
+        var heard = await _recognizer.RecognizeAsync(request.Audio, ct);
+        var text = string.Join(' ', heard.Select(word => word.Text.Trim()).Where(word => word.Length > 0));
+        return new QuizTranscriptDto { Text = text };
+    }
+
+    // Kiểm quyền giọng nói và file, nhận dạng, so khớp; ghi telemetry số đếm và bản ghi lần đọc gần nhất.
+    private async Task<ReadAloudResultDto> ScoreAsync(int childProfileId, ReadingSession session, string text,
+        int? segmentId, int? interactionId, ReadAloudRequest request, CancellationToken ct, bool softFeedback = false, int? lineId = null)
+    {
+        await EnsureVoiceAllowedAsync(childProfileId, request, ct);
 
         var heard = await _recognizer.RecognizeAsync(request.Audio, ct);
         var words = ReadAloudMatcher.Match(text, heard);

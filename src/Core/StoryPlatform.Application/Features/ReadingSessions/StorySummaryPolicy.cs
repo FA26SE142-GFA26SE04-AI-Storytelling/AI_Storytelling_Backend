@@ -9,18 +9,18 @@ public static class StorySummaryPolicy
     public static readonly TimeSpan ListenUrlLifetime = TimeSpan.FromMinutes(15);
 
     public const string SentMessage = "Đã gửi cho bố mẹ";
-    public const string EmptyAudioMessage = "Em bấm micro rồi kể lại nhé.";
-    public const string AudioTooLargeMessage = "Đoạn ghi âm dài quá, em kể ngắn hơn nhé.";
-    public const string AlreadyRecordedMessage = "Em đã gửi bản ghi âm cho bố mẹ rồi.";
-    public const string SceneNotInStoryMessage = "Chỗ em chọn không thuộc truyện này.";
+    public const string EmptyAudioMessage = "Bé bấm micro rồi kể lại nhé.";
+    public const string AudioTooLargeMessage = "Đoạn ghi âm dài quá, bé kể ngắn hơn nhé.";
+    public const string AlreadyRecordedMessage = "Bé đã gửi bản ghi âm cho bố mẹ rồi.";
+    public const string SceneNotInStoryMessage = "Chỗ bé chọn không thuộc truyện này.";
 
     public const int MaxQuestionTextLength = 200;
 
-    public const string TooManyQuestionsMessage = "Em hỏi tối đa 5 câu cho mỗi lần đọc nhé.";
-    public const string AlreadyAskedMessage = "Em đã hỏi bố mẹ về chỗ này rồi.";
-    public const string ChoosePictureMessage = "Em chọn bức tranh em thắc mắc nhé.";
-    public const string PictureNotInSceneMessage = "Bức tranh em chọn không có trong cảnh này.";
-    public const string QuestionTooLongMessage = "Câu hỏi dài quá, em viết ngắn hơn nhé.";
+    public const string TooManyQuestionsMessage = "Bé hỏi tối đa 5 câu cho mỗi lần đọc nhé.";
+    public const string AlreadyAskedMessage = "Bé đã hỏi bố mẹ về chỗ này rồi.";
+    public const string ChoosePictureMessage = "Bé chọn bức tranh bé thắc mắc nhé.";
+    public const string PictureNotInSceneMessage = "Bức tranh bé chọn không có trong cảnh này.";
+    public const string QuestionTooLongMessage = "Câu hỏi dài quá, bé viết ngắn hơn nhé.";
 
     /// <summary>Cắt khoảng trắng hai đầu; chuỗi rỗng → null.</summary>
     public static string? NormalizeQuestionText(string? text) =>

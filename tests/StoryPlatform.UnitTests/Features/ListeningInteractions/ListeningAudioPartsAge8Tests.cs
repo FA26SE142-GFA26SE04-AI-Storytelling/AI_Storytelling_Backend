@@ -32,7 +32,7 @@ public sealed class ListeningAudioPartsAge8Tests
         Assert.Contains(parts, p => p.OptionId is null && p.PartKey == ListeningAudioParts.Text && p.Text == "Thỏ run. Thỏ sợ.");
         Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.Prompt);
         Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.Explanation);
-        Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.RetryLookClose && p.Text == "Em hãy nhìn kĩ lại nhé.");
+        Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.RetryLookClose && p.Text == "Bé hãy nhìn kĩ lại nhé.");
         Assert.Equal([20, 21], parts.Where(p => p.OptionId is not null).Select(p => p.OptionId!.Value));
     }
 

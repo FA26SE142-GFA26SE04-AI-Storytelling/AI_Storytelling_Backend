@@ -368,4 +368,40 @@ public class ChildRoadmapServiceTests
 
         Assert.Equal(2, Item(3).Position);
     }
+
+    [Fact]
+    public async Task AddStory_EditorStoryWithoutFamilyConfirmation_IsSkipped()
+    {
+        _h.AddEditorStory(20);
+
+        var result = await _sut.AddStoryAsync(Owner, Add(20, Child));
+
+        var outcome = Assert.Single(result.Results);
+        Assert.Equal("Skipped", outcome.Outcome);
+        Assert.Equal(ChildRoadmapSkipCodes.FamilyConfirmationRequired, outcome.SkipCode);
+        Assert.Empty(_h.Items);
+    }
+
+    [Fact]
+    public async Task AddStory_EditorStoryWithLegacyOrInvalidConfirmation_IsSkipped()
+    {
+        _h.AddEditorStory(20);
+        _h.AddFamilyGrant(5, 20, Child);
+
+        var result = await _sut.AddStoryAsync(Owner, Add(20, Child));
+
+        Assert.Equal(ChildRoadmapSkipCodes.FamilyConfirmationRequired, Assert.Single(result.Results).SkipCode);
+        Assert.Empty(_h.Items);
+    }
+
+    [Fact]
+    public async Task AddStory_EditorStoryWithRevokedConfirmation_IsSkipped()
+    {
+        _h.AddEditorStory(20);
+        _h.AddFamilyGrant(5, 20, Child, revoked: true);
+
+        var result = await _sut.AddStoryAsync(Owner, Add(20, Child));
+
+        Assert.Equal(ChildRoadmapSkipCodes.FamilyConfirmationRequired, Assert.Single(result.Results).SkipCode);
+    }
 }

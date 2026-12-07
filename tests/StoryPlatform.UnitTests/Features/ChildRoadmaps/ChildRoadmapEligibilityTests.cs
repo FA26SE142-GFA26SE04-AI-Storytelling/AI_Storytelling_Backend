@@ -149,4 +149,24 @@ public class ChildRoadmapEligibilityTests
         Story.Content += " Trắng";
         Assert.Equal(ChildRoadmapSkipReason.TooLong, await _sut.EvaluateForParentSelectionAsync(Child, Story));
     }
+
+    [Fact]
+    public async Task EditorStory_IsBlockedForEveryPathExceptParentSelection()
+    {
+        _h.AddEditorStory(20);
+        var story = _h.Stories.Single(x => x.Id == 20);
+
+        Assert.Equal(ChildRoadmapSkipReason.StoryUnavailable, await _sut.EvaluateAsync(Child, story));
+        Assert.Null(await _sut.EvaluateForParentSelectionAsync(Child, story));
+    }
+
+    [Fact]
+    public async Task EditorStory_StillChecksStatusOnParentSelection()
+    {
+        _h.AddEditorStory(20);
+        var story = _h.Stories.Single(x => x.Id == 20);
+        story.Status = StoryStatus.Draft;
+
+        Assert.Equal(ChildRoadmapSkipReason.StoryUnavailable, await _sut.EvaluateForParentSelectionAsync(Child, story));
+    }
 }

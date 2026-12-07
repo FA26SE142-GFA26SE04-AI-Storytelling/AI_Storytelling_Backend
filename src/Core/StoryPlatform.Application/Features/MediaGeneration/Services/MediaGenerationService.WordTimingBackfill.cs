@@ -26,6 +26,7 @@ public sealed partial class MediaGenerationService
         if (_audioWordAligner is null) return false;
         var now = _clock.GetUtcNow().UtcDateTime;
         var interactions = _unitOfWork.Repository<ListeningInteraction>().Query();
+        var optionTextTypes = ListeningAudioParts.OptionTextHighlightTypes;
         var candidates = _unitOfWork.Repository<MediaAsset>().Query()
             .Where(a => !a.IsDeleted && a.IsCurrent && a.ParentStoryPackageId == null && a.Status == MediaStatus.Ready &&
                 a.Url != null && (a.WordTimings == null || a.WordTimings == "") && a.Provider == GeminiTtsProviderName &&
@@ -34,9 +35,11 @@ public sealed partial class MediaGenerationService
                   (a.AudioPartKey == ListeningAudioParts.Text || a.AudioPartKey == ListeningAudioParts.Name ||
                    a.AudioPartKey == ListeningAudioParts.Prompt || a.AudioPartKey == ListeningAudioParts.Sentence ||
                    (a.AudioPartKey != null && a.AudioPartKey.StartsWith("sentence:")))) ||
-                 // Lượt thoại của Đọc luân phiên: audio mức option, bé nhìn chữ sáng theo giọng đọc.
-                 (a.Type == MediaType.ListeningAudio && a.ListeningInteractionOptionId != null && a.AudioPartKey == ListeningAudioParts.Text &&
-                  interactions.Any(i => i.Id == a.ListeningInteractionId && i.Type == ListeningInteractionType.AlternateReading))))
+                 // Đáp án/thẻ chữ của các tương tác bé nhìn chữ theo giọng đọc (audio mức option): Text, và Feedback của Chuỗi hậu quả.
+                 (a.Type == MediaType.ListeningAudio && a.ListeningInteractionOptionId != null &&
+                  (a.AudioPartKey == ListeningAudioParts.Text || a.AudioPartKey == ListeningAudioParts.Feedback) &&
+                  interactions.Any(i => i.Id == a.ListeningInteractionId && optionTextTypes.Contains(i.Type) &&
+                      (a.AudioPartKey == ListeningAudioParts.Text || i.Type == ListeningInteractionType.ConsequenceChain)))))
             .OrderBy(a => a.Id).Take(100).ToList();
         var asset = candidates.FirstOrDefault(a =>
             !WordTimingAttempts.TryGetValue($"w{a.Id}:{a.Url}", out var last) || now - last >= WordTimingRetryAfter);

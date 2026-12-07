@@ -32,7 +32,7 @@ public static class ListeningAudioParts
             type == ListeningInteractionType.ParallelTracks && partKey?.StartsWith("track:", StringComparison.Ordinal) == true;
 
     /// <summary>Loại có đáp án/thẻ là câu chữ mà app tô theo giọng đọc (trả qua ReadingInteractionOptionDto, ReadingLineDto hoặc ReadingFactDto).</summary>
-    private static readonly HashSet<ListeningInteractionType> OptionTextHighlightTypes =
+    public static readonly ListeningInteractionType[] OptionTextHighlightTypes =
     [
         ListeningInteractionType.AlternateReading, ListeningInteractionType.LogicPuzzle,
         ListeningInteractionType.Checkpoint, ListeningInteractionType.PicturePrediction, ListeningInteractionType.EventOrdering,
@@ -52,7 +52,7 @@ public static class ListeningAudioParts
         RetryLook => "Bé nhìn lại tranh nhé.",
         RetryArrow => "Đi theo mũi tên nhé.",
         Unclear => "Mình nghe chưa rõ, mình đọc lại nhé.",
-        RetryLookClose => "Em hãy nhìn kĩ lại nhé.",
+        RetryLookClose => "Bé hãy nhìn kĩ lại nhé.",
         RetryHear => "Nghe lạ quá, mình thử lại nhé.",
         RetryTry => "Bé thử lại nhé.",
         TooLong => "Đoạn còn dài quá, mình bỏ bớt một câu nữa nhé.",
@@ -68,32 +68,32 @@ public static class ListeningAudioParts
     public static string? InstructionFor(ListeningInteraction interaction) => interaction.Type switch
     {
         // Không nêu tên đầy đủ: chữ cần chọn chính là chữ khuyết trong tên, nói tên ra là lộ đáp án.
-        ListeningInteractionType.CharacterLetter => "Em hãy nhìn tranh rồi chọn chữ còn thiếu trong tên bạn nhé!",
-        ListeningInteractionType.WhoSaidIt => "Em hãy nghe rồi chạm vào bạn đã nói câu này nhé!",
+        ListeningInteractionType.CharacterLetter => "Bé hãy nhìn tranh rồi chọn chữ còn thiếu trong tên bạn nhé!",
+        ListeningInteractionType.WhoSaidIt => "Bé hãy nghe rồi chạm vào bạn đã nói câu này nhé!",
         ListeningInteractionType.RolePlay => string.IsNullOrWhiteSpace(interaction.CharacterName)
-            ? "Em hãy nghe mẫu rồi nói theo câu này nhé!"
-            : $"Em hãy đóng vai {interaction.CharacterName.Trim()}, nghe mẫu rồi nói theo câu này nhé!",
-        ListeningInteractionType.FillBlank => "Em hãy nghe câu rồi điền chữ còn thiếu vào chỗ trống nhé!",
-        ListeningInteractionType.EventOrdering => "Em hãy chạm vào các thẻ theo đúng thứ tự chuyện xảy ra trong truyện nhé!",
-        ListeningInteractionType.PictureSearch => "Em hãy nghe rồi chạm vào đồ vật trong tranh nhé!",
-        ListeningInteractionType.TrueFalse => "Em hãy nghe câu rồi chạm dấu đúng hoặc dấu sai nhé!",
-        ListeningInteractionType.FollowAction => "Em hãy kéo đồ vật đến đúng chỗ giúp bạn nhé!",
-        ListeningInteractionType.SentenceBuilder => "Em hãy kéo các thẻ chữ thành câu rồi đọc to câu đó nhé!",
-        ListeningInteractionType.AlternateReading => "Em hãy chọn một bạn rồi cùng đọc lời của bạn ấy nhé!",
-        ListeningInteractionType.InferenceQuestion => "Em hãy nghe đoạn truyện rồi chọn câu trả lời phù hợp nhé!",
-        ListeningInteractionType.CauseEffect => "Em hãy kéo nối chuyện đã xảy ra với lí do của nó nhé!",
-        ListeningInteractionType.SceneTitle => "Em hãy chọn tiêu đề hợp nhất với cảnh vừa nghe nhé!",
-        ListeningInteractionType.ThoughtBubble => "Em hãy chạm vào suy nghĩ hợp nhất với bạn trong tranh nhé!",
-        ListeningInteractionType.CharacterTrial => "Em hãy nghe tình huống rồi chọn nhận định và lý do của mình nhé!",
-        ListeningInteractionType.FindWrongDetail => "Em hãy tìm câu có chi tiết lạ rồi chọn chi tiết trong truyện nhé!",
-        ListeningInteractionType.RelationshipMap => "Em hãy đặt thẻ quan hệ vào các đường nối giữa nhân vật nhé!",
-        ListeningInteractionType.StoryEditor => "Em hãy chạm để bỏ những câu chưa cần, giữ lại ba câu quan trọng nhất nhé!",
-        ListeningInteractionType.WhatIf => "Em hãy chọn điều có thể xảy ra hoặc chia sẻ ý riêng nhé!",
-        ListeningInteractionType.LogicPuzzle => "Em hãy nghe các dữ kiện rồi chọn câu trả lời phù hợp nhé!",
-        ListeningInteractionType.CompareTable => "Em hãy chạm thẻ rồi chạm cột, hoặc kéo thẻ vào cột phù hợp nhé!",
-        ListeningInteractionType.ProblemPlan => "Em hãy chọn các bước rồi xếp thành kế hoạch giúp bạn nhé!",
-        ListeningInteractionType.ConsequenceChain => "Em hãy xếp ba thẻ để kể lại chuyện gì dẫn đến chuyện gì nhé!",
-        ListeningInteractionType.ParallelTracks => "Em hãy đặt thẻ vào từng hành trình và điểm gặp nhau nhé!",
+            ? "Bé hãy nghe mẫu rồi nói theo câu này nhé!"
+            : $"Bé hãy đóng vai {interaction.CharacterName.Trim()}, nghe mẫu rồi nói theo câu này nhé!",
+        ListeningInteractionType.FillBlank => "Bé hãy nghe câu rồi điền chữ còn thiếu vào chỗ trống nhé!",
+        ListeningInteractionType.EventOrdering => "Bé hãy chạm vào các thẻ theo đúng thứ tự chuyện xảy ra trong truyện nhé!",
+        ListeningInteractionType.PictureSearch => "Bé hãy nghe rồi chạm vào đồ vật trong tranh nhé!",
+        ListeningInteractionType.TrueFalse => "Bé hãy nghe câu rồi chạm dấu đúng hoặc dấu sai nhé!",
+        ListeningInteractionType.FollowAction => "Bé hãy kéo đồ vật đến đúng chỗ giúp bạn nhé!",
+        ListeningInteractionType.SentenceBuilder => "Bé hãy kéo các thẻ chữ thành câu rồi đọc to câu đó nhé!",
+        ListeningInteractionType.AlternateReading => "Bé hãy chọn một bạn rồi cùng đọc lời của bạn ấy nhé!",
+        ListeningInteractionType.InferenceQuestion => "Bé hãy nghe đoạn truyện rồi chọn câu trả lời phù hợp nhé!",
+        ListeningInteractionType.CauseEffect => "Bé hãy kéo nối chuyện đã xảy ra với lí do của nó nhé!",
+        ListeningInteractionType.SceneTitle => "Bé hãy chọn tiêu đề hợp nhất với cảnh vừa nghe nhé!",
+        ListeningInteractionType.ThoughtBubble => "Bé hãy chạm vào suy nghĩ hợp nhất với bạn trong tranh nhé!",
+        ListeningInteractionType.CharacterTrial => "Bé hãy nghe tình huống rồi chọn nhận định và lý do của mình nhé!",
+        ListeningInteractionType.FindWrongDetail => "Bé hãy tìm câu có chi tiết lạ rồi chọn chi tiết trong truyện nhé!",
+        ListeningInteractionType.RelationshipMap => "Bé hãy đặt thẻ quan hệ vào các đường nối giữa nhân vật nhé!",
+        ListeningInteractionType.StoryEditor => "Bé hãy chạm để bỏ những câu chưa cần, giữ lại ba câu quan trọng nhất nhé!",
+        ListeningInteractionType.WhatIf => "Bé hãy chọn điều có thể xảy ra hoặc chia sẻ ý riêng nhé!",
+        ListeningInteractionType.LogicPuzzle => "Bé hãy nghe các dữ kiện rồi chọn câu trả lời phù hợp nhé!",
+        ListeningInteractionType.CompareTable => "Bé hãy chạm thẻ rồi chạm cột, hoặc kéo thẻ vào cột phù hợp nhé!",
+        ListeningInteractionType.ProblemPlan => "Bé hãy chọn các bước rồi xếp thành kế hoạch giúp bạn nhé!",
+        ListeningInteractionType.ConsequenceChain => "Bé hãy xếp ba thẻ để kể lại chuyện gì dẫn đến chuyện gì nhé!",
+        ListeningInteractionType.ParallelTracks => "Bé hãy đặt thẻ vào từng hành trình và điểm gặp nhau nhé!",
         _ => null
     };
 

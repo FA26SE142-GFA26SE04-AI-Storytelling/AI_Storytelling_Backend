@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.Auth.DTOs;
 using StoryPlatform.Application.Features.Auth.Interfaces;
@@ -211,6 +212,35 @@ public class AuthController : BaseApiController
         var result = await _authService.UpdateProfileAsync(
             GetCurrentUserId(), request, cancellationToken);
         return HandleResult(result, "Cập nhật thông tin cá nhân thành công.");
+    }
+
+    /// <summary>Tải ảnh đại diện lên (JPG, PNG hoặc WebP, tối đa 2 MB); thay ảnh cũ.</summary>
+    [HttpPost("me/avatar")]
+    [Authorize]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(2 * 1024 * 1024 + 65536)]
+    public async Task<ActionResult<ApiResponse<UserProfileDto>>> UploadAvatar(
+        IFormFile file, CancellationToken cancellationToken)
+    {
+        if (file is null || file.Length <= 0 || file.Length > 2 * 1024 * 1024)
+        {
+            throw new BadRequestException("Ảnh đại diện phải nhỏ hơn 2 MB.");
+        }
+
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, cancellationToken);
+        var result = await _authService.UploadAvatarAsync(
+            GetCurrentUserId(), buffer.ToArray(), file.ContentType, cancellationToken);
+        return HandleResult(result, "Đã cập nhật ảnh đại diện.");
+    }
+
+    /// <summary>Gỡ ảnh đại diện của tài khoản đang đăng nhập.</summary>
+    [HttpDelete("me/avatar")]
+    [Authorize]
+    public async Task<ActionResult<ApiResponse<UserProfileDto>>> RemoveAvatar(CancellationToken cancellationToken)
+    {
+        var result = await _authService.RemoveAvatarAsync(GetCurrentUserId(), cancellationToken);
+        return HandleResult(result, "Đã gỡ ảnh đại diện.");
     }
 
     /// <summary>Yêu cầu đổi email Parent; OTP được gửi tới email mới.</summary>

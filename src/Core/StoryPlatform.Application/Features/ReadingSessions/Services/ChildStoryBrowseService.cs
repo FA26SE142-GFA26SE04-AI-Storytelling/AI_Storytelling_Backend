@@ -52,7 +52,7 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
         var search = query.Search?.Trim().ToLowerInvariant();
         var wantMine = source != LibrarySource;
         var wantLibrary = source != MineSource;
-        // Quyền của bé: tắt "Tìm truyện trong thư viện" chỉ chặn phần thư viện; truyện của em (mine) luôn còn.
+        // Quyền của bé: tắt "Tìm truyện trong thư viện" chỉ chặn phần thư viện; truyện của bé (mine) luôn còn.
         if (wantLibrary && _childFeatures is not null && !await _childFeatures.IsEnabledAsync(
                 childProfileId, StoryPlatform.Application.Features.ChildProfiles.Safety.ChildFeatures.LibraryBrowse, cancellationToken))
         {

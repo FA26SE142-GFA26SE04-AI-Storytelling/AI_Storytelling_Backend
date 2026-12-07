@@ -365,8 +365,13 @@ public sealed partial class MediaGenerationService
         if (option is null || option.IsDeleted || option.ListeningInteractionId != asset.ListeningInteractionId ||
             string.IsNullOrWhiteSpace(option.ImageDescription))
             throw new InvalidOperationException("STALE_MEDIA_RESULT");
+        var interaction = asset.ListeningInteractionId is int interactionId
+            ? await FreshAsync<ListeningInteraction>(interactionId, ct) : null;
+        var spec = interaction is not null && ListeningMediaRequirements.UsesCharacterPortrait(interaction)
+            ? sceneSpecification.ForCharacterPortrait(option.ImageDescription)
+            : sceneSpecification.ForListeningOption(option.ImageDescription);
         await GenerateImageAssetAsync(jobId, claimedToken, storyId, asset.StoryVersionId, mediaContext, asset,
-            sceneSpecification.ForListeningOption(option.ImageDescription),
+            spec,
             $"listening-{asset.ListeningInteractionId}-o{option.Id}", ct);
     }
 }

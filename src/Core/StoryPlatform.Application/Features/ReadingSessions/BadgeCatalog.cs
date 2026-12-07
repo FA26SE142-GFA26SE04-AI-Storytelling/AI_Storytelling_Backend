@@ -14,12 +14,12 @@ public static class BadgeCatalog
 
     public static readonly IReadOnlyList<BadgeInfo> All = new List<BadgeInfo>
     {
-        new(FirstStory, "Truyện đầu tiên", "Em đã đọc xong truyện đầu tiên!"),
-        new(Bookworm, "Mọt sách", "Em đã đọc xong 5 truyện khác nhau!"),
-        new(Streak3, "Đọc 3 ngày liền", "Em đã đọc truyện 3 ngày liên tiếp!"),
-        new(Streak7, "Đọc 7 ngày liền", "Em đã đọc truyện 7 ngày liên tiếp!"),
-        new(QuizChampion, "Nhà vô địch câu hỏi", "Em trả lời khớp hết các câu hỏi của một truyện!"),
-        new(WordCollector50, "Nhà sưu tầm từ", "Em đã lưu 50 từ vào Sổ tay!"),
-        new(RoadmapFinisher, "Về đích lộ trình", "Em đã đọc hết các truyện bố mẹ chọn!")
+        new(FirstStory, "Truyện đầu tiên", "Bé đã đọc xong truyện đầu tiên!"),
+        new(Bookworm, "Mọt sách", "Bé đã đọc xong 5 truyện khác nhau!"),
+        new(Streak3, "Đọc 3 ngày liền", "Bé đã đọc truyện 3 ngày liên tiếp!"),
+        new(Streak7, "Đọc 7 ngày liền", "Bé đã đọc truyện 7 ngày liên tiếp!"),
+        new(QuizChampion, "Nhà vô địch câu hỏi", "Bé trả lời khớp hết các câu hỏi của một truyện!"),
+        new(WordCollector50, "Nhà sưu tầm từ", "Bé đã lưu 50 từ vào Sổ tay!"),
+        new(RoadmapFinisher, "Về đích lộ trình", "Bé đã đọc hết các truyện bố mẹ chọn!")
     };
 }

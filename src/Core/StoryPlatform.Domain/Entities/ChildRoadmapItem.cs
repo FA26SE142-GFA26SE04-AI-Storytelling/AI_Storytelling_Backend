@@ -39,6 +39,12 @@ public class ChildRoadmapItem : BaseEntity
     /// <summary>Tương tác trọng tâm chép từ bộ mẫu lúc chép.</summary>
     public ListeningInteractionType? FocusInteractionType { get; set; }
 
+    /// <summary>
+    /// Xác nhận gia đình đã ghim cho truyện tự viết (gói truyện của phụ huynh); null với mọi truyện khác.
+    /// Truyện tự viết chỉ tới bé qua gói đã xác nhận, nên mục lộ trình nhớ đúng gói đã được kiểm lúc thêm.
+    /// </summary>
+    public int? FamilyConfirmationId { get; set; }
+
     public int AddedByUserId { get; set; }
     public virtual UserAccount? AddedByUser { get; set; }
 

@@ -3,7 +3,7 @@ namespace StoryPlatform.Application.Features.ReadingSessions;
 public class ChildStoryQueryDto
 {
     public string? Search { get; set; }
-    /// <summary>"mine" = Truyện của em; "library" = Thư viện; "reading" = Đọc dở; để trống = cả hai.</summary>
+    /// <summary>"mine" = Truyện của bé; "library" = Thư viện; "reading" = Đọc dở; để trống = cả hai.</summary>
     public string? Source { get; set; }
     public int PageIndex { get; set; } = 1;
     public int PageSize { get; set; } = ChildReadingPolicy.DefaultPageSize;

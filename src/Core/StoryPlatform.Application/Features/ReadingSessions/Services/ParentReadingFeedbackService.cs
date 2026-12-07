@@ -103,7 +103,7 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
                 Status = session.Status.ToString(),
                 StartedAt = session.StartedAt,
                 TimeSpentSeconds = session.TimeSpentSeconds,
-                PagesCompleted = session.PagesCompleted,
+                PagesCompleted = PagesDone(session, versionId.HasValue ? pageCounts.GetValueOrDefault(versionId.Value) : 0),
                 TotalPages = versionId.HasValue ? pageCounts.GetValueOrDefault(versionId.Value) : 0,
                 ReadCount = completedOfStory.Count,
                 ReadOrdinal = ordinal < 0 ? null : ordinal + 1,
@@ -147,6 +147,10 @@ public partial class ParentReadingFeedbackService : IParentReadingFeedbackServic
 
         return new PagedResult<ParentReadingFeedbackItemDto>(rows, total, pageIndex, pageSize);
     }
+
+    /// <summary>Lần đọc đã hoàn thành (bé bấm "đọc xong") tính đủ mọi trang: PagesCompleted chỉ ghi tới trang áp chót vì trang cuối không có lần lưu tiếp theo.</summary>
+    private static int PagesDone(ReadingSession session, int totalPages) =>
+        session.Status == SessionStatus.Completed ? Math.Max(session.PagesCompleted, totalPages) : session.PagesCompleted;
 
     private static IReadOnlyList<ParentSkippedListeningDto> SkippedListening(
         IReadOnlyList<ParentSkippedListeningDto>? shown, IReadOnlyList<ParentListeningFeedbackDto>? done) =>

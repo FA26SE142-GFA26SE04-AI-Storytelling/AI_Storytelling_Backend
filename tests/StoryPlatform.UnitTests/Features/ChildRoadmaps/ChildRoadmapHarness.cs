@@ -82,6 +82,8 @@ public sealed class ChildRoadmapHarness
     public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
     public readonly List<ReadingRoadmapCategory> RoadmapCategories = new();
     public readonly List<ContentCategory> Categories = new();
+    public readonly List<ParentStoryOperation> FamilyGrants = new();
+    public readonly List<ParentStoryPackage> ParentPackages = new();
 
     public ChildRoadmapHarness()
     {
@@ -105,6 +107,8 @@ public sealed class ChildRoadmapHarness
         Back(RoadmapSkills);
         Back(RoadmapCategories);
         Back(Categories);
+        Back(FamilyGrants);
+        Back(ParentPackages);
 
         AddChild(Child, ChildProfileStatus.Active);
         AddChild(OtherChild, ChildProfileStatus.Active);
@@ -153,6 +157,26 @@ public sealed class ChildRoadmapHarness
         };
         Stories.Add(story);
         return story;
+    }
+
+    /// <summary>Truyện tự viết của phụ huynh (trình biên tập): Manual + có CreateOperationId.</summary>
+    public Story AddEditorStory(int id)
+    {
+        var story = AddStory(id);
+        story.Source = StorySource.Manual;
+        story.CreateOperationId = $"op-{id}";
+        return story;
+    }
+
+    public ParentStoryOperation AddFamilyGrant(int id, int storyId, int childId, bool revoked = false)
+    {
+        var grant = new ParentStoryOperation
+        {
+            Id = id, StoryId = storyId, ChildProfileId = childId, Kind = "FamilyConfirmation", ActorUserId = ParentId,
+            RevokedAt = revoked ? DateTime.UtcNow : null
+        };
+        FamilyGrants.Add(grant);
+        return grant;
     }
 
     /// <summary>Thêm một bước vào lộ trình; Position mặc định = số bước hiện có của trẻ + 1.</summary>

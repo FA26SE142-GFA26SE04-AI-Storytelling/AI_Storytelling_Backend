@@ -130,8 +130,8 @@ public class StoryPlatformCoreStackTests
         template.ResourceCountIs("AWS::ECS::TaskDefinition", 1);
         template.HasResourceProperties("AWS::ECS::TaskDefinition", Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
         {
-            ["Cpu"] = "256",
-            ["Memory"] = "1024",
+            ["Cpu"] = "1024",
+            ["Memory"] = "2048",
             ["RuntimePlatform"] = Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
             {
                 ["CpuArchitecture"] = "ARM64",

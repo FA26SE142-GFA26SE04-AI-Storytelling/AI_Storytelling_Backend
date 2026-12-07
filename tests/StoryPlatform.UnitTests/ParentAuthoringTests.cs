@@ -361,6 +361,31 @@ public sealed class ParentAuthoringTests
     }
 
     [Fact]
+    public async Task Setup_genre_accepts_active_category_and_rejects_unknown_or_blocked_for_child()
+    {
+        var s = new ParentAuthoringTestStore();
+        s.Items<ContentCategory>().AddRange([
+            new ContentCategory { Id = 1, Code = "FAIRY", DisplayName = "Cổ tích", Group = ContentCategoryGroup.Genre, IsActive = true },
+            new ContentCategory { Id = 2, Code = "ADVENTURE", DisplayName = "Phiêu lưu", Group = ContentCategoryGroup.Genre, IsActive = true },
+            new ContentCategory { Id = 3, Code = "VIOLENCE", DisplayName = "Bạo lực", Group = ContentCategoryGroup.SafetyWarning, IsActive = true }
+        ]);
+        s.Items<SafetyPolicyCategory>().Add(new SafetyPolicyCategory { Id = 1, SafetyPolicyId = 1, ContentCategoryId = 2, Rule = PolicyRule.Blocked });
+        var draft = await s.Service.CreateParentDraftAsync(1, Create(), Ct);
+        Assert.Equal(["ADVENTURE"], draft.BlockedCategoryCodes);
+        ParentSetupRequest Setup(CreatorDraftDto d, string op, string genre) => new()
+        { OperationId = op, RevisionToken = d.RevisionToken, BaseVersionId = d.SelectedVersionId, Genre = genre };
+
+        var ok = await s.Service.SetupAsync(1, draft.Story.StoryId, Setup(draft.Story, "g1", "cổ tích"), Ct);
+        Assert.Equal("Cổ tích", ok.Story.Genre);
+        var blocked = await Assert.ThrowsAsync<BadRequestException>(() => s.Service.SetupAsync(1, draft.Story.StoryId, Setup(ok.Story, "g2", "Phiêu lưu"), Ct));
+        Assert.Equal("GENRE_BLOCKED_FOR_CHILD", blocked.Message);
+        var unknown = await Assert.ThrowsAsync<BadRequestException>(() => s.Service.SetupAsync(1, draft.Story.StoryId, Setup(ok.Story, "g3", "Bạo lực"), Ct));
+        Assert.Equal("GENRE_INVALID", unknown.Message);
+        var cleared = await s.Service.SetupAsync(1, draft.Story.StoryId, Setup(ok.Story, "g4", ""), Ct);
+        Assert.Equal("", cleared.Story.Genre);
+    }
+
+    [Fact]
     public async Task Rejected_command_rolls_back_receipt_and_new_content_needs_new_confirmation()
     {
         var s = new ParentAuthoringTestStore(); var (saved, confirmation) = await ConfirmContent(s);

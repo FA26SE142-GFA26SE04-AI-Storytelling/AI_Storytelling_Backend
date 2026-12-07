@@ -152,6 +152,8 @@ public static partial class UserFacingMessages
         ["MANUAL_CONTENT_INVALID"] = "Nội dung truyện chưa hợp lệ. Bạn kiểm tra lại nhé.",
         ["WRITING_PURPOSE_INVALID"] = "Mục đích viết truyện chưa hợp lệ.",
         ["EXPERIENCE_MODE_INVALID"] = "Chế độ trải nghiệm đã chọn không hợp lệ.",
+        ["GENRE_INVALID"] = "Thể loại đã chọn không có trong danh sách.",
+        ["GENRE_BLOCKED_FOR_CHILD"] = "Thể loại này đang bị chặn trong cấu hình an toàn của bé.",
         ["PLACEHOLDER_VALUES_INVALID"] = "Các ô điền trong mẫu chưa hợp lệ. Bạn kiểm tra lại nhé.",
         ["PARENT_MANUAL_USE_AUTHORING_API"] = UseNewScreen,
         ["PARENT_USE_PACKAGE_API"] = UseNewScreen,

@@ -74,6 +74,8 @@ class ProductionRolloutTests(unittest.TestCase):
             self.assertIn('--invoker-iam-check', command)
             self.assertIn('--image=' + args.image, command)
             self.assertIn('--min-instances=0', command)
+            self.assertIn('--max-instances=4', command)
+            self.assertIn('--concurrency=16', command)
             state = json.loads(path.read_text())
             self.assertFalse(state['verified'])
             self.assertEqual(state['previous_traffic'], {'old-revision': 100})

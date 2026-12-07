@@ -65,6 +65,20 @@ public sealed class StoryParagraphSplitterTests
         Assert.Equal(story.StorySections[0], result.StorySections[0]);
     }
 
+    [Fact]
+    public void WithoutHeadingsRendersContinuousNarrationAndKeepsOrderAndMetadata()
+    {
+        var story = new StoryContentDto { Title = "Title", Lesson = "Lesson", Description = "Description",
+            StorySections = [new(2, "Second", "B."), new(1, "First", "A.")] };
+        var result = CanonicalStoryContent.WithoutHeadings(story);
+        Assert.Equal("A.\n\nB.", CanonicalStoryContent.Render(result));
+        Assert.All(result.StorySections, x => Assert.Equal(string.Empty, x.Heading));
+        Assert.Equal(new[] { 2, 1 }, result.StorySections.Select(x => x.Order));
+        Assert.Equal(story.Title, result.Title);
+        Assert.Equal(story.Lesson, result.Lesson);
+        Assert.Equal(story.Description, result.Description);
+    }
+
     private static StoryContentDto Story(string text) => new() { StorySections = [new(1, "", text)] };
     private static int Count(StoryContentDto story)
     {

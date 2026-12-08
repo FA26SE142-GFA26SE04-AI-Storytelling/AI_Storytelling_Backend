@@ -633,6 +633,7 @@ public class CreatorStatisticsServiceTests
     {
         var story = StoryOf(StoryId);
         story.AgeBand = "9-10";
+        story.TargetAge = 9;
         story.Genre = "Adventure";
 
         var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
@@ -640,8 +641,24 @@ public class CreatorStatisticsServiceTests
             Assert.Single(result.Stories), new JsonSerializerOptions(JsonSerializerDefaults.Web));
 
         Assert.Equal("9-10", row.GetProperty("ageBand").GetString());
+        Assert.Equal(9, row.GetProperty("targetAge").GetInt32());
         Assert.Equal("Adventure", row.GetProperty("genre").GetString());
         Assert.True(row.GetProperty("isPublished").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Reading_TargetAgeIsNullForStoriesWithoutIt()
+    {
+        var story = StoryOf(StoryId);
+        story.AgeBand = "9-10";
+        story.TargetAge = null;
+
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, StoryId);
+        var row = JsonSerializer.SerializeToElement(
+            Assert.Single(result.Stories), new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("targetAge").ValueKind);
+        Assert.Equal("9-10", row.GetProperty("ageBand").GetString());
     }
 
     [Fact]

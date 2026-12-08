@@ -42,6 +42,7 @@ public sealed class PlanSettingsServiceTests
             settings.TrialAiCredits, settings.FreeMaxChildProfiles, settings.FreeWeeklyNewLibraryStories));
         AssertValidReadLimits((3, 10, 200), settings);
         AssertPartnerCriteria((90, 10, 60, 600), settings);
+        Assert.Equal(0, settings.PartnerMaxViolationRemovals);
     }
 
     [Fact]
@@ -79,6 +80,37 @@ public sealed class PlanSettingsServiceTests
 
         AssertPartnerCriteria((45, 5, 70, 300), await _sut.UpdateAsync(AdminId, Defaults()));
         AssertPartnerCriteria((45, 5, 70, 300), await _sut.GetAsync());
+    }
+
+    [Fact]
+    public async Task Update_PartnerMaxViolationRemovals_SavesAuditedBeforeAfter_AndKeepsWhenOmitted()
+    {
+        object? before = null, after = null;
+        _audit.Setup(writer => writer.LogAsync(AdminId, "PlanSettingsUpdated", nameof(PlanSettings), PlanSettings.SingletonId,
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback<int?, string, string, int, object?, object?, CancellationToken>((_, _, _, _, b, a, _) => (before, after) = (b, a))
+            .Returns(Task.CompletedTask);
+        var request = Defaults();
+        request.PartnerMaxViolationRemovals = 2;
+
+        Assert.Equal(2, (await _sut.UpdateAsync(AdminId, request)).PartnerMaxViolationRemovals);
+        Assert.Equal(0, ((PlanSettingsDto)before!).PartnerMaxViolationRemovals);
+        Assert.Equal(2, ((PlanSettingsDto)after!).PartnerMaxViolationRemovals);
+        request.PartnerMaxViolationRemovals = null;
+        Assert.Equal(2, (await _sut.UpdateAsync(AdminId, request)).PartnerMaxViolationRemovals);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(51)]
+    public async Task Update_PartnerMaxViolationRemovalsOutOfRange_Throws(int value)
+    {
+        var request = Defaults();
+        request.PartnerMaxViolationRemovals = value;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
+
+        Assert.Equal("Số truyện bị gỡ vì vi phạm tối đa để lên đối tác phải từ 0 đến 50.", error.Message);
     }
 
     [Theory]

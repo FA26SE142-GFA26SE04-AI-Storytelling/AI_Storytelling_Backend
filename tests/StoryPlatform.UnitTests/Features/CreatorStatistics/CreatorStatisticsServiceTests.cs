@@ -1060,6 +1060,44 @@ public class CreatorStatisticsServiceTests
         Assert.False(afterRemoval.Criteria[3].Met);
     }
 
+    [Theory]
+    [InlineData(0, 1, false, 0)]
+    [InlineData(2, 2, true, 2)]
+    [InlineData(2, 3, false, 2)]
+    public async Task Content_PartnerViolationRemovals_UsesConfiguredMaximum(int limit, int removals, bool met, int target)
+    {
+        for (var index = 0; index < removals; index++)
+        {
+            _store.Seed(new Story
+            {
+                Id = 600 + index, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+                ArchivedAt = PeriodEnd.AddHours(-2), ArchivedReason = ArchivedReason.SafetyConcern
+            });
+        }
+        var sut = ContentSutWith(settings => settings.PartnerMaxViolationRemovals = limit);
+
+        var criterion = (await sut.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress.Criteria
+            .Single(item => item.Key == "no_violation_removals");
+
+        Assert.Equal((removals, target, met), ((int)criterion.Current, criterion.Target, criterion.Met));
+    }
+
+    [Fact]
+    public async Task Content_PartnerViolationRemovals_ExcludesSupervisorPreference()
+    {
+        _store.Seed(new Story
+        {
+            Id = 601, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+            ArchivedAt = PeriodEnd.AddHours(-2), ArchivedReason = ArchivedReason.SupervisorPreference
+        });
+        var sut = ContentSutWith(settings => settings.PartnerMaxViolationRemovals = 2);
+
+        var criterion = (await sut.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress.Criteria
+            .Single(item => item.Key == "no_violation_removals");
+
+        Assert.Equal((0, 2, true), ((int)criterion.Current, criterion.Target, criterion.Met));
+    }
+
     [Fact]
     public async Task Content_PartnerProgress_UsesConfiguredThresholds()
     {

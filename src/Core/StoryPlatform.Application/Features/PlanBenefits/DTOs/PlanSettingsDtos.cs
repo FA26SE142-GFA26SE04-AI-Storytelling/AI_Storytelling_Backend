@@ -16,6 +16,7 @@ public class PlanSettingsDto
     public int PartnerMinPublishedStories { get; set; }
     public int PartnerMinCompletionPercent { get; set; }
     public int PartnerMinValidReads { get; set; }
+    public int PartnerMaxViolationRemovals { get; set; }
     /// <summary>Thời gian đọc tối thiểu của lượt đọc hợp lệ (giây), 1–3600.</summary>
     /// <summary>Số dư tối thiểu để Creator được chi (VND); 0 = không có mức tối thiểu.</summary>
     public long MinimumPayoutVnd { get; set; }
@@ -67,6 +68,7 @@ public class UpdatePlanSettingsRequestDto
     public int? PartnerMinPublishedStories { get; set; }
     public int? PartnerMinCompletionPercent { get; set; }
     public int? PartnerMinValidReads { get; set; }
+    public int? PartnerMaxViolationRemovals { get; set; }
     public int MinimumReadSeconds { get; set; }
     public int? ValidReadsPerStoryPerChildPerDay { get; set; }
     public int? ValidReadsPerChildPerDay { get; set; }

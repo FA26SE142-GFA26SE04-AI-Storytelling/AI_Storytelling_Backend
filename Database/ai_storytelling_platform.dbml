@@ -1685,6 +1685,7 @@ Table plan_settings {
   PartnerMinPublishedStories int [not null]
   PartnerMinValidReads int [not null]
   PartnerWindowDays int [not null]
+  PartnerMaxViolationRemovals int [not null, default: 0]
   PartnerWritingAssistPerDay int [not null]
   ReadingFundPercent int [not null]
   TrialAiCredits int [not null]
@@ -1692,7 +1693,7 @@ Table plan_settings {
   ValidReadsPerChildPerDay int [not null, increment]
   ValidReadsPerFamilyPerMonth int [not null, increment]
   ValidReadsPerStoryPerChildPerDay int [not null, increment]
-  Note: 'CHECK constraints: CK_plan_settings_creator_period_close_day: "CreatorPeriodCloseDay" BETWEEN 1 AND 28; CK_plan_settings_fund_percent: "ReadingFundPercent" BETWEEN 0 AND 100 AND "CreativeFundPercent" BETWEEN 0 AND 100; CK_plan_settings_min_payout: "MinimumPayoutVnd" BETWEEN 0 AND 1000000000; CK_plan_settings_min_read_seconds: "MinimumReadSeconds" BETWEEN 1 AND 3600; CK_plan_settings_valid_read_limits: "ValidReadsPerStoryPerChildPerDay" BETWEEN 1 AND 10 AND "ValidReadsPerChildPerDay" BETWEEN 1 AND 100 AND "ValidReadsPerFamilyPerMonth" BETWEEN 1 AND 3000; CK_plan_settings_partner_criteria: "PartnerWindowDays" BETWEEN 30 AND 365 AND "PartnerMinPublishedStories" BETWEEN 1 AND 1000 AND "PartnerMinCompletionPercent" BETWEEN 0 AND 100 AND "PartnerMinValidReads" BETWEEN 0 AND 1000000'
+  Note: 'CHECK constraints: CK_plan_settings_creator_period_close_day: "CreatorPeriodCloseDay" BETWEEN 1 AND 28; CK_plan_settings_fund_percent: "ReadingFundPercent" BETWEEN 0 AND 100 AND "CreativeFundPercent" BETWEEN 0 AND 100; CK_plan_settings_min_payout: "MinimumPayoutVnd" BETWEEN 0 AND 1000000000; CK_plan_settings_min_read_seconds: "MinimumReadSeconds" BETWEEN 1 AND 3600; CK_plan_settings_valid_read_limits: "ValidReadsPerStoryPerChildPerDay" BETWEEN 1 AND 10 AND "ValidReadsPerChildPerDay" BETWEEN 1 AND 100 AND "ValidReadsPerFamilyPerMonth" BETWEEN 1 AND 3000; CK_plan_settings_partner_criteria: "PartnerWindowDays" BETWEEN 30 AND 365 AND "PartnerMinPublishedStories" BETWEEN 1 AND 1000 AND "PartnerMinCompletionPercent" BETWEEN 0 AND 100 AND "PartnerMinValidReads" BETWEEN 0 AND 1000000 AND "PartnerMaxViolationRemovals" BETWEEN 0 AND 50'
 }
 
 Table prompt_catalog_versions {

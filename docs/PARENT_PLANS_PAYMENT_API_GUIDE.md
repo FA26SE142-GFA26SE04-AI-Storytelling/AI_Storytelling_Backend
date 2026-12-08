@@ -523,6 +523,7 @@ chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự ch�
 | `partnerMinPublishedStories` | 10 | Số truyện đang công khai tối thiểu để lên đối tác (1–1000). Bỏ trống thì giữ giá trị cũ |
 | `partnerMinCompletionPercent` | 60 | Tỷ lệ phiên đọc hoàn thành tối thiểu, tính bằng % (0–100). Bỏ trống thì giữ giá trị cũ |
 | `partnerMinValidReads` | 600 | Số lượt đọc hợp lệ tối thiểu trong cửa sổ (0–1.000.000). Bỏ trống thì giữ giá trị cũ |
+| `partnerMaxViolationRemovals` | 0 | Số truyện bị gỡ vì vi phạm tối đa trong cửa sổ (0–50). Bỏ trống thì giữ giá trị cũ |
 | `minimumReadSeconds` | 60 | Thời gian đọc tối thiểu của lượt đọc hợp lệ (1–3600) |
 | `validReadsPerStoryPerChildPerDay` | 3 | Lượt hợp lệ tối đa mỗi truyện của một trẻ mỗi ngày (1–10). Bỏ trống thì giữ giá trị cũ |
 | `validReadsPerChildPerDay` | 10 | Lượt hợp lệ tối đa của một trẻ mỗi ngày (1–100). Bỏ trống thì giữ giá trị cũ |
@@ -538,9 +539,17 @@ chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự ch�
 Sai giới hạn → 400. Ghi audit `PlanSettingsUpdated` trước/sau. Báo cáo kỳ đã Published giữ tỷ lệ cũ; lô hạn mức tháng của
 Creator đã cấp giữ số cũ, số mới áp dụng từ lần cấp sau.
 
-Bốn trường `partner*` (ngưỡng xét Creator đối tác, Luồng 5, 5g): tiến độ đối tác trả về cho Creator và Admin dùng ngưỡng mới
+Năm trường `partner*` (ngưỡng xét Creator đối tác, Luồng 5, 5g): tiến độ đối tác trả về cho Creator và Admin dùng ngưỡng mới
 ngay; việc xét cấp hằng tháng dùng ngưỡng mới từ lần xét chưa diễn ra, Creator đã được xét trong tháng hiện tại không bị
-xét lại. Tiêu chí "không có truyện bị gỡ vì vi phạm" luôn bắt buộc và không chỉnh được.
+xét lại.
+
+`partnerMaxViolationRemovals` (từ 09/12/2026, trước đó cố định 0) dùng cho hai việc:
+- Tiêu chí `no_violation_removals` đạt khi số truyện bị gỡ vì vi phạm (mọi lý do trừ `SupervisorPreference`) trong cửa sổ
+  không vượt ngưỡng.
+- Creator đối tác bị gỡ một truyện vì vi phạm chỉ mất hạng ngay (audit `CreatorPartnerLostByViolation`) khi tổng số truyện bị
+  gỡ trong cửa sổ, tính cả truyện vừa gỡ, vượt ngưỡng. Chưa vượt thì giữ hạng và ghi audit `CreatorPartnerViolationWithinLimit`.
+
+Ngưỡng 0 giữ đúng hành vi cũ. Ngưỡng chỉ ảnh hưởng hạng Creator; truyện vi phạm vẫn bị gỡ như cũ.
 
 ### 10.3 Chặn theo quyền lợi
 

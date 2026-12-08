@@ -139,7 +139,10 @@ public sealed class ProviderMediaContextProjector : IProviderMediaContextProject
         var prohibitedChanges = ReadOptionalStringArray(visualElement, "prohibitedChanges")
             ?? ProviderVisualDesign.DefaultProhibitedChanges;
 
-        return new ProviderVisualDesign(style, continuityRule, prohibitedChanges);
+        var characters = ReadOptionalString(visualElement, "characters");
+        if (string.IsNullOrWhiteSpace(characters)) characters = null;
+
+        return new ProviderVisualDesign(style, continuityRule, prohibitedChanges, characters);
     }
 
     private static string ReadRequiredString(

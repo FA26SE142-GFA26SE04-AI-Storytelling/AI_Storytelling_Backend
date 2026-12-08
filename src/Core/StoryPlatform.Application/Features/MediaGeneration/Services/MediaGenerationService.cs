@@ -29,6 +29,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMediaContextBuilder _contextBuilder;
+    private readonly IMediaContextExtractor? _contextExtractor;
     private readonly IProviderMediaContextProjector _contextProjector;
     private readonly IStoryBlockParser _blockParser;
     private readonly ISceneSegmentationProvider _segmenter;
@@ -80,8 +81,10 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         IPlanSettingsProvider? planSettings = null,
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
         StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
-        IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null)
+        IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null,
+        IMediaContextExtractor? contextExtractor = null)
     {
+        _contextExtractor = contextExtractor;
         _audioWordAligner = audioWordAligner;
         _planSettings = planSettings;
         _tokenQuota = tokenQuota;
@@ -676,6 +679,23 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                value.ValueKind == JsonValueKind.True;
     }
 
+    // Best effort: any failure other than cancellation or a privacy block falls back to the generic style (previous behavior).
+    private async Task<ExtractedMediaContext?> ExtractVisualGuideAsync(
+        string title, string content, string? lesson, CancellationToken cancellationToken)
+    {
+        if (_contextExtractor is null) return null;
+        try
+        {
+            return await _contextExtractor.ExtractAsync(
+                new MediaContextBuildRequest(0, title, content, lesson, null, null, null, null, null), cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not MediaProviderPrivacyException)
+        {
+            _logger.LogWarning("Visual guide extraction failed ErrorType={ErrorType}; using generic style", ex.GetType().Name);
+            return null;
+        }
+    }
+
     private async Task<MediaContext> GetOrCreateContextAsync(MediaState state, StoryGenerationRequest? request, CancellationToken cancellationToken)
     {
         var existing = (await _unitOfWork.Repository<MediaContext>().FindAsync(
@@ -683,6 +703,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             .OrderByDescending(x => x.Revision).FirstOrDefault();
         if (existing is not null) return existing;
 
+        // One character/style guide per story version, stored in the context so every image reuses the same look.
+        var guide = await ExtractVisualGuideAsync(state.Version.Title, state.Version.Content!, state.Version.Lesson, cancellationToken);
         var context = new MediaContext
         {
             StoryVersionId = state.Version.Id,
@@ -692,7 +714,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineOpening : null,
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineDevelopment : null,
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineEnding : null,
-                request?.AcceptedInputJson, request?.ContextSnapshotJson)
+                request?.AcceptedInputJson, request?.ContextSnapshotJson,
+                guide?.CharacterList, guide?.VisualStyleGuidance)
                 )
         };
         await AssertHandoffFreshAsync(state.Job.Id, state.Job.ConcurrencyToken, state.Version.Id, cancellationToken);

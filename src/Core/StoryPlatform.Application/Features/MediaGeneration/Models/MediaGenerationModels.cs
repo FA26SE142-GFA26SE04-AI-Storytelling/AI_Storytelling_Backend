@@ -20,7 +20,9 @@ public sealed record MediaContextBuildRequest(
     string? OutlineDevelopment,
     string? OutlineEnding,
     string? AcceptedInputJson,
-    string? ContextSnapshotJson);
+    string? ContextSnapshotJson,
+    string? CharacterGuide = null,
+    string? StyleGuide = null);
 
 public sealed record SceneSegmentationRequest(
     string StoryContent, IReadOnlyList<StoryTextBlock> Blocks, ProviderMediaContext MediaContext);

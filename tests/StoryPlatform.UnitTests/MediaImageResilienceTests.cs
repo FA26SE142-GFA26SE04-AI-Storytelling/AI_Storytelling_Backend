@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
 using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -168,5 +170,96 @@ public sealed partial class MediaGenerationServiceTests
             measurements.Add(new { parallel, samples = durations.Count, averageMs = durations.Average(), p95Ms = durations.Order().Last() });
         }
         Console.WriteLine("MEDIA_CONTROLLED_BENCHMARK " + JsonSerializer.Serialize(measurements));
+    }
+
+    private sealed class AlwaysFailingImage : IImageGenerationProvider
+    {
+        public Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default) =>
+            throw new PermanentMediaGenerationException("IMAGE_PROVIDER_TEST_FAILURE");
+    }
+
+    private static async Task DrainImageBranchAsync(MediaGenerationService service)
+    {
+        while ((await service.ProcessBranchNextAsync(MediaType.Illustration)).JobFound) { }
+    }
+
+    [Fact]
+    public async Task Retry_requeues_failed_images_while_parent_job_is_still_processing()
+    {
+        var store = Seed();
+        var service = Create(store, image: new AlwaysFailingImage());
+        await service.ProcessNextAsync();
+        await DrainImageBranchAsync(service);
+        var parent = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        var branch = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateIllustration);
+        Assert.Equal(GenerationJobStatus.Processing, parent.Status);
+        Assert.Equal(GenerationJobStatus.Failed, branch.Status);
+        var parentToken = parent.ConcurrencyToken;
+
+        var progress = await service.RetryAsync(1, 1);
+
+        Assert.Equal(GenerationJobStatus.Processing, parent.Status);
+        Assert.NotEqual(parentToken, parent.ConcurrencyToken);
+        Assert.Equal(GenerationJobStatus.Processing, branch.Status);
+        Assert.Null(branch.ErrorCode);
+        Assert.All(store.Items<MediaAssetGenerationTask>(), t =>
+        {
+            Assert.Equal(GenerationJobStatus.Pending, t.Status);
+            Assert.Equal(0, t.AttemptNo);
+            Assert.Null(t.ErrorCode);
+        });
+        Assert.All(store.Items<MediaAsset>().Where(x => x.Type == MediaType.Illustration), a =>
+        {
+            Assert.Equal(MediaStatus.Queued, a.Status);
+            Assert.Equal(0, a.AttemptCount);
+        });
+        Assert.Equal(StoryStatus.MediaProcessing, store.Items<Story>().Single().Status);
+        Assert.Equal(2, progress.Images.QueuedCount);
+    }
+
+    [Fact]
+    public async Task Retry_leaves_ready_images_and_audio_branch_untouched()
+    {
+        var store = Seed();
+        var service = Create(store, image: new FailSecondImageProvider());
+        await service.ProcessNextAsync();
+        await DrainImageBranchAsync(service);
+        var ready = store.Items<MediaAsset>().Single(x => x.Type == MediaType.Illustration && x.Status == MediaStatus.Ready);
+        var readyUrl = ready.Url;
+        var audioBranch = store.Items<StoryGenerationJob>().Single(x => x.Operation != GenerationJobOperation.GenerateMediaPackage
+            && x.Operation != GenerationJobOperation.GenerateIllustration && x.ParentJobId != null);
+        var audioStatus = audioBranch.Status;
+
+        await service.RetryAsync(1, 1);
+
+        Assert.Equal(MediaStatus.Ready, ready.Status);
+        Assert.Equal(readyUrl, ready.Url);
+        Assert.Equal(audioStatus, audioBranch.Status);
+        Assert.Single(store.Items<MediaAssetGenerationTask>(), t => t.Status == GenerationJobStatus.Pending);
+    }
+
+    [Fact]
+    public async Task Retry_is_rejected_while_image_branch_is_still_running()
+    {
+        var store = Seed();
+        var service = Create(store);
+        await service.ProcessNextAsync();
+        await Assert.ThrowsAsync<ConflictException>(() => service.RetryAsync(1, 1));
+    }
+
+    [Fact]
+    public async Task Retry_uses_the_full_path_when_parent_job_already_failed()
+    {
+        var store = Seed();
+        var service = Create(store, image: new AlwaysFailingImage());
+        await service.ProcessNextAsync();
+        await DrainImageBranchAsync(service);
+        var parent = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        parent.Status = GenerationJobStatus.Failed;
+
+        await service.RetryAsync(1, 1);
+
+        Assert.Equal(GenerationJobStatus.Pending, parent.Status);
+        Assert.Equal(JobStage.MediaPending, parent.Stage);
     }
 }

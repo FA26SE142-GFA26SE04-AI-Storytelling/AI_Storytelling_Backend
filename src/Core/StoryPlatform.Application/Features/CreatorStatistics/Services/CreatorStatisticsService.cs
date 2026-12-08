@@ -191,6 +191,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                     StoryId = story.Id,
                     Title = story.Title ?? string.Empty,
                     AgeBand = story.AgeBand,
+                    TargetAge = story.TargetAge,
                     Genre = story.Genre,
                     IsPublished = IsCurrentlyPublished(story),
                     Views = views,

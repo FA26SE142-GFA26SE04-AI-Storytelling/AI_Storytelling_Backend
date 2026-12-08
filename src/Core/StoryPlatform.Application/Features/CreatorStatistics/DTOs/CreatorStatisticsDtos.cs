@@ -22,6 +22,8 @@ public class CreatorStoryReadingDto
     public int StoryId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string AgeBand { get; set; } = string.Empty;
+    /// <summary>Tuổi cụ thể (6–10); null với truyện tạo trước khi có trường này.</summary>
+    public int? TargetAge { get; set; }
     public string? Genre { get; set; }
     public bool IsPublished { get; set; }
     /// <summary>Số phiên đọc được mở trong kỳ.</summary>

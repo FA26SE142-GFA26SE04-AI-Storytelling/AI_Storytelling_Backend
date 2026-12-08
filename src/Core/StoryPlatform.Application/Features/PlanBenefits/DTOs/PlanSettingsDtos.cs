@@ -9,9 +9,13 @@ public class PlanSettingsDto
     public int CreativeFundPercent { get; set; }
     public int CreatorMonthlyAiCredits { get; set; }
     public int CreatorMonthlySubmitCredits { get; set; }
-    /// <summary>Hạn mức Creator đối tác — chỉ lưu, chưa có hạng đối tác.</summary>
+    /// <summary>Hạn mức hằng tháng của Creator đối tác.</summary>
     public int PartnerMonthlyAiCredits { get; set; }
     public int PartnerMonthlySubmitCredits { get; set; }
+    public int PartnerWindowDays { get; set; }
+    public int PartnerMinPublishedStories { get; set; }
+    public int PartnerMinCompletionPercent { get; set; }
+    public int PartnerMinValidReads { get; set; }
     /// <summary>Thời gian đọc tối thiểu của lượt đọc hợp lệ (giây), 1–3600.</summary>
     /// <summary>Số dư tối thiểu để Creator được chi (VND); 0 = không có mức tối thiểu.</summary>
     public long MinimumPayoutVnd { get; set; }
@@ -58,6 +62,11 @@ public class UpdatePlanSettingsRequestDto
     public int CreatorMonthlySubmitCredits { get; set; }
     public int PartnerMonthlyAiCredits { get; set; }
     public int PartnerMonthlySubmitCredits { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại.</summary>
+    public int? PartnerWindowDays { get; set; }
+    public int? PartnerMinPublishedStories { get; set; }
+    public int? PartnerMinCompletionPercent { get; set; }
+    public int? PartnerMinValidReads { get; set; }
     public int MinimumReadSeconds { get; set; }
     public int? ValidReadsPerStoryPerChildPerDay { get; set; }
     public int? ValidReadsPerChildPerDay { get; set; }

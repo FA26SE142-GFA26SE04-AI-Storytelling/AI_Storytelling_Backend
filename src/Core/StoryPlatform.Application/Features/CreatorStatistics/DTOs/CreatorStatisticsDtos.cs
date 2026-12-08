@@ -1,3 +1,5 @@
+using StoryPlatform.Domain.Entities;
+
 namespace StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 
 /// <summary>
@@ -100,11 +102,13 @@ public class CreatorContentStatisticsDto
     public PartnerProgressDto PartnerProgress { get; set; } = new();
 }
 
-/// <summary>Tiến độ tới hạng Creator đối tác trong cửa sổ 90 ngày gần nhất, độc lập với kỳ người dùng chọn.</summary>
+/// <summary>Tiến độ tới hạng Creator đối tác trong số ngày cấu hình tại <see cref="PlanSettings.PartnerWindowDays"/> (mặc định 90), độc lập với kỳ người dùng chọn.</summary>
 public class PartnerProgressDto
 {
     public DateTime WindowStart { get; set; }
     public DateTime WindowEnd { get; set; }
+    /// <summary>Số ngày đã dùng để tính cửa sổ tiến độ.</summary>
+    public int WindowDays { get; set; }
     /// <summary>True khi mọi tiêu chí đều đạt.</summary>
     public bool IsEligible { get; set; }
     public List<PartnerCriterionDto> Criteria { get; set; } = [];

@@ -877,6 +877,16 @@ public class CreatorStatisticsServiceTests
     private CreatorStatisticsService ContentSut() =>
         new(_store, new RevenueStatisticsService(_store), null, Quota(), new FixedClock(ContentNow));
 
+    private CreatorStatisticsService ContentSutWith(Action<PlanSettings> configure)
+    {
+        var planSettings = new PlanSettings { Id = PlanSettings.SingletonId };
+        configure(planSettings);
+        _store.Seed(planSettings);
+        var settings = new PlanSettingsProvider(_store);
+        return new CreatorStatisticsService(_store, new RevenueStatisticsService(_store, settings), settings,
+            Quota(), new FixedClock(ContentNow));
+    }
+
     private Story OwnStory(int id, int authorId, StoryStatus status, bool published = false) => _store.Seed(new Story
     {
         Id = id, AuthorUserId = authorId, Title = $"Truyện {id}", Scope = StoryScope.Creator, Status = status,
@@ -944,6 +954,9 @@ public class CreatorStatisticsServiceTests
         Assert.False(progress.IsEligible);
         Assert.Equal(new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc), progress.WindowStart);
         Assert.Equal(new DateTime(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc), progress.WindowEnd);
+        Assert.Equal(90, progress.WindowDays);
+        Assert.Equal((10m, 0.6m, 600m, 0m), (
+            progress.Criteria[0].Target, progress.Criteria[1].Target, progress.Criteria[2].Target, progress.Criteria[3].Target));
         Assert.Equal(
             ["published_stories", "completion_rate", "valid_reads", "no_violation_removals"],
             progress.Criteria.Select(criterion => criterion.Key));
@@ -987,6 +1000,74 @@ public class CreatorStatisticsServiceTests
         Assert.False(afterRemoval.IsEligible);
         Assert.Equal((9m, 1m), (afterRemoval.Criteria[0].Current, afterRemoval.Criteria[3].Current));
         Assert.False(afterRemoval.Criteria[3].Met);
+    }
+
+    [Fact]
+    public async Task Content_PartnerProgress_UsesConfiguredThresholds()
+    {
+        var configured = ContentSutWith(settings =>
+        {
+            settings.PartnerMinPublishedStories = 2;
+            settings.PartnerMinValidReads = 0;
+            settings.PartnerMinCompletionPercent = 0;
+        });
+
+        var progress = (await configured.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress;
+
+        Assert.True(progress.IsEligible);
+        Assert.Equal((2m, 0m, 0m, 0m), (
+            progress.Criteria[0].Target, progress.Criteria[1].Target, progress.Criteria[2].Target, progress.Criteria[3].Target));
+        Assert.False((await ContentSut().GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress.IsEligible);
+    }
+
+    [Fact]
+    public async Task Content_PartnerProgress_ZeroCompletionPercent_MetWithoutSessions()
+    {
+        var sut = ContentSutWith(settings => settings.PartnerMinCompletionPercent = 0);
+
+        var criterion = (await sut.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress.Criteria[1];
+
+        Assert.Equal(0m, criterion.Current);
+        Assert.Equal(0m, criterion.Target);
+        Assert.True(criterion.Met);
+    }
+
+    [Theory]
+    [InlineData(1, 1, true)]
+    [InlineData(1, 3, false)]
+    public async Task Content_PartnerProgress_CompletionPercentIsComparedAsRate(
+        int completedSessions, int abandonedSessions, bool expectedMet)
+    {
+        var sut = ContentSutWith(settings => settings.PartnerMinCompletionPercent = 50);
+        for (var i = 0; i < completedSessions; i++)
+        {
+            Completed(StoryId, PaidChildId, ContentNow.AddDays(-1 - i));
+        }
+        for (var i = 0; i < abandonedSessions; i++)
+        {
+            Opened(StoryId, PaidChildId, ContentNow.AddDays(-1 - completedSessions - i));
+        }
+
+        var criterion = (await sut.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress.Criteria[1];
+
+        Assert.Equal(0.5m, criterion.Target);
+        Assert.Equal(expectedMet, criterion.Met);
+    }
+
+    [Fact]
+    public async Task Content_PartnerProgress_WindowDaysLimitsWhatIsCounted()
+    {
+        var sut = ContentSutWith(settings => settings.PartnerWindowDays = 30);
+        Completed(StoryId, PaidChildId, ContentNow.AddDays(-40));
+        Completed(StoryId, PaidChildId, ContentNow.AddDays(-20));
+
+        var progress = (await sut.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress;
+        var defaultProgress = (await ContentSut().GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress;
+
+        Assert.Equal(new DateTime(2026, 10, 31, 0, 0, 0, DateTimeKind.Utc), progress.WindowStart);
+        Assert.Equal(30, progress.WindowDays);
+        Assert.Equal(1m, progress.Criteria[2].Current);
+        Assert.Equal(2m, defaultProgress.Criteria[2].Current);
     }
 
     [Fact]

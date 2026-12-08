@@ -499,7 +499,11 @@ và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không gi�
 |---|---|---|
 | `readingFundPercent`, `creativeFundPercent` | 30, 10 | Tỷ lệ quỹ Creator (0–100) |
 | `creatorMonthlyAiCredits`, `creatorMonthlySubmitCredits` | 2, 5 | Hạn mức tháng của Creator |
-| `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức Creator đối tác (chỉ lưu) |
+| `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức tháng của Creator đối tác |
+| `partnerWindowDays` | 90 | Số ngày của cửa sổ trượt tính tiêu chí đối tác (30–365). Bỏ trống thì giữ giá trị cũ |
+| `partnerMinPublishedStories` | 10 | Số truyện đang công khai tối thiểu để lên đối tác (1–1000). Bỏ trống thì giữ giá trị cũ |
+| `partnerMinCompletionPercent` | 60 | Tỷ lệ phiên đọc hoàn thành tối thiểu, tính bằng % (0–100). Bỏ trống thì giữ giá trị cũ |
+| `partnerMinValidReads` | 600 | Số lượt đọc hợp lệ tối thiểu trong cửa sổ (0–1.000.000). Bỏ trống thì giữ giá trị cũ |
 | `minimumReadSeconds` | 60 | Thời gian đọc tối thiểu của lượt đọc hợp lệ (1–3600) |
 | `validReadsPerStoryPerChildPerDay` | 3 | Lượt hợp lệ tối đa mỗi truyện của một trẻ mỗi ngày (1–10). Bỏ trống thì giữ giá trị cũ |
 | `validReadsPerChildPerDay` | 10 | Lượt hợp lệ tối đa của một trẻ mỗi ngày (1–100). Bỏ trống thì giữ giá trị cũ |
@@ -514,6 +518,10 @@ và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không gi�
 
 Sai giới hạn → 400. Ghi audit `PlanSettingsUpdated` trước/sau. Báo cáo kỳ đã Published giữ tỷ lệ cũ; lô hạn mức tháng của
 Creator đã cấp giữ số cũ, số mới áp dụng từ lần cấp sau.
+
+Bốn trường `partner*` (ngưỡng xét Creator đối tác, Luồng 5, 5g): tiến độ đối tác trả về cho Creator và Admin dùng ngưỡng mới
+ngay; việc xét cấp hằng tháng dùng ngưỡng mới từ lần xét chưa diễn ra, Creator đã được xét trong tháng hiện tại không bị
+xét lại. Tiêu chí "không có truyện bị gỡ vì vi phạm" luôn bắt buộc và không chỉnh được.
 
 ### 10.3 Chặn theo quyền lợi
 

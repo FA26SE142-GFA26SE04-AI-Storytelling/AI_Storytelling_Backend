@@ -5,6 +5,10 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.Infrastructure.AI;
 
+[CollectionDefinition("Media provider real-time gate", DisableParallelization = true)]
+public sealed class MediaProviderRealTimeGateCollection { }
+
+[Collection("Media provider real-time gate")]
 public sealed class MediaProviderCooldownTests
 {
     [Fact]
@@ -84,14 +88,19 @@ public sealed class MediaProviderCooldownTests
     [Fact]
     public async Task Worker_already_waiting_for_a_rate_token_rechecks_shared_cooldown()
     {
-        var gate = new MediaBranchProviderGate(new() { RateLimit = new() { BurstSize = 1, RequestsPerMinute = 60 } }, modality: "Image");
+        var gate = new MediaBranchProviderGate(new()
+        {
+            RateLimit = new() { BurstSize = 1, RequestsPerMinute = 60 },
+            QuotaRetryBaseDelaySeconds = 300,
+            QuotaRetryMaxDelaySeconds = 300,
+        }, modality: "Image");
         var firstResponse = new TaskCompletionSource<GeneratedMedia>(TaskCreationOptions.RunContinuationsAsynchronously);
         var calls = 0;
         var first = gate.ExecuteAsync(_ => { Interlocked.Increment(ref calls); return firstResponse.Task; }, default);
         var second = gate.ExecuteAsync(_ => { Interlocked.Increment(ref calls); return Task.FromResult(new GeneratedMedia([1], "image/png")); }, default);
         firstResponse.SetException(new TransientMediaGenerationException("GEMINI_IMAGE_HTTP_429"));
         await Assert.ThrowsAsync<TransientMediaGenerationException>(() => first);
-        var blocked = await Assert.ThrowsAsync<TransientMediaGenerationException>(() => second.WaitAsync(TimeSpan.FromSeconds(5)));
+        var blocked = await Assert.ThrowsAsync<TransientMediaGenerationException>(() => second.WaitAsync(TimeSpan.FromSeconds(30)));
         Assert.Equal("MEDIA_PROVIDER_COOLDOWN", blocked.ErrorCode);
         Assert.Equal(1, calls);
     }

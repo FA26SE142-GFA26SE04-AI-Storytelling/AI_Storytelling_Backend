@@ -26,12 +26,6 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     private readonly ITokenQuotaService? _tokenQuota;
     private readonly TimeProvider _clock;
 
-    // Ngưỡng Creator đối tác (Luồng 5, 5g, cập nhật 15/11/2026) và cửa sổ tính.
-    public const int PartnerWindowDays = 90;
-    public const int PartnerMinPublishedStories = 10;
-    public const decimal PartnerMinCompletionRate = 0.6m;
-    public const int PartnerMinValidReads = 600;
-
     /// <param name="planSettings">Thời gian đọc tối thiểu do Admin cấu hình; null thì dùng mặc định 60 giây.</param>
     /// <param name="tokenQuota">Chỉ cần cho <see cref="GetContentAsync"/> (lượt AI / lượt gửi duyệt còn lại).</param>
     public CreatorStatisticsService(
@@ -106,7 +100,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         _tokenQuota ?? throw new InvalidOperationException("ITokenQuotaService chưa được cấu hình cho thống kê nội dung.");
 
     /// <summary>
-    /// Tiến độ Creator đối tác trên cửa sổ trượt 90 ngày [hôm nay − 90 ngày, hôm nay] theo UTC: số truyện Published,
+    /// Tiến độ Creator đối tác trên cửa sổ trượt theo số ngày cấu hình trong <see cref="PlanSettings.PartnerWindowDays"/> (mặc định 90),
+    /// từ [hôm nay − số ngày cấu hình, hôm nay] theo UTC: số truyện Published,
     /// tỷ lệ đọc hoàn thành, lượt đọc hợp lệ và số truyện bị gỡ vì vi phạm. Chỉ tính, không nâng hạng (CreatorTierService
     /// dùng kết quả này để xét cấp). Phiên đọc và lượt đọc hợp lệ được đọc một lần cho mọi Creator cần tính.
     /// </summary>
@@ -114,14 +109,16 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         IReadOnlyList<Story> creatorStories, IReadOnlyCollection<int> creatorUserIds, DateTime now,
         CancellationToken cancellationToken)
     {
+        var settings = await GetPlanSettingsAsync(cancellationToken);
         var today = DateTime.SpecifyKind(now.Date, DateTimeKind.Utc);
-        var windowStart = today.AddDays(-PartnerWindowDays);
+        var windowStart = today.AddDays(-settings.PartnerWindowDays);
         var windowEnd = today.AddDays(1);
 
         var opened = await _unitOfWork.Repository<ReadingSession>().FindAsync(
             session => session.StartedAt >= windowStart && session.StartedAt < windowEnd,
             cancellationToken: cancellationToken);
-        var validReads = await GetValidReadsAsync(creatorStories, windowStart, windowEnd, cancellationToken);
+        var validReads = await GetValidReadsAsync(creatorStories, windowStart, windowEnd, cancellationToken, settings);
+        var minCompletionRate = settings.PartnerMinCompletionPercent / 100m;
 
         var result = new Dictionary<int, PartnerProgressDto>();
         foreach (var creatorUserId in creatorUserIds.Distinct())
@@ -139,15 +136,16 @@ public class CreatorStatisticsService : ICreatorStatisticsService
 
             var criteria = new List<PartnerCriterionDto>
             {
-                new() { Key = "published_stories", Current = publishedIds.Count, Target = PartnerMinPublishedStories, Met = publishedIds.Count >= PartnerMinPublishedStories },
-                new() { Key = "completion_rate", Current = completionRate, Target = PartnerMinCompletionRate, Met = completionRate >= PartnerMinCompletionRate },
-                new() { Key = "valid_reads", Current = myValidReads, Target = PartnerMinValidReads, Met = myValidReads >= PartnerMinValidReads },
+                new() { Key = "published_stories", Current = publishedIds.Count, Target = settings.PartnerMinPublishedStories, Met = publishedIds.Count >= settings.PartnerMinPublishedStories },
+                new() { Key = "completion_rate", Current = completionRate, Target = minCompletionRate, Met = completionRate >= minCompletionRate },
+                new() { Key = "valid_reads", Current = myValidReads, Target = settings.PartnerMinValidReads, Met = myValidReads >= settings.PartnerMinValidReads },
                 new() { Key = "no_violation_removals", Current = violationRemovals, Target = 0, Met = violationRemovals == 0 }
             };
             result[creatorUserId] = new PartnerProgressDto
             {
                 WindowStart = windowStart,
                 WindowEnd = today,
+                WindowDays = settings.PartnerWindowDays,
                 IsEligible = criteria.All(criterion => criterion.Met),
                 Criteria = criteria
             };

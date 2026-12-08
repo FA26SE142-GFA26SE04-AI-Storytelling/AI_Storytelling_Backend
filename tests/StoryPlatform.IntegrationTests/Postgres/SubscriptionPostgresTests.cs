@@ -413,6 +413,20 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                     PlanId = CreativePlanId, PayerUserId = database.ParentUserId, TransactionCode = "SEPAYPGREV00004",
                     Amount = 99000, Status = PaymentStatus.MismatchAmount, ExpiresAt = DateTime.UtcNow.AddMinutes(15)
                 });
+            await seed.SaveChangesAsync();
+            var readingPayment = await seed.PaymentTransactions.SingleAsync(payment => payment.TransactionCode == "SEPAYPGREV00001");
+            var creativePayment = await seed.PaymentTransactions.SingleAsync(payment => payment.TransactionCode == "SEPAYPGREV00002");
+            seed.UserSubscriptions.AddRange(
+                new UserSubscription
+                {
+                    UserId = database.ParentUserId, PlanId = 2, PaymentId = readingPayment.Id,
+                    Status = SubscriptionStatus.Active, StartAt = today, EndAt = today.AddDays(1)
+                },
+                new UserSubscription
+                {
+                    UserId = database.ParentUserId, PlanId = CreativePlanId, PaymentId = creativePayment.Id,
+                    Status = SubscriptionStatus.Active, StartAt = today, EndAt = today.AddDays(1)
+                });
             var lot = new CreditLot { UserId = database.ParentUserId, Source = CreditSource.Cycle, Total = 4, Remaining = 3 };
             seed.CreditLots.Add(lot);
             await seed.SaveChangesAsync();
@@ -478,7 +492,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                 new UserSubscription
                 {
                     UserId = database.ParentUserId, PlanId = CreativePlanId, Status = SubscriptionStatus.Active,
-                    StartAt = now.AddDays(-1), EndAt = now.AddDays(29), PaymentId = payment.Id
+                    StartAt = now.Date.AddDays(-1), EndAt = now.Date.AddDays(1), PaymentId = payment.Id
                 });
             await seed.SaveChangesAsync();
             seed.AddRange(

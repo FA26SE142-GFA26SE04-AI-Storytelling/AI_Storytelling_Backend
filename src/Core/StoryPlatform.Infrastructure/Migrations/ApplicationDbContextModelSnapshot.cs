@@ -1204,6 +1204,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<long>("DistributedVnd")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("FundBasis")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 

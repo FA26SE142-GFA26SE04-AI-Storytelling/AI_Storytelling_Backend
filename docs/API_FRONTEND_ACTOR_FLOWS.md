@@ -591,7 +591,8 @@ Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. F
 - Mỗi lần đổi bộ lọc chỉ gọi một API. Huỷ request cũ khi có request mới.
 - Cùng một khái niệm cho ra cùng một số ở mọi tab (ví dụ `completedReadings`, `activeChildren` của `overview` và `learning`).
 - Tham số cũ `statuses`, `confirmation` của tab Doanh thu bị bỏ qua (vẫn 200).
-- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
+- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai.
+- Quỹ nhà sáng tạo (`creatorFund` / `creatorFundVnd`, cập nhật 08/12/2026) không theo ngày tiền về như doanh thu: phần trích của mỗi gói Đọc / Sáng tạo được chia đều theo những ngày gói còn hạn, kỳ chỉ nhận phần của các ngày trong kỳ. Vì vậy kỳ có thể có quỹ dù không có giao dịch nào, và doanh thu cao chưa chắc quỹ cao. Chi tiết ở `PARENT_PLANS_PAYMENT_API_GUIDE.md` mục 7.2. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
 - Khối "Cần xử lý" ở frontend lấy từ các API của `adminTodo`, không thuộc AdminStatistics.
 - Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 

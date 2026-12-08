@@ -125,11 +125,21 @@ public class CreatorStatisticsServiceTests
             Id = _nextSessionId++, StoryId = storyId, ChildProfileId = childId, Status = status, StartedAt = startedAt
         });
 
-    private void PaidRevenue(int planId, int amount, DateTime paidAt) => _store.Seed(new PaymentTransaction
+    private PaymentTransaction PaidRevenue(int planId, int amount, DateTime paidAt, bool addCycleInReportPeriod = true)
     {
-        Id = _nextPaymentId++, PlanId = planId, PayerUserId = PaidParentId, TransactionCode = $"SEPAYCRS{_nextPaymentId:D7}",
-        Amount = amount, Status = PaymentStatus.Paid, PaidAt = paidAt, CreatedAt = paidAt, ExpiresAt = paidAt.AddMinutes(15)
-    });
+        var payment = _store.Seed(new PaymentTransaction
+        {
+            Id = _nextPaymentId++, PlanId = planId, PayerUserId = PaidParentId, TransactionCode = $"SEPAYCRS{_nextPaymentId:D7}",
+            Amount = amount, Status = PaymentStatus.Paid, PaidAt = paidAt, CreatedAt = paidAt, ExpiresAt = paidAt.AddMinutes(15)
+        });
+        if (addCycleInReportPeriod && paidAt >= PeriodStart && paidAt < PeriodEnd.AddDays(1))
+            _store.Seed(new UserSubscription
+            {
+                UserId = PaidParentId, PlanId = planId, PaymentId = payment.Id, Status = SubscriptionStatus.Active,
+                StartAt = PeriodStart, EndAt = PeriodEnd.AddDays(1)
+            });
+        return payment;
+    }
 
     private async Task<int> ValidReadsAsync(int storyId = StoryId) =>
         (await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, storyId)).Stories.Single().ValidReads;
@@ -815,6 +825,27 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
+    public async Task Revenue_ValidReadsInPeriodWithoutNewPayments_EarnFromActiveCycles()
+    {
+        var paidAt = new DateTime(2026, 11, 25, 0, 0, 0, DateTimeKind.Utc);
+        var payment = PaidRevenue(2, 49000, paidAt, addCycleInReportPeriod: false);
+        _store.Seed(new UserSubscription
+        {
+            UserId = PaidParentId, PlanId = 2, PaymentId = payment.Id,
+            Status = SubscriptionStatus.Active, StartAt = paidAt, EndAt = new DateTime(2026, 12, 25, 0, 0, 0, DateTimeKind.Utc)
+        });
+        var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var through = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
+        Completed(StoryId, PaidChildId, from.AddHours(3));
+
+        var result = await _sut.GetRevenueAsync(CreatorId, from, through, null);
+
+        Assert.Equal(3920L, result.CreatorFundVnd);
+        Assert.Equal(result.CreatorFundVnd * result.MyValidReads / result.TotalValidReadsAllCreators, result.EstimatedEarningsVnd);
+        Assert.True(result.EstimatedEarningsVnd > 0);
+    }
+
+    [Fact]
     public async Task GetRevenueAsync_NoValidReadsAnywhere_EarningsAreZero()
     {
         PaidRevenue(2, 49000, Morning);
@@ -845,8 +876,18 @@ public class CreatorStatisticsServiceTests
     [Fact]
     public async Task GetRevenueAsync_FundOnlyCountsPaymentsOfThePeriod()
     {
-        PaidRevenue(3, 100000, PeriodStart.AddDays(-2));
-        PaidRevenue(3, 100000, PeriodEnd.AddDays(2));
+        var before = PaidRevenue(3, 100000, PeriodStart.AddDays(-2));
+        var after = PaidRevenue(3, 100000, PeriodEnd.AddDays(2));
+        _store.Seed(new UserSubscription
+        {
+            UserId = PaidParentId, PlanId = 3, PaymentId = before.Id, Status = SubscriptionStatus.Expired,
+            StartAt = before.PaidAt!.Value.AddMonths(-1), EndAt = before.PaidAt.Value
+        });
+        _store.Seed(new UserSubscription
+        {
+            UserId = PaidParentId, PlanId = 3, PaymentId = after.Id, Status = SubscriptionStatus.Scheduled,
+            StartAt = after.PaidAt!.Value, EndAt = after.PaidAt.Value.AddMonths(1)
+        });
         Completed(StoryId, PaidChildId, Morning);
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);

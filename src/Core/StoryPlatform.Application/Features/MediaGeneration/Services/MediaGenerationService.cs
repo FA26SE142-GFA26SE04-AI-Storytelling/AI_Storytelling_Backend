@@ -334,7 +334,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 .FirstOrDefault()
                 ?? throw new NotFoundException("Media generation job", storyId);
 
-            if (job.Status != GenerationJobStatus.Failed)
+            var failedImageBranch = job.Status == GenerationJobStatus.Processing
+                ? await FindFailedImageBranchAsync(job, cancellationToken) : null;
+            if (job.Status != GenerationJobStatus.Failed && failedImageBranch is null)
                 throw new ConflictException("MEDIA_JOB_NOT_FAILED");
             if (job.StoryVersionId is not int versionId)
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
@@ -343,6 +345,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             if (version is null || version.StoryId != storyId || !version.IsCurrent || string.IsNullOrWhiteSpace(version.Content))
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
             await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
+            if (failedImageBranch is not null)
+            {
+                await RequeueFailedImageBranchAsync(job, failedImageBranch, cancellationToken);
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                _logger.LogInformation("Media image retry queued Story={StoryId} Version={VersionId} Job={JobId} Branch={BranchId}",
+                    storyId, versionId, job.Id, failedImageBranch.Id);
+                return await GetProgressAsync(userId, storyId, cancellationToken);
+            }
             await ValidateOrRefreshParentContextAsync(story, versionId, cancellationToken);
             if (await ListeningMediaRecovery.QueueAsync(_unitOfWork, story, version, job, userId,
                 _clock.GetUtcNow().UtcDateTime, cancellationToken))

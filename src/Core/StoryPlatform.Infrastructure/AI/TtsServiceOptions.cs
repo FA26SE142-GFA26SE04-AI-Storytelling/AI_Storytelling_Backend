@@ -26,6 +26,12 @@ public sealed class TtsServiceOptions
     public double MinAlignmentCoverage { get; set; } = 0.8;
     /// <summary>STT đồng bộ giới hạn ~1 phút: audio lớn hơn ngưỡng này (WAV 24 kHz 16-bit mono ≈ 58 giây) thì bỏ qua căn mốc.</summary>
     public int MaxAlignedAudioBytes { get; set; } = 2_800_000;
+    /// <summary>Audio lớn hơn <see cref="MaxAlignedAudioBytes"/> được cắt thành các lát (tại chỗ im lặng) để nghe STT từng lát; lớn hơn ngưỡng này (≈ 10 phút) thì bỏ qua căn mốc.</summary>
+    public int MaxChunkedAudioBytes { get; set; } = 28_800_000;
+    /// <summary>Độ dài mục tiêu của mỗi lát (giây); phải nhỏ hơn giới hạn ~1 phút của STT đồng bộ.</summary>
+    public double AlignChunkSeconds { get; set; } = 40;
+    /// <summary>Số lát nghe STT cùng lúc, để không chạm giới hạn tần suất.</summary>
+    public int AlignMaxParallelism { get; set; } = 3;
     public int MaxTextLength { get; set; } = 5000;
     public int TimeoutSeconds { get; set; } = 120;
     public int TransportRetryCount { get; set; } = 3;

@@ -209,6 +209,14 @@ Danh sách đã biết:
 - `IntegrationTests/Api/CreatorStatisticsApiTests.cs`
 - `IntegrationTests/Postgres/SubscriptionPostgresTests.cs`
 
+- `IntegrationTests/Api/RevenueStatisticsApiTests.cs` (bổ sung sau khi CI lỗi, 2026-12-08)
+
+**Quyết định cho `RevenueStatisticsApiTests.Admin_SeesPaidRevenueForThePeriod_ThenGeneratesAndPublishesTheReport`.** Test mua gói qua API thật, nên chu kỳ bắt đầu lúc thanh toán và kéo dài khoảng 1 tháng, không thể chèn chu kỳ nằm trọn trong kỳ một ngày. Theo §4.4, kỳ "hôm nay" chỉ nhận phần quỹ từ lúc trả đến hết ngày. Số này phụ thuộc giờ chạy test: CI ghi nhận 314 thay vì 24.600. Cách sửa:
+- Ở kỳ `today..today`, bỏ khẳng định `creatorFundVnd == 24600`. Thay bằng `0 < creatorFundVnd < 24600`.
+- Thêm một lần gọi `GET /api/v1/BusinessReport/admin/revenue` với kỳ `today..today + 2 tháng`. Kỳ này chứa trọn hai chu kỳ, nên khẳng định `creatorFundVnd == 24600` (30% × 49.000 + 10% × 99.000). Comment ghi rõ lý do.
+- Gọi kỳ dài này ngay sau khẳng định kỳ một ngày, trước bước mua Add-on muộn. Add-on không vào quỹ, nhưng đặt ở đây để luồng test dễ đọc.
+- Không đổi các khẳng định khác của test.
+
 Test khẳng định điều không liên quan đến quỹ mà bị hỏng thì dừng lại và báo.
 
 ## 8. Tài liệu cần cập nhật (Claude viết)

@@ -183,6 +183,14 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         sb.AppendLine($"People policy: {options.PersonGeneration}. Do not depict children in unsafe, sexualized, or exploitative situations.");
         sb.AppendLine("--- Story media context: preserve character appearance, style and safety across all beats ---");
         sb.AppendLine(ProviderMediaContextSerializer.Serialize(spec.MediaContext));
+        if (!string.IsNullOrWhiteSpace(spec.MediaContext.VisualDesign.Characters))
+        {
+            sb.AppendLine("--- Character design sheet (fixed for the whole story) ---");
+            sb.AppendLine("Draw each character below with EXACTLY this face, hair, skin tone, clothing and colors in every illustration. Never change outfits, hairstyles or colors between images:");
+            sb.AppendLine(spec.MediaContext.VisualDesign.Characters);
+        }
+        sb.AppendLine("--- Art style (identical for every illustration of this story) ---");
+        sb.AppendLine(spec.MediaContext.VisualDesign.Style);
         if (spec.IsCharacterPortrait)
         {
             sb.AppendLine("--- Character portrait ---");

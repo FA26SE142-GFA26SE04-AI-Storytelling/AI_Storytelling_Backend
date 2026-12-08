@@ -106,6 +106,10 @@ public sealed class GeminiMediaContextExtractor : IMediaContextExtractor
         sb.AppendLine("CONTENT:");
         sb.AppendLine(request.Content);
         sb.AppendLine();
+        sb.AppendLine("Write a fixed visual design so every illustration of this story looks like the same book.");
+        sb.AppendLine("characterList: one line per character or important recurring object, 'Name: age, gender, skin tone, hair style and color, eye color, exact outfit with colors, signature accessories'. Invent concrete details when the story does not give them, and keep them consistent with the story.");
+        sb.AppendLine("visualStyleGuidance: ONE art style only (medium, line work, shading, color palette, lighting, level of detail), the same for all pages.");
+        sb.AppendLine("Do not describe plot events. Both values must be plain strings.");
         sb.AppendLine("Respond ONLY with valid JSON:");
         sb.AppendLine(@"{ ""characterList"": ""..."", ""visualStyleGuidance"": ""..."", ""safetyConstraints"": ""..."" }");
         return sb.ToString();
@@ -123,15 +127,30 @@ public sealed class GeminiMediaContextExtractor : IMediaContextExtractor
             var payload = GeminiResponseJson.ExtractFirstTextPayload(content);
             using var doc = JsonDocument.Parse(payload);
             var root = doc.RootElement;
-            var chars = root.TryGetProperty("characterList", out var c) ? c.GetString() : null;
-            var style = root.TryGetProperty("visualStyleGuidance", out var s) ? s.GetString() : null;
-            var safety = root.TryGetProperty("safetyConstraints", out var sc) ? sc.GetString() : null;
+            var chars = ReadText(root, "characterList");
+            var style = ReadText(root, "visualStyleGuidance");
+            var safety = ReadText(root, "safetyConstraints");
             return new ExtractedMediaContext(payload, chars, style, safety);
         }
         catch
         {
             return new ExtractedMediaContext(content, null, null, null);
         }
+    }
+
+    // The model sometimes returns an array/object instead of a string; keep its text rather than dropping the guide.
+    private static string? ReadText(JsonElement root, string name)
+    {
+        if (!root.TryGetProperty(name, out var element)) return null;
+        var text = element.ValueKind switch
+        {
+            JsonValueKind.String => element.GetString(),
+            JsonValueKind.Array => string.Join("\n", element.EnumerateArray()
+                .Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() : x.GetRawText())),
+            JsonValueKind.Object or JsonValueKind.Number => element.GetRawText(),
+            _ => null
+        };
+        return string.IsNullOrWhiteSpace(text) ? null : text.Trim();
     }
 
     private static ExtractedMediaContext FallbackResult() =>

@@ -12,6 +12,30 @@ public sealed class ProviderMediaContextProjectorTests
     private readonly MediaContextBuilder _builder = new();
 
     [Fact]
+    public void Project_CharacterAndStyleGuide_AreCarriedIntoVisualDesign()
+    {
+        var json = _builder.Build(new MediaContextBuildRequest(
+            1, "T", "Mai met Tung.", null, null, null, null, null, null,
+            "Mai: 8, girl, black pigtails, yellow dress", "soft watercolor, warm palette"));
+
+        var design = _projector.Project(json).VisualDesign;
+
+        Assert.Equal("Mai: 8, girl, black pigtails, yellow dress", design.Characters);
+        Assert.Contains("soft watercolor, warm palette", design.Style);
+    }
+
+    [Fact]
+    public void Project_WithoutGuide_KeepsGenericStyleAndNoCharacters()
+    {
+        var json = _builder.Build(new MediaContextBuildRequest(1, "T", "Mai met Tung.", null, null, null, null, null, null));
+
+        var design = _projector.Project(json).VisualDesign;
+
+        Assert.Null(design.Characters);
+        Assert.Equal(ProviderVisualDesign.DefaultStyle, design.Style);
+    }
+
+    [Fact]
     public void Project_SameFactsWithDifferentMetadata_ProducesIdenticalProjectionWithoutSentinels()
     {
         var contextA = _builder.Build(new MediaContextBuildRequest(

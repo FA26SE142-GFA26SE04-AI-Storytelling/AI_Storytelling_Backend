@@ -56,8 +56,14 @@ public sealed class RevenueStatisticsApiTests(ApiFactory factory) : IClassFixtur
             (revenue.GetProperty("manuallyMarkedPaidCount").GetInt32(), revenue.GetProperty("manuallyMarkedPaidRevenueVnd").GetInt64()));
         // Cấp: 4 lượt chu kỳ + 2 lượt Add-on + 3 lượt Admin cấp. Dùng: 1 lượt Admin trừ.
         Assert.Equal((9, 1), (revenue.GetProperty("creditsGranted").GetInt32(), revenue.GetProperty("creditsUsed").GetInt32()));
-        // Quỹ Creator = 30% × 49.000 + 10% × 99.000.
-        Assert.Equal(24600L, revenue.GetProperty("creatorFundVnd").GetInt64());
+        // Quỹ chia theo ngày còn hạn của gói nên kỳ hôm nay chỉ nhận một phần, phụ thuộc giờ chạy.
+        var todayFund = revenue.GetProperty("creatorFundVnd").GetInt64();
+        Assert.True(todayFund > 0L && todayFund < 24600L);
+        var twoMonthsLater = DateTime.UtcNow.AddMonths(2).ToString("yyyy-MM-dd");
+        var cycleRevenue = await AdminApi.GetDataAsync(
+            admin, $"/api/v1/BusinessReport/admin/revenue?periodStart={today}&periodEnd={twoMonthsLater}");
+        // Kỳ chứa trọn hai chu kỳ → 30% × 49.000 + 10% × 99.000.
+        Assert.Equal(24600L, cycleRevenue.GetProperty("creatorFundVnd").GetInt64());
 
         var generated = await AdminApi.PostDataAsync(admin, "/api/v1/BusinessReport/generate", new { periodStart = today, periodEnd = today }, HttpStatusCode.Created);
         Assert.Equal(("Compiling", 177000L), (generated.GetProperty("status").GetString(), generated.GetProperty("revenue").GetProperty("totalRevenueVnd").GetInt64()));

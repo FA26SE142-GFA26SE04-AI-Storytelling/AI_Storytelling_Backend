@@ -1011,6 +1011,7 @@ Table creator_earning_periods {
   CreatedAt timestamptz [not null]
   CreatorFundVnd bigint [not null]
   DistributedVnd bigint [not null]
+  FundBasis varchar(20) [not null]
   Id int [pk, not null, increment]
   IsDeleted boolean [not null]
   PeriodEnd timestamptz [not null]

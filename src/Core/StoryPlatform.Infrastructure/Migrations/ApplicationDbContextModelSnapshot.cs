@@ -4396,11 +4396,31 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("OutlineRegenerationLimit")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PartnerMinCompletionPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(60);
+
+                    b.Property<int>("PartnerMinPublishedStories")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(10);
+
+                    b.Property<int>("PartnerMinValidReads")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(600);
+
                     b.Property<int>("PartnerMonthlyAiCredits")
                         .HasColumnType("integer");
 
                     b.Property<int>("PartnerMonthlySubmitCredits")
                         .HasColumnType("integer");
+
+                    b.Property<int>("PartnerWindowDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(90);
 
                     b.Property<int>("PartnerWritingAssistPerDay")
                         .HasColumnType("integer");
@@ -4446,6 +4466,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_plan_settings_min_read_seconds", "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
 
+                            t.HasCheckConstraint("CK_plan_settings_partner_criteria", "\"PartnerWindowDays\" BETWEEN 30 AND 365 AND \"PartnerMinPublishedStories\" BETWEEN 1 AND 1000 AND \"PartnerMinCompletionPercent\" BETWEEN 0 AND 100 AND \"PartnerMinValidReads\" BETWEEN 0 AND 1000000");
+
                             t.HasCheckConstraint("CK_plan_settings_payout_account_change_hold_days", "\"PayoutAccountChangeHoldDays\" BETWEEN 0 AND 30");
 
                             t.HasCheckConstraint("CK_plan_settings_valid_read_limits", "\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND 10 AND \"ValidReadsPerChildPerDay\" BETWEEN 1 AND 100 AND \"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND 3000");
@@ -4473,8 +4495,12 @@ namespace StoryPlatform.Infrastructure.Migrations
                             MinimumPayoutVnd = 200000L,
                             MinimumReadSeconds = 60,
                             OutlineRegenerationLimit = 3,
+                            PartnerMinCompletionPercent = 60,
+                            PartnerMinPublishedStories = 10,
+                            PartnerMinValidReads = 600,
                             PartnerMonthlyAiCredits = 6,
                             PartnerMonthlySubmitCredits = 10,
+                            PartnerWindowDays = 90,
                             PartnerWritingAssistPerDay = 40,
                             PayoutAccountChangeHoldDays = 3,
                             ReadingFundPercent = 30,

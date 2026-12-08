@@ -163,6 +163,61 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
     }
 
     [PostgresFact]
+    public async Task Migration_CreativePlanLimitAndFund_UpdatesOnlyOldDefaults()
+    {
+        const string previous = "20261202080340_AddLibraryLimitRuleToPaymentTransactions";
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(previous);
+
+        Assert.Null(await db.Database.SqlQuery<int?>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
+            """).SingleAsync());
+        Assert.Equal(10, await db.Database.SqlQuery<int>($"""
+            SELECT "CreativeFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+
+        await migrator.MigrateAsync("ApplyCreativePlanLibraryLimitAndFund");
+
+        Assert.Equal(100, await db.Database.SqlQuery<int>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
+            """).SingleAsync());
+        Assert.Equal(20, await db.Database.SqlQuery<int>($"""
+            SELECT "CreativeFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+        Assert.Equal(60, await db.Database.SqlQuery<int>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = 2
+            """).SingleAsync());
+        Assert.Equal(30, await db.Database.SqlQuery<int>($"""
+            SELECT "ReadingFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
+    public async Task Migration_CreativePlanLimitAndFund_KeepsAdminValues()
+    {
+        const string previous = "20261202080340_AddLibraryLimitRuleToPaymentTransactions";
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(previous);
+
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE subscription_plans SET "WeeklyNewLibraryStories" = 80 WHERE "Id" = {CreativePlanId};
+            UPDATE plan_settings SET "CreativeFundPercent" = 15 WHERE "Id" = 1;
+            """);
+        await migrator.MigrateAsync("ApplyCreativePlanLibraryLimitAndFund");
+
+        Assert.Equal(80, await db.Database.SqlQuery<int>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
+            """).SingleAsync());
+        Assert.Equal(15, await db.Database.SqlQuery<int>($"""
+            SELECT "CreativeFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
     public async Task WebhookAndMarkPaidRacingOnOneTransaction_ApplyThePlanOnce()
     {
         await using var database = await fixture.CreateDatabaseAsync();

@@ -162,8 +162,9 @@ Hệ thống xét ở hai thời điểm:
    được tạo bình thường thay vì trả 403. Nhờ vậy, chu kỳ đã mua trước khi có luật này cũng tự kích hoạt ở lần mở truyện
    kế tiếp.
 
-Chu kỳ còn lượt thì không kích hoạt: gia hạn sớm vẫn nối sau, không mất ngày. Gói Sáng tạo không giới hạn lượt nên không
-áp dụng. Thao tác dùng khóa tài khoản chung với luồng mở truyện và luồng thanh toán, nên không kích hoạt hai lần.
+Chu kỳ còn lượt thì không kích hoạt: gia hạn sớm vẫn nối sau, không mất ngày. Gói không giới hạn lượt thì không
+áp dụng. Gói Sáng tạo có hạn mức (từ 08/12/2026, 100 lượt/chu kỳ) dùng thời điểm 2: lúc giao dịch gia hạn chuyển
+Paid, code hiện chỉ xét kích hoạt ngay với Gói Đọc. Thao tác dùng khóa tài khoản chung với luồng mở truyện và luồng thanh toán, nên không kích hoạt hai lần.
 
 Thông báo `PaymentConfirmed` (type 17) không đổi.
 
@@ -259,7 +260,7 @@ Cần thêm migration `AddCreditUsagesAndRevenueSnapshot`. Các endpoint `admin/
 | `manuallyMarkedPaidCount`, `manuallyMarkedPaidRevenueVnd` | Giao dịch do Admin xác nhận tay: đã nằm trong doanh thu, đếm riêng |
 | `creditsGranted`, `creditsGrantedBySource[]` | Tổng lượt của các lô được cấp trong kỳ, tách theo nguồn (`Trial`, `Cycle`, `AddOn`, `AdminAdjust`, `Legacy`) |
 | `creditsUsed` | Tổng lượt bị trừ trong kỳ (tạo truyện AI và Admin trừ), theo bảng `credit_usages` |
-| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 10% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Add-on và Gói Creator không tính. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2) |
+| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Add-on và Gói Creator không tính. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2) |
 
 Lưu ý: `creditsUsed` chỉ có dữ liệu từ khi migration này được áp; các lần trừ lượt trước đó không được ghi lại.
 Chưa có dòng Gói Creator vì gói này chưa tồn tại. Tỷ lệ quỹ đang cố định, chưa cấu hình được.
@@ -330,7 +331,7 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 | Trường | Ý nghĩa |
 |---|---|
 | `creatorFundVnd` | Quỹ Creator của kỳ, đúng bằng số ở thống kê doanh thu của Admin (mục 6.1) |
-| `readingFundRate`, `creativeFundRate` | 0.30 và 0.10 |
+| `readingFundRate`, `creativeFundRate` | Tỷ lệ đang cấu hình, mặc định 0.30 và 0.20 (Sáng tạo 0.10 trước 08/12/2026) |
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
@@ -505,7 +506,9 @@ Các quyền lợi khác lấy trực tiếp từ cấu hình gói.
 `GET /Payment/plans` và `GET /Payment/admin/plans` trả thêm `benefits` cho gói `Reading` / `Creative` (null với gói khác).
 
 Seed mới cấp cho Gói Đọc 4 hồ sơ, 60 lượt đọc thư viện mỗi chu kỳ, quyền sao chép bộ truyện mẫu, đọc to 60 lần/tháng
-và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không giới hạn và trợ lý viết 20 lần/ngày.
+và trợ lý viết 5 lần/ngày. Gói Sáng tạo có 100 lượt đọc thư viện mỗi chu kỳ (từ 08/12/2026, trước đó không giới hạn) và trợ lý viết 20 lần/ngày.
+Migration `ApplyCreativePlanLibraryLimitAndFund` đổi Gói Sáng tạo từ không giới hạn sang 100 và quỹ Sáng tạo từ 10% sang 20%,
+chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự chỉnh được giữ nguyên.
 
 ### 10.2 Cấu hình chung (Admin)
 
@@ -513,7 +516,7 @@ và trợ lý viết 5 lần/ngày. Gói Sáng tạo có thư viện không gi�
 
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `readingFundPercent`, `creativeFundPercent` | 30, 10 | Tỷ lệ quỹ Creator (0–100) |
+| `readingFundPercent`, `creativeFundPercent` | 30, 20 | Tỷ lệ quỹ Creator (0–100). Sáng tạo 20% từ 08/12/2026 (trước đó 10%). Lưu là áp ngay cho mọi kỳ chưa chốt |
 | `creatorMonthlyAiCredits`, `creatorMonthlySubmitCredits` | 2, 5 | Hạn mức tháng của Creator |
 | `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức tháng của Creator đối tác |
 | `partnerWindowDays` | 90 | Số ngày của cửa sổ trượt tính tiêu chí đối tác (30–365). Bỏ trống thì giữ giá trị cũ |

@@ -21,7 +21,8 @@ public sealed record ProviderStoryOutline(
 public sealed record ProviderVisualDesign(
     string Style,
     string ContinuityRule,
-    IReadOnlyList<string> ProhibitedChanges)
+    IReadOnlyList<string> ProhibitedChanges,
+    string? Characters = null)
 {
     public const string DefaultStyle = "child-friendly storybook illustration";
     public const string DefaultContinuityRule =

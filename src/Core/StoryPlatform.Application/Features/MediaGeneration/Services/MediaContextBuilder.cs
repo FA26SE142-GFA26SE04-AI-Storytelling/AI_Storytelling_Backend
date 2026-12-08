@@ -26,7 +26,10 @@ public sealed class MediaContextBuilder : IMediaContextBuilder
             },
             visualDesign = new
             {
-                style = "child-friendly storybook illustration",
+                style = string.IsNullOrWhiteSpace(request.StyleGuide)
+                    ? ProviderVisualDesign.DefaultStyle
+                    : $"{ProviderVisualDesign.DefaultStyle}. {request.StyleGuide.Trim()}",
+                characters = string.IsNullOrWhiteSpace(request.CharacterGuide) ? null : request.CharacterGuide.Trim(),
                 continuityRule = "Keep character identity, clothing, important objects, locations and timeline consistent.",
                 prohibitedChanges = new[] { "plot", "lesson", "character identity", "canonical scene text" }
             }

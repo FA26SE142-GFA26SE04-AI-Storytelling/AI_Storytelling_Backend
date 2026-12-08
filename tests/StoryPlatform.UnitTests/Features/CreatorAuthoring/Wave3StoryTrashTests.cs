@@ -204,7 +204,7 @@ public sealed class Wave3StoryTrashTests
     {
         var h = new TrashTestHarness();
 
-        // Withdrawn review history -> NOT an unsent draft
+        // Withdrawn review request was never reviewed -> still counts as an unsent draft and can be trashed
         h.SeedStory(101, status: StoryStatus.Ready);
         h.Uow.Add(new ModerationItem
         {
@@ -217,10 +217,10 @@ public sealed class Wave3StoryTrashTests
             WithdrawnAt = h.Clock.UtcNowValue.AddHours(-2)
         });
 
-        var ex1 = await Assert.ThrowsAsync<ConflictException>(() => h.TrashService.MoveToTrashAsync(CreatorId, 101));
-        Assert.Equal("TRASH_NOT_ELIGIBLE", ex1.Message);
         var pub1 = await h.PublicationService.GetStatusAsync(CreatorId, 101);
-        Assert.False(pub1.AllowedActions.CanMoveToTrash);
+        Assert.True(pub1.AllowedActions.CanMoveToTrash);
+        var moved = await h.TrashService.MoveToTrashAsync(CreatorId, 101);
+        Assert.Equal(101, moved.StoryId);
 
         // StoryVersion with ReviewSubmittedAt != null (even without ModerationItem) -> NOT an unsent draft
         h.SeedStory(102, status: StoryStatus.Ready);

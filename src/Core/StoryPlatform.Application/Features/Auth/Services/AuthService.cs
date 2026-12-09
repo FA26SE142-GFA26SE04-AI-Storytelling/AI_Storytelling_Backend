@@ -1,5 +1,7 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -352,15 +354,17 @@ public class AuthService : IAuthService
             return;
         }
 
-        var rawResetToken = _jwtTokenGenerator.GenerateRefreshToken(); // tái dùng bộ sinh chuỗi ngẫu nhiên an toàn sẵn có
-        user.ResetTokenHash = TokenHasher.Hash(rawResetToken);
-        user.ResetTokenExpiresAt = DateTime.UtcNow.AddHours(1);
+        // Mã 6 số dễ nhập tay; chống dò bằng giới hạn số lần sai (ResetFailedAttempts) và hạn 10 phút.
+        var resetOtp = OtpHelper.Generate();
+        user.ResetTokenHash = OtpHelper.Hash(OtpHelper.PasswordResetPurpose, normalizedEmail, resetOtp);
+        user.ResetTokenExpiresAt = DateTime.UtcNow.Add(OtpHelper.Ttl);
+        user.ResetFailedAttempts = 0;
         // UC-L1B-02: quên mật khẩu không đổi trạng thái tài khoản — nếu không, người lạ chỉ cần
         // nhập email nạn nhân vào "Quên mật khẩu" là khóa được đăng nhập của họ.
         userRepo.Update(user);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _emailSender.SendPasswordResetEmailAsync(user.Email, user.FullName, rawResetToken, cancellationToken);
+        await _emailSender.SendPasswordResetEmailAsync(user.Email, user.FullName, resetOtp, cancellationToken);
     }
 
     public async Task VerifyEmailAsync(VerifyEmailRequestDto request, CancellationToken cancellationToken = default)
@@ -465,10 +469,30 @@ public class AuthService : IAuthService
         var userRepo = _unitOfWork.Repository<UserAccount>();
         var user = await userRepo.FirstOrDefaultAsync(u => u.Email.ToLower() == normalizedEmail, cancellationToken: cancellationToken);
 
-        var hashedIncomingToken = TokenHasher.Hash(request.ResetToken);
-        if (user == null || user.ResetTokenHash != hashedIncomingToken)
+        const string invalidMessage = "Mã đặt lại mật khẩu không hợp lệ.";
+        if (user == null || user.ResetTokenHash == null)
         {
-            throw new BadRequestException("Token đặt lại mật khẩu không hợp lệ.");
+            throw new BadRequestException(invalidMessage);
+        }
+
+        if (user.ResetFailedAttempts >= OtpHelper.MaxAttempts)
+        {
+            throw new BadRequestException(
+                "Bạn đã nhập sai quá nhiều lần. Vui lòng yêu cầu gửi lại mã đặt lại mật khẩu.");
+        }
+
+        // Quên mật khẩu gửi OTP 6 số; tài khoản do người khác tạo vẫn dùng mã dài (set-password token) cũ.
+        var incomingToken = request.ResetToken.Trim();
+        var matches = OtpHelper.Matches(user.ResetTokenHash, OtpHelper.PasswordResetPurpose, normalizedEmail, incomingToken)
+                      || CryptographicOperations.FixedTimeEquals(
+                          Encoding.UTF8.GetBytes(user.ResetTokenHash),
+                          Encoding.UTF8.GetBytes(TokenHasher.Hash(incomingToken)));
+        if (!matches)
+        {
+            user.ResetFailedAttempts += 1;
+            userRepo.Update(user);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            throw new BadRequestException(invalidMessage);
         }
 
         if (IsUnactivatedModerator(user))
@@ -479,12 +503,13 @@ public class AuthService : IAuthService
 
         if (user.ResetTokenExpiresAt == null || user.ResetTokenExpiresAt < DateTime.UtcNow)
         {
-            throw new BadRequestException("Token đặt lại mật khẩu đã hết hạn. Vui lòng yêu cầu lại.");
+            throw new BadRequestException("Mã đặt lại mật khẩu đã hết hạn. Vui lòng yêu cầu lại.");
         }
 
         user.PasswordHash = _passwordHasher.HashPassword(request.NewPassword);
         user.ResetTokenHash = null;
         user.ResetTokenExpiresAt = null;
+        user.ResetFailedAttempts = 0;
         // Vô hiệu hoá phiên đăng nhập hiện tại — buộc đăng nhập lại bằng mật khẩu mới ở mọi thiết bị.
         user.RefreshTokenHash = null;
         user.RefreshTokenExpiresAt = null;

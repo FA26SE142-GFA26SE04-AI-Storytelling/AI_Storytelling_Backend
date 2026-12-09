@@ -2589,6 +2589,7 @@ Table user_accounts {
   PhoneNumber varchar(20)
   RefreshTokenExpiresAt timestamptz
   RefreshTokenHash varchar(64)
+  ResetFailedAttempts int [not null]
   ResetTokenExpiresAt timestamptz
   ResetTokenHash varchar(255)
   Role UserRole [not null, note: 'EF PostgreSQL type: character varying(30)']

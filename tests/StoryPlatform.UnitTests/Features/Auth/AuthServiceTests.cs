@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -523,17 +524,87 @@ public class AuthServiceTests
         _userRepoMock
             .Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccount, bool>>>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(user);
-        _jwtGeneratorMock.SetupSequence(j => j.GenerateRefreshToken())
-            .Returns("first-raw-token")
-            .Returns("second-raw-token");
+        var sentCodes = new List<string>();
+        _emailSenderMock
+            .Setup(e => e.SendPasswordResetEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, CancellationToken>((_, _, code, _) => sentCodes.Add(code))
+            .Returns(Task.CompletedTask);
 
         await _sut.ForgotPasswordAsync(new ForgotPasswordRequestDto { Email = "parent1@example.com" });
         var firstHash = user.ResetTokenHash;
         await _sut.ForgotPasswordAsync(new ForgotPasswordRequestDto { Email = "parent1@example.com" });
 
-        Assert.Equal(TokenHasher.Hash("first-raw-token"), firstHash);
-        Assert.Equal(TokenHasher.Hash("second-raw-token"), user.ResetTokenHash);
-        Assert.NotEqual(firstHash, user.ResetTokenHash);
+        Assert.Equal(2, sentCodes.Count);
+        Assert.Equal(OtpHelper.Hash(OtpHelper.PasswordResetPurpose, user.Email, sentCodes[0]), firstHash);
+        Assert.Equal(OtpHelper.Hash(OtpHelper.PasswordResetPurpose, user.Email, sentCodes[1]), user.ResetTokenHash);
+    }
+
+    [Fact]
+    public async Task ForgotPasswordAsync_SendsSixDigitCodeValidForTenMinutesAndResetsAttempts()
+    {
+        var user = CreateUser();
+        user.ResetFailedAttempts = 3;
+        _userRepoMock
+            .Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccount, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(user);
+        string? sentCode = null;
+        _emailSenderMock
+            .Setup(e => e.SendPasswordResetEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<string, string, string, CancellationToken>((_, _, code, _) => sentCode = code)
+            .Returns(Task.CompletedTask);
+
+        await _sut.ForgotPasswordAsync(new ForgotPasswordRequestDto { Email = "parent1@example.com" });
+
+        Assert.Matches("^[0-9]{6}$", sentCode);
+        Assert.Equal(0, user.ResetFailedAttempts);
+        Assert.True(user.ResetTokenExpiresAt <= DateTime.UtcNow.AddMinutes(10));
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_ValidOtp_UpdatesPassword()
+    {
+        var user = CreateUser();
+        user.ResetTokenHash = OtpHelper.Hash(OtpHelper.PasswordResetPurpose, user.Email, "123456");
+        user.ResetTokenExpiresAt = DateTime.UtcNow.AddMinutes(5);
+        user.ResetFailedAttempts = 2;
+        _userRepoMock
+            .Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccount, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(user);
+        _passwordHasherMock.Setup(p => p.HashPassword("NewPass@123")).Returns("new-hashed-password");
+
+        await _sut.ResetPasswordAsync(new ResetPasswordRequestDto
+        {
+            Email = user.Email, ResetToken = " 123456 ", NewPassword = "NewPass@123", ConfirmPassword = "NewPass@123"
+        });
+
+        Assert.Equal("new-hashed-password", user.PasswordHash);
+        Assert.Null(user.ResetTokenHash);
+        Assert.Equal(0, user.ResetFailedAttempts);
+    }
+
+    [Fact]
+    public async Task ResetPasswordAsync_WrongOtp_IncrementsAttemptsAndBlocksAfterMax()
+    {
+        var user = CreateUser();
+        user.ResetTokenHash = OtpHelper.Hash(OtpHelper.PasswordResetPurpose, user.Email, "123456");
+        user.ResetTokenExpiresAt = DateTime.UtcNow.AddMinutes(5);
+        user.ResetFailedAttempts = OtpHelper.MaxAttempts - 1;
+        _userRepoMock
+            .Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<UserAccount, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(user);
+        ResetPasswordRequestDto Request(string code) => new()
+        {
+            Email = user.Email, ResetToken = code, NewPassword = "NewPass@123", ConfirmPassword = "NewPass@123"
+        };
+
+        var wrong = await Assert.ThrowsAsync<BadRequestException>(() => _sut.ResetPasswordAsync(Request("000000")));
+        Assert.Equal("Mã đặt lại mật khẩu không hợp lệ.", wrong.Message);
+        Assert.Equal(OtpHelper.MaxAttempts, user.ResetFailedAttempts);
+
+        // Đã chạm giới hạn: kể cả mã đúng cũng bị chặn cho tới khi yêu cầu mã mới.
+        var blocked = await Assert.ThrowsAsync<BadRequestException>(() => _sut.ResetPasswordAsync(Request("123456")));
+        Assert.Contains("quá nhiều lần", blocked.Message);
+        Assert.NotNull(user.ResetTokenHash);
     }
 
     [Fact]

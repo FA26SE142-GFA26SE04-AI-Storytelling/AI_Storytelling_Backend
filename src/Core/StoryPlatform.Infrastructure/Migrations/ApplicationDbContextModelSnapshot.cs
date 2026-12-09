@@ -7345,6 +7345,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int>("ResetFailedAttempts")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("ResetTokenExpiresAt")
                         .HasColumnType("timestamp with time zone");
 

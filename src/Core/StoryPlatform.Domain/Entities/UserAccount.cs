@@ -27,6 +27,7 @@ public class UserAccount : BaseEntity
     public AccountStatus Status { get; set; } = AccountStatus.Registered;
     public string? ResetTokenHash { get; set; }
     public DateTime? ResetTokenExpiresAt { get; set; }
+    public int ResetFailedAttempts { get; set; }
     public string? RefreshTokenHash { get; set; }
     public DateTime? RefreshTokenExpiresAt { get; set; }
     public string? EmailVerificationTokenHash { get; set; }

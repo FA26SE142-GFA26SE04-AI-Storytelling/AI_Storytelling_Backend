@@ -18,6 +18,7 @@ namespace StoryPlatform.Application.Features.Payments.Services;
 public class PaymentService : IPaymentService
 {
     private static readonly TimeSpan TransactionTtl = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan LateTransferLookback = TimeSpan.FromDays(7);
 
     private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
 
@@ -184,22 +185,50 @@ public class PaymentService : IPaymentService
             throw new UnauthorizedException("Webhook không hợp lệ.");
         }
 
-        var pendingTransactions = await _unitOfWork.Repository<PaymentTransaction>().FindAsync(
-            item => item.Status == PaymentStatus.Pending, cancellationToken: cancellationToken);
-
+        var now = DateTime.UtcNow;
+        var candidates = await _unitOfWork.Repository<PaymentTransaction>().FindAsync(
+            item => item.Status == PaymentStatus.Pending ||
+                    (item.Status == PaymentStatus.Expired && item.ExpiresAt >= now - LateTransferLookback),
+            cancellationToken: cancellationToken);
         var content = payload.Content ?? string.Empty;
-        var transaction = pendingTransactions.FirstOrDefault(
-            item => content.Contains(item.TransactionCode, StringComparison.OrdinalIgnoreCase));
-        if (transaction is null || transaction.Status != PaymentStatus.Pending)
+        var transaction = candidates.FirstOrDefault(item => item.Status == PaymentStatus.Pending &&
+            content.Contains(item.TransactionCode, StringComparison.OrdinalIgnoreCase));
+        transaction ??= candidates.FirstOrDefault(item => item.Status == PaymentStatus.Expired &&
+            content.Contains(item.TransactionCode, StringComparison.OrdinalIgnoreCase));
+        if (transaction is null)
         {
             return;
         }
 
         var beforeState = new { status = transaction.Status.ToString() };
+        if (transaction.Status == PaymentStatus.Expired || transaction.ExpiresAt <= now)
+        {
+            if (transaction.Status == PaymentStatus.Pending)
+            {
+                transaction.Status = PaymentStatus.Expired;
+                _unitOfWork.Repository<PaymentTransaction>().Update(transaction);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+
+            await _auditLogWriter.LogAsync(
+                null, "PaymentLateTransfer", nameof(PaymentTransaction), transaction.Id,
+                beforeState,
+                new
+                {
+                    status = PaymentStatus.Expired.ToString(),
+                    receivedAmount = payload.TransferAmount,
+                    expectedAmount = transaction.Amount,
+                    referenceCode = payload.ReferenceCode,
+                    expiresAt = transaction.ExpiresAt
+                },
+                cancellationToken);
+            return;
+        }
+
         if (transaction.Amount == payload.TransferAmount)
         {
             transaction.Status = PaymentStatus.Paid;
-            transaction.PaidAt = DateTime.UtcNow;
+            transaction.PaidAt = now;
             transaction.SepayTransactionId = payload.ReferenceCode;
             _unitOfWork.Repository<PaymentTransaction>().Update(transaction);
             await _unitOfWork.SaveChangesAsync(cancellationToken);

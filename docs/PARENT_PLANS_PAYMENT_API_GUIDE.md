@@ -114,7 +114,12 @@ Vẫn trả `TokenQuotaStatusDto` cho màn Trang chủ và Studio. Lượt tính
 
 ### Webhook và Admin (không đổi đường dẫn)
 
-- `POST /api/v1/Payment/webhook/sepay` — SePay gọi; đúng số tiền thì Paid và áp gói theo loại.
+- `POST /api/v1/Payment/webhook/sepay` — SePay gọi; giao dịch Pending còn hạn (`expiresAt` > thời điểm nhận) và đúng số tiền thì Paid
+  và áp gói theo loại; sai số tiền thì `MismatchAmount`.
+  - Tiền tới khi giao dịch đã quá `expiresAt` (Pending chưa bị worker quét, hoặc đã `Expired` trong vòng 7 ngày kể từ hạn): giao dịch
+    chuyển / giữ `Expired`, **không áp gói**, ghi audit log `PaymentLateTransfer` (số tiền nhận, số tiền cần, mã tham chiếu SePay).
+    Admin lọc nhật ký hoạt động theo action này, đối chiếu sao kê rồi dùng mark-paid. Webhook vẫn trả 200.
+  - Tiền tới sau 7 ngày kể từ hạn: bị bỏ qua, không ghi log.
 - `GET /api/v1/Payment/mismatched`, `POST /api/v1/Payment/transactions/{id}/mark-paid` — Admin; mark-paid áp gói như webhook.
 
 ### Đã gỡ

@@ -203,6 +203,14 @@ public class StoryPlatformCoreStackTests
     }
 
     [Fact]
+    public void Stack_ApiContainerHasHttpsPasswordResetUrl()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(SynthTemplate().ToJSON());
+
+        Assert.Contains("\"Name\":\"ResendSettings__PasswordResetUrl\",\"Value\":\"https://taletale.site/?auth=reset\"", json);
+    }
+
+    [Fact]
     public void Stack_ApiContainerReadsAllFiveSecretsFromConsolidatedSecret()
     {
         var template = SynthTemplate();

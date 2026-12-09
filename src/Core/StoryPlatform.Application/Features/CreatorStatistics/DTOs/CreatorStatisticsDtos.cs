@@ -39,7 +39,7 @@ public class CreatorStoryReadingDto
 }
 
 /// <summary>
-/// Thu nhập dự kiến của Creator trong kỳ: lượt đọc hợp lệ của mình × quỹ Creator ÷ tổng lượt đọc hợp lệ của mọi Creator, làm tròn xuống đến đồng. Chi trả thực hiện ngoài hệ thống.
+/// Thu nhập của Creator trong khoảng xem: ngày đã chốt lấy số đã cộng vào số dư, ngày chưa chốt là ước tính tới hôm nay. Chi trả thực hiện ngoài hệ thống.
 /// </summary>
 public class CreatorRevenueStatisticsDto
 {
@@ -55,6 +55,12 @@ public class CreatorRevenueStatisticsDto
     public int ValidReadsPerFamilyPerMonth { get; set; }
 
     public int MyValidReads { get; set; }
+    /// <summary>Thu nhập của các kỳ đã chốt, lấy từ bút toán số dư.</summary>
+    public long ClosedEarningsVnd { get; set; }
+    /// <summary>Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay.</summary>
+    public long UnclosedEstimatedEarningsVnd { get; set; }
+    /// <summary>Ngày cuối của kỳ đã chốt gần nhất chạm khoảng xem.</summary>
+    public DateTime? ClosedThrough { get; set; }
     public long EstimatedEarningsVnd { get; set; }
     public List<CreatorStoryRevenueDto> Stories { get; set; } = [];
 }

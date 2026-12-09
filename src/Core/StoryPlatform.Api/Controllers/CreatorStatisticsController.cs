@@ -51,7 +51,7 @@ public class CreatorStatisticsController : BaseApiController
 
     /// <summary>
     /// Thu nhập dự kiến của Creator theo kỳ và từng truyện: lượt đọc hợp lệ của mình × quỹ Creator ÷ tổng lượt đọc
-    /// hợp lệ của mọi Creator, làm tròn xuống đến đồng. Truyện của Creator khác trả 403.
+    /// Ngày đã chốt dùng số đã cộng vào số dư; ngày chưa chốt chỉ ước tính tới hôm nay. Truyện của Creator khác trả 403.
     /// </summary>
     [HttpGet("revenue")]
     public async Task<ActionResult<ApiResponse<CreatorRevenueStatisticsDto>>> GetRevenue(

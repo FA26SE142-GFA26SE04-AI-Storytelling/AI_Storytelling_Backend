@@ -335,9 +335,15 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
 | `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 200) |
-| `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi |
-| `estimatedEarningsVnd` | Phần của Creator trong quỹ của kỳ: `myValidReads × quỹ Creator ÷ tổng lượt hợp lệ của mọi Creator`, làm tròn xuống đến đồng |
-| `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd` (cùng công thức) |
+| `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi, tính tới hết hôm nay (giờ Việt Nam), đếm theo cài đặt hiện tại |
+| `closedEarningsVnd` | Phần thu nhập của những ngày đã chốt: đúng số đã cộng vào số dư khi chốt kỳ. Kỳ chốt chỉ nằm một phần trong khoảng xem được chia theo lượt hợp lệ của Creator rơi vào phần giao (không có lượt thì chia theo số ngày) |
+| `unclosedEstimatedEarningsVnd` | Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay: `lượt của mình × quỹ của đoạn đó ÷ tổng lượt hợp lệ của mọi Creator trong đoạn đó`, làm tròn xuống. Bằng số Creator sẽ nhận nếu chốt ngay hôm nay |
+| `closedThrough` | Ngày cuối đã chốt trong khoảng xem, `null` nếu chưa chốt ngày nào |
+| `estimatedEarningsVnd` | `closedEarningsVnd + unclosedEstimatedEarningsVnd` |
+| `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd`. Phần đã chốt của truyện chia từ số đã chốt theo lượt của truyện; phần chưa chốt tính như trên |
+
+Từ 09/12/2026, ngày đã chốt không bị tính lại khi đổi tỷ lệ quỹ hay cài đặt lượt đọc, và những ngày chưa tới không
+đóng góp quỹ. Ngày tương lai trả 0.
 
 Từ 09/12/2026, API này không trả quỹ Creator của kỳ và tổng lượt hợp lệ của mọi Creator, vì đây là số liệu của
 toàn nền tảng. Chỉ Admin xem được hai số này, ở thống kê doanh thu (mục 6.1) và thống kê Creator.

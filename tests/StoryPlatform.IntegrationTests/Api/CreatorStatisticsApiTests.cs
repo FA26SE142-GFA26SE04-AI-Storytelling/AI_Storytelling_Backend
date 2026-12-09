@@ -134,6 +134,9 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
         Assert.Equal(
             (1, 2500L),
             (revenue.GetProperty("myValidReads").GetInt32(), revenue.GetProperty("estimatedEarningsVnd").GetInt64()));
+        Assert.True(revenue.TryGetProperty("closedEarningsVnd", out _));
+        Assert.True(revenue.TryGetProperty("unclosedEstimatedEarningsVnd", out _));
+        Assert.True(revenue.TryGetProperty("closedThrough", out _));
         Assert.False(revenue.TryGetProperty("creatorFundVnd", out _));
         Assert.False(revenue.TryGetProperty("totalValidReadsAllCreators", out _));
         Assert.Equal([storyId], revenue.GetProperty("stories").EnumerateArray().Select(item => item.GetProperty("storyId").GetInt32()));

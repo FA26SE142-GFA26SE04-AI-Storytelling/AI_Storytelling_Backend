@@ -260,7 +260,7 @@ Cần thêm migration `AddCreditUsagesAndRevenueSnapshot`. Các endpoint `admin/
 | `manuallyMarkedPaidCount`, `manuallyMarkedPaidRevenueVnd` | Giao dịch do Admin xác nhận tay: đã nằm trong doanh thu, đếm riêng |
 | `creditsGranted`, `creditsGrantedBySource[]` | Tổng lượt của các lô được cấp trong kỳ, tách theo nguồn (`Trial`, `Cycle`, `AddOn`, `AdminAdjust`, `Legacy`) |
 | `creditsUsed` | Tổng lượt bị trừ trong kỳ (tạo truyện AI và Admin trừ), theo bảng `credit_usages` |
-| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Add-on và Gói Creator không tính. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2) |
+| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Add-on và Gói Creator không tính. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2). Từ 09/12/2026, ngày thuộc kỳ đã chốt lấy đúng quỹ đã lưu lúc chốt (kỳ chỉ nằm một phần trong khoảng xem thì chia theo số ngày); chỉ ngày chưa chốt mới tính theo tỷ lệ hiện tại. Ngày chưa chốt vẫn tính cả những ngày chưa tới trong khoảng |
 
 Lưu ý: `creditsUsed` chỉ có dữ liệu từ khi migration này được áp; các lần trừ lượt trước đó không được ghi lại.
 Chưa có dòng Gói Creator vì gói này chưa tồn tại. Tỷ lệ quỹ đang cố định, chưa cấu hình được.
@@ -347,6 +347,12 @@ Từ 09/12/2026, ngày đã chốt không bị tính lại khi đổi tỷ lệ 
 
 Từ 09/12/2026, API này không trả quỹ Creator của kỳ và tổng lượt hợp lệ của mọi Creator, vì đây là số liệu của
 toàn nền tảng. Chỉ Admin xem được hai số này, ở thống kê doanh thu (mục 6.1) và thống kê Creator.
+
+**Thống kê Creator của Admin** (`GET /api/v1/AdminStatistics/creators`, báo cáo kỳ): từ 09/12/2026, thu nhập mỗi
+Creator tính đúng như API này. Mỗi dòng có thêm `closedEarningsVnd`, `unclosedEstimatedEarningsVnd`;
+`estimatedEarningsVnd` là tổng hai số. Phần tổng có thêm `closedEarningsVnd`, `unclosedEstimatedEarningsVnd`,
+`closedThrough`. `creatorFundVnd` lấy như mục 6.1, nên với kỳ còn ngày chưa tới, tổng thu nhập các Creator có thể nhỏ
+hơn quỹ.
 
 Đây là số dự kiến; việc chi trả thực hiện ngoài hệ thống. Vì làm tròn xuống, tổng phần chia của các Creator có thể nhỏ
 hơn quỹ vài đồng.

@@ -374,31 +374,35 @@ public class RevenueStatisticsServiceTests
     }
 
     [Fact]
-    public async Task CreatorFund_PaymentInsideClosedPaidAtPeriod_StaysAtPaidAt()
+    public async Task Calculator_PaymentInsideClosedPaidAtPeriod_StaysAtPaidAt()
     {
         ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.PaidAt);
         var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25)); Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
-        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
-        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31))).CreatorFundVnd);
+        Assert.Equal(14700L, await CalculateFund(Utc(2026, 11, 1), Utc(2026, 12, 1)));
+        Assert.Equal(0L, await CalculateFund(Utc(2026, 12, 1), Utc(2027, 1, 1)));
     }
 
     [Fact]
-    public async Task CreatorFund_SubRangeOfClosedPaidAtPeriod_KeepsPaymentOnPaidAtDay()
+    public async Task Calculator_SubRangeOfClosedPaidAtPeriod_KeepsPaymentOnPaidAtDay()
     {
         ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.PaidAt);
         var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 17, 9)); Cycle(payment, Utc(2026, 11, 17, 9), Utc(2026, 12, 17, 9));
-        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 15), Utc(2026, 11, 20))).CreatorFundVnd);
-        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 11, 21), Utc(2026, 11, 30))).CreatorFundVnd);
+        Assert.Equal(14700L, await CalculateFund(Utc(2026, 11, 15), Utc(2026, 11, 21)));
+        Assert.Equal(0L, await CalculateFund(Utc(2026, 11, 21), Utc(2026, 12, 1)));
     }
 
     [Fact]
-    public async Task CreatorFund_PaymentInsideClosedCycleDaysPeriod_StillSplitsByTime()
+    public async Task Calculator_PaymentInsideClosedCycleDaysPeriod_StillSplitsByTime()
     {
         ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.CycleDays);
         var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25)); Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
-        Assert.Equal(2940L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
-        Assert.Equal(11760L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31))).CreatorFundVnd);
+        Assert.Equal(2940L, await CalculateFund(Utc(2026, 11, 1), Utc(2026, 12, 1)));
+        Assert.Equal(11760L, await CalculateFund(Utc(2026, 12, 1), Utc(2027, 1, 1)));
     }
+
+    private Task<long> CalculateFund(DateTime from, DateTime toExclusive) =>
+        CreatorFundCalculator.CalculateAsync(_store, new PlanSettings(),
+            _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id), from, toExclusive, includePlan: null);
 
     [Fact]
     public async Task CreatorFund_ExcludesNonFundPlansAndUnpaid()
@@ -441,5 +445,55 @@ public class RevenueStatisticsServiceTests
         Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
         Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
         Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_FullyClosedPeriod_UsesStoredFund_EvenAfterRateChange()
+    {
+        ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.CycleDays);
+        _store.Items<CreatorEarningPeriod>().Single().CreatorFundVnd = 88500;
+        var payment = Paid(CreativePlanId, 1, Utc(2026, 11, 15), 297000);
+        Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, CreativeFundPercent = 20 });
+
+        var result = await new RevenueStatisticsService(_store, new PlanSettingsProvider(_store))
+            .GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30));
+
+        Assert.Equal(88500L, result.CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_PartlyClosedPeriod_ProratesStoredFundByDays()
+    {
+        var period = _store.Seed(new CreatorEarningPeriod
+        {
+            PeriodStart = Utc(2026, 11, 8), PeriodEnd = Utc(2026, 12, 7), CreatorFundVnd = 3000
+        });
+
+        var result = await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31));
+
+        Assert.Equal(700L, result.CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_MixedRange_AddsCalculatedUnclosedDays()
+    {
+        var period = _store.Seed(new CreatorEarningPeriod
+        {
+            PeriodStart = Utc(2026, 11, 1), PeriodEnd = Utc(2026, 11, 30), CreatorFundVnd = 88500
+        });
+        var october = Paid(ReadingPlanId, 1, Utc(2026, 10, 5));
+        Cycle(october, Utc(2026, 10, 1), Utc(2026, 11, 1));
+        var december = Paid(CreativePlanId, 2, Utc(2026, 12, 5));
+        Cycle(december, Utc(2026, 12, 1), Utc(2027, 1, 1));
+        var plans = _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id);
+        var expectedOctober = await CreatorFundCalculator.CalculateAsync(_store, new PlanSettings(), plans,
+            Utc(2026, 10, 1), Utc(2026, 11, 1), includePlan: null);
+        var expectedDecember = await CreatorFundCalculator.CalculateAsync(_store, new PlanSettings(), plans,
+            Utc(2026, 12, 1), Utc(2027, 1, 1), includePlan: null);
+
+        var result = await _sut.GetAsync(Utc(2026, 10, 1), Utc(2026, 12, 31));
+
+        Assert.Equal(88500L + expectedOctober + expectedDecember, result.CreatorFundVnd);
     }
 }

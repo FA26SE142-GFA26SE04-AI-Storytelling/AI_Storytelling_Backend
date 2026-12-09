@@ -169,6 +169,12 @@ public class AdminCreatorStatisticsDto
     public int ValidReads { get; set; }
 
     public long CreatorFundVnd { get; set; }
+    /// <summary>Tổng thu nhập của các kỳ đã chốt.</summary>
+    public long ClosedEarningsVnd { get; set; }
+    /// <summary>Ước tính thu nhập của các ngày chưa chốt, tới hết hôm nay.</summary>
+    public long UnclosedEstimatedEarningsVnd { get; set; }
+    /// <summary>Ngày cuối của kỳ đã chốt gần nhất chạm khoảng xem.</summary>
+    public DateTime? ClosedThrough { get; set; }
     /// <summary>Tổng thu nhập dự kiến của mọi Creator (≤ quỹ vì làm tròn xuống từng Creator).</summary>
     public long EstimatedEarningsVnd { get; set; }
 
@@ -192,6 +198,10 @@ public class AdminCreatorStatisticsRowDto
     public int Favorites { get; set; }
     public int CompletedReadings { get; set; }
     public int ValidReads { get; set; }
+    /// <summary>Thu nhập của kỳ đã chốt, lấy từ bút toán số dư.</summary>
+    public long ClosedEarningsVnd { get; set; }
+    /// <summary>Ước tính thu nhập chưa chốt tới hết hôm nay.</summary>
+    public long UnclosedEstimatedEarningsVnd { get; set; }
     public long EstimatedEarningsVnd { get; set; }
 }
 

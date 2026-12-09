@@ -55,7 +55,7 @@ Chỉ giao dịch `Status = Paid` của gói có `PlanType` là `Reading` hoặc
 ### 4.2. Phần trích quỹ của một giao dịch
 `phần quỹ = Amount × tỷ lệ / 100`. Tỷ lệ lấy từ `PlanSettings` hiện tại: `ReadingFundPercent` hoặc `CreativeFundPercent`.
 
-Giữ quy ước hiện nay: kỳ chưa chốt luôn dùng tỷ lệ đang cấu hình, còn kỳ đã chốt giữ số đã lưu. Giữ nguyên `Amount` lưu trên giao dịch, không dùng giá gói hiện tại.
+Giữ quy ước hiện nay: kỳ chưa chốt luôn dùng tỷ lệ đang cấu hình, còn kỳ đã chốt giữ số đã lưu. Giữ nguyên `Amount` lưu trên giao dịch, không dùng giá gói hiện tại. (Ghi chú 09/12/2026: việc "kỳ đã chốt giữ số đã lưu" cho thống kê doanh thu và thống kê Admin được làm ở spec `2026-12-09-admin-stats-use-closed-periods-design.md`.)
 
 ### 4.3. Chu kỳ của giao dịch
 - Chu kỳ là `[StartAt, EndAt)` của dòng `UserSubscription` có `PaymentId` bằng giao dịch, đọc ngày tại thời điểm tính.

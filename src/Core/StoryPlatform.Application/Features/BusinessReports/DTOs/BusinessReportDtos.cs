@@ -61,7 +61,7 @@ public class RevenueStatisticsDto
 
     public decimal ReadingFundRate { get; set; }
     public decimal CreativeFundRate { get; set; }
-    /// <summary>Quỹ Creator của kỳ = ReadingFundRate × doanh thu Gói Đọc + CreativeFundRate × doanh thu Gói Sáng tạo, làm tròn xuống.</summary>
+    /// <summary>Quỹ Creator của kỳ: phần trích (ReadingFundRate / CreativeFundRate) của mỗi giao dịch Gói Đọc / Gói Sáng tạo đã trả, chia đều theo thời gian chu kỳ gói rơi vào kỳ; giao dịch thuộc kỳ đã chốt theo ngày trả giữ trọn ở ngày trả. Làm tròn xuống một lần.</summary>
     public long CreatorFundVnd { get; set; }
 }
 

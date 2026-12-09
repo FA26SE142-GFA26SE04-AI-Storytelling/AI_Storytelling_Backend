@@ -76,7 +76,8 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
 
             db.Add(new UserSubscription
             {
-                UserId = parent.Id, PlanId = 3, Status = SubscriptionStatus.Active, StartAt = now.AddDays(-1), EndAt = now.AddDays(29), PaymentId = payment.Id
+                UserId = parent.Id, PlanId = 3, Status = SubscriptionStatus.Active,
+                StartAt = now.Date.AddDays(-1), EndAt = now.Date.AddDays(1), PaymentId = payment.Id
             });
             void AddCompleted(StoryVersion version, ChildProfile reader)
             {

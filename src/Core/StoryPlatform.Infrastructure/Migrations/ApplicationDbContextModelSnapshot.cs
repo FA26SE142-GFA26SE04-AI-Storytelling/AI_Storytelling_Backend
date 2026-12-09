@@ -1204,6 +1204,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<long>("DistributedVnd")
                         .HasColumnType("bigint");
 
+                    b.Property<string>("FundBasis")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -4396,6 +4401,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("OutlineRegenerationLimit")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PartnerMaxViolationRemovals")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<int>("PartnerMinCompletionPercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -4466,7 +4476,7 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_plan_settings_min_read_seconds", "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
 
-                            t.HasCheckConstraint("CK_plan_settings_partner_criteria", "\"PartnerWindowDays\" BETWEEN 30 AND 365 AND \"PartnerMinPublishedStories\" BETWEEN 1 AND 1000 AND \"PartnerMinCompletionPercent\" BETWEEN 0 AND 100 AND \"PartnerMinValidReads\" BETWEEN 0 AND 1000000");
+                            t.HasCheckConstraint("CK_plan_settings_partner_criteria", "\"PartnerWindowDays\" BETWEEN 30 AND 365 AND \"PartnerMinPublishedStories\" BETWEEN 1 AND 1000 AND \"PartnerMinCompletionPercent\" BETWEEN 0 AND 100 AND \"PartnerMinValidReads\" BETWEEN 0 AND 1000000 AND \"PartnerMaxViolationRemovals\" BETWEEN 0 AND 50");
 
                             t.HasCheckConstraint("CK_plan_settings_payout_account_change_hold_days", "\"PayoutAccountChangeHoldDays\" BETWEEN 0 AND 30");
 
@@ -4495,6 +4505,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             MinimumPayoutVnd = 200000L,
                             MinimumReadSeconds = 60,
                             OutlineRegenerationLimit = 3,
+                            PartnerMaxViolationRemovals = 0,
                             PartnerMinCompletionPercent = 60,
                             PartnerMinPublishedStories = 10,
                             PartnerMinValidReads = 600,

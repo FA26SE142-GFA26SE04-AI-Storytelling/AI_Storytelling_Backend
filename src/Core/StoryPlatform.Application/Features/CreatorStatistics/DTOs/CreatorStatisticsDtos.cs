@@ -39,15 +39,13 @@ public class CreatorStoryReadingDto
 }
 
 /// <summary>
-/// Thu nhập dự kiến của một Creator từ quỹ Creator của một kỳ (F-20). Chi trả thực hiện ngoài hệ thống.
+/// Thu nhập dự kiến của Creator trong kỳ: lượt đọc hợp lệ của mình × quỹ Creator ÷ tổng lượt đọc hợp lệ của mọi Creator, làm tròn xuống đến đồng. Chi trả thực hiện ngoài hệ thống.
 /// </summary>
 public class CreatorRevenueStatisticsDto
 {
     public DateTime PeriodStart { get; set; }
     public DateTime PeriodEnd { get; set; }
 
-    /// <summary>Quỹ Creator của kỳ: phần trích (ReadingFundRate / CreativeFundRate) của mỗi giao dịch Gói Đọc / Gói Sáng tạo đã trả, chia đều theo thời gian chu kỳ gói rơi vào kỳ; giao dịch thuộc kỳ đã chốt theo ngày trả giữ trọn ở ngày trả. Làm tròn xuống một lần.</summary>
-    public long CreatorFundVnd { get; set; }
     public decimal ReadingFundRate { get; set; }
     public decimal CreativeFundRate { get; set; }
     /// <summary>Thời gian đọc tối thiểu (giây) để một lượt đọc được tính là hợp lệ.</summary>
@@ -56,10 +54,7 @@ public class CreatorRevenueStatisticsDto
     public int ValidReadsPerChildPerDay { get; set; }
     public int ValidReadsPerFamilyPerMonth { get; set; }
 
-    /// <summary>Tổng lượt đọc hợp lệ của mọi Creator trong kỳ (mẫu số khi chia quỹ).</summary>
-    public int TotalValidReadsAllCreators { get; set; }
     public int MyValidReads { get; set; }
-    /// <summary>MyValidReads × CreatorFundVnd ÷ TotalValidReadsAllCreators, làm tròn xuống đến đồng.</summary>
     public long EstimatedEarningsVnd { get; set; }
     public List<CreatorStoryRevenueDto> Stories { get; set; } = [];
 }

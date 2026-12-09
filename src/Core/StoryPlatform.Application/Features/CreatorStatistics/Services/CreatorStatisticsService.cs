@@ -259,14 +259,12 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         {
             PeriodStart = from,
             PeriodEnd = lastDay,
-            CreatorFundVnd = fund,
             ReadingFundRate = revenue.ReadingFundRate,
             CreativeFundRate = revenue.CreativeFundRate,
             MinimumReadSeconds = settings.MinimumReadSeconds,
             ValidReadsPerStoryPerChildPerDay = settings.ValidReadsPerStoryPerChildPerDay,
             ValidReadsPerChildPerDay = settings.ValidReadsPerChildPerDay,
             ValidReadsPerFamilyPerMonth = settings.ValidReadsPerFamilyPerMonth,
-            TotalValidReadsAllCreators = allValidReads,
             MyValidReads = myValidReads,
             EstimatedEarningsVnd = Share(myValidReads, fund, allValidReads),
             Stories = rows

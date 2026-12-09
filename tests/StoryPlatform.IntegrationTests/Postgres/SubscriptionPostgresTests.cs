@@ -570,7 +570,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
 
         var row = Assert.Single(reading.Stories);
         Assert.Equal((1, 1, 1, 1, 1m), (row.Views, row.Favorites, row.CompletedReadings, row.ValidReads, row.CompletionRate));
-        Assert.Equal((10000L, 1, 1, 10000L), (revenue.CreatorFundVnd, revenue.TotalValidReadsAllCreators, revenue.MyValidReads, revenue.EstimatedEarningsVnd));
+        Assert.Equal((1, 10000L), (revenue.MyValidReads, revenue.EstimatedEarningsVnd));
     }
 
     [PostgresFact]

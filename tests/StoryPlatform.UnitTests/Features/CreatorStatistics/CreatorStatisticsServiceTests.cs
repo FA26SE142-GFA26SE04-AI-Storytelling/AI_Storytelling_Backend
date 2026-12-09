@@ -4,6 +4,7 @@ using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.BusinessReports.Services;
 using StoryPlatform.Application.Features.CreatorStatistics.Services;
+using StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.UnitTests.Features.TokenQuota;
@@ -13,6 +14,14 @@ namespace StoryPlatform.UnitTests.Features.CreatorStatistics;
 
 public class CreatorStatisticsServiceTests
 {
+    [Fact]
+    public void CreatorRevenueStatisticsDto_DoesNotExposeCreatorFundOrTotalValidReads()
+    {
+        var type = typeof(CreatorRevenueStatisticsDto);
+        Assert.Null(type.GetProperty("CreatorFundVnd"));
+        Assert.Null(type.GetProperty("TotalValidReadsAllCreators"));
+    }
+
     private const int CreatorId = 50;
     private const int OtherCreatorId = 51;
     private const int PaidParentId = 1;
@@ -298,7 +307,7 @@ public class CreatorStatisticsServiceTests
 
         var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal(60, result.TotalValidReadsAllCreators);
+        Assert.Equal(60, (await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
         Assert.All(result.Stories, story =>
             Assert.Equal(earlyStoryIds.Contains(story.StoryId) ? 15 : 0, story.ValidReads));
     }
@@ -371,9 +380,8 @@ public class CreatorStatisticsServiceTests
         PaidRevenue(2, 49000, Morning);
         var result = await sut.GetRevenueAsync(OtherCreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.True(result.CreatorFundVnd > 0);
-        Assert.Equal(90, result.TotalValidReadsAllCreators);
-        Assert.Equal(60 * result.CreatorFundVnd / 90, result.EstimatedEarningsVnd);
+        Assert.Equal(90, (await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+        Assert.Equal(9800L, result.EstimatedEarningsVnd);
     }
 
     [Fact]
@@ -569,7 +577,7 @@ public class CreatorStatisticsServiceTests
         var revenue = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
         Assert.Equal(1, mine);
-        Assert.Equal(11, revenue.TotalValidReadsAllCreators);
+        Assert.Equal(11, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]
@@ -592,7 +600,8 @@ public class CreatorStatisticsServiceTests
 
         var revenue = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((1, 1), (revenue.MyValidReads, revenue.TotalValidReadsAllCreators));
+        Assert.Equal(1, revenue.MyValidReads);
+        Assert.Equal(1, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
         Assert.DoesNotContain(revenue.Stories, story => story.StoryId == StoryId && story.ValidReads > 0);
     }
 
@@ -621,7 +630,7 @@ public class CreatorStatisticsServiceTests
 
         var revenue = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal(0, revenue.TotalValidReadsAllCreators);
+        Assert.Equal(0, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]
@@ -814,7 +823,7 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((24600L, 7, 3), (result.CreatorFundVnd, result.TotalValidReadsAllCreators, result.MyValidReads));
+        Assert.Equal(3, result.MyValidReads);
         // 3 × 24.600 ÷ 7 = 10.542,86 → 10.542 đ.
         Assert.Equal(10542L, result.EstimatedEarningsVnd);
         // Theo truyện: 2 × 24.600 ÷ 7 = 7.028,57 → 7.028; 1 × 24.600 ÷ 7 = 3.514,29 → 3.514.
@@ -840,9 +849,7 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, from, through, null);
 
-        Assert.Equal(3920L, result.CreatorFundVnd);
-        Assert.Equal(result.CreatorFundVnd * result.MyValidReads / result.TotalValidReadsAllCreators, result.EstimatedEarningsVnd);
-        Assert.True(result.EstimatedEarningsVnd > 0);
+        Assert.Equal(3920L, result.EstimatedEarningsVnd);
     }
 
     [Fact]
@@ -852,7 +859,9 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((14700L, 0, 0, 0L), (result.CreatorFundVnd, result.TotalValidReadsAllCreators, result.MyValidReads, result.EstimatedEarningsVnd));
+        Assert.Equal((0, 0L), (result.MyValidReads, result.EstimatedEarningsVnd));
+        var periodEarnings = await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd);
+        Assert.Equal((14700L, 0), (periodEarnings.CreatorFundVnd, periodEarnings.TotalValidReads));
     }
 
     [Fact]
@@ -892,7 +901,8 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((0L, 0L), (result.CreatorFundVnd, result.EstimatedEarningsVnd));
+        Assert.Equal(0L, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).CreatorFundVnd);
+        Assert.Equal(0L, result.EstimatedEarningsVnd);
     }
 
     [Fact]
@@ -905,7 +915,8 @@ public class CreatorStatisticsServiceTests
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, SecondStoryId);
 
         Assert.Equal([SecondStoryId], result.Stories.Select(story => story.StoryId));
-        Assert.Equal((1, 2, 5000L), (result.MyValidReads, result.TotalValidReadsAllCreators, result.EstimatedEarningsVnd));
+        Assert.Equal((1, 5000L), (result.MyValidReads, result.EstimatedEarningsVnd));
+        Assert.Equal(2, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]

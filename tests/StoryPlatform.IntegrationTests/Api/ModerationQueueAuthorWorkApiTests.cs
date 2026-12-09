@@ -423,6 +423,8 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         var listening = Assert.Single(pkgJson.GetProperty("listeningInteractions").EnumerateArray());
         Assert.Equal(9710, listening.GetProperty("id").GetInt32());
 
+        await MarkSceneAndAudioViewedAsync(reviewerClient, storyReviewItemId, sceneId: 9210, segmentId: 9410);
+
         const string listeningNote = "Cần đổi câu gợi ý điền từ cho rõ hơn.";
         var storyChangeResp = await reviewerClient.PostAsJsonAsync(
             $"/api/v1/PublicStoryReview/{storyReviewItemId}/request-changes",
@@ -653,13 +655,23 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         Assert.Equal(HttpStatusCode.OK, (await modClient.PostAsync($"/api/v1/ModerationQueue/{itemId}/claim", null)).StatusCode);
         var rejectUrl = $"/api/v1/PublicStoryReview/{itemId}/reject";
         const string reason = "Chưa đạt chất lượng nội dung.";
-        var missingParts = await modClient.PostAsJsonAsync(rejectUrl, new { reason });
-        Assert.Equal(HttpStatusCode.BadRequest, missingParts.StatusCode);
+        var missingReasons = await modClient.PostAsJsonAsync(rejectUrl, new { reason });
+        Assert.Equal(HttpStatusCode.BadRequest, missingReasons.StatusCode);
 
+        // Từ chối cũng phải xem đủ scene và audio như Duyệt.
+        var notViewed = await modClient.PostAsJsonAsync(rejectUrl, new
+        {
+            reason,
+            rejectionReasons = new[] { "idea_deviation" },
+            targetVersionId = 9120
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, notViewed.StatusCode);
+
+        await MarkSceneAndAudioViewedAsync(modClient, itemId, sceneId: 9220, segmentId: 9420);
         var rejectResp = await modClient.PostAsJsonAsync(rejectUrl, new
         {
             reason,
-            violatedParts = new[] { "content" },
+            rejectionReasons = new[] { "idea_deviation" },
             targetVersionId = 9120
         });
         Assert.Equal(HttpStatusCode.OK, rejectResp.StatusCode);
@@ -674,5 +686,15 @@ public sealed class ModerationQueueAuthorWorkApiTests(ApiFactory factory) : ICla
         Assert.Equal("Rejected", row.GetProperty("reviewStatus").GetString());
         Assert.Equal("RemoveAndLock", row.GetProperty("moderationOutcome").GetString());
         Assert.True(row.GetProperty("isLocked").GetBoolean());
+    }
+
+    private static async Task MarkSceneAndAudioViewedAsync(HttpClient client, int itemId, int sceneId, int segmentId)
+    {
+        foreach (var (partType, partId) in new[] { ("scene", sceneId), ("audio", segmentId) })
+        {
+            var response = await client.PostAsJsonAsync(
+                $"/api/v1/PublicStoryReview/{itemId}/views", new { partType, partId });
+            Assert.True(response.StatusCode == HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        }
     }
 }

@@ -79,6 +79,7 @@ Trong `CreatorRevenueStatisticsDto` (`StoryPlatform.Application/Features/Creator
 - Test mới `CreatorRevenueStatisticsDto_DoesNotExposeCreatorFundOrTotalValidReads`: dùng reflection kiểm `typeof(CreatorRevenueStatisticsDto)` không có thuộc tính `CreatorFundVnd` và `TotalValidReadsAllCreators`.
 - Quyết định thiết kế cho các test cũ đang assert hai trường đã xoá trên kết quả `GetRevenueAsync`: **được phép viết lại** vì yêu cầu đã đổi. Cách viết lại: bỏ phần assert hai trường đó và assert `EstimatedEarningsVnd` (cùng thu nhập từng truyện nếu test đã kiểm) bằng **số cụ thể** tính từ dữ liệu của chính test. Ví dụ quỹ 24600, tổng 7 lượt, của mình 3 lượt → `EstimatedEarningsVnd == 10542`. Nếu test cần quỹ để tính số kỳ vọng thì lấy từ dịch vụ thống kê doanh thu mà test đã dựng, hoặc từ `GetPeriodEarningsAsync` của cùng kỳ. Không nới lỏng kỳ vọng (không đổi `Equal` thành `True(x > 0)`).
 - Test của `GetPeriodEarningsAsync` (ví dụ quanh dòng 1207, 1237) và test Admin giữ nguyên.
+- (Bổ sung 09/12/2026 sau khi CI lỗi) `tests/StoryPlatform.IntegrationTests/Api/CreatorStatisticsApiTests.cs`, test `Creator_SeesOwnReadingAndEstimatedEarnings_ButNotAnotherCreators`: đang đọc `creatorFundVnd`, `totalValidReadsAllCreators` từ JSON của `/CreatorStatistics/revenue`. Viết lại thành assert `(myValidReads, estimatedEarningsVnd) == (1, 2500)`, và thêm assert JSON `revenue` không có thuộc tính `creatorFundVnd` hay `totalValidReadsAllCreators` (`TryGetProperty` trả `false`). `RevenueStatisticsApiTests` gọi API Admin nên giữ nguyên.
 
 **Frontend** (`tests/unit/staff/`)
 - `creatorStatistics.test.tsx`, test "(b) displays … 'Quỹ nhà sáng tạo'": đổi kỳ vọng. Tab Thu nhập **không** chứa "Quỹ nhà sáng tạo kỳ" và không chứa "tổng lượt của mọi nhà sáng tạo"; vẫn chứa "250.000 đ" và "25".
@@ -87,7 +88,7 @@ Trong `CreatorRevenueStatisticsDto` (`StoryPlatform.Application/Features/Creator
 - Test của màn Admin (`creatorsStatsTab`, `revenueStatsTab`, `planSettingsTabs`) giữ nguyên.
 
 **Lệnh**
-- Backend: `dotnet build` và `dotnet test tests/StoryPlatform.UnitTests --filter "FullyQualifiedName~CreatorStatistics"`. Test Postgres chạy khi có Docker.
+- Backend: `dotnet build` và `dotnet test tests/StoryPlatform.UnitTests --filter "FullyQualifiedName~CreatorStatistics"`. Test Postgres chạy khi có Docker. Bắt buộc chạy thêm `dotnet test tests/StoryPlatform.IntegrationTests --filter "FullyQualifiedName~CreatorStatisticsApiTests|FullyQualifiedName~RevenueStatisticsApiTests"` (không cần Docker).
 - Frontend (trong `src`): `npx vitest run tests/unit/staff` và `npx tsc --noEmit -p .`
 
 ## 8. Tài liệu (Claude cập nhật)

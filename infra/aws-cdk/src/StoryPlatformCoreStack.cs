@@ -206,6 +206,8 @@ public sealed class StoryPlatformCoreStack : Stack
             ["Cors__AllowedOrigins__1"] = "https://taletale.site",
             // Link kích hoạt trong email mời staff; thiếu thì SendStaffInviteEmailAsync ném lỗi.
             ["ResendSettings__StaffActivationUrl"] = "https://taletale.site/?auth=activate",
+            // Nút "Đặt lại mật khẩu" trong email; thiếu thì email chỉ có mã để nhập tay.
+            ["ResendSettings__PasswordResetUrl"] = "https://taletale.site/?auth=reset",
             ["Logging__LogLevel__Default"] = "Warning",
             ["SeedData__RunOnStartup"] = seedDatabaseOnStart ? "true" : "false",
             ["FixMigrationHistory__RunOnStartup"] = fixMigrationHistoryOnStart ? "true" : "false",

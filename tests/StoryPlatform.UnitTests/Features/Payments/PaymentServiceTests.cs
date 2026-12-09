@@ -462,6 +462,67 @@ public class PaymentServiceTests
     // ---------- HandleWebhookAsync ----------
 
     [Fact]
+    public async Task HandleWebhookAsync_PendingPastExpiry_AmountMatches_SetsExpiredLogsLateTransferWithoutPlan()
+    {
+        var transaction = SeedTransaction(CreativePlanId, expiresAt: DateTime.UtcNow.AddSeconds(-1));
+        object? after = null;
+        _auditLogWriter.Setup(writer => writer.LogAsync(It.IsAny<int?>(), "PaymentLateTransfer", nameof(PaymentTransaction), transaction.Id, It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback((int? _, string _, string _, int _, object? _, object? value, CancellationToken _) => after = value);
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+        Assert.Equal(PaymentStatus.Expired, transaction.Status);
+        Assert.Null(transaction.PaidAt);
+        VerifyNoPlanApplied();
+        _notificationService.VerifyNoOtherCalls();
+        VerifyAudit("PaymentLateTransfer", Times.Once());
+        var afterJson = System.Text.Json.JsonSerializer.Serialize(after);
+        Assert.Contains($"\"receivedAmount\":{transaction.Amount}", afterJson);
+        Assert.Contains("\"status\":\"Expired\"", afterJson);
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_PendingPastExpiry_AmountDiffers_SetsExpiredNotMismatch()
+    {
+        var transaction = SeedTransaction(CreativePlanId, expiresAt: DateTime.UtcNow.AddSeconds(-1));
+        object? after = null;
+        _auditLogWriter.Setup(writer => writer.LogAsync(It.IsAny<int?>(), "PaymentLateTransfer", nameof(PaymentTransaction), transaction.Id, It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback((int? _, string _, string _, int _, object? _, object? value, CancellationToken _) => after = value);
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = 1 });
+        Assert.Equal(PaymentStatus.Expired, transaction.Status);
+        Assert.Contains("\"receivedAmount\":1", System.Text.Json.JsonSerializer.Serialize(after));
+        VerifyAudit("PaymentLateTransfer", Times.Once());
+        VerifyNoPlanApplied();
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_RecentlyExpired_LogsLateTransferWithoutStateChange()
+    {
+        var transaction = SeedTransaction(CreativePlanId, PaymentStatus.Expired, expiresAt: DateTime.UtcNow.AddDays(-2));
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+        Assert.Equal(PaymentStatus.Expired, transaction.Status);
+        VerifyAudit("PaymentLateTransfer", Times.Once());
+        VerifyNoPlanApplied();
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_ExpiredBeyondLookback_NoOp()
+    {
+        var transaction = SeedTransaction(CreativePlanId, PaymentStatus.Expired, expiresAt: DateTime.UtcNow.AddDays(-8));
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+        VerifyAudit("PaymentLateTransfer", Times.Never());
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_PendingAndExpiredBothMatch_HandlesPending()
+    {
+        var pending = SeedTransaction(CreativePlanId, code: "SEPAYDUPLICATE");
+        var expired = SeedTransaction(CreativePlanId, PaymentStatus.Expired, expiresAt: DateTime.UtcNow.AddDays(-1), code: "SEPAYDUPLICATE");
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = pending.TransactionCode, TransferAmount = pending.Amount });
+        Assert.Equal(PaymentStatus.Paid, pending.Status);
+        Assert.Equal(PaymentStatus.Expired, expired.Status);
+        VerifyPlanApplied(pending, Times.Once());
+    }
+
+    [Fact]
     public async Task HandleWebhookAsync_InvalidAuth_ThrowsUnauthorized()
     {
         var transaction = SeedTransaction(CreativePlanId);

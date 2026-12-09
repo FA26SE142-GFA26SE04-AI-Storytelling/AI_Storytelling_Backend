@@ -330,16 +330,17 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 
 | Trường | Ý nghĩa |
 |---|---|
-| `creatorFundVnd` | Quỹ Creator của kỳ, đúng bằng số ở thống kê doanh thu của Admin (mục 6.1) |
 | `readingFundRate`, `creativeFundRate` | Tỷ lệ đang cấu hình, mặc định 0.30 và 0.20 (Sáng tạo 0.10 trước 08/12/2026) |
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
 | `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 200) |
-| `totalValidReadsAllCreators` | Tổng lượt đọc hợp lệ của mọi Creator trong kỳ |
 | `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi |
-| `estimatedEarningsVnd` | `myValidReads × creatorFundVnd ÷ totalValidReadsAllCreators`, làm tròn xuống đến đồng |
+| `estimatedEarningsVnd` | Phần của Creator trong quỹ của kỳ: `myValidReads × quỹ Creator ÷ tổng lượt hợp lệ của mọi Creator`, làm tròn xuống đến đồng |
 | `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd` (cùng công thức) |
+
+Từ 09/12/2026, API này không trả quỹ Creator của kỳ và tổng lượt hợp lệ của mọi Creator, vì đây là số liệu của
+toàn nền tảng. Chỉ Admin xem được hai số này, ở thống kê doanh thu (mục 6.1) và thống kê Creator.
 
 Đây là số dự kiến; việc chi trả thực hiện ngoài hệ thống. Vì làm tròn xuống, tổng phần chia của các Creator có thể nhỏ
 hơn quỹ vài đồng.

@@ -150,6 +150,7 @@ public class PublicStoryReviewServiceTests
             Parts = new List<ChangeRequestPartDto> { new() { PartType = "listening", PartId = id, Note = "Câu hỏi khó hiểu." } }
         };
 
+        _h.MarkAllViewed();
         await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(Request(2)));
         await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(Request(999)));
         var result = await RequestChangesDecisionAsync(Request(1));
@@ -826,6 +827,7 @@ public class PublicStoryReviewServiceTests
             Parts = [new ChangeRequestPartDto { PartType = "listening", PartId = 1, Note = "Câu hỏi chưa rõ." }]
         };
 
+        _h.MarkAllViewed();
         var result = await RequestChangesDecisionAsync(request);
 
         Assert.Equal("ChangesRequested", result.Decision);
@@ -867,6 +869,7 @@ public class PublicStoryReviewServiceTests
             {
                 Reason = "Tương tác nghe chưa phù hợp.",
                 ViolatedParts = ["content"],
+                RejectionReasons = ["self_harm"],
                 ReadingMediaOnlyVerified = false
             });
 
@@ -957,6 +960,7 @@ public class PublicStoryReviewServiceTests
         {
             Reason = reason,
             ViolatedParts = ["illustration"],
+            RejectionReasons = ["idea_deviation"],
             ReadingMediaOnlyVerified = verified
         };
 
@@ -1096,6 +1100,7 @@ public class PublicStoryReviewServiceTests
     {
         _h.AddScene(1, 1);
 
+        _h.MarkAllViewed();
         var result = await RequestChangesDecisionAsync(ValidChanges());
 
         Assert.Equal("ChangesRequested", result.Decision);
@@ -1106,6 +1111,40 @@ public class PublicStoryReviewServiceTests
         Assert.Equal("Cần sửa phần mở đầu.", feedback.RootElement.GetProperty("generalNote").GetString());
         Assert.Equal("scene_text", feedback.RootElement.GetProperty("parts")[0]
             .GetProperty("partType").GetString());
+    }
+
+    [Fact]
+    public async Task RequestChangesAsync_IncompleteViews_IsBadRequestAndLeavesItemClaimed()
+    {
+        _h.AddScene(1, 1);
+        _h.Items[0].ReviewProgress = null;
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(
+            () => RequestChangesDecisionAsync(ValidChanges()));
+
+        Assert.Contains("Chưa xem đủ phần bắt buộc", exception.Message);
+        Assert.Equal(ModerationItemStatus.Claimed, _h.Items[0].Status);
+    }
+
+    [Fact]
+    public async Task RejectAsync_IncompleteViews_IsBadRequestAndLeavesStoryInReview()
+    {
+        _h.AddScene(1, 1);
+        _h.Items[0].ReviewProgress = null;
+        var originalStatus = _h.Stories[0].Status;
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(() => _h.Sut.RejectAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto
+            {
+                Reason = "Moderation reason",
+                ViolatedParts = ["content"],
+                RejectionReasons = ["severe_violence"]
+            }));
+
+        Assert.Contains("Chưa xem đủ phần bắt buộc", exception.Message);
+        Assert.Equal(originalStatus, _h.Stories[0].Status);
+        Assert.Equal(ModerationItemStatus.Claimed, _h.Items[0].Status);
     }
 
     [Theory]
@@ -1178,6 +1217,7 @@ public class PublicStoryReviewServiceTests
             }
         };
 
+        _h.MarkAllViewed();
         var result = await RequestChangesDecisionAsync(request);
 
         Assert.Equal("ChangesRequested", result.Decision);
@@ -1189,6 +1229,7 @@ public class PublicStoryReviewServiceTests
         _h.AddScene(1, 1);
         var lot = _h.GivenSubmissionCreditPaidBy(PublicStoryReviewHarness.ItemId);
 
+        _h.MarkAllViewed();
         await RejectDecisionAsync("Nội dung chưa phù hợp với độ tuổi.");
 
         Assert.Equal(5, lot.Remaining);
@@ -1201,6 +1242,7 @@ public class PublicStoryReviewServiceTests
         _h.AddScene(1, 1);
         var lot = _h.GivenSubmissionCreditPaidBy(PublicStoryReviewHarness.ItemId);
 
+        _h.MarkAllViewed();
         await RequestChangesDecisionAsync(ValidChanges());
 
         Assert.Equal(4, lot.Remaining);
@@ -1215,6 +1257,7 @@ public class PublicStoryReviewServiceTests
         _h.Stories[0].PublishedAt = DateTime.UtcNow.AddDays(-5);
         _h.Stories[0].ChildVisibleAt = DateTime.UtcNow.AddDays(-5);
 
+        _h.MarkAllViewed();
         var result = await RejectDecisionAsync("Bản mới vi phạm bản quyền.");
 
         Assert.Equal("Rejected", result.Decision);
@@ -1247,6 +1290,7 @@ public class PublicStoryReviewServiceTests
             StoryVersionId = PublicStoryReviewHarness.VersionId
         });
 
+        _h.MarkAllViewed();
         var result = await _h.Sut.RejectAsync(
             PublicStoryReviewHarness.ModeratorId,
             PublicStoryReviewHarness.ItemId,
@@ -1254,6 +1298,7 @@ public class PublicStoryReviewServiceTests
             {
                 Reason = "Sao chép nội dung",
                 ViolatedParts = ["content", "cover", "content"],
+                RejectionReasons = ["social_vices", "social_vices", "misinformation"],
                 TargetVersionId = PublicStoryReviewHarness.VersionId,
                 ArchiveReason = ArchivedReason.Copyright
             });
@@ -1262,15 +1307,43 @@ public class PublicStoryReviewServiceTests
         Assert.Equal(["content", "cover"], result.ViolatedParts);
         Assert.Equal(["content", "cover"], StoryModerationParts.Parse(_h.Stories[0].ViolatedPartsJson));
         Assert.Equal(ModerationItemStatus.Withdrawn, _h.Items.Single(x => x.Id == 101).Status);
+        using var feedback = JsonDocument.Parse(_h.Items[0].Feedback!);
+        Assert.Equal(["social_vices", "misinformation"], feedback.RootElement.GetProperty("rejectionReasons")
+            .EnumerateArray().Select(x => x.GetString()).ToArray());
     }
 
     [Fact]
-    public async Task RejectAsync_WithoutViolatedParts_LeavesStoryInReview()
+    public async Task RejectAsync_WithRejectionReasonsOnly_RemovesAndLocksWithoutViolatedParts()
     {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
+
+        await _h.Sut.RejectAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto { Reason = "Nội dung lệch ý tưởng", RejectionReasons = ["idea_deviation"] });
+
+        Assert.Equal(ModerationItemStatus.Rejected, _h.Items[0].Status);
+        Assert.Empty(StoryModerationParts.Parse(_h.Stories[0].ViolatedPartsJson));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("not_a_reason")]
+    public async Task RejectAsync_MissingOrUnknownRejectionReason_LeavesStoryInReview(string? code)
+    {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
         var originalStatus = _h.Stories[0].Status;
+
         await Assert.ThrowsAsync<BadRequestException>(() => _h.Sut.RejectAsync(
             PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
-            new RejectRequestDto { Reason = "Moderation reason" }));
+            new RejectRequestDto
+            {
+                Reason = "Moderation reason",
+                ViolatedParts = ["content"],
+                RejectionReasons = code == null ? null : [code]
+            }));
 
         Assert.Equal(originalStatus, _h.Stories[0].Status);
         Assert.Equal(ModerationItemStatus.Claimed, _h.Items[0].Status);
@@ -1282,6 +1355,7 @@ public class PublicStoryReviewServiceTests
         _h.AddScene(1, 1);
         var v2 = _h.CloneVersion(PublicStoryReviewHarness.VersionId, 51);
 
+        _h.MarkAllViewed();
         var result = await RequestChangesDecisionAsync(new RequestChangesDto
         {
             GeneralNote = "Cần sửa ảnh bìa và audio.",
@@ -1373,7 +1447,7 @@ public class PublicStoryReviewServiceTests
         _h.Sut.RejectAsync(
             PublicStoryReviewHarness.ModeratorId,
             PublicStoryReviewHarness.ItemId,
-            new RejectRequestDto { Reason = reason, ViolatedParts = ["content"] });
+            new RejectRequestDto { Reason = reason, ViolatedParts = ["content"], RejectionReasons = ["severe_violence"] });
 
     private static RequestChangesDto ValidChanges(bool readingMediaOnlyVerified = false) => new()
     {

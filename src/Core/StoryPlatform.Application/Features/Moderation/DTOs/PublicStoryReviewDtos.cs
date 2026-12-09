@@ -291,6 +291,8 @@ public class RejectRequestDto
 {
     public bool ReadingMediaOnlyVerified { get; init; }
     public string Reason { get; set; } = string.Empty;
+    /// <summary>Mã lý do từ chối (bắt buộc ít nhất một, xem <c>StoryRejectionReasons</c>).</summary>
+    public List<string>? RejectionReasons { get; set; }
     public List<string>? ViolatedParts { get; set; }
     public int? TargetVersionId { get; set; }
     [JsonConverter(typeof(JsonStringEnumConverter))]

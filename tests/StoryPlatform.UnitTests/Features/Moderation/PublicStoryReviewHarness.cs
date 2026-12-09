@@ -222,6 +222,15 @@ public sealed class PublicStoryReviewHarness
         return segmentId;
     }
 
+    /// <summary>Marks every current scene and audio segment as viewed so only the decision rules are under test.</summary>
+    public void MarkAllViewed()
+    {
+        var scenes = string.Join(",", Scenes.Select(scene => scene.Id));
+        var audio = string.Join(",", Assets.Where(asset => asset.StorySegmentId.HasValue)
+            .Select(asset => asset.StorySegmentId!.Value).Distinct());
+        Items[0].ReviewProgress = $"{{\"viewed\":{{\"scene\":[{scenes}],\"audio\":[{audio}]}}}}";
+    }
+
     public int MakeApprovable()
     {
         var segmentId = AddScene(1, 1);

@@ -42,26 +42,10 @@ public partial class PublicStoryReviewService
                 "Bạn không thể duyệt nội dung do chính mình tạo hoặc nộp."));
         }
 
-        var progress = BuildProgress(item, content);
-        if (!progress.RequiredViewsComplete)
+        var viewsMessage = DescribeMissingViews(BuildProgress(item, content));
+        if (viewsMessage != null)
         {
-            var parts = new List<string>();
-            if (progress.MissingSceneIds.Count > 0)
-            {
-                parts.Add($"còn {progress.MissingSceneIds.Count} scene chưa xem");
-            }
-            if (progress.MissingWarningSegmentIds.Count > 0)
-            {
-                parts.Add($"còn {progress.MissingWarningSegmentIds.Count} đoạn audio có cảnh báo chưa nghe");
-            }
-            if (progress.NeedsAtLeastOneAudio)
-            {
-                parts.Add("chưa nghe thử đoạn audio nào");
-            }
-
-            blockers.Add(Blocker(
-                ApproveBlockerCodes.ViewsIncomplete,
-                $"Chưa xem đủ phần bắt buộc ({string.Join("; ", parts)})."));
+            blockers.Add(Blocker(ApproveBlockerCodes.ViewsIncomplete, viewsMessage));
         }
 
         var unresolvedFlags = BuildFlags(context.Version, item).Count(flag => !flag.Resolved);
@@ -99,6 +83,39 @@ public partial class PublicStoryReviewService
         }
 
         return blockers;
+    }
+
+    private static string? DescribeMissingViews(PublicReviewProgressDto progress)
+    {
+        if (progress.RequiredViewsComplete)
+        {
+            return null;
+        }
+
+        var parts = new List<string>();
+        if (progress.MissingSceneIds.Count > 0)
+        {
+            parts.Add($"còn {progress.MissingSceneIds.Count} scene chưa xem");
+        }
+        if (progress.MissingWarningSegmentIds.Count > 0)
+        {
+            parts.Add($"còn {progress.MissingWarningSegmentIds.Count} đoạn audio có cảnh báo chưa nghe");
+        }
+        if (progress.NeedsAtLeastOneAudio)
+        {
+            parts.Add("chưa nghe thử đoạn audio nào");
+        }
+
+        return $"Chưa xem đủ phần bắt buộc ({string.Join("; ", parts)}).";
+    }
+
+    private static void EnsureRequiredViewsComplete(ReviewContext context, ReviewContent content, string action)
+    {
+        var message = DescribeMissingViews(BuildProgress(context.Item, content));
+        if (message != null)
+        {
+            throw new BadRequestException($"Chưa thể {action}: {message}");
+        }
     }
 
     private static ApproveBlockerDto Blocker(string code, string message) =>
@@ -172,6 +189,7 @@ public partial class PublicStoryReviewService
         }
 
         var content = await LoadContentAsync(context.Version.Id, cancellationToken);
+        EnsureRequiredViewsComplete(context, content, "Yêu cầu sửa");
         var parts = requested.Select(part => NormalizeChangePart(part, content)).ToList();
         var hasExplicitViolatedParts = request.ViolatedParts != null && request.ViolatedParts.Count > 0;
         if (!hasExplicitViolatedParts && parts.Count == 0)
@@ -245,13 +263,17 @@ public partial class PublicStoryReviewService
 
         var archiveReason = request.ArchiveReason ?? ArchivedReason.Inappropriate;
         StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified);
-        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
+        var rejectionReasons = StoryRejectionReasons.NormalizeAndValidate(request.RejectionReasons);
+        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: false);
+        EnsureRequiredViewsComplete(
+            context, await LoadContentAsync(context.Version.Id, cancellationToken), "Từ chối");
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
         var feedbackJson = JsonSerializer.Serialize(new
         {
             reason,
             readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(context.Story),
             outcome = StoryModerationOutcome.RemoveAndLock.ToString(),
+            rejectionReasons,
             violatedParts,
             targetVersionId = targetVersion.Id,
             archiveReason = archiveReason.ToString()

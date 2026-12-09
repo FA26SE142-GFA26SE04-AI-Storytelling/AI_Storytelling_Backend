@@ -22,6 +22,20 @@ public class RevenueStatisticsServiceTests
     private readonly InMemoryUnitOfWork _store = new();
     private readonly RevenueStatisticsService _sut;
     private int _nextId = 1;
+    private int _nextCycleId = 1;
+
+    private static DateTime Utc(int year, int month, int day, int hour = 0) =>
+        new(year, month, day, hour, 0, 0, DateTimeKind.Utc);
+
+    private void Cycle(PaymentTransaction payment, DateTime startAt, DateTime endAt, SubscriptionStatus status = SubscriptionStatus.Active) =>
+        _store.Seed(new UserSubscription
+        {
+            Id = _nextCycleId++, UserId = payment.PayerUserId, PlanId = payment.PlanId,
+            PaymentId = payment.Id, StartAt = startAt, EndAt = endAt, Status = status
+        });
+
+    private void ClosedPeriod(DateTime start, DateTime end, CreatorFundBasis basis) =>
+        _store.Seed(new CreatorEarningPeriod { PeriodStart = start, PeriodEnd = end, FundBasis = basis });
 
     public RevenueStatisticsServiceTests()
     {
@@ -216,8 +230,8 @@ public class RevenueStatisticsServiceTests
     public async Task GetAsync_CreatorFund_Is30PercentOfReadingPlus10PercentOfCreative_RoundedDown(
         int readingAmount, int creativeAmount, long expectedFund)
     {
-        if (readingAmount > 0) Paid(ReadingPlanId, 1, MidPeriod, readingAmount);
-        if (creativeAmount > 0) Paid(CreativePlanId, 2, MidPeriod, creativeAmount);
+        if (readingAmount > 0) Cycle(Paid(ReadingPlanId, 1, MidPeriod, readingAmount), PeriodStart, PeriodEnd.AddDays(1));
+        if (creativeAmount > 0) Cycle(Paid(CreativePlanId, 2, MidPeriod, creativeAmount), PeriodStart, PeriodEnd.AddDays(1));
         Paid(AddOnPlanId, 3, MidPeriod);                                    // Add-on không vào quỹ
         Transaction(ReadingPlanId, 4, PaymentStatus.MismatchAmount, MidPeriod);   // lệch tiền không vào quỹ
 
@@ -231,7 +245,7 @@ public class RevenueStatisticsServiceTests
     public async Task GetAsync_CreatorPackRevenue_IsReportedButNotCountedAsParentsBuyingOrInTheCreatorFund()
     {
         _store.Seed(new SubscriptionPlan { Id = 5, Name = "Gói nhà sáng tạo", PlanType = PlanType.CreatorPack, Audience = PlanAudience.Creator, PriceVnd = 99000, AiCredits = 6, SubmitCredits = 20 });
-        Paid(ReadingPlanId, 1, MidPeriod);
+        Cycle(Paid(ReadingPlanId, 1, MidPeriod), PeriodStart, PeriodEnd.AddDays(1));
         Paid(5, 50, MidPeriod);
         Paid(5, 50, MidPeriod.AddDays(1));
 
@@ -291,11 +305,141 @@ public class RevenueStatisticsServiceTests
     public async Task GetAsync_UsesConfiguredFundRates()
     {
         _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 20, CreativeFundPercent = 5 });
-        Paid(ReadingPlanId, 1, MidPeriod, 100000);
-        Paid(CreativePlanId, 2, MidPeriod, 100000);
+        Cycle(Paid(ReadingPlanId, 1, MidPeriod, 100000), PeriodStart, PeriodEnd.AddDays(1));
+        Cycle(Paid(CreativePlanId, 2, MidPeriod, 100000), PeriodStart, PeriodEnd.AddDays(1));
 
         var result = await new RevenueStatisticsService(_store, new PlanSettingsProvider(_store)).GetAsync(PeriodStart, PeriodEnd);
 
         Assert.Equal((25000L, 0.20m, 0.05m), (result.CreatorFundVnd, result.ReadingFundRate, result.CreativeFundRate));
+    }
+
+    [Fact]
+    public async Task CreatorFund_CycleInsidePeriod_CountsWholeShare()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 1));
+        Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_CycleSpanningTwoPeriods_SplitsByTime()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25));
+        Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        var november = await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30));
+        var december = await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31));
+        Assert.Equal((2940L, 49000L), (november.CreatorFundVnd, november.TotalRevenueVnd));
+        Assert.Equal((11760L, 0L), (december.CreatorFundVnd, december.TotalRevenueVnd));
+    }
+
+    [Fact]
+    public async Task CreatorFund_SumsExactSharesAndRoundsDownOnce()
+    {
+        var a = Paid(ReadingPlanId, 1, Utc(2026, 11, 25)); Cycle(a, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        var b = Paid(CreativePlanId, 2, Utc(2026, 11, 10)); Cycle(b, Utc(2026, 11, 10), Utc(2026, 12, 10));
+        var c = Paid(ReadingPlanId, 3, Utc(2026, 12, 5)); Cycle(c, Utc(2026, 12, 5), Utc(2027, 1, 5));
+        Assert.Equal(27533L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_PeriodWithReadsButNoPaymentsInPeriod_IsNotZero()
+    {
+        var a = Paid(ReadingPlanId, 1, Utc(2026, 11, 25)); Cycle(a, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        var b = Paid(CreativePlanId, 2, Utc(2026, 11, 10)); Cycle(b, Utc(2026, 11, 10), Utc(2026, 12, 10));
+        Assert.Equal(6560L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 8))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_EarlyRenewal_CountsInTheCycleMonths()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 20));
+        Cycle(payment, Utc(2026, 12, 25), Utc(2027, 1, 25), SubscriptionStatus.Scheduled);
+        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+        Assert.Equal(3319L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_SupersededCycle_KeepsOriginalDates()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 10, 20));
+        Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1), SubscriptionStatus.Superseded);
+        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_PaidWithoutSubscriptionRow_UsesOneMonthFromPaidAt()
+    {
+        Paid(ReadingPlanId, 1, Utc(2026, 11, 16));
+        Assert.Equal(7350L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_PaymentInsideClosedPaidAtPeriod_StaysAtPaidAt()
+    {
+        ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.PaidAt);
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25)); Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_SubRangeOfClosedPaidAtPeriod_KeepsPaymentOnPaidAtDay()
+    {
+        ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.PaidAt);
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 17, 9)); Cycle(payment, Utc(2026, 11, 17, 9), Utc(2026, 12, 17, 9));
+        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 15), Utc(2026, 11, 20))).CreatorFundVnd);
+        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 11, 21), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_PaymentInsideClosedCycleDaysPeriod_StillSplitsByTime()
+    {
+        ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.CycleDays);
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25)); Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        Assert.Equal(2940L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+        Assert.Equal(11760L, (await _sut.GetAsync(Utc(2026, 12, 1), Utc(2026, 12, 31))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_ExcludesNonFundPlansAndUnpaid()
+    {
+        _store.Seed(new SubscriptionPlan { Id = 5, Name = "Creator", PlanType = PlanType.CreatorPack, PriceVnd = 99000 });
+        var addon = Paid(AddOnPlanId, 1, Utc(2026, 11, 5)); Cycle(addon, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        var creator = Paid(5, 2, Utc(2026, 11, 5)); Cycle(creator, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        var unpaid = Transaction(ReadingPlanId, 3, PaymentStatus.MismatchAmount, Utc(2026, 11, 5)); Cycle(unpaid, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_UsesConfiguredRates()
+    {
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 20, CreativeFundPercent = 5 });
+        var reading = Paid(ReadingPlanId, 1, Utc(2026, 11, 1), 100000); Cycle(reading, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        var creative = Paid(CreativePlanId, 2, Utc(2026, 11, 1), 100000); Cycle(creative, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        var result = await new RevenueStatisticsService(_store, new PlanSettingsProvider(_store)).GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30));
+        Assert.Equal(25000L, result.CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_InvalidCycle_IsIgnored()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 10)); Cycle(payment, Utc(2026, 11, 10), Utc(2026, 11, 10));
+        Assert.Equal(0L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_SingleDayPeriod_GetsOneDayOfTheCycle()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 1)); Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        Assert.Equal(490L, (await _sut.GetAsync(Utc(2026, 11, 10), Utc(2026, 11, 10))).CreatorFundVnd);
+    }
+
+    [Fact]
+    public async Task CreatorFund_DuplicateSubscriptionRows_CountsPaymentOnce()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 1));
+        Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        Cycle(payment, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        Assert.Equal(14700L, (await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30))).CreatorFundVnd);
     }
 }

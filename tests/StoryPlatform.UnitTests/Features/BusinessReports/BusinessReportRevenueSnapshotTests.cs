@@ -42,11 +42,17 @@ public class BusinessReportRevenueSnapshotTests
         ExpiresAt = paidAt.AddMinutes(13)
     });
 
+    private void SeedCycle(PaymentTransaction payment) => _store.Seed(new UserSubscription
+    {
+        UserId = payment.PayerUserId, PlanId = payment.PlanId, PaymentId = payment.Id,
+        Status = SubscriptionStatus.Active, StartAt = November1, EndAt = November30.AddDays(1)
+    });
+
     [Fact]
     public async Task GenerateAsync_SnapshotsRevenueOfThePeriod_IncludingItsLastDay()
     {
-        SeedPaid(November1.AddDays(9));
-        SeedPaid(November30.AddHours(21), payerUserId: 2);
+        SeedCycle(SeedPaid(November1.AddDays(9)));
+        SeedCycle(SeedPaid(November30.AddHours(21), payerUserId: 2));
         SeedPaid(November30.AddDays(1), payerUserId: 3);   // 01/12: ngoài kỳ
 
         var result = await _sut.GenerateAsync(AdminId, Period(November1, November30));
@@ -80,7 +86,7 @@ public class BusinessReportRevenueSnapshotTests
     {
         _store.Seed(new UserAccount { Id = 50, Username = "creator_a", Role = UserRole.ContentCreator, Status = AccountStatus.Active });
         _store.Seed(new Story { Id = 100, AuthorUserId = 50, Scope = StoryScope.Creator, Status = StoryStatus.Draft, CreatedAt = November1.AddDays(3) });
-        SeedPaid(November1.AddDays(9));
+        SeedCycle(SeedPaid(November1.AddDays(9)));
         var revenue = new RevenueStatisticsService(_store);
         var sut = new BusinessReportService(_store, _auditLogWriter.Object, revenue, new UserAccountStatisticsService(_store),
             new StoryPlatform.Application.Features.CreatorStatistics.Services.CreatorStatisticsService(_store, revenue));

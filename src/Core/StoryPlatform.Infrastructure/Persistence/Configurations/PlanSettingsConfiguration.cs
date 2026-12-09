@@ -31,7 +31,8 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
                 $"\"PartnerWindowDays\" BETWEEN {PlanSettingsService.MinPartnerWindowDays} AND {PlanSettingsService.MaxPartnerWindowDays} AND " +
                 $"\"PartnerMinPublishedStories\" BETWEEN {PlanSettingsService.MinPartnerMinPublishedStories} AND {PlanSettingsService.MaxPartnerMinPublishedStories} AND " +
                 $"\"PartnerMinCompletionPercent\" BETWEEN {PlanSettingsService.MinPartnerMinCompletionPercent} AND {PlanSettingsService.MaxPartnerMinCompletionPercent} AND " +
-                $"\"PartnerMinValidReads\" BETWEEN {PlanSettingsService.MinPartnerMinValidReads} AND {PlanSettingsService.MaxPartnerMinValidReads}");
+                $"\"PartnerMinValidReads\" BETWEEN {PlanSettingsService.MinPartnerMinValidReads} AND {PlanSettingsService.MaxPartnerMinValidReads} AND " +
+                $"\"PartnerMaxViolationRemovals\" BETWEEN {PlanSettingsService.MinPartnerMaxViolationRemovals} AND {PlanSettingsService.MaxPartnerMaxViolationRemovals}");
         });
 
         builder.HasKey(x => x.Id);
@@ -50,6 +51,7 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
             .HasSentinel(PlanSettings.DefaultPartnerMinCompletionPercent);
         builder.Property(x => x.PartnerMinValidReads).HasDefaultValue(PlanSettings.DefaultPartnerMinValidReads)
             .HasSentinel(PlanSettings.DefaultPartnerMinValidReads);
+        builder.Property(x => x.PartnerMaxViolationRemovals).HasDefaultValue(PlanSettings.DefaultPartnerMaxViolationRemovals);
 
         // Dòng cấu hình duy nhất, giá trị mặc định theo Luồng 5 (5a).
         builder.HasData(new PlanSettings { Id = PlanSettings.SingletonId, CreatedAt = SeedCreatedAt });

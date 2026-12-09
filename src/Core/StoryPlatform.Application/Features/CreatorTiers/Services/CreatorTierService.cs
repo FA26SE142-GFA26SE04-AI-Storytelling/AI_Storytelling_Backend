@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.CreatorStatistics.Interfaces;
 using StoryPlatform.Application.Features.CreatorTiers.DTOs;
 using StoryPlatform.Application.Features.CreatorTiers.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -176,8 +177,34 @@ public class CreatorTierService : ICreatorTierService, IStoryArchiveHandler
             return;
         }
 
-        await DemoteAsync(author, context.ActorUserId, "CreatorPartnerLostByViolation",
-            $"{context.Reason}: storyId {context.Story.Id}", cancellationToken);
+        var settingsProvider = _services.GetService<IPlanSettingsProvider>();
+        var settings = settingsProvider is null
+            ? new PlanSettings()
+            : await settingsProvider.GetAsync(cancellationToken);
+        var today = DateTime.SpecifyKind(context.Now.Date, DateTimeKind.Utc);
+        var windowStart = today.AddDays(-settings.PartnerWindowDays);
+        var windowEnd = today.AddDays(1);
+        var priorRemovals = await _unitOfWork.Repository<Story>().CountAsync(
+            story => story.AuthorUserId == author.Id && story.Id != context.Story.Id
+                     && story.ArchivedAt >= windowStart && story.ArchivedAt < windowEnd
+                     && story.ArchivedReason != null && story.ArchivedReason != ArchivedReason.SupervisorPreference,
+            cancellationToken);
+        var violationRemovals = priorRemovals + 1;
+        if (violationRemovals > settings.PartnerMaxViolationRemovals)
+        {
+            await DemoteAsync(author, context.ActorUserId, "CreatorPartnerLostByViolation",
+                $"{context.Reason}: storyId {context.Story.Id}", cancellationToken);
+            return;
+        }
+
+        await _auditLogWriter.LogAsync(context.ActorUserId, "CreatorPartnerViolationWithinLimit", nameof(UserAccount), author.Id,
+            null, new
+            {
+                storyId = context.Story.Id,
+                reason = context.Reason.ToString(),
+                violationRemovals,
+                limit = settings.PartnerMaxViolationRemovals
+            }, cancellationToken);
     }
 
     /// <summary>

@@ -1,3 +1,5 @@
+using StoryPlatform.Domain.Enums;
+
 namespace StoryPlatform.Domain.Entities;
 
 /// <summary>
@@ -15,6 +17,9 @@ public class CreatorEarningPeriod : BaseEntity
 
     /// <summary>Ngày cuối của kỳ (tính cả ngày này).</summary>
     public DateTime PeriodEnd { get; set; }
+
+    /// <summary>Cách tính quỹ được dùng khi chốt kỳ.</summary>
+    public CreatorFundBasis FundBasis { get; set; } = CreatorFundBasis.CycleDays;
 
     /// <summary>Quỹ Creator của kỳ tại lúc chốt.</summary>
     public long CreatorFundVnd { get; set; }

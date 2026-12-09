@@ -139,7 +139,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                 new() { Key = "published_stories", Current = publishedIds.Count, Target = settings.PartnerMinPublishedStories, Met = publishedIds.Count >= settings.PartnerMinPublishedStories },
                 new() { Key = "completion_rate", Current = completionRate, Target = minCompletionRate, Met = completionRate >= minCompletionRate },
                 new() { Key = "valid_reads", Current = myValidReads, Target = settings.PartnerMinValidReads, Met = myValidReads >= settings.PartnerMinValidReads },
-                new() { Key = "no_violation_removals", Current = violationRemovals, Target = 0, Met = violationRemovals == 0 }
+                new() { Key = "no_violation_removals", Current = violationRemovals, Target = settings.PartnerMaxViolationRemovals, Met = violationRemovals <= settings.PartnerMaxViolationRemovals }
             };
             result[creatorUserId] = new PartnerProgressDto
             {

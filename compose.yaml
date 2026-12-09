@@ -67,6 +67,7 @@ services:
       ResendSettings__ApiKey: ${RESEND_API_KEY:-}
       ResendSettings__FromEmail: ${RESEND_FROM_EMAIL:-onboarding@resend.dev}
       ResendSettings__FromName: ${RESEND_FROM_NAME:-AI Storytelling Platform}
+      ResendSettings__PasswordResetUrl: ${PASSWORD_RESET_URL:-http://localhost:3000/?auth=reset}
       SePaySettings__BankAccountNumber: ${SEPAY_BANK_ACCOUNT_NUMBER:-}
       SePaySettings__BankCode: ${SEPAY_BANK_CODE:-}
       SePaySettings__AccountName: ${SEPAY_ACCOUNT_NAME:-}

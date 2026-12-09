@@ -21,6 +21,10 @@ public interface ICreatorTierService
 
     Task<CreatorTierOverviewDto> GetOverviewAsync(int creatorUserId, CancellationToken cancellationToken = default);
 
+    /// <summary>Admin xét lại cấp Creator theo tiêu chí hiện tại trong tháng.</summary>
+    Task<CreatorTierOverviewDto> ReevaluateAsync(
+        int adminUserId, int creatorUserId, CancellationToken cancellationToken = default);
+
     /// <summary>Admin thu hồi cấp đối tác (lý do bắt buộc). Lần xét tháng sau vẫn xét bình thường.</summary>
     Task<CreatorTierOverviewDto> RevokeAsync(
         int adminUserId, int creatorUserId, RevokePartnerTierRequestDto request, CancellationToken cancellationToken = default);

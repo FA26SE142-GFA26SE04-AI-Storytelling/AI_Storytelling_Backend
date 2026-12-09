@@ -848,6 +848,9 @@
   "CreatorTierController.Get#GET ": [
     "Administrator"
   ],
+  "CreatorTierController.Reevaluate#POST reevaluate": [
+    "Administrator"
+  ],
   "CreatorTierController.Revoke#POST revoke": [
     "Administrator"
   ],

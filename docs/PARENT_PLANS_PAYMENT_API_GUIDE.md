@@ -541,7 +541,10 @@ Creator đã cấp giữ số cũ, số mới áp dụng từ lần cấp sau.
 
 Năm trường `partner*` (ngưỡng xét Creator đối tác, Luồng 5, 5g): tiến độ đối tác trả về cho Creator và Admin dùng ngưỡng mới
 ngay; việc xét cấp hằng tháng dùng ngưỡng mới từ lần xét chưa diễn ra, Creator đã được xét trong tháng hiện tại không bị
-xét lại.
+xét lại tự động. Admin có thể xét lại ngay một Creator (từ 09/12/2026) qua
+`POST /api/v1/admin/creators/{creatorUserId}/partner-tier/reevaluate` (quyền `CreatorTierManage`, không có body, trả
+`CreatorTierOverviewDto`): kết quả xét của tháng hiện tại bị xóa mềm, Creator được xét lại theo ngưỡng đang cấu hình với
+cùng quy tắc lên/xuống cấp, ghi audit `CreatorPartnerReevaluated` (kết quả cũ và mới). Creator không hoạt động → 409.
 
 `partnerMaxViolationRemovals` (từ 09/12/2026, trước đó cố định 0) dùng cho hai việc:
 - Tiêu chí `no_violation_removals` đạt khi số truyện bị gỡ vì vi phạm (mọi lý do trừ `SupervisorPreference`) trong cửa sổ

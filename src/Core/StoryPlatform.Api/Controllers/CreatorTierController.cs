@@ -40,4 +40,13 @@ public class CreatorTierController : BaseApiController
         var result = await _service.RevokeAsync(GetCurrentUserId(), creatorUserId, request, cancellationToken);
         return HandleResult(result, "Đã thu hồi cấp nhà sáng tạo đối tác.");
     }
+
+    /// <summary>Xét lại cấp Creator theo tiêu chí hiện tại trong tháng.</summary>
+    [HttpPost("reevaluate")]
+    public async Task<ActionResult<ApiResponse<CreatorTierOverviewDto>>> Reevaluate(
+        int creatorUserId, CancellationToken cancellationToken)
+    {
+        var result = await _service.ReevaluateAsync(GetCurrentUserId(), creatorUserId, cancellationToken);
+        return HandleResult(result, "Đã xét lại cấp nhà sáng tạo đối tác.");
+    }
 }

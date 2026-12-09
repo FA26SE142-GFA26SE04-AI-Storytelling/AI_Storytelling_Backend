@@ -39,15 +39,13 @@ public class CreatorStoryReadingDto
 }
 
 /// <summary>
-/// Thu nhập dự kiến của một Creator từ quỹ Creator của một kỳ (F-20). Chi trả thực hiện ngoài hệ thống.
+/// Thu nhập của Creator trong khoảng xem: ngày đã chốt lấy số đã cộng vào số dư, ngày chưa chốt là ước tính tới hôm nay. Chi trả thực hiện ngoài hệ thống.
 /// </summary>
 public class CreatorRevenueStatisticsDto
 {
     public DateTime PeriodStart { get; set; }
     public DateTime PeriodEnd { get; set; }
 
-    /// <summary>Quỹ Creator của kỳ: phần trích (ReadingFundRate / CreativeFundRate) của mỗi giao dịch Gói Đọc / Gói Sáng tạo đã trả, chia đều theo thời gian chu kỳ gói rơi vào kỳ; giao dịch thuộc kỳ đã chốt theo ngày trả giữ trọn ở ngày trả. Làm tròn xuống một lần.</summary>
-    public long CreatorFundVnd { get; set; }
     public decimal ReadingFundRate { get; set; }
     public decimal CreativeFundRate { get; set; }
     /// <summary>Thời gian đọc tối thiểu (giây) để một lượt đọc được tính là hợp lệ.</summary>
@@ -56,10 +54,13 @@ public class CreatorRevenueStatisticsDto
     public int ValidReadsPerChildPerDay { get; set; }
     public int ValidReadsPerFamilyPerMonth { get; set; }
 
-    /// <summary>Tổng lượt đọc hợp lệ của mọi Creator trong kỳ (mẫu số khi chia quỹ).</summary>
-    public int TotalValidReadsAllCreators { get; set; }
     public int MyValidReads { get; set; }
-    /// <summary>MyValidReads × CreatorFundVnd ÷ TotalValidReadsAllCreators, làm tròn xuống đến đồng.</summary>
+    /// <summary>Thu nhập của các kỳ đã chốt, lấy từ bút toán số dư.</summary>
+    public long ClosedEarningsVnd { get; set; }
+    /// <summary>Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay.</summary>
+    public long UnclosedEstimatedEarningsVnd { get; set; }
+    /// <summary>Ngày cuối của kỳ đã chốt gần nhất chạm khoảng xem.</summary>
+    public DateTime? ClosedThrough { get; set; }
     public long EstimatedEarningsVnd { get; set; }
     public List<CreatorStoryRevenueDto> Stories { get; set; } = [];
 }
@@ -168,6 +169,12 @@ public class AdminCreatorStatisticsDto
     public int ValidReads { get; set; }
 
     public long CreatorFundVnd { get; set; }
+    /// <summary>Tổng thu nhập của các kỳ đã chốt.</summary>
+    public long ClosedEarningsVnd { get; set; }
+    /// <summary>Ước tính thu nhập của các ngày chưa chốt, tới hết hôm nay.</summary>
+    public long UnclosedEstimatedEarningsVnd { get; set; }
+    /// <summary>Ngày cuối của kỳ đã chốt gần nhất chạm khoảng xem.</summary>
+    public DateTime? ClosedThrough { get; set; }
     /// <summary>Tổng thu nhập dự kiến của mọi Creator (≤ quỹ vì làm tròn xuống từng Creator).</summary>
     public long EstimatedEarningsVnd { get; set; }
 
@@ -191,6 +198,10 @@ public class AdminCreatorStatisticsRowDto
     public int Favorites { get; set; }
     public int CompletedReadings { get; set; }
     public int ValidReads { get; set; }
+    /// <summary>Thu nhập của kỳ đã chốt, lấy từ bút toán số dư.</summary>
+    public long ClosedEarningsVnd { get; set; }
+    /// <summary>Ước tính thu nhập chưa chốt tới hết hôm nay.</summary>
+    public long UnclosedEstimatedEarningsVnd { get; set; }
     public long EstimatedEarningsVnd { get; set; }
 }
 

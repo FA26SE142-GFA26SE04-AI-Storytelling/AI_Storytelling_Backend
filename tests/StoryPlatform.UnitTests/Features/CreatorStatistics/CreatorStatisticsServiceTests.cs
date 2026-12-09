@@ -4,6 +4,7 @@ using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.BusinessReports.Services;
 using StoryPlatform.Application.Features.CreatorStatistics.Services;
+using StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.UnitTests.Features.TokenQuota;
@@ -13,6 +14,17 @@ namespace StoryPlatform.UnitTests.Features.CreatorStatistics;
 
 public class CreatorStatisticsServiceTests
 {
+    [Fact]
+    public void CreatorRevenueStatisticsDto_DoesNotExposeCreatorFundOrTotalValidReads()
+    {
+        var type = typeof(CreatorRevenueStatisticsDto);
+        Assert.Null(type.GetProperty("CreatorFundVnd"));
+        Assert.Null(type.GetProperty("TotalValidReadsAllCreators"));
+        Assert.NotNull(type.GetProperty("ClosedEarningsVnd"));
+        Assert.NotNull(type.GetProperty("UnclosedEstimatedEarningsVnd"));
+        Assert.NotNull(type.GetProperty("ClosedThrough"));
+    }
+
     private const int CreatorId = 50;
     private const int OtherCreatorId = 51;
     private const int PaidParentId = 1;
@@ -298,7 +310,7 @@ public class CreatorStatisticsServiceTests
 
         var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal(60, result.TotalValidReadsAllCreators);
+        Assert.Equal(60, (await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
         Assert.All(result.Stories, story =>
             Assert.Equal(earlyStoryIds.Contains(story.StoryId) ? 15 : 0, story.ValidReads));
     }
@@ -371,9 +383,8 @@ public class CreatorStatisticsServiceTests
         PaidRevenue(2, 49000, Morning);
         var result = await sut.GetRevenueAsync(OtherCreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.True(result.CreatorFundVnd > 0);
-        Assert.Equal(90, result.TotalValidReadsAllCreators);
-        Assert.Equal(60 * result.CreatorFundVnd / 90, result.EstimatedEarningsVnd);
+        Assert.Equal(90, (await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+        Assert.Equal(9800L, result.EstimatedEarningsVnd);
     }
 
     [Fact]
@@ -569,7 +580,7 @@ public class CreatorStatisticsServiceTests
         var revenue = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
         Assert.Equal(1, mine);
-        Assert.Equal(11, revenue.TotalValidReadsAllCreators);
+        Assert.Equal(11, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]
@@ -592,7 +603,8 @@ public class CreatorStatisticsServiceTests
 
         var revenue = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((1, 1), (revenue.MyValidReads, revenue.TotalValidReadsAllCreators));
+        Assert.Equal(1, revenue.MyValidReads);
+        Assert.Equal(1, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
         Assert.DoesNotContain(revenue.Stories, story => story.StoryId == StoryId && story.ValidReads > 0);
     }
 
@@ -621,7 +633,7 @@ public class CreatorStatisticsServiceTests
 
         var revenue = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal(0, revenue.TotalValidReadsAllCreators);
+        Assert.Equal(0, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]
@@ -800,6 +812,132 @@ public class CreatorStatisticsServiceTests
 
     // ---------- F-20: thu nhập dự kiến ----------
 
+    private CreatorEarningPeriod ClosedPeriod(int id, DateTime start, DateTime end, long? creditedAmount = null)
+    {
+        var period = _store.Seed(new CreatorEarningPeriod
+        {
+            Id = id, PeriodStart = start, PeriodEnd = end,
+            PeriodMonth = new DateTime(start.Year, start.Month, 1, 0, 0, 0, DateTimeKind.Utc),
+            FundBasis = CreatorFundBasis.CycleDays, ClosedAt = end.AddDays(1)
+        });
+        if (creditedAmount.HasValue)
+        {
+            _store.Seed(new CreatorBalanceEntry
+            {
+                CreatorUserId = CreatorId, Type = CreatorBalanceEntryType.PeriodEarning,
+                AmountVnd = creditedAmount.Value, EarningPeriodId = id
+            });
+        }
+        return period;
+    }
+
+    private CreatorStatisticsService RevenueSut(DateTime utcNow, Action<PlanSettings>? configure = null)
+    {
+        var planSettings = new PlanSettings { Id = PlanSettings.SingletonId };
+        configure?.Invoke(planSettings);
+        _store.Seed(planSettings);
+        var settings = new PlanSettingsProvider(_store);
+        return new CreatorStatisticsService(_store, new RevenueStatisticsService(_store, settings), settings,
+            clock: new FixedClock(utcNow));
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_FullyClosedPeriod_ReturnsCreditedAmount_EvenAfterFundRateChange()
+    {
+        ClosedPeriod(1, PeriodStart, PeriodEnd, 88500);
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc), settings => settings.CreativeFundPercent = 20);
+
+        var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal((88500L, 0L, 88500L), (result.ClosedEarningsVnd, result.UnclosedEstimatedEarningsVnd, result.EstimatedEarningsVnd));
+        Assert.Equal(PeriodEnd, result.ClosedThrough);
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_UnclosedPart_UsesFundOnlyUpToToday()
+    {
+        var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var today = new DateTime(2026, 12, 9, 0, 0, 0, DateTimeKind.Utc);
+        var through = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        var payment = PaidRevenue(3, 99000, new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), addCycleInReportPeriod: false);
+        _store.Seed(new UserSubscription
+        {
+            UserId = PaidParentId, PlanId = 3, PaymentId = payment.Id, Status = SubscriptionStatus.Active,
+            StartAt = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc), EndAt = new DateTime(2027, 1, 8, 0, 0, 0, DateTimeKind.Utc)
+        });
+        Completed(StoryId, PaidChildId, new DateTime(2026, 12, 8, 3, 0, 0, DateTimeKind.Utc));
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc));
+
+        var result = await sut.GetRevenueAsync(CreatorId, from, through, null);
+        var throughToday = await sut.GetPeriodEarningsAsync(from, today);
+        var wholeMonth = await sut.GetPeriodEarningsAsync(from, through);
+
+        Assert.Equal(throughToday.Creators.Single(row => row.CreatorUserId == CreatorId).EarningsVnd, result.UnclosedEstimatedEarningsVnd);
+        Assert.True(result.UnclosedEstimatedEarningsVnd < wholeMonth.Creators.Single(row => row.CreatorUserId == CreatorId).EarningsVnd);
+        Assert.Equal((0L, null), (result.ClosedEarningsVnd, result.ClosedThrough));
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_ClosedPeriodWithNoEntry_ReturnsZeroForClosedDays()
+    {
+        ClosedPeriod(1, PeriodStart, PeriodEnd);
+        Completed(StoryId, PaidChildId, Morning);
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc));
+
+        var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(0L, result.ClosedEarningsVnd);
+        Assert.Equal(0L, result.EstimatedEarningsVnd);
+        Assert.True(result.MyValidReads > 0);
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_PeriodPartlyInRange_SplitsByOwnValidReads()
+    {
+        var boundaryStart = new DateTime(2026, 11, 8, 0, 0, 0, DateTimeKind.Utc);
+        var boundaryEnd = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc);
+        ClosedPeriod(1, boundaryStart, boundaryEnd, 1000);
+        Completed(StoryId, PaidChildId, new DateTime(2026, 11, 8, 3, 0, 0, DateTimeKind.Utc));
+        Completed(StoryId, SecondPaidChildId, new DateTime(2026, 11, 9, 3, 0, 0, DateTimeKind.Utc));
+        Completed(SecondStoryId, PaidChildId, new DateTime(2026, 11, 10, 3, 0, 0, DateTimeKind.Utc));
+        Completed(StoryId, PaidChildId, new DateTime(2026, 12, 1, 3, 0, 0, DateTimeKind.Utc));
+        var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var through = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        var sut = RevenueSut(new DateTime(2026, 12, 7, 5, 0, 0, DateTimeKind.Utc));
+        var result = await sut.GetRevenueAsync(CreatorId, from, through, null);
+
+        Assert.Equal(250L, result.ClosedEarningsVnd);
+        Assert.Equal(0L, result.UnclosedEstimatedEarningsVnd);
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_FutureRange_ReturnsZero()
+    {
+        var from = new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var through = new DateTime(2027, 1, 31, 0, 0, 0, DateTimeKind.Utc);
+        var result = await RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc))
+            .GetRevenueAsync(CreatorId, from, through, null);
+
+        Assert.Equal((0L, 0L, 0L, 0), (result.ClosedEarningsVnd, result.UnclosedEstimatedEarningsVnd,
+            result.EstimatedEarningsVnd, result.MyValidReads));
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_StoryRows_SplitClosedAmountByStoryReads()
+    {
+        ClosedPeriod(1, PeriodStart, PeriodEnd, 900);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(StoryId, SecondPaidChildId, Morning.AddHours(1));
+        Completed(SecondStoryId, PaidChildId, Morning.AddDays(1));
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc));
+        var all = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+        var filtered = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, SecondStoryId);
+
+        Assert.Equal(3, all.MyValidReads);
+        Assert.Equal(new long[] { 600, 300 }, all.Stories.OrderBy(row => row.StoryId).Select(row => row.EstimatedEarningsVnd));
+        Assert.Equal((300L, 300L), (filtered.ClosedEarningsVnd, filtered.EstimatedEarningsVnd));
+    }
+
     [Fact]
     public async Task GetRevenueAsync_SharesTheCreatorFundByValidReads_RoundedDown()
     {
@@ -814,7 +952,7 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((24600L, 7, 3), (result.CreatorFundVnd, result.TotalValidReadsAllCreators, result.MyValidReads));
+        Assert.Equal(3, result.MyValidReads);
         // 3 × 24.600 ÷ 7 = 10.542,86 → 10.542 đ.
         Assert.Equal(10542L, result.EstimatedEarningsVnd);
         // Theo truyện: 2 × 24.600 ÷ 7 = 7.028,57 → 7.028; 1 × 24.600 ÷ 7 = 3.514,29 → 3.514.
@@ -837,12 +975,9 @@ public class CreatorStatisticsServiceTests
         var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         var through = new DateTime(2026, 12, 8, 0, 0, 0, DateTimeKind.Utc);
         Completed(StoryId, PaidChildId, from.AddHours(3));
-
         var result = await _sut.GetRevenueAsync(CreatorId, from, through, null);
 
-        Assert.Equal(3920L, result.CreatorFundVnd);
-        Assert.Equal(result.CreatorFundVnd * result.MyValidReads / result.TotalValidReadsAllCreators, result.EstimatedEarningsVnd);
-        Assert.True(result.EstimatedEarningsVnd > 0);
+        Assert.Equal(3920L, result.EstimatedEarningsVnd);
     }
 
     [Fact]
@@ -852,7 +987,9 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((14700L, 0, 0, 0L), (result.CreatorFundVnd, result.TotalValidReadsAllCreators, result.MyValidReads, result.EstimatedEarningsVnd));
+        Assert.Equal((0, 0L), (result.MyValidReads, result.EstimatedEarningsVnd));
+        var periodEarnings = await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd);
+        Assert.Equal((14700L, 0), (periodEarnings.CreatorFundVnd, periodEarnings.TotalValidReads));
     }
 
     [Fact]
@@ -892,7 +1029,8 @@ public class CreatorStatisticsServiceTests
 
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
 
-        Assert.Equal((0L, 0L), (result.CreatorFundVnd, result.EstimatedEarningsVnd));
+        Assert.Equal(0L, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).CreatorFundVnd);
+        Assert.Equal(0L, result.EstimatedEarningsVnd);
     }
 
     [Fact]
@@ -905,7 +1043,8 @@ public class CreatorStatisticsServiceTests
         var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, SecondStoryId);
 
         Assert.Equal([SecondStoryId], result.Stories.Select(story => story.StoryId));
-        Assert.Equal((1, 2, 5000L), (result.MyValidReads, result.TotalValidReadsAllCreators, result.EstimatedEarningsVnd));
+        Assert.Equal((1, 5000L), (result.MyValidReads, result.EstimatedEarningsVnd));
+        Assert.Equal(2, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
     [Fact]
@@ -1241,6 +1380,50 @@ public class CreatorStatisticsServiceTests
             result.Creators.Select(row =>
                 $"{row.CreatorUserId}:{row.Tier}:{row.StoriesCreated}:{row.PublishedStories}:{row.Views}:{row.Favorites}:{row.CompletedReadings}:{row.ValidReads}:{row.EstimatedEarningsVnd}"));
         Assert.Equal("Suspended", result.Creators.Single(row => row.CreatorUserId == 52).Status);
+    }
+
+    [Fact]
+    public async Task GetAdminOverviewAsync_RowEarnings_MatchCreatorRevenue()
+    {
+        SeedFundAndReads();
+        var period = _store.Seed(new CreatorEarningPeriod
+        {
+            PeriodStart = PeriodStart, PeriodEnd = PeriodEnd, CreatorFundVnd = 24600
+        });
+        _store.Seed(new CreatorBalanceEntry
+        {
+            CreatorUserId = CreatorId, Type = CreatorBalanceEntryType.PeriodEarning,
+            AmountVnd = 10542, EarningPeriodId = period.Id, ValidReads = 3
+        });
+        _store.Seed(new CreatorBalanceEntry
+        {
+            CreatorUserId = OtherCreatorId, Type = CreatorBalanceEntryType.PeriodEarning,
+            AmountVnd = 14057, EarningPeriodId = period.Id, ValidReads = 4
+        });
+
+        var admin = await _sut.GetAdminOverviewAsync(PeriodStart, PeriodEnd);
+
+        foreach (var creatorId in new[] { CreatorId, OtherCreatorId })
+        {
+            var personal = await _sut.GetRevenueAsync(creatorId, PeriodStart, PeriodEnd, null);
+            var row = admin.Creators.Single(item => item.CreatorUserId == creatorId);
+            Assert.Equal(personal.EstimatedEarningsVnd, row.EstimatedEarningsVnd);
+            Assert.Equal(personal.ClosedEarningsVnd, row.ClosedEarningsVnd);
+            Assert.Equal(personal.UnclosedEstimatedEarningsVnd, row.UnclosedEstimatedEarningsVnd);
+        }
+
+        Assert.Equal(PeriodEnd, admin.ClosedThrough);
+    }
+
+    [Fact]
+    public async Task GetAdminOverviewAsync_FundMatchesRevenueStatistics()
+    {
+        SeedFundAndReads();
+
+        var admin = await _sut.GetAdminOverviewAsync(PeriodStart, PeriodEnd);
+        var revenue = await new RevenueStatisticsService(_store).GetAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal(revenue.CreatorFundVnd, admin.CreatorFundVnd);
     }
 
     [Fact]

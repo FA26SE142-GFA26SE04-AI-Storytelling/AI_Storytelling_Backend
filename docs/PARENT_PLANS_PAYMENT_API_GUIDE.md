@@ -260,7 +260,7 @@ Cần thêm migration `AddCreditUsagesAndRevenueSnapshot`. Các endpoint `admin/
 | `manuallyMarkedPaidCount`, `manuallyMarkedPaidRevenueVnd` | Giao dịch do Admin xác nhận tay: đã nằm trong doanh thu, đếm riêng |
 | `creditsGranted`, `creditsGrantedBySource[]` | Tổng lượt của các lô được cấp trong kỳ, tách theo nguồn (`Trial`, `Cycle`, `AddOn`, `AdminAdjust`, `Legacy`) |
 | `creditsUsed` | Tổng lượt bị trừ trong kỳ (tạo truyện AI và Admin trừ), theo bảng `credit_usages` |
-| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Add-on và Gói Creator không tính. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2) |
+| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Add-on và Gói Creator không tính. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2). Từ 09/12/2026, ngày thuộc kỳ đã chốt lấy đúng quỹ đã lưu lúc chốt (kỳ chỉ nằm một phần trong khoảng xem thì chia theo số ngày); chỉ ngày chưa chốt mới tính theo tỷ lệ hiện tại. Ngày chưa chốt vẫn tính cả những ngày chưa tới trong khoảng |
 
 Lưu ý: `creditsUsed` chỉ có dữ liệu từ khi migration này được áp; các lần trừ lượt trước đó không được ghi lại.
 Chưa có dòng Gói Creator vì gói này chưa tồn tại. Tỷ lệ quỹ đang cố định, chưa cấu hình được.
@@ -330,16 +330,29 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 
 | Trường | Ý nghĩa |
 |---|---|
-| `creatorFundVnd` | Quỹ Creator của kỳ, đúng bằng số ở thống kê doanh thu của Admin (mục 6.1) |
 | `readingFundRate`, `creativeFundRate` | Tỷ lệ đang cấu hình, mặc định 0.30 và 0.20 (Sáng tạo 0.10 trước 08/12/2026) |
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
 | `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 200) |
-| `totalValidReadsAllCreators` | Tổng lượt đọc hợp lệ của mọi Creator trong kỳ |
-| `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi |
-| `estimatedEarningsVnd` | `myValidReads × creatorFundVnd ÷ totalValidReadsAllCreators`, làm tròn xuống đến đồng |
-| `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd` (cùng công thức) |
+| `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi, tính tới hết hôm nay (giờ Việt Nam), đếm theo cài đặt hiện tại |
+| `closedEarningsVnd` | Phần thu nhập của những ngày đã chốt: đúng số đã cộng vào số dư khi chốt kỳ. Kỳ chốt chỉ nằm một phần trong khoảng xem được chia theo lượt hợp lệ của Creator rơi vào phần giao (không có lượt thì chia theo số ngày) |
+| `unclosedEstimatedEarningsVnd` | Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay: `lượt của mình × quỹ của đoạn đó ÷ tổng lượt hợp lệ của mọi Creator trong đoạn đó`, làm tròn xuống. Bằng số Creator sẽ nhận nếu chốt ngay hôm nay |
+| `closedThrough` | Ngày cuối đã chốt trong khoảng xem, `null` nếu chưa chốt ngày nào |
+| `estimatedEarningsVnd` | `closedEarningsVnd + unclosedEstimatedEarningsVnd` |
+| `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd`. Phần đã chốt của truyện chia từ số đã chốt theo lượt của truyện; phần chưa chốt tính như trên |
+
+Từ 09/12/2026, ngày đã chốt không bị tính lại khi đổi tỷ lệ quỹ hay cài đặt lượt đọc, và những ngày chưa tới không
+đóng góp quỹ. Ngày tương lai trả 0.
+
+Từ 09/12/2026, API này không trả quỹ Creator của kỳ và tổng lượt hợp lệ của mọi Creator, vì đây là số liệu của
+toàn nền tảng. Chỉ Admin xem được hai số này, ở thống kê doanh thu (mục 6.1) và thống kê Creator.
+
+**Thống kê Creator của Admin** (`GET /api/v1/AdminStatistics/creators`, báo cáo kỳ): từ 09/12/2026, thu nhập mỗi
+Creator tính đúng như API này. Mỗi dòng có thêm `closedEarningsVnd`, `unclosedEstimatedEarningsVnd`;
+`estimatedEarningsVnd` là tổng hai số. Phần tổng có thêm `closedEarningsVnd`, `unclosedEstimatedEarningsVnd`,
+`closedThrough`. `creatorFundVnd` lấy như mục 6.1, nên với kỳ còn ngày chưa tới, tổng thu nhập các Creator có thể nhỏ
+hơn quỹ.
 
 Đây là số dự kiến; việc chi trả thực hiện ngoài hệ thống. Vì làm tròn xuống, tổng phần chia của các Creator có thể nhỏ
 hơn quỹ vài đồng.
@@ -541,7 +554,10 @@ Creator đã cấp giữ số cũ, số mới áp dụng từ lần cấp sau.
 
 Năm trường `partner*` (ngưỡng xét Creator đối tác, Luồng 5, 5g): tiến độ đối tác trả về cho Creator và Admin dùng ngưỡng mới
 ngay; việc xét cấp hằng tháng dùng ngưỡng mới từ lần xét chưa diễn ra, Creator đã được xét trong tháng hiện tại không bị
-xét lại.
+xét lại tự động. Admin có thể xét lại ngay một Creator (từ 09/12/2026) qua
+`POST /api/v1/admin/creators/{creatorUserId}/partner-tier/reevaluate` (quyền `CreatorTierManage`, không có body, trả
+`CreatorTierOverviewDto`): kết quả xét của tháng hiện tại bị xóa mềm, Creator được xét lại theo ngưỡng đang cấu hình với
+cùng quy tắc lên/xuống cấp, ghi audit `CreatorPartnerReevaluated` (kết quả cũ và mới). Creator không hoạt động → 409.
 
 `partnerMaxViolationRemovals` (từ 09/12/2026, trước đó cố định 0) dùng cho hai việc:
 - Tiêu chí `no_violation_removals` đạt khi số truyện bị gỡ vì vi phạm (mọi lý do trừ `SupervisorPreference`) trong cửa sổ

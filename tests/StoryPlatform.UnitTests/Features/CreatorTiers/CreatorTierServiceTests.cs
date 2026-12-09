@@ -323,4 +323,79 @@ public sealed class CreatorTierServiceTests : IDisposable
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             _sut.RevokeAsync(5, CreatorId, new RevokePartnerTierRequestDto { Reason = "x" }));
     }
+
+    [Fact]
+    public async Task Reevaluate_AfterThresholdChange_PromotesEligibleCreator()
+    {
+        var creator = SeedCreator();
+        var oldEvaluation = _store.Seed(new CreatorTierEvaluation
+        {
+            CreatorUserId = CreatorId, PeriodMonth = ThisMonth, Eligible = false,
+            TierBefore = CreatorTier.Standard, TierAfter = CreatorTier.Standard,
+            PublishedStories = 4, CompletionRate = 0.7m, ValidReads = 120, ViolationRemovals = 0
+        });
+        _eligible.Add(CreatorId);
+
+        var result = await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Equal(("Partner", CreatorTier.Partner), (result.Tier, creator.CreatorTier));
+        Assert.NotNull(creator.PartnerSince);
+        Assert.True(oldEvaluation.IsDeleted);
+        var current = Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        Assert.Equal((true, CreatorTier.Partner), (current.Eligible, current.TierAfter));
+        var reevaluatedAudit = Assert.Single(_audit.Invocations.Where(invocation =>
+            invocation.Method.Name == nameof(IAuditLogWriter.LogAsync)
+            && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated")));
+        var beforeState = reevaluatedAudit.Arguments[4]!;
+        var previousEvaluation = beforeState.GetType().GetProperty("previousEvaluation")!.GetValue(beforeState)!;
+        Assert.False((bool)previousEvaluation.GetType().GetProperty("eligible")!.GetValue(previousEvaluation)!);
+    }
+
+    [Fact]
+    public async Task Reevaluate_WithoutEvaluationThisMonth_EvaluatesOnce()
+    {
+        SeedCreator();
+
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        _audit.Verify(a => a.LogAsync(AdminId, "CreatorPartnerReevaluated", nameof(UserAccount), CreatorId,
+            It.Is<object?>(state => state!.GetType().GetProperty("previousEvaluation")!.GetValue(state) == null),
+            It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Reevaluate_StillNotEligible_KeepsStandard()
+    {
+        var creator = SeedCreator();
+
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+        var evaluation = Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        Assert.False(evaluation.Eligible);
+    }
+
+    [Fact]
+    public async Task Reevaluate_InactiveCreator_Conflict()
+    {
+        SeedCreator(status: AccountStatus.Suspended);
+
+        var exception = await Assert.ThrowsAsync<ConflictException>(() => _sut.ReevaluateAsync(AdminId, CreatorId));
+
+        Assert.Equal("Chỉ xét lại được nhà sáng tạo đang hoạt động.", exception.Message);
+    }
+
+    [Fact]
+    public async Task Reevaluate_Twice_LeavesOneActiveRow()
+    {
+        SeedCreator();
+
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        Assert.Equal(2, _audit.Invocations.Count(invocation => invocation.Method.Name == nameof(IAuditLogWriter.LogAsync)
+            && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated")));
+    }
 }

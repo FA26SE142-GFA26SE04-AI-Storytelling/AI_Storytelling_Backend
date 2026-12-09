@@ -193,6 +193,34 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
     }
 
     [Fact]
+    public async Task Webhook_ForExpiredPendingTransaction_Returns200_DoesNotApplyPlan_AdminCanMarkPaid()
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var pending = await CreatePendingAsync(factory.ClientFor(parent), CreativePlanId);
+        var id = pending.GetProperty("id").GetInt32();
+        await factory.WithDbAsync(async db =>
+        {
+            var payment = await db.PaymentTransactions.SingleAsync(item => item.Id == id);
+            payment.ExpiresAt = DateTime.UtcNow.AddSeconds(-1);
+            await db.SaveChangesAsync();
+        });
+        await SendWebhookAsync(pending, 99000, "FT-LATE");
+        await factory.WithDbAsync(async db =>
+        {
+            Assert.Equal(PaymentStatus.Expired, (await db.PaymentTransactions.SingleAsync(item => item.Id == id)).Status);
+            Assert.False(await db.UserSubscriptions.AnyAsync(item => item.UserId == parent.Id));
+            Assert.True(await db.AuditLogs.AnyAsync(log => log.Action == "PaymentLateTransfer" && log.EntityId == id));
+        });
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        await AdminApi.PostDataAsync(admin, $"/api/v1/Payment/transactions/{id}/mark-paid", new { }, HttpStatusCode.OK);
+        await factory.WithDbAsync(async db =>
+        {
+            Assert.Equal(PaymentStatus.Paid, (await db.PaymentTransactions.SingleAsync(item => item.Id == id)).Status);
+            Assert.True(await db.UserSubscriptions.AnyAsync(item => item.UserId == parent.Id));
+        });
+    }
+
+    [Fact]
     public async Task WrongAmount_LeavesAccountOnFreeTier()
     {
         var parent = await factory.AddUserAsync(UserRole.User);

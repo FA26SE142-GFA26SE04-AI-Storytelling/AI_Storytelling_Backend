@@ -224,63 +224,24 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         var lastDay = toExclusive.AddDays(-1);
         var creatorStories = await GetCreatorStoriesAsync(cancellationToken);
         var ownStories = SelectOwnStories(creatorStories, creatorUserId, storyId);
-        var ownStoryIds = creatorStories.Where(story => story.AuthorUserId == creatorUserId).Select(story => story.Id).ToHashSet();
-        var settings = await GetPlanSettingsAsync(cancellationToken);
-        var today = VietnamTime.LocalDate(_clock.GetUtcNow().UtcDateTime);
-        var cappedEnd = lastDay < today ? lastDay : today;
+        var earnings = await CalculateCreatorEarningsAsync([creatorUserId], creatorStories, from, lastDay, cancellationToken);
+        var creatorEarning = earnings.Creators[creatorUserId];
+        var ownStoryIds = creatorEarning.OwnStoryIds;
+        var settings = earnings.Settings;
+        var cappedEnd = earnings.CappedEnd;
+        var validReads = earnings.ValidReads;
+        var closedShares = creatorEarning.ClosedShares;
+        var closedEarnings = creatorEarning.ClosedEarningsVnd;
+        var closedThrough = earnings.ClosedThrough;
+        var unclosedStart = earnings.UnclosedStart;
+        var hasUnclosed = earnings.HasUnclosed;
+        var unclosedReads = earnings.HasUnclosed
+            ? validReads.Where(read => read.Day >= earnings.UnclosedStart && read.Day <= cappedEnd).ToList()
+            : [];
+        var fund = earnings.UnclosedFundVnd;
+        var unclosedEstimated = creatorEarning.UnclosedEstimatedEarningsVnd;
+        var visibleReads = validReads.Where(read => read.Day >= from && read.Day <= cappedEnd).ToList();
         var cappedEndExclusive = cappedEnd.AddDays(1);
-        var periods = (await _unitOfWork.Repository<CreatorEarningPeriod>().FindAsync(
-                period => period.PeriodStart <= lastDay && period.PeriodEnd >= from,
-                cancellationToken: cancellationToken))
-            .OrderBy(period => period.PeriodStart).ToList();
-
-        var periodIds = periods.Select(period => period.Id).ToList();
-        var entries = periodIds.Count == 0
-            ? []
-            : (await _unitOfWork.Repository<CreatorBalanceEntry>().FindAsync(
-                entry => entry.CreatorUserId == creatorUserId
-                         && entry.Type == CreatorBalanceEntryType.PeriodEarning
-                         && entry.EarningPeriodId != null && periodIds.Contains(entry.EarningPeriodId.Value),
-                cancellationToken: cancellationToken)).ToList();
-
-        // Lượt ngoài khoảng xem chỉ cần cho mẫu số của các kỳ đã chốt chạm biên.
-        var readStart = periods.Count == 0 ? from : Min(from, periods.Min(period => period.PeriodStart));
-        var readEndExclusive = periods.Count == 0
-            ? cappedEndExclusive
-            : Max(cappedEndExclusive, periods.Max(period => period.PeriodEnd).AddDays(1));
-        var validReads = readStart < readEndExclusive
-            ? await GetValidReadsAsync(creatorStories, readStart, readEndExclusive, cancellationToken, settings)
-            : [];
-        var closedShares = new List<(CreatorEarningPeriod Period, long Amount, List<ValidRead> Reads)>();
-        foreach (var period in periods)
-        {
-            var periodReads = validReads.Where(read => read.Day >= period.PeriodStart && read.Day <= period.PeriodEnd).ToList();
-            var overlapStart = Max(from, period.PeriodStart);
-            var overlapEnd = Min(lastDay, period.PeriodEnd);
-            var overlapReads = periodReads.Where(read => read.Day >= overlapStart && read.Day <= overlapEnd).ToList();
-            var credited = entries.Where(entry => entry.EarningPeriodId == period.Id).Sum(entry => entry.AmountVnd);
-            var fullyInRange = period.PeriodStart >= from && period.PeriodEnd <= lastDay;
-            var amount = fullyInRange
-                ? credited
-                : periodReads.Count(read => ownStoryIds.Contains(read.StoryId)) > 0
-                    ? Proportion(credited, overlapReads.Count(read => ownStoryIds.Contains(read.StoryId)), periodReads.Count(read => ownStoryIds.Contains(read.StoryId)))
-                    : Proportion(credited, (overlapEnd - overlapStart).Days + 1, (period.PeriodEnd - period.PeriodStart).Days + 1);
-            closedShares.Add((period, amount, overlapReads.Where(read => ownStoryIds.Contains(read.StoryId)).ToList()));
-        }
-        var closedEarnings = closedShares.Sum(share => share.Amount);
-        DateTime? closedThrough = periods.Count == 0 ? null : periods.Max(period => period.PeriodEnd);
-
-        var unclosedStart = periods.Count == 0 ? from : Max(from, periods.Max(period => period.PeriodEnd).AddDays(1));
-        var hasUnclosed = unclosedStart <= cappedEnd;
-        var unclosedReads = hasUnclosed
-            ? validReads.Where(read => read.Day >= unclosedStart && read.Day <= cappedEnd).ToList()
-            : [];
-        var revenue = hasUnclosed
-            ? await _revenueStatisticsService.GetAsync(unclosedStart, cappedEnd, cancellationToken)
-            : null;
-        var fund = revenue?.CreatorFundVnd ?? 0L;
-        var unclosedEstimated = Share(unclosedReads.Count(read => ownStoryIds.Contains(read.StoryId)), fund, unclosedReads.Count);
-        var visibleReads = validReads.Where(read => read.Day >= from && read.Day < cappedEndExclusive).ToList();
         var myVisibleReads = visibleReads.Count(read => ownStoryIds.Contains(read.StoryId));
 
         // Liệt kê truyện đang xuất bản và cả truyện đã gỡ sau kỳ nhưng vẫn có lượt đọc hợp lệ trong kỳ.
@@ -347,6 +308,78 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         };
     }
 
+    private async Task<CreatorEarningsCalculation> CalculateCreatorEarningsAsync(
+        IReadOnlyCollection<int> creatorIds, IReadOnlyList<Story> creatorStories, DateTime from, DateTime lastDay,
+        CancellationToken cancellationToken)
+    {
+        var settings = await GetPlanSettingsAsync(cancellationToken);
+        var today = VietnamTime.LocalDate(_clock.GetUtcNow().UtcDateTime);
+        var cappedEnd = Min(lastDay, today);
+        var cappedEndExclusive = cappedEnd.AddDays(1);
+        var periods = (await _unitOfWork.Repository<CreatorEarningPeriod>().FindAsync(
+                period => period.PeriodStart <= lastDay && period.PeriodEnd >= from,
+                cancellationToken: cancellationToken))
+            .OrderBy(period => period.PeriodStart).ToList();
+        var periodIds = periods.Select(period => period.Id).ToList();
+        var entries = periodIds.Count == 0 || creatorIds.Count == 0
+            ? []
+            : (await _unitOfWork.Repository<CreatorBalanceEntry>().FindAsync(
+                entry => creatorIds.Contains(entry.CreatorUserId)
+                         && entry.Type == CreatorBalanceEntryType.PeriodEarning
+                         && entry.EarningPeriodId != null && periodIds.Contains(entry.EarningPeriodId.Value),
+                cancellationToken: cancellationToken)).ToList();
+
+        var readStart = periods.Count == 0 ? from : Min(from, periods.Min(period => period.PeriodStart));
+        var readEndExclusive = periods.Count == 0
+            ? lastDay.AddDays(1)
+            : Max(lastDay.AddDays(1), periods.Max(period => period.PeriodEnd).AddDays(1));
+        var validReads = readStart < readEndExclusive
+            ? await GetValidReadsAsync(creatorStories, readStart, readEndExclusive, cancellationToken, settings)
+            : [];
+        var unclosedStart = periods.Count == 0 ? from : Max(from, periods.Max(period => period.PeriodEnd).AddDays(1));
+        var hasUnclosed = unclosedStart <= cappedEnd;
+        var unclosedReads = hasUnclosed
+            ? validReads.Where(read => read.Day >= unclosedStart && read.Day <= cappedEnd).ToList()
+            : [];
+        var unclosedFund = hasUnclosed
+            ? (await _revenueStatisticsService.GetAsync(unclosedStart, cappedEnd, cancellationToken)).CreatorFundVnd
+            : 0L;
+        var result = new Dictionary<int, CreatorEarningBreakdown>();
+
+        foreach (var creatorId in creatorIds)
+        {
+            var ownStoryIds = creatorStories.Where(story => story.AuthorUserId == creatorId)
+                .Select(story => story.Id).ToHashSet();
+            var closedShares = new List<(CreatorEarningPeriod Period, long Amount, List<ValidRead> Reads)>();
+            foreach (var period in periods)
+            {
+                var periodReads = validReads.Where(read => read.Day >= period.PeriodStart && read.Day <= period.PeriodEnd).ToList();
+                var overlapStart = Max(from, period.PeriodStart);
+                var overlapEnd = Min(lastDay, period.PeriodEnd);
+                var overlapReads = periodReads.Where(read => read.Day >= overlapStart && read.Day <= overlapEnd).ToList();
+                var credited = entries.Where(entry => entry.CreatorUserId == creatorId && entry.EarningPeriodId == period.Id)
+                    .Sum(entry => entry.AmountVnd);
+                var ownPeriodReads = periodReads.Count(read => ownStoryIds.Contains(read.StoryId));
+                var amount = period.PeriodStart >= from && period.PeriodEnd <= lastDay
+                    ? credited
+                    : ownPeriodReads > 0
+                        ? Proportion(credited, overlapReads.Count(read => ownStoryIds.Contains(read.StoryId)), ownPeriodReads)
+                        : Proportion(credited, (overlapEnd - overlapStart).Days + 1, (period.PeriodEnd - period.PeriodStart).Days + 1);
+                closedShares.Add((period, amount, overlapReads.Where(read => ownStoryIds.Contains(read.StoryId)).ToList()));
+            }
+
+            var creatorUnclosedReads = unclosedReads.Where(read => ownStoryIds.Contains(read.StoryId)).ToList();
+            result[creatorId] = new CreatorEarningBreakdown(
+                ownStoryIds, closedShares, closedShares.Sum(share => share.Amount),
+                Share(creatorUnclosedReads.Count, unclosedFund, unclosedReads.Count));
+        }
+
+        return new CreatorEarningsCalculation(
+            settings, validReads, result,
+            periods.Count == 0 ? null : periods.Max(period => (DateTime?)period.PeriodEnd),
+            unclosedStart, hasUnclosed, unclosedFund, cappedEnd);
+    }
+
     private static DateTime Min(DateTime first, DateTime second) => first <= second ? first : second;
 
     private static DateTime Max(DateTime first, DateTime second) => first >= second ? first : second;
@@ -407,8 +440,10 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                 progress => progress.IsFavorited, cancellationToken: cancellationToken))
             .Where(progress => authorByStory.ContainsKey(progress.StoryId))
             .ToList();
-        var validReads = await GetValidReadsAsync(creatorStories, from, toExclusive, cancellationToken);
         var fund = (await _revenueStatisticsService.GetAsync(from, lastDay, cancellationToken)).CreatorFundVnd;
+        var earnings = await CalculateCreatorEarningsAsync(
+            creators.Select(creator => creator.Id).ToArray(), creatorStories, from, lastDay, cancellationToken);
+        var validReads = earnings.ValidReads.Where(read => read.Day >= from && read.Day <= lastDay).ToList();
 
         var viewsBy = opened.ToLookup(session => authorByStory[session.StoryId]);
         var favoritesBy = favorites.ToLookup(progress => authorByStory[progress.StoryId]);
@@ -421,6 +456,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                 var stories = storiesBy[creator.Id].ToList();
                 var views = viewsBy[creator.Id].ToList();
                 var reads = readsBy[creator.Id].Count();
+                var earning = earnings.Creators[creator.Id];
                 return new AdminCreatorStatisticsRowDto
                 {
                     CreatorUserId = creator.Id,
@@ -434,7 +470,9 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                     Favorites = favoritesBy[creator.Id].Count(),
                     CompletedReadings = views.Count(session => session.Status == SessionStatus.Completed),
                     ValidReads = reads,
-                    EstimatedEarningsVnd = Share(reads, fund, validReads.Count)
+                    EstimatedEarningsVnd = earning.ClosedEarningsVnd + earning.UnclosedEstimatedEarningsVnd,
+                    ClosedEarningsVnd = earning.ClosedEarningsVnd,
+                    UnclosedEstimatedEarningsVnd = earning.UnclosedEstimatedEarningsVnd
                 };
             })
             .OrderByDescending(row => row.EstimatedEarningsVnd)
@@ -457,6 +495,9 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             CompletedReadings = rows.Sum(row => row.CompletedReadings),
             ValidReads = rows.Sum(row => row.ValidReads),
             CreatorFundVnd = fund,
+            ClosedEarningsVnd = rows.Sum(row => row.ClosedEarningsVnd),
+            UnclosedEstimatedEarningsVnd = rows.Sum(row => row.UnclosedEstimatedEarningsVnd),
+            ClosedThrough = earnings.ClosedThrough,
             EstimatedEarningsVnd = rows.Sum(row => row.EstimatedEarningsVnd),
             Creators = rows
         };
@@ -667,4 +708,20 @@ public class CreatorStatisticsService : ICreatorStatisticsService
 
     private sealed record ValidRead(
         int SessionId, int StoryVersionId, int StoryId, int ChildProfileId, int OwnerUserId, DateTime CompletedAt, DateTime Day);
+
+    private sealed record CreatorEarningBreakdown(
+        HashSet<int> OwnStoryIds,
+        List<(CreatorEarningPeriod Period, long Amount, List<ValidRead> Reads)> ClosedShares,
+        long ClosedEarningsVnd,
+        long UnclosedEstimatedEarningsVnd);
+
+    private sealed record CreatorEarningsCalculation(
+        PlanSettings Settings,
+        List<ValidRead> ValidReads,
+        Dictionary<int, CreatorEarningBreakdown> Creators,
+        DateTime? ClosedThrough,
+        DateTime UnclosedStart,
+        bool HasUnclosed,
+        long UnclosedFundVnd,
+        DateTime CappedEnd);
 }

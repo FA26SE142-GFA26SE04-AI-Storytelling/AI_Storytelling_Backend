@@ -1383,6 +1383,50 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
+    public async Task GetAdminOverviewAsync_RowEarnings_MatchCreatorRevenue()
+    {
+        SeedFundAndReads();
+        var period = _store.Seed(new CreatorEarningPeriod
+        {
+            PeriodStart = PeriodStart, PeriodEnd = PeriodEnd, CreatorFundVnd = 24600
+        });
+        _store.Seed(new CreatorBalanceEntry
+        {
+            CreatorUserId = CreatorId, Type = CreatorBalanceEntryType.PeriodEarning,
+            AmountVnd = 10542, EarningPeriodId = period.Id, ValidReads = 3
+        });
+        _store.Seed(new CreatorBalanceEntry
+        {
+            CreatorUserId = OtherCreatorId, Type = CreatorBalanceEntryType.PeriodEarning,
+            AmountVnd = 14057, EarningPeriodId = period.Id, ValidReads = 4
+        });
+
+        var admin = await _sut.GetAdminOverviewAsync(PeriodStart, PeriodEnd);
+
+        foreach (var creatorId in new[] { CreatorId, OtherCreatorId })
+        {
+            var personal = await _sut.GetRevenueAsync(creatorId, PeriodStart, PeriodEnd, null);
+            var row = admin.Creators.Single(item => item.CreatorUserId == creatorId);
+            Assert.Equal(personal.EstimatedEarningsVnd, row.EstimatedEarningsVnd);
+            Assert.Equal(personal.ClosedEarningsVnd, row.ClosedEarningsVnd);
+            Assert.Equal(personal.UnclosedEstimatedEarningsVnd, row.UnclosedEstimatedEarningsVnd);
+        }
+
+        Assert.Equal(PeriodEnd, admin.ClosedThrough);
+    }
+
+    [Fact]
+    public async Task GetAdminOverviewAsync_FundMatchesRevenueStatistics()
+    {
+        SeedFundAndReads();
+
+        var admin = await _sut.GetAdminOverviewAsync(PeriodStart, PeriodEnd);
+        var revenue = await new RevenueStatisticsService(_store).GetAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal(revenue.CreatorFundVnd, admin.CreatorFundVnd);
+    }
+
+    [Fact]
     public async Task AdminOverview_WithInvalidPeriod_Throws()
     {
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.GetAdminOverviewAsync(PeriodEnd, PeriodStart));

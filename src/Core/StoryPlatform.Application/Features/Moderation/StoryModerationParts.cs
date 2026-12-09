@@ -140,3 +140,49 @@ public static class StoryModerationPolicy
         || story.ArchivedAt != null
         || (story.Status == StoryStatus.Rejected && story.ArchivedReason != null);
 }
+
+/// <summary>
+/// Danh mục lý do Moderator chọn khi Từ chối &amp; khóa truyện (tách biệt với phần cần sửa của Yêu cầu sửa).
+/// </summary>
+public static class StoryRejectionReasons
+{
+    public static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
+    {
+        ["idea_deviation"] = "Lệch lạc về ý tưởng",
+        ["education_message"] = "Sai lệch thông điệp giáo dục",
+        ["severe_violence"] = "Bạo lực nghiêm trọng",
+        ["sexual_content"] = "Nội dung tình dục không phù hợp",
+        ["dangerous_behavior"] = "Kích động hành vi nguy hiểm",
+        ["self_harm"] = "Cổ súy tự làm hại bản thân",
+        ["discrimination_hate"] = "Phân biệt đối xử và thù ghét",
+        ["bullying_abuse"] = "Cổ súy bắt nạt và xâm hại",
+        ["psychological_impact"] = "Nội dung gây ảnh hưởng tâm lý",
+        ["misinformation"] = "Thông tin sai lệch nghiêm trọng",
+        ["social_vices"] = "Cổ súy tệ nạn xã hội",
+        ["privacy_child_exploitation"] = "Xâm phạm quyền riêng tư và lợi dụng trẻ em"
+    };
+
+    public static List<string> NormalizeAndValidate(IEnumerable<string>? reasons)
+    {
+        var result = new List<string>();
+        foreach (var raw in reasons ?? [])
+        {
+            var code = raw?.Trim().ToLowerInvariant() ?? string.Empty;
+            if (!Labels.ContainsKey(code))
+            {
+                throw new BadRequestException("MODERATION_DECISION_INVALID");
+            }
+            if (!result.Contains(code))
+            {
+                result.Add(code);
+            }
+        }
+
+        if (result.Count == 0)
+        {
+            throw new BadRequestException("Phải chọn ít nhất một lý do khi Từ chối.");
+        }
+
+        return result;
+    }
+}

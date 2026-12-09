@@ -860,7 +860,7 @@ public class EventWorkflowRegressionTests
             audit,
             Mock.Of<StoryPlatform.Application.Features.Notifications.Interfaces.INotificationService>());
 
-        await review.RejectAsync(11, 55, new RejectRequestDto { Reason = "Không đạt tiêu chuẩn.", ViolatedParts = ["content"] });
+        await review.RejectAsync(11, 55, new RejectRequestDto { Reason = "Không đạt tiêu chuẩn.", ViolatedParts = ["content"], RejectionReasons = ["severe_violence"] });
 
         Assert.Equal(EventSubmissionStatus.ReviewExpired, newSub.Status);
         Assert.Equal(EventSubmissionStatus.PendingReview, oldSub.Status);

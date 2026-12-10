@@ -16,7 +16,9 @@ public class ChildQuizControllerTests
 {
     private readonly Mock<IChildQuizService> _quiz = new(MockBehavior.Strict);
 
-    private ChildQuizController Controller(params Claim[] claims) => new(_quiz.Object)
+    private readonly Mock<IChildReadAloudService> _readAloud = new(MockBehavior.Strict);
+
+    private ChildQuizController Controller(params Claim[] claims) => new(_quiz.Object, _readAloud.Object)
     {
         ControllerContext = new ControllerContext
         {
@@ -25,7 +27,7 @@ public class ChildQuizControllerTests
     };
 
     [Fact]
-    public void Controller_IsOnlyForChildSessions_AndExposesTheThreeActions()
+    public void Controller_IsOnlyForChildSessions_AndExposesTheFourActions()
     {
         var type = typeof(ChildQuizController);
         var authorize = type.GetCustomAttribute<AuthorizeAttribute>();
@@ -35,7 +37,7 @@ public class ChildQuizControllerTests
         Assert.NotNull(authorize);
         Assert.Equal("ChildSession", authorize!.Policy);
         Assert.Null(authorize.Roles);
-        Assert.Equal(new[] { "GetQuiz", "GetResult", "SubmitAnswer" }, methods);
+        Assert.Equal(new[] { "GetQuiz", "GetResult", "SubmitAnswer", "Transcribe" }, methods);
     }
 
     [Fact]

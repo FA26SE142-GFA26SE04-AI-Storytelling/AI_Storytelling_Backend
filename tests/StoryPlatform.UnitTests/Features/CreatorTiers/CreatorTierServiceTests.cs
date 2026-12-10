@@ -13,6 +13,7 @@ using StoryPlatform.Application.Features.CreatorTiers.Services;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
+using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -40,6 +41,7 @@ public sealed class CreatorTierServiceTests : IDisposable
     public CreatorTierServiceTests()
     {
         _store.Seed(new UserAccount { Id = AdminId, Role = UserRole.Administrator, Status = AccountStatus.Active });
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId });
         _statistics
             .Setup(s => s.GetPartnerProgressAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((IReadOnlyCollection<int> ids, DateTime _, CancellationToken _) =>
@@ -50,6 +52,7 @@ public sealed class CreatorTierServiceTests : IDisposable
         services.AddSingleton(_audit.Object);
         services.AddSingleton(_notifications.Object);
         services.AddSingleton(_statistics.Object);
+        services.AddSingleton<IPlanSettingsProvider>(new PlanSettingsProvider(_store));
         services.AddScoped<CreatorTierService>();
         services.AddScoped<ICreatorTierService>(provider => provider.GetRequiredService<CreatorTierService>());
         _provider = services.BuildServiceProvider();
@@ -228,6 +231,74 @@ public sealed class CreatorTierServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task HandleAsync_AtDefaultZero_DemotesAndAuditsLostByViolation()
+    {
+        var creator = SeedCreator(tier: CreatorTier.Partner);
+        var story = new Story { Id = 50, AuthorUserId = CreatorId, Scope = StoryScope.Creator };
+
+        await _sut.HandleAsync(new StoryArchiveContext(story, ArchivedReason.SafetyConcern, ActorUserId: 9, Now));
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+        _audit.Verify(a => a.LogAsync(9, "CreatorPartnerLostByViolation", nameof(UserAccount), CreatorId,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task HandleAsync_WithinLimitCountsStoredAndCurrentStoryOnce_AndDoesNotDemote()
+    {
+        var creator = SeedCreator(tier: CreatorTier.Partner);
+        _store.Items<PlanSettings>().Single().PartnerMaxViolationRemovals = 2;
+        _store.Seed(new Story
+        {
+            Id = 49, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+            ArchivedAt = Now.AddDays(-1), ArchivedReason = ArchivedReason.SafetyConcern
+        });
+        var story = new Story { Id = 50, AuthorUserId = CreatorId, Scope = StoryScope.Creator };
+
+        await _sut.HandleAsync(new StoryArchiveContext(story, ArchivedReason.SafetyConcern, ActorUserId: 9, Now));
+
+        Assert.Equal(CreatorTier.Partner, creator.CreatorTier);
+        _audit.Verify(a => a.LogAsync(9, "CreatorPartnerViolationWithinLimit", nameof(UserAccount), CreatorId,
+            It.IsAny<object?>(), It.Is<object?>(value => (int)value!.GetType().GetProperty("violationRemovals")!.GetValue(value)! == 2
+                && (int)value.GetType().GetProperty("limit")!.GetValue(value)! == 2),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _audit.Verify(a => a.LogAsync(It.IsAny<int?>(), "CreatorPartnerLostByViolation", It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task HandleAsync_AboveLimitDemotes_AndIgnoresOldAndSupervisorRemovals()
+    {
+        var creator = SeedCreator(tier: CreatorTier.Partner);
+        _store.Items<PlanSettings>().Single().PartnerMaxViolationRemovals = 2;
+        _store.Seed(new Story
+        {
+            Id = 47, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+            ArchivedAt = Now.AddDays(-91), ArchivedReason = ArchivedReason.SafetyConcern
+        });
+        _store.Seed(new Story
+        {
+            Id = 48, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+            ArchivedAt = Now.AddDays(-1), ArchivedReason = ArchivedReason.SupervisorPreference
+        });
+        _store.Seed(new Story
+        {
+            Id = 49, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+            ArchivedAt = Now.AddDays(-1), ArchivedReason = ArchivedReason.Copyright
+        });
+        _store.Seed(new Story
+        {
+            Id = 46, AuthorUserId = CreatorId, Scope = StoryScope.Creator,
+            ArchivedAt = Now.AddDays(-2), ArchivedReason = ArchivedReason.Inappropriate
+        });
+        var story = new Story { Id = 50, AuthorUserId = CreatorId, Scope = StoryScope.Creator };
+
+        await _sut.HandleAsync(new StoryArchiveContext(story, ArchivedReason.SafetyConcern, ActorUserId: 9, Now));
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+    }
+
+    [Fact]
     public async Task Revoke_ByAdministrator_DemotesWithReason()
     {
         var creator = SeedCreator(tier: CreatorTier.Partner);
@@ -251,5 +322,80 @@ public sealed class CreatorTierServiceTests : IDisposable
             _sut.RevokeAsync(AdminId, CreatorId, new RevokePartnerTierRequestDto { Reason = "x" }));
         await Assert.ThrowsAsync<ForbiddenException>(() =>
             _sut.RevokeAsync(5, CreatorId, new RevokePartnerTierRequestDto { Reason = "x" }));
+    }
+
+    [Fact]
+    public async Task Reevaluate_AfterThresholdChange_PromotesEligibleCreator()
+    {
+        var creator = SeedCreator();
+        var oldEvaluation = _store.Seed(new CreatorTierEvaluation
+        {
+            CreatorUserId = CreatorId, PeriodMonth = ThisMonth, Eligible = false,
+            TierBefore = CreatorTier.Standard, TierAfter = CreatorTier.Standard,
+            PublishedStories = 4, CompletionRate = 0.7m, ValidReads = 120, ViolationRemovals = 0
+        });
+        _eligible.Add(CreatorId);
+
+        var result = await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Equal(("Partner", CreatorTier.Partner), (result.Tier, creator.CreatorTier));
+        Assert.NotNull(creator.PartnerSince);
+        Assert.True(oldEvaluation.IsDeleted);
+        var current = Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        Assert.Equal((true, CreatorTier.Partner), (current.Eligible, current.TierAfter));
+        var reevaluatedAudit = Assert.Single(_audit.Invocations.Where(invocation =>
+            invocation.Method.Name == nameof(IAuditLogWriter.LogAsync)
+            && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated")));
+        var beforeState = reevaluatedAudit.Arguments[4]!;
+        var previousEvaluation = beforeState.GetType().GetProperty("previousEvaluation")!.GetValue(beforeState)!;
+        Assert.False((bool)previousEvaluation.GetType().GetProperty("eligible")!.GetValue(previousEvaluation)!);
+    }
+
+    [Fact]
+    public async Task Reevaluate_WithoutEvaluationThisMonth_EvaluatesOnce()
+    {
+        SeedCreator();
+
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        _audit.Verify(a => a.LogAsync(AdminId, "CreatorPartnerReevaluated", nameof(UserAccount), CreatorId,
+            It.Is<object?>(state => state!.GetType().GetProperty("previousEvaluation")!.GetValue(state) == null),
+            It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Reevaluate_StillNotEligible_KeepsStandard()
+    {
+        var creator = SeedCreator();
+
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+        var evaluation = Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        Assert.False(evaluation.Eligible);
+    }
+
+    [Fact]
+    public async Task Reevaluate_InactiveCreator_Conflict()
+    {
+        SeedCreator(status: AccountStatus.Suspended);
+
+        var exception = await Assert.ThrowsAsync<ConflictException>(() => _sut.ReevaluateAsync(AdminId, CreatorId));
+
+        Assert.Equal("Chỉ xét lại được nhà sáng tạo đang hoạt động.", exception.Message);
+    }
+
+    [Fact]
+    public async Task Reevaluate_Twice_LeavesOneActiveRow()
+    {
+        SeedCreator();
+
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+        await _sut.ReevaluateAsync(AdminId, CreatorId);
+
+        Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
+        Assert.Equal(2, _audit.Invocations.Count(invocation => invocation.Method.Name == nameof(IAuditLogWriter.LogAsync)
+            && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated")));
     }
 }

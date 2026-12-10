@@ -57,7 +57,8 @@ public class CreatorApplicationServiceTests
 
     private AuthService NewAuthService() => new(
         _store, Mock.Of<IPasswordHasher>(hasher => hasher.HashPassword(It.IsAny<string>()) == "hashed"),
-        Mock.Of<IJwtTokenGenerator>(), _email.Object, Mock.Of<IChildSessionRevoker>(), _notifications.Object);
+        Mock.Of<IJwtTokenGenerator>(), _email.Object, Mock.Of<IChildSessionRevoker>(), _notifications.Object,
+        Mock.Of<StoryPlatform.Application.Features.MediaStorage.Interfaces.IMediaStorage>());
 
     // ---------- Đăng ký, xác thực email, role trong token ----------
 

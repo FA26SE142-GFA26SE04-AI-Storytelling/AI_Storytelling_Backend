@@ -12,6 +12,11 @@ public class CreatorEarningPeriodConfiguration : IEntityTypeConfiguration<Creato
 
         builder.HasKey(x => x.Id);
 
+        builder.Property(x => x.FundBasis)
+            .HasConversion<string>()
+            .HasMaxLength(20)
+            .IsRequired();
+
         // Các kỳ nối tiếp nhau nên mỗi ngày đầu kỳ chỉ có một dòng: hai lượt chốt cùng lúc không cộng thu nhập hai lần.
         builder.HasIndex(x => x.PeriodStart)
             .IsUnique()

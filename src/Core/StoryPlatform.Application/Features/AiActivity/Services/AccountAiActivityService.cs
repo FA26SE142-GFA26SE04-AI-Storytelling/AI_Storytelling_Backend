@@ -244,6 +244,17 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
             return true;
         }
 
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var expansions = unitOfWork.Repository<ParentOutlineExpansion>();
+        if (expansions is not null && await expansions.ExistsAsync(
+                expansion => expansion.StoryId == storyId && !expansion.IsDeleted &&
+                    expansion.Status == "Running" && expansion.ActiveOperationId != null &&
+                    expansion.LeaseExpiresAt > now,
+                cancellationToken))
+        {
+            return true;
+        }
+
         if (await unitOfWork.Repository<LearningArtifactGenerationBatch>().ExistsAsync(
                 b => b.StoryId == storyId && !b.IsDeleted &&
                      (b.Status == GenerationJobStatus.Pending ||

@@ -3,11 +3,12 @@ using System.Text;
 
 namespace StoryPlatform.Application.Common.Security;
 
-/// <summary>OTP 6 số dùng chung cho xác thực email và đổi email.</summary>
+/// <summary>OTP 6 số dùng chung cho xác thực email, đổi email và quên mật khẩu.</summary>
 public static class OtpHelper
 {
     public const string EmailVerifyPurpose = "email-verify";
     public const string EmailChangePurpose = "email-change";
+    public const string PasswordResetPurpose = "password-reset";
     public const int MaxAttempts = 5;
 
     public static readonly TimeSpan Ttl = TimeSpan.FromMinutes(10);

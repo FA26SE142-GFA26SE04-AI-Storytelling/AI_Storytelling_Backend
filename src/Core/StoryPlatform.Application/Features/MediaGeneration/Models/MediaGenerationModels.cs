@@ -20,7 +20,9 @@ public sealed record MediaContextBuildRequest(
     string? OutlineDevelopment,
     string? OutlineEnding,
     string? AcceptedInputJson,
-    string? ContextSnapshotJson);
+    string? ContextSnapshotJson,
+    string? CharacterGuide = null,
+    string? StyleGuide = null);
 
 public sealed record SceneSegmentationRequest(
     string StoryContent, IReadOnlyList<StoryTextBlock> Blocks, ProviderMediaContext MediaContext);
@@ -36,7 +38,8 @@ public sealed record SceneSpecification(
     IReadOnlyList<string> MustNotContradict,
     string? PromptFeedback = null,
     string? BeatText = null,
-    string? BeatVisualFocus = null)
+    string? BeatVisualFocus = null,
+    bool IsCharacterPortrait = false)
 {
     /// <summary>
     /// Returns a new SceneSpecification with prompt feedback appended for failure-aware regeneration.
@@ -44,7 +47,7 @@ public sealed record SceneSpecification(
     /// </summary>
     public SceneSpecification WithFeedback(string? feedback) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
-            MediaContext, MustShow, MustNotContradict, feedback, BeatText, BeatVisualFocus);
+            MediaContext, MustShow, MustNotContradict, feedback, BeatText, BeatVisualFocus, IsCharacterPortrait);
 
     public SceneSpecification ForBeat(string beatText, string visualFocus) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
@@ -54,6 +57,12 @@ public sealed record SceneSpecification(
     public SceneSpecification ForListeningOption(string imageDescription) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
             MediaContext, new[] { imageDescription }, MustNotContradict, null, imageDescription, imageDescription);
+
+    // Ảnh đáp án là một nhân vật (Ai đã nói, Sơ đồ quan hệ, Chữ cái): chỉ vẽ đúng nhân vật đó, không dùng nội dung cảnh
+    // để ảnh không lẫn nhân vật khác; ngoại hình và phong cách vẫn theo MediaContext của truyện.
+    public SceneSpecification ForCharacterPortrait(string imageDescription) =>
+        new(StoryVersionId, StorySceneId, SceneIndex, imageDescription, null,
+            MediaContext, new[] { imageDescription }, MustNotContradict, null, null, null, true);
 }
 
 public enum MediaEvaluationDecision { Pass = 1, Fail = 2, Uncertain = 3 }

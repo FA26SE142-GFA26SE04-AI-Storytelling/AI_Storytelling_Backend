@@ -35,7 +35,8 @@ public class ChildRoadmapEligibility : IChildRoadmapEligibility
 
         // Family editor packages are delivered only through pinned family confirmations.
         // Ready media must not open the legacy roadmap reader for this separate workflow.
-        if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
+        // Phụ huynh chọn tay vào lộ trình thì ChildRoadmapService kiểm riêng gói đã xác nhận; mọi đường khác vẫn chặn.
+        if (!parentSelected && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
             return ChildRoadmapSkipReason.StoryUnavailable;
 
         if (story.Status != StoryStatus.Ready

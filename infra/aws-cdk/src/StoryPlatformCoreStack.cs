@@ -21,6 +21,7 @@ public sealed class StoryPlatformCoreStack : Stack
 {
     // Cloudflare Tunnel connector, pinned to a release that is at least a few weeks old (multi-arch, includes arm64).
     public const string CloudflaredImage = "cloudflare/cloudflared:2026.9.3";
+    public const string CloudflaredTransportProtocol = "http2";
 
     public IVpc Vpc { get; }
     public DatabaseInstance Database { get; }
@@ -180,8 +181,9 @@ public sealed class StoryPlatformCoreStack : Stack
 
         ApiTaskDefinition = new FargateTaskDefinition(this, "ApiTaskDefinition", new FargateTaskDefinitionProps
         {
-            Cpu = 256,
-            MemoryLimitMiB = 1024,
+            // Demo sizing after CPU saturation; reduce to 256/1024 after the demo.
+            Cpu = 1024,
+            MemoryLimitMiB = 2048,
             RuntimePlatform = new RuntimePlatform
             {
                 CpuArchitecture = CpuArchitecture.ARM64,
@@ -204,6 +206,8 @@ public sealed class StoryPlatformCoreStack : Stack
             ["Cors__AllowedOrigins__1"] = "https://taletale.site",
             // Link kích hoạt trong email mời staff; thiếu thì SendStaffInviteEmailAsync ném lỗi.
             ["ResendSettings__StaffActivationUrl"] = "https://taletale.site/?auth=activate",
+            // Nút "Đặt lại mật khẩu" trong email; thiếu thì email chỉ có mã để nhập tay.
+            ["ResendSettings__PasswordResetUrl"] = "https://taletale.site/?auth=reset",
             ["Logging__LogLevel__Default"] = "Warning",
             ["SeedData__RunOnStartup"] = seedDatabaseOnStart ? "true" : "false",
             ["FixMigrationHistory__RunOnStartup"] = fixMigrationHistoryOnStart ? "true" : "false",
@@ -433,6 +437,11 @@ public sealed class StoryPlatformCoreStack : Stack
             Image = ContainerImage.FromRegistry(CloudflaredImage),
             // The image's entrypoint is "cloudflared --no-autoupdate"; "tunnel run" reads TUNNEL_TOKEN.
             Command = new[] { "tunnel", "run" },
+            // Use HTTP/2 over TCP to avoid tunnel registration failures over QUIC/UDP.
+            Environment = new System.Collections.Generic.Dictionary<string, string>
+            {
+                ["TUNNEL_TRANSPORT_PROTOCOL"] = CloudflaredTransportProtocol
+            },
             Logging = LogDriver.AwsLogs(new AwsLogDriverProps { StreamPrefix = "cloudflared", LogGroup = ApiLogGroup }),
             Secrets = new System.Collections.Generic.Dictionary<string, Amazon.CDK.AWS.ECS.Secret>
             {

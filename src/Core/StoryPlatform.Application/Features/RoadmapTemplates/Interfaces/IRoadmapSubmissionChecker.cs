@@ -13,7 +13,6 @@ public static class RoadmapCheckCodes
     public const string AgeMatch = "age_match";
     public const string LevelInRange = "level_in_range";
     public const string NoDuplicateStories = "no_duplicate_stories";
-    public const string ComboUnique = "combo_unique";
     public const string SkillsValid = "skills_valid";
     public const string PhasesComplete = "phases_complete";
     public const string FocusReady = "focus_ready";

@@ -394,7 +394,7 @@ public class ChildReadingControllerTests
         ReadAloudRequest? captured = null;
         _readAloud.Setup(s => s.CheckAsync(100, 5, 6, It.IsAny<ReadAloudRequest>(), It.IsAny<CancellationToken>()))
             .Callback((int _, int _, int _, ReadAloudRequest request, CancellationToken _) => captured = request)
-            .ReturnsAsync(new ReadAloudResultDto { SessionId = 5, SegmentId = 6, Message = "Em đọc hay quá!" });
+            .ReturnsAsync(new ReadAloudResultDto { SessionId = 5, SegmentId = 6, Message = "Bé đọc hay quá!" });
 
         var result = await Controller(new Claim(ClaimTypes.NameIdentifier, "100"))
             .ReadAloud(5, 6, new ReadAloudForm { Audio = AudioFile([1, 2, 3], "audio/webm") }, default);
@@ -438,7 +438,7 @@ public class ChildReadingControllerTests
         ReadAloudRequest? captured = null;
         _readAloud.Setup(s => s.CheckPracticeAsync(100, 5, 70, It.IsAny<ReadAloudRequest>(), It.IsAny<CancellationToken>()))
             .Callback((int _, int _, int _, ReadAloudRequest request, CancellationToken _) => captured = request)
-            .ReturnsAsync(new ReadAloudResultDto { SessionId = 5, InteractionId = 70, Message = "Em đọc hay quá!" });
+            .ReturnsAsync(new ReadAloudResultDto { SessionId = 5, InteractionId = 70, Message = "Bé đọc hay quá!" });
 
         var result = await Controller(new Claim(ClaimTypes.NameIdentifier, "100"))
             .ReadAloudPractice(5, 70, new ReadAloudForm { Audio = AudioFile([1, 2, 3], "audio/webm") }, default);

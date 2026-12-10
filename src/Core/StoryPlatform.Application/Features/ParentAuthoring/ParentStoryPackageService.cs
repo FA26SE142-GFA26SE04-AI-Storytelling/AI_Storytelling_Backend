@@ -13,9 +13,13 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
     StoryPlatform.Application.Features.ContentGeneration.LearningBatchOptions? learningOptions = null,
     StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
         StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
-        StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService? storytelling = null)
+        StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService? storytelling = null,
+        Microsoft.Extensions.Logging.ILogger<ParentStoryPackageService>? logger = null)
 {
     private readonly StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService? _storytelling = storytelling;
+
+    private readonly Microsoft.Extensions.Logging.ILogger<ParentStoryPackageService> _logger =
+        logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ParentStoryPackageService>.Instance;
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity =
         aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(uow);
     private static readonly JsonSerializerOptions Json = ParentPackageContext.Json;

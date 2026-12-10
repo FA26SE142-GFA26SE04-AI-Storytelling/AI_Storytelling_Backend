@@ -398,7 +398,10 @@ public sealed partial class ParentStoryPackageTests
         var draft = await f.Store.Service.CreateParentDraftAsync(1, new() { OperationId = "unbound", Language = "en" }, default);
         var request = new ParentSetupRequest { OperationId = "setup", RevisionToken = draft.Story.RevisionToken, AgeBand = "9-10", Purpose = "family_memory" };
         var changed = await f.Store.Service.SetupAsync(1, draft.Story.StoryId, request, default);
-        Assert.Equal(changed, await f.Store.Service.SetupAsync(1, draft.Story.StoryId, request, default));
+        var replayed = await f.Store.Service.SetupAsync(1, draft.Story.StoryId, request, default);
+        // BlockedCategoryCodes là IReadOnlyList nên record so sánh theo tham chiếu: so riêng theo nội dung.
+        Assert.Equal(changed with { BlockedCategoryCodes = null }, replayed with { BlockedCategoryCodes = null });
+        Assert.Equal(changed.BlockedCategoryCodes ?? [], replayed.BlockedCategoryCodes ?? []);
         Assert.Null(changed.ChildProfileId); Assert.Empty(f.Store.Items<StoryVersion>());
         Assert.Null(Assert.Single(f.Store.Items<ParentStoryOperation>()).ChildProfileId);
     }

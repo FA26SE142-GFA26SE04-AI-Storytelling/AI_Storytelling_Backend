@@ -3,6 +3,9 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
 using StoryPlatform.Application.Features.ChildRoadmaps.Interfaces;
+using StoryPlatform.Application.Features.ParentAuthoring;
+using StoryPlatform.Application.Features.RoadmapTemplates;
+using System.Text.Json;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -117,6 +120,19 @@ public partial class ChildRoadmapService : IChildRoadmapService
             return Skipped(childId, SkipCodeFor(unsuitable.Value));
         }
 
+        // Truyện tự viết: chỉ vào lộ trình khi có gói đã xác nhận cho đúng bé và gói có tương tác hợp kỹ năng của chặng.
+        FamilyPin? familyPin = null;
+        if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
+        {
+            var checkedFamily = await CheckFamilyStoryAsync(child, story, position, stageNumber, cancellationToken);
+            if (checkedFamily.SkipCode != null)
+            {
+                return Skipped(childId, checkedFamily.SkipCode);
+            }
+
+            familyPin = checkedFamily.Pin;
+        }
+
         var warnings = await BuildWarningsAsync(child, story, cancellationToken);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -124,7 +140,7 @@ public partial class ChildRoadmapService : IChildRoadmapService
         {
             await _unitOfWork.AcquireTransactionLockAsync(-childId, cancellationToken);
             var inserted = (await _inserter.InsertAsync(new InsertRequest(
-                childId, actorUserId, new[] { new NewRoadmapStep(story.Id, days, note) }, position,
+                childId, actorUserId, new[] { new NewRoadmapStep(story.Id, days, note, null, familyPin?.Focus, familyPin?.ConfirmationId) }, position,
                 ChildRoadmapItemSource.Manual, null, MoveExisting: true, StageNumber: stageNumber),
                 cancellationToken)).Single();
 
@@ -161,6 +177,114 @@ public partial class ChildRoadmapService : IChildRoadmapService
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
         }
+    }
+
+    private sealed record FamilyPin(int ConfirmationId, ListeningInteractionType Focus);
+
+    /// <summary>
+    /// Truyện tự viết vào lộ trình: cần xác nhận gia đình còn hiệu lực cho đúng bé, gói hợp lệ, và có ít nhất một
+    /// tương tác đúng tuổi bé thuộc kỹ năng của chặng (không xác định được kỹ năng thì chỉ cần có tương tác đúng tuổi).
+    /// </summary>
+    private async Task<(FamilyPin? Pin, string? SkipCode)> CheckFamilyStoryAsync(
+        ChildProfile child, Story story, RoadmapInsertPosition position, int? stageNumber, CancellationToken cancellationToken)
+    {
+        var childId = child.Id;
+        var storyId = story.Id;
+        var grants = await _unitOfWork.Repository<ParentStoryOperation>().FindAsync(
+            grant => grant.Kind == "FamilyConfirmation" && grant.ChildProfileId == childId
+                     && grant.StoryId == storyId && grant.RevokedAt == null && !grant.IsDeleted,
+            cancellationToken: cancellationToken);
+        var failure = ChildRoadmapSkipCodes.FamilyConfirmationRequired;
+        if (grants.Count == 0)
+        {
+            return (null, failure);
+        }
+
+        var codes = await StageSkillCodesAsync(childId, position, stageNumber, cancellationToken);
+        var reader = new ParentStoryPackageReader(_unitOfWork, _guard);
+        foreach (var grant in grants.OrderByDescending(grant => grant.Id))
+        {
+            ParentStoryPackage package;
+            try
+            {
+                package = (await reader.AuthorizeAsync(childId, grant.Id, cancellationToken)).Package;
+            }
+            catch (AppException)
+            {
+                continue;
+            }
+
+            var manifest = JsonSerializer.Deserialize<ParentPackageManifest>(package.ManifestJson, ParentPackageContext.Json);
+            var listeningIds = (manifest?.ListeningIds ?? []).ToList();
+            var age = child.Age;
+            var interactions = listeningIds.Count == 0 || age == null ? [] : await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
+                x => listeningIds.Contains(x.Id) && x.TargetAge == age && x.StorySceneId != null
+                     && x.Type != ListeningInteractionType.ReadAloud && !x.IsDeleted,
+                cancellationToken: cancellationToken);
+            var types = interactions.Select(x => x.Type).Distinct().OrderBy(type => (int)type).ToList();
+            if (types.Count == 0)
+            {
+                failure = ChildRoadmapSkipCodes.FamilyStoryNoInteraction;
+                continue;
+            }
+
+            if (codes.Count > 0)
+            {
+                var allowed = RoadmapSkillCatalog.TypesFor(codes);
+                types = types.Where(allowed.Contains).ToList();
+                if (types.Count == 0)
+                {
+                    failure = ChildRoadmapSkipCodes.FamilyStorySkillMismatch;
+                    continue;
+                }
+            }
+
+            return (new FamilyPin(grant.Id, types[0]), null);
+        }
+
+        return (null, failure);
+    }
+
+    /// <summary>Mã kỹ năng của chặng đang thêm vào (theo bộ mẫu của các truyện cùng chặng); chặng mới thì theo các bộ bé đang học.</summary>
+    private async Task<List<string>> StageSkillCodesAsync(
+        int childId, RoadmapInsertPosition position, int? stageNumber, CancellationToken cancellationToken)
+    {
+        var roadmapIds = new List<int>();
+        if (position == RoadmapInsertPosition.Stage && stageNumber is int stage)
+        {
+            var items = await _unitOfWork.Repository<ChildRoadmapItem>().FindAsync(
+                item => item.ChildProfileId == childId && item.Position == stage && item.EnrollmentId != null
+                        && (item.Status == ChildRoadmapItemStatus.Waiting || item.Status == ChildRoadmapItemStatus.Open
+                            || item.Status == ChildRoadmapItemStatus.Completed),
+                cancellationToken: cancellationToken);
+            var enrollmentIds = items.Select(item => item.EnrollmentId!.Value).Distinct().ToList();
+            if (enrollmentIds.Count > 0)
+            {
+                roadmapIds = (await _unitOfWork.Repository<ChildRoadmapEnrollment>().FindAsync(
+                    enrollment => enrollmentIds.Contains(enrollment.Id), cancellationToken: cancellationToken))
+                    .Select(enrollment => enrollment.ReadingRoadmapId).Distinct().ToList();
+            }
+        }
+
+        if (roadmapIds.Count == 0)
+        {
+            roadmapIds = (await _unitOfWork.Repository<ChildRoadmapEnrollment>().FindAsync(
+                enrollment => enrollment.ChildProfileId == childId
+                              && (enrollment.Status == ChildRoadmapEnrollmentStatus.NotStarted
+                                  || enrollment.Status == ChildRoadmapEnrollmentStatus.InProgress),
+                cancellationToken: cancellationToken))
+                .Select(enrollment => enrollment.ReadingRoadmapId).Distinct().ToList();
+        }
+
+        if (roadmapIds.Count == 0)
+        {
+            return [];
+        }
+
+        return (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(
+                skill => roadmapIds.Contains(skill.ReadingRoadmapId) && !skill.IsDeleted,
+                cancellationToken: cancellationToken))
+            .Select(skill => skill.SkillCode).Distinct().ToList();
     }
 
     private Task<bool> CanAssignAsync(int childId, int actorUserId, CancellationToken cancellationToken) =>
@@ -299,6 +423,9 @@ public partial class ChildRoadmapService : IChildRoadmapService
         ChildRoadmapSkipCodes.TooLong => "Truyện dài hơn mức cho phép của bé này.",
         ChildRoadmapSkipCodes.StoryUnavailable => "Truyện hiện không còn đọc được.",
         ChildRoadmapSkipCodes.AlreadyInRoadmap => "Truyện đã có trong lộ trình của con.",
+        ChildRoadmapSkipCodes.FamilyConfirmationRequired => "Truyện tự viết cần được xác nhận gia đình cho đúng bé này trước (bước Chuẩn bị và giao).",
+        ChildRoadmapSkipCodes.FamilyStoryNoInteraction => "Truyện tự viết chưa có tương tác nào đúng tuổi của bé nên chưa thêm vào lộ trình.",
+        ChildRoadmapSkipCodes.FamilyStorySkillMismatch => "Truyện tự viết không có tương tác thuộc kỹ năng của chặng này.",
         _ => "Không thêm được truyện cho bé này."
     };
 

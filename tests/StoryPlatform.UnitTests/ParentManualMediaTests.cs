@@ -69,6 +69,34 @@ public sealed class ParentManualMediaTests
     }
 
     [Fact]
+    public async Task MediaContextKeepsOutlineFromAncestorVersionWhenLaterSaveHasNoReferences()
+    {
+        var (store, parent, _, _) = Setup();
+        var content = await Content(parent);
+        var current = store.Items<StoryVersion>().Single(x => x.Id == content.VersionId);
+        var ancestor = new StoryVersion { Id = 9001, StoryId = current.StoryId, VersionNo = 0, Title = "Cũ", Content = "Cũ" };
+        ancestor.AuthoringMetadata.AssistanceProvenanceJson = System.Text.Json.JsonSerializer.Serialize(
+            new StoryPlatform.Application.Features.CreatorAssistance.DTOs.AssistanceProvenance(1,
+                [new(77, 0, "SectionDraftUsed", "h", null, "p", "m", "outline-expansion-v1", "OutlineExpansion")], null, null),
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        store.Items<StoryVersion>().Add(ancestor);
+        current.BaseVersionId = ancestor.Id;
+        store.Items<ParentOutlineExpansion>().Add(new ParentOutlineExpansion
+        {
+            Id = 77, StoryId = current.StoryId, OwnerUserId = 1, Status = "Ready", ResultJson = "{}",
+            OutlineJson = """{"sections":[{"supportGroup":"starting_point","title":"A","lines":[{"key":"person","label":"Nhân vật","value":"Tho Bong"}]},{"supportGroup":"ending","title":"B","lines":[{"key":"end","label":"Kết","value":"Tim duoc bong"}]}]}"""
+        });
+        await parent.GenerateMediaAsync(1, content.StoryId, new ParentMediaGenerateRequest
+        {
+            OperationId = "generate-outline", RevisionToken = content.Revision,
+            BaseVersionId = content.VersionId, ContentConfirmationId = content.ConfirmationId
+        }, default);
+        var context = store.Items<MediaContext>().Single().ContextJson;
+        Assert.Contains("Tho Bong", context);
+        Assert.Contains("Tim duoc bong", context);
+    }
+
+    [Fact]
     public async Task ParentManualOptInUsesSharedWorkerAndChildOnlyReadsConfirmedGrantedPackage()
     {
         var (store, parent, media, _) = Setup();
@@ -164,6 +192,39 @@ public sealed class ParentManualMediaTests
         store.Items<SafetyPolicy>().Single().MaxStoryLength = 4000;
         await Assert.ThrowsAnyAsync<Exception>(() => media.ConfirmAsync(1, content.StoryId, new(content.VersionId, 1)));
         Assert.Null(store.Items<StoryVersion>().Single().MediaState.MediaConfirmedAt);
+    }
+
+    [Fact]
+    public async Task RetryAfterChildSettingsChangeNeedsContentReconfirmationThenRefreshesMediaContext()
+    {
+        var (store, parent, media, _) = Setup();
+        var content = await Content(parent);
+        await parent.GenerateMediaAsync(1, content.StoryId, new ParentMediaGenerateRequest
+        {
+            OperationId = "generate", RevisionToken = content.Revision,
+            BaseVersionId = content.VersionId, ContentConfirmationId = content.ConfirmationId
+        }, default);
+        var job = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        job.Status = GenerationJobStatus.Failed;
+        job.ErrorCode = "MEDIA_GENERATION_FAILED";
+        var oldContext = store.Items<MediaContext>().Single().ContextJson;
+        // Thiết lập của bé đổi thật sau khi bắt đầu tạo media.
+        store.Items<SafetyPolicy>().Single().MaxStoryLength++;
+        // Chưa xác nhận lại nội dung theo thiết lập mới: vẫn bị chặn, bối cảnh media giữ nguyên.
+        var blocked = await Assert.ThrowsAsync<StoryPlatform.Application.Features.CreatorAssistance.AssistanceException>(() => media.RetryAsync(1, content.StoryId));
+        Assert.Equal("AUDIENCE_CONTEXT_STALE", blocked.Code);
+        Assert.Equal(oldContext, store.Items<MediaContext>().Single().ContextJson);
+        Assert.Equal(GenerationJobStatus.Failed, job.Status);
+        // Phụ huynh kiểm tra và xác nhận lại theo thiết lập mới.
+        var check = await parent.CheckAsync(1, content.StoryId, new() { OperationId = "check-2", BaseVersionId = content.VersionId, RevisionToken = content.Revision }, default);
+        await parent.ConfirmContentAsync(1, content.StoryId, new()
+        {
+            OperationId = "content-confirm-2", BaseVersionId = content.VersionId, RevisionToken = content.Revision,
+            CheckId = check.CheckId, Checklist = new(true, true, true, true)
+        }, default);
+        await media.RetryAsync(1, content.StoryId);
+        Assert.NotEqual(oldContext, store.Items<MediaContext>().Single().ContextJson);
+        Assert.Equal(GenerationJobStatus.Pending, store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateMediaPackage).Status);
     }
 
     [Fact]

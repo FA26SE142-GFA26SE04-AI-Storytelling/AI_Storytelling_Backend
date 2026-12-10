@@ -163,6 +163,61 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
     }
 
     [PostgresFact]
+    public async Task Migration_CreativePlanLimitAndFund_UpdatesOnlyOldDefaults()
+    {
+        const string previous = "20261202080340_AddLibraryLimitRuleToPaymentTransactions";
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(previous);
+
+        Assert.Null(await db.Database.SqlQuery<int?>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
+            """).SingleAsync());
+        Assert.Equal(10, await db.Database.SqlQuery<int>($"""
+            SELECT "CreativeFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+
+        await migrator.MigrateAsync("ApplyCreativePlanLibraryLimitAndFund");
+
+        Assert.Equal(100, await db.Database.SqlQuery<int>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
+            """).SingleAsync());
+        Assert.Equal(20, await db.Database.SqlQuery<int>($"""
+            SELECT "CreativeFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+        Assert.Equal(60, await db.Database.SqlQuery<int>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = 2
+            """).SingleAsync());
+        Assert.Equal(30, await db.Database.SqlQuery<int>($"""
+            SELECT "ReadingFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
+    public async Task Migration_CreativePlanLimitAndFund_KeepsAdminValues()
+    {
+        const string previous = "20261202080340_AddLibraryLimitRuleToPaymentTransactions";
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(previous);
+
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE subscription_plans SET "WeeklyNewLibraryStories" = 80 WHERE "Id" = {CreativePlanId};
+            UPDATE plan_settings SET "CreativeFundPercent" = 15 WHERE "Id" = 1;
+            """);
+        await migrator.MigrateAsync("ApplyCreativePlanLibraryLimitAndFund");
+
+        Assert.Equal(80, await db.Database.SqlQuery<int>($"""
+            SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
+            """).SingleAsync());
+        Assert.Equal(15, await db.Database.SqlQuery<int>($"""
+            SELECT "CreativeFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
     public async Task WebhookAndMarkPaidRacingOnOneTransaction_ApplyThePlanOnce()
     {
         await using var database = await fixture.CreateDatabaseAsync();
@@ -413,6 +468,20 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                     PlanId = CreativePlanId, PayerUserId = database.ParentUserId, TransactionCode = "SEPAYPGREV00004",
                     Amount = 99000, Status = PaymentStatus.MismatchAmount, ExpiresAt = DateTime.UtcNow.AddMinutes(15)
                 });
+            await seed.SaveChangesAsync();
+            var readingPayment = await seed.PaymentTransactions.SingleAsync(payment => payment.TransactionCode == "SEPAYPGREV00001");
+            var creativePayment = await seed.PaymentTransactions.SingleAsync(payment => payment.TransactionCode == "SEPAYPGREV00002");
+            seed.UserSubscriptions.AddRange(
+                new UserSubscription
+                {
+                    UserId = database.ParentUserId, PlanId = 2, PaymentId = readingPayment.Id,
+                    Status = SubscriptionStatus.Active, StartAt = today, EndAt = today.AddDays(1)
+                },
+                new UserSubscription
+                {
+                    UserId = database.ParentUserId, PlanId = CreativePlanId, PaymentId = creativePayment.Id,
+                    Status = SubscriptionStatus.Active, StartAt = today, EndAt = today.AddDays(1)
+                });
             var lot = new CreditLot { UserId = database.ParentUserId, Source = CreditSource.Cycle, Total = 4, Remaining = 3 };
             seed.CreditLots.Add(lot);
             await seed.SaveChangesAsync();
@@ -478,7 +547,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                 new UserSubscription
                 {
                     UserId = database.ParentUserId, PlanId = CreativePlanId, Status = SubscriptionStatus.Active,
-                    StartAt = now.AddDays(-1), EndAt = now.AddDays(29), PaymentId = payment.Id
+                    StartAt = now.Date.AddDays(-1), EndAt = now.Date.AddDays(1), PaymentId = payment.Id
                 });
             await seed.SaveChangesAsync();
             seed.AddRange(
@@ -501,7 +570,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
 
         var row = Assert.Single(reading.Stories);
         Assert.Equal((1, 1, 1, 1, 1m), (row.Views, row.Favorites, row.CompletedReadings, row.ValidReads, row.CompletionRate));
-        Assert.Equal((10000L, 1, 1, 10000L), (revenue.CreatorFundVnd, revenue.TotalValidReadsAllCreators, revenue.MyValidReads, revenue.EstimatedEarningsVnd));
+        Assert.Equal((1, 10000L), (revenue.MyValidReads, revenue.EstimatedEarningsVnd));
     }
 
     [PostgresFact]

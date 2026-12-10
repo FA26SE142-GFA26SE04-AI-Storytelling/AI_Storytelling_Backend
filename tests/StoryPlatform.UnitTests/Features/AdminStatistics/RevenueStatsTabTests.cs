@@ -52,8 +52,18 @@ public class RevenueStatsTabTests
     public async Task DefaultFilters_MatchLegacyRevenueStatistics()
     {
         Transaction(2, From.AddDays(-40));
-        Transaction(2, MidPeriod);
-        Transaction(3, MidPeriod, payer: 2);
+        var reading = Transaction(2, MidPeriod);
+        var creative = Transaction(3, MidPeriod, payer: 2);
+        _store.Seed(new UserSubscription
+        {
+            UserId = reading.PayerUserId, PlanId = reading.PlanId, PaymentId = reading.Id,
+            Status = SubscriptionStatus.Active, StartAt = From, EndAt = To.AddDays(1)
+        });
+        _store.Seed(new UserSubscription
+        {
+            UserId = creative.PayerUserId, PlanId = creative.PlanId, PaymentId = creative.Id,
+            Status = SubscriptionStatus.Active, StartAt = From, EndAt = To.AddDays(1)
+        });
         Transaction(4, To.AddHours(23), payer: 3);
         Transaction(3, MidPeriod, status: PaymentStatus.Pending);
         Transaction(3, To.AddDays(1), payer: 2);
@@ -80,6 +90,75 @@ public class RevenueStatsTabTests
 
         Assert.Equal(99000m, result.Summary["revenue"].Value);
         Assert.Equal(1m, result.Summary["paidTransactions"].Value);
+    }
+
+    [Fact]
+    public async Task CreatorFund_FollowsCycleDays()
+    {
+        var paidAt = new DateTime(2026, 11, 25);
+        var payment = Transaction(2, paidAt);
+        _store.Seed(new UserSubscription
+        {
+            UserId = payment.PayerUserId, PlanId = payment.PlanId, PaymentId = payment.Id,
+            StartAt = paidAt, EndAt = new DateTime(2026, 12, 25)
+        });
+        var query = new RevenueStatsQuery
+        {
+            From = new DateTime(2026, 12, 1), To = new DateTime(2026, 12, 31), Compare = true
+        };
+
+        var result = await _sut.GetRevenueAsync(query);
+
+        Assert.Equal(11760m, result.Summary["creatorFund"].Value);
+        Assert.Equal(2940m, result.Summary["creatorFund"].Previous);
+    }
+
+    [Fact]
+    public async Task CreatorFund_MatchesRevenueStatisticsService()
+    {
+        SeedCyclePayment(2, new DateTime(2026, 11, 25), new DateTime(2026, 12, 25), 1);
+        SeedCyclePayment(3, new DateTime(2026, 11, 10), new DateTime(2026, 12, 10), 2);
+        SeedCyclePayment(2, new DateTime(2026, 12, 5), new DateTime(2027, 1, 5), 3);
+        var from = new DateTime(2026, 12, 1);
+        var to = new DateTime(2026, 12, 31);
+
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery { From = from, To = to });
+        var revenue = await new RevenueStatisticsService(_store).GetAsync(from, to);
+
+        Assert.Equal(27533, result.Summary["creatorFund"].Value);
+        Assert.Equal(revenue.CreatorFundVnd, result.Summary["creatorFund"].Value);
+    }
+
+    [Fact]
+    public async Task CreatorFund_RespectsPlanTypeFilter()
+    {
+        SeedCyclePayment(2, new DateTime(2026, 11, 25), new DateTime(2026, 12, 25), 1);
+        SeedCyclePayment(3, new DateTime(2026, 11, 10), new DateTime(2026, 12, 10), 2);
+        SeedCyclePayment(2, new DateTime(2026, 12, 5), new DateTime(2027, 1, 5), 3);
+        var from = new DateTime(2026, 12, 1);
+        var to = new DateTime(2026, 12, 31);
+
+        var creative = await _sut.GetRevenueAsync(new RevenueStatsQuery
+        {
+            From = from, To = to, PlanTypes = [PlanType.Creative]
+        });
+        var addOn = await _sut.GetRevenueAsync(new RevenueStatsQuery
+        {
+            From = from, To = to, PlanTypes = [PlanType.AddOn]
+        });
+
+        Assert.Equal(2970m, creative.Summary["creatorFund"].Value);
+        Assert.Equal(0m, addOn.Summary["creatorFund"].Value);
+    }
+
+    private void SeedCyclePayment(int planId, DateTime startAt, DateTime endAt, int payer)
+    {
+        var payment = Transaction(planId, startAt, payer);
+        _store.Seed(new UserSubscription
+        {
+            UserId = payment.PayerUserId, PlanId = payment.PlanId, PaymentId = payment.Id,
+            StartAt = startAt, EndAt = endAt
+        });
     }
 
     [Fact]

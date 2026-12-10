@@ -73,11 +73,21 @@ public sealed class StoryCoverService : IStoryCoverService
             x => x.StoryId == story.Id && x.IsCurrent, cancellationToken: ct)).FirstOrDefault()
             ?? throw new NotFoundException("Current story version", story.Id);
         var asset = await _unitOfWork.Repository<MediaAsset>().FirstOrDefaultAsync(
-            x => x.Id == assetId && x.StoryVersionId == version.Id && x.ParentStoryPackageId == null
+            x => x.Id == assetId && x.StoryVersionId == version.Id
                  && x.IsCurrent && x.Type == MediaType.Illustration && x.Status == MediaStatus.Ready
                  && x.IllustrationBeatId != null && x.Url != null,
             cancellationToken: ct)
             ?? throw new BadRequestException("Ảnh này không thuộc truyện hoặc chưa sẵn sàng để làm ảnh bìa.");
+        // Truyện phụ huynh tự viết chỉ có tranh trong gói của từng bé: nhận tranh của gói còn dùng được thuộc đúng truyện và phiên bản hiện tại.
+        if (asset.ParentStoryPackageId is { } packageId)
+        {
+            var package = await _unitOfWork.Repository<ParentStoryPackage>().FirstOrDefaultAsync(
+                p => p.Id == packageId && p.StoryId == story.Id && p.StoryVersionId == version.Id
+                     && p.Status != "Stale" && p.Status != "Cancelled",
+                cancellationToken: ct);
+            if (package is null)
+                throw new BadRequestException("Ảnh này không thuộc truyện hoặc chưa sẵn sàng để làm ảnh bìa.");
+        }
 
         if (request.X is null && request.Y is null && request.W is null && request.H is null)
             return StoryCover.Build(asset.Id);

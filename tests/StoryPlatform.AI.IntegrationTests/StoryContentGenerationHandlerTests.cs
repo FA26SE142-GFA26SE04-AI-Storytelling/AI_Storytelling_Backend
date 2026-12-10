@@ -43,6 +43,26 @@ public sealed class StoryContentGenerationHandlerTests
         }
     }
 
+    [Fact]
+    public async Task Dialogue_instruction_is_shared_by_generation_and_refinement()
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"Start","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        var generated = await new GenerateStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(ValidRequest());
+        var first = llm.LastPrompt;
+        await new RefineStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(new()
+        {
+            RequestId = "dialogue", Story = generated.Story, AgeBand = "6-8", Language = "vi",
+            TargetLength = 900, Reasons = ["Readability"]
+        });
+        foreach (var prompt in new[] { first, llm.LastPrompt })
+        {
+            Assert.Contains("direct dialogue inside double quotation marks", prompt);
+            Assert.Contains("never turn them into reported speech", prompt);
+        }
+    }
+
     [Theory]
     [InlineData("none", 100)]
     [InlineData("low", 90)]

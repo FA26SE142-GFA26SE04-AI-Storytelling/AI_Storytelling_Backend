@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.CreatorStatistics.Interfaces;
 using StoryPlatform.Application.Features.CreatorTiers.DTOs;
 using StoryPlatform.Application.Features.CreatorTiers.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -162,6 +163,85 @@ public class CreatorTierService : ICreatorTierService, IStoryArchiveHandler
         return await GetOverviewAsync(creator.Id, cancellationToken);
     }
 
+    public async Task<CreatorTierOverviewDto> ReevaluateAsync(
+        int adminUserId, int creatorUserId, CancellationToken cancellationToken = default)
+    {
+        var admin = await _accessPolicy.EnsureAsync(
+            adminUserId, Permissions.Admin.CreatorTierManage,
+            deniedMessage: "Chỉ quản trị viên đang hoạt động mới xét lại được cấp nhà sáng tạo đối tác.",
+            cancellationToken: cancellationToken);
+        var creator = await RequireCreatorAsync(creatorUserId, cancellationToken);
+        if (creator.Status != AccountStatus.Active)
+        {
+            throw new ConflictException("Chỉ xét lại được nhà sáng tạo đang hoạt động.");
+        }
+
+        var now = DateTime.UtcNow;
+        var month = VietnamTime.StartOfMonthUtc(now);
+        var beforeTier = creator.CreatorTier;
+        CreatorTierEvaluation? previousEvaluation = null;
+
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await _unitOfWork.AcquireTransactionLockAsync(creatorUserId, cancellationToken);
+
+            var evaluations = _unitOfWork.Repository<CreatorTierEvaluation>();
+            previousEvaluation = await evaluations.FirstOrDefaultAsync(
+                item => item.CreatorUserId == creatorUserId && item.PeriodMonth == month,
+                cancellationToken: cancellationToken);
+            if (previousEvaluation != null)
+            {
+                previousEvaluation.IsDeleted = true;
+                previousEvaluation.UpdatedAt = now;
+                evaluations.Update(previousEvaluation);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+            }
+
+            await EvaluateCreatorsAsync([creatorUserId], now, ownTransaction: false, cancellationToken);
+            var currentEvaluation = await evaluations.FirstOrDefaultAsync(
+                item => item.CreatorUserId == creatorUserId && item.PeriodMonth == month,
+                cancellationToken: cancellationToken)
+                ?? throw new InvalidOperationException("Không tìm thấy kết quả xét cấp vừa tạo.");
+
+            await _auditLogWriter.LogAsync(
+                admin.Id, "CreatorPartnerReevaluated", nameof(UserAccount), creatorUserId,
+                beforeState: new
+                {
+                    periodMonth = month,
+                    previousEvaluation = previousEvaluation == null ? null : new
+                    {
+                        eligible = previousEvaluation.Eligible,
+                        tierBefore = previousEvaluation.TierBefore.ToString(),
+                        tierAfter = previousEvaluation.TierAfter.ToString(),
+                        publishedStories = previousEvaluation.PublishedStories,
+                        completionRate = previousEvaluation.CompletionRate,
+                        validReads = previousEvaluation.ValidReads,
+                        violationRemovals = previousEvaluation.ViolationRemovals
+                    },
+                    tier = beforeTier.ToString()
+                },
+                afterState: new
+                {
+                    periodMonth = month,
+                    eligible = currentEvaluation.Eligible,
+                    tierAfter = currentEvaluation.TierAfter.ToString(),
+                    tier = creator.CreatorTier.ToString()
+                },
+                cancellationToken: cancellationToken);
+
+            await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            _unitOfWork.DiscardTrackedChanges();
+            throw;
+        }
+
+        return await GetOverviewAsync(creatorUserId, cancellationToken);
+    }
+
     /// <summary>Truyện công khai của Creator đối tác bị gỡ vì vi phạm (mọi lý do trừ SupervisorPreference): mất cấp ngay.</summary>
     public async Task HandleAsync(StoryArchiveContext context, CancellationToken cancellationToken = default)
     {
@@ -176,8 +256,34 @@ public class CreatorTierService : ICreatorTierService, IStoryArchiveHandler
             return;
         }
 
-        await DemoteAsync(author, context.ActorUserId, "CreatorPartnerLostByViolation",
-            $"{context.Reason}: storyId {context.Story.Id}", cancellationToken);
+        var settingsProvider = _services.GetService<IPlanSettingsProvider>();
+        var settings = settingsProvider is null
+            ? new PlanSettings()
+            : await settingsProvider.GetAsync(cancellationToken);
+        var today = DateTime.SpecifyKind(context.Now.Date, DateTimeKind.Utc);
+        var windowStart = today.AddDays(-settings.PartnerWindowDays);
+        var windowEnd = today.AddDays(1);
+        var priorRemovals = await _unitOfWork.Repository<Story>().CountAsync(
+            story => story.AuthorUserId == author.Id && story.Id != context.Story.Id
+                     && story.ArchivedAt >= windowStart && story.ArchivedAt < windowEnd
+                     && story.ArchivedReason != null && story.ArchivedReason != ArchivedReason.SupervisorPreference,
+            cancellationToken);
+        var violationRemovals = priorRemovals + 1;
+        if (violationRemovals > settings.PartnerMaxViolationRemovals)
+        {
+            await DemoteAsync(author, context.ActorUserId, "CreatorPartnerLostByViolation",
+                $"{context.Reason}: storyId {context.Story.Id}", cancellationToken);
+            return;
+        }
+
+        await _auditLogWriter.LogAsync(context.ActorUserId, "CreatorPartnerViolationWithinLimit", nameof(UserAccount), author.Id,
+            null, new
+            {
+                storyId = context.Story.Id,
+                reason = context.Reason.ToString(),
+                violationRemovals,
+                limit = settings.PartnerMaxViolationRemovals
+            }, cancellationToken);
     }
 
     /// <summary>

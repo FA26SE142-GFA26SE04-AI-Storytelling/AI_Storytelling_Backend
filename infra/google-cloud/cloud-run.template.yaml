@@ -14,7 +14,7 @@ spec:
         run.googleapis.com/startup-cpu-boost: 'true'
     spec:
       serviceAccountName: ${RUNTIME_SERVICE_ACCOUNT}
-      containerConcurrency: 4
+      containerConcurrency: 16
       timeoutSeconds: 300
       containers:
         - image: ${IMAGE_DIGEST}

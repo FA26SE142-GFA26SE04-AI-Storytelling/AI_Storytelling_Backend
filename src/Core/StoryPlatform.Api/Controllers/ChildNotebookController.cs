@@ -10,7 +10,7 @@ using StoryPlatform.Application.Features.ChildProfiles.Safety;
 
 namespace StoryPlatform.Api.Controllers;
 
-/// <summary>Sổ tay của em (từ đã lưu), phía trẻ.</summary>
+/// <summary>Sổ tay của bé (từ đã lưu), phía trẻ.</summary>
 [ApiController]
 [Authorize(Policy = ServiceExtensions.ChildSessionPolicy)]
 [RequireChildFeature(ChildFeatures.Notebook)]

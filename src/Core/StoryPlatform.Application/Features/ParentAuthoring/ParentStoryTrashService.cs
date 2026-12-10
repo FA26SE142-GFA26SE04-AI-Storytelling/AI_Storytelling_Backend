@@ -59,10 +59,17 @@ public sealed class ParentStoryTrashService(
         {
             if (story.IsDeleted)
                 throw new ConflictException("STORY_IN_TRASH", "STORY_IN_TRASH");
-            if (story.IsPublished || story.Status == StoryStatus.MediaProcessing ||
-                await CreatorStoryTrashPolicy.HasActiveWorkOrOpenRecordsAsync(uow, storyId, ct) ||
-                await uow.Repository<ParentStoryPackage>().ExistsAsync(p => p.StoryId == storyId &&
+            // Mỗi lý do chặn có mã riêng để phụ huynh biết vì sao chưa bỏ được truyện.
+            if (story.IsPublished)
+                throw new ConflictException("PARENT_TRASH_PUBLISHED", "PARENT_TRASH_PUBLISHED");
+            if (await uow.Repository<ParentStoryPackage>().ExistsAsync(p => p.StoryId == storyId &&
                     (p.Status == "PendingCheck" || p.Status == "Checking" || p.Status == "Generating"), ct))
+                throw new ConflictException("PARENT_TRASH_PACKAGE_RUNNING", "PARENT_TRASH_PACKAGE_RUNNING");
+            // Trạng thái MediaProcessing có thể còn sót lại dù không còn việc nào chạy (job đã xong/lỗi): chỉ chặn khi thật sự còn việc đang chạy.
+            var hasActiveWork = await CreatorStoryTrashPolicy.HasActiveWorkOrOpenRecordsAsync(uow, storyId, ct);
+            if (hasActiveWork && story.Status == StoryStatus.MediaProcessing)
+                throw new ConflictException("PARENT_TRASH_MEDIA_PROCESSING", "PARENT_TRASH_MEDIA_PROCESSING");
+            if (hasActiveWork)
                 throw new ConflictException("PARENT_TRASH_NOT_ELIGIBLE", "PARENT_TRASH_NOT_ELIGIBLE");
             if (!confirm && await IsUsedByChildAsync(storyId, ct))
                 throw new ConflictException("STORY_USED_BY_CHILD", "STORY_USED_BY_CHILD");

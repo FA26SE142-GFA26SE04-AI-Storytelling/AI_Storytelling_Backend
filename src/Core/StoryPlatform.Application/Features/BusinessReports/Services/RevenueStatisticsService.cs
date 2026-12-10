@@ -10,7 +10,7 @@ namespace StoryPlatform.Application.Features.BusinessReports.Services;
 
 public class RevenueStatisticsService : IRevenueStatisticsService
 {
-    // Tỷ lệ quỹ Creator theo bản chốt gói dịch vụ; Admin cấu hình được ở F-17 (chưa làm).
+    // Tỷ lệ quỹ Creator được phân bổ theo thời gian chu kỳ gói; Admin có thể cấu hình tỷ lệ.
 
     // Luôn hiện đủ các loại gói đang bán, kể cả khi kỳ không có giao dịch.
     private static readonly PlanType[] ReportedPlanTypes =
@@ -31,6 +31,8 @@ public class RevenueStatisticsService : IRevenueStatisticsService
     {
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
         var settings = _planSettings == null ? new PlanSettings() : await _planSettings.GetAsync(cancellationToken);
+        var plans = (await _unitOfWork.Repository<SubscriptionPlan>().GetAllAsync(cancellationToken))
+            .ToDictionary(plan => plan.Id);
 
         var transactions = _unitOfWork.Repository<PaymentTransaction>();
         // Doanh thu: chỉ giao dịch Paid, theo PaidAt, dùng số tiền lưu trên giao dịch.
@@ -40,9 +42,6 @@ public class RevenueStatisticsService : IRevenueStatisticsService
         var unpaidCreated = await transactions.FindAsync(
             item => item.Status != PaymentStatus.Paid && item.CreatedAt >= from && item.CreatedAt < toExclusive,
             cancellationToken: cancellationToken);
-        var plans = (await _unitOfWork.Repository<SubscriptionPlan>().GetAllAsync(cancellationToken))
-            .ToDictionary(plan => plan.Id);
-
         var byPlan = paid
             .GroupBy(item => item.PlanId)
             .Select(group =>
@@ -70,8 +69,6 @@ public class RevenueStatisticsService : IRevenueStatisticsService
                 RevenueVnd = byPlan.Where(row => row.PlanType == type).Sum(row => row.RevenueVnd)
             })
             .ToList();
-        long RevenueOf(PlanType type) => byPlanType.Single(row => row.PlanType == type.ToString()).RevenueVnd;
-
         // Người mua là phụ huynh: giao dịch của gói dành cho phụ huynh (Gói Creator do Creator mua nên không tính).
         // Mua lại: người mua trong kỳ mà tính đến cuối kỳ đã có từ 2 giao dịch Paid như vậy.
         bool BoughtByParent(PaymentTransaction item) =>
@@ -102,6 +99,8 @@ public class RevenueStatisticsService : IRevenueStatisticsService
                      && usage.CreatedAt >= from && usage.CreatedAt < toExclusive,
             cancellationToken: cancellationToken);
 
+        var creatorFund = await CalculateCreatorFundAsync(settings, plans, from, toExclusive, cancellationToken);
+
         return new RevenueStatisticsDto
         {
             PeriodStart = from,
@@ -130,10 +129,52 @@ public class RevenueStatisticsService : IRevenueStatisticsService
             CreditsUsed = usages.Sum(usage => usage.Amount),
             ReadingFundRate = settings.ReadingFundPercent / 100m,
             CreativeFundRate = settings.CreativeFundPercent / 100m,
-            // Add-on và gói khác không vào quỹ. Làm tròn xuống đến đồng.
-            CreatorFundVnd =
-                (RevenueOf(PlanType.Reading) * settings.ReadingFundPercent + RevenueOf(PlanType.Creative) * settings.CreativeFundPercent) / 100
+            // Chỉ CreatorFundVnd dùng thời gian chu kỳ; các chỉ số doanh thu ở trên vẫn theo PaidAt.
+            CreatorFundVnd = creatorFund
         };
+    }
+
+    private async Task<long> CalculateCreatorFundAsync(
+        PlanSettings settings, IReadOnlyDictionary<int, SubscriptionPlan> plans,
+        DateTime from, DateTime toExclusive, CancellationToken cancellationToken)
+    {
+        var lastDay = toExclusive.AddDays(-1);
+        var periods = (await _unitOfWork.Repository<CreatorEarningPeriod>().FindAsync(
+            period => period.PeriodStart <= lastDay && period.PeriodEnd >= from,
+            cancellationToken: cancellationToken)).OrderBy(period => period.PeriodStart).ToList();
+        if (periods.Count == 0)
+        {
+            return await CreatorFundCalculator.CalculateAsync(
+                _unitOfWork, settings, plans, from, toExclusive, includePlan: null, cancellationToken);
+        }
+
+        long total = 0;
+        var cursor = from;
+        foreach (var period in periods)
+        {
+            var overlapStart = period.PeriodStart > from ? period.PeriodStart : from;
+            var overlapEnd = period.PeriodEnd < lastDay ? period.PeriodEnd : lastDay;
+            if (cursor < overlapStart)
+            {
+                total += await CreatorFundCalculator.CalculateAsync(
+                    _unitOfWork, settings, plans, cursor, overlapStart, includePlan: null, cancellationToken);
+            }
+
+            var overlapDays = (overlapEnd - overlapStart).Days + 1;
+            var periodDays = (period.PeriodEnd - period.PeriodStart).Days + 1;
+            total += overlapDays == periodDays
+                ? period.CreatorFundVnd
+                : (long)((decimal)period.CreatorFundVnd * overlapDays / periodDays);
+            cursor = overlapEnd.AddDays(1);
+        }
+
+        if (cursor < toExclusive)
+        {
+            total += await CreatorFundCalculator.CalculateAsync(
+                _unitOfWork, settings, plans, cursor, toExclusive, includePlan: null, cancellationToken);
+        }
+
+        return total;
     }
 }
 

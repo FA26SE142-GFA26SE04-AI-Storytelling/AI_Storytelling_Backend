@@ -7,6 +7,8 @@ public sealed class AIStoryInputContextDto
     public int ChildProfileId { get; init; }
     public string ChildNickname { get; init; } = string.Empty;
     public string AgeBand { get; init; } = string.Empty;
+    /// <summary>Tuổi chính xác của bé (theo hồ sơ); null khi hồ sơ chưa có ngày sinh.</summary>
+    public int? Age { get; init; }
     public int ReadingLevel { get; init; }
     public string DefaultVocabularyLevel { get; init; } = string.Empty;
     public IReadOnlyList<string> AvailableVocabularyLevels { get; init; } = [];
@@ -81,10 +83,6 @@ public sealed class SubmitAIStoryInputRequestDto : AIStoryCreativeInputDto
     [Range(1, int.MaxValue)]
     public int? SourceStoryId { get; init; }
 
-    /// <summary>Server-only provenance from the Parent wish workflow; never accepted from JSON.</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public int? SourceWishId { get; init; }
-
     [Required, StringLength(100, MinimumLength = 8)]
     public string IdempotencyKey { get; init; } = string.Empty;
 }
@@ -126,6 +124,19 @@ public sealed class RetryAIStoryInputRequestDto : AIStoryCreativeInputDto
 
 public sealed record CreatorSavedStoryInputDto(
     string Topic, string Lesson, string? Genre, IReadOnlyList<string> Characters, string? Setting);
+
+/// <summary>Các trường ý tưởng cần để cảnh báo sớm; không bắt buộc trường nào vì người dùng có thể đang nhập dở.</summary>
+public sealed class AIStoryInputWarningsRequestDto
+{
+    [StringLength(5000)]
+    public string? Topic { get; init; }
+    [RegularExpression("^(specified|ai_suggested)$")]
+    public string? CharacterMode { get; init; }
+    public IReadOnlyList<string>? Characters { get; init; }
+    public string? OutputMode { get; init; }
+}
+
+public sealed record AIStoryInputWarningDto(string Code, string Message);
 
 public sealed class AIStoryInputProgressDto
 {

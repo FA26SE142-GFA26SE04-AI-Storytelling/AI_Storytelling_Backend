@@ -206,4 +206,28 @@ public class ChildRoadmapProgressRecorderTests
             It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
         _h.UnitOfWork.Verify(u => u.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task PinnedEditorStep_IsNotCompletedByASessionOfAnotherConfirmation()
+    {
+        _h.AddEditorStory(20);
+        _h.AddItem(1, Child, 20, ChildRoadmapItemStatus.Open).FamilyConfirmationId = 5;
+        var session = Session(20);
+        session.FamilyConfirmationId = 6;
+
+        Assert.Null(await _sut.RecordSessionCompletedAsync(session.Id, false));
+        Assert.Equal(ChildRoadmapItemStatus.Open, Item(1).Status);
+    }
+
+    [Fact]
+    public async Task PinnedEditorStep_IsCompletedByASessionOfTheSameConfirmation()
+    {
+        _h.AddEditorStory(20);
+        _h.AddItem(1, Child, 20, ChildRoadmapItemStatus.Open).FamilyConfirmationId = 5;
+        var session = Session(20);
+        session.FamilyConfirmationId = 5;
+
+        Assert.NotNull(await _sut.RecordSessionCompletedAsync(session.Id, false));
+        Assert.Equal(ChildRoadmapItemStatus.Completed, Item(1).Status);
+    }
 }

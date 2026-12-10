@@ -54,7 +54,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         string Name,
         string? Description,
         AgeBand AgeBand,
-        int MainCategoryId,
+        IReadOnlyList<int> CategoryIds,
         int ReadingLevelMin,
         int ReadingLevelMax,
         int DefaultDaysPerStory,
@@ -73,7 +73,6 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             Name = input.Name,
             Description = input.Description,
             AgeBand = input.AgeBand,
-            MainCategoryId = input.MainCategoryId,
             ReadingLevelMin = input.ReadingLevelMin,
             ReadingLevelMax = input.ReadingLevelMax,
             DefaultDaysPerStory = input.DefaultDaysPerStory,
@@ -86,6 +85,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         await _unitOfWork.Repository<ReadingRoadmap>().AddAsync(roadmap, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await ReplaceSkillsAsync(roadmap.Id, input.SkillCodes, cancellationToken);
+        await ReplaceCategoriesAsync(roadmap.Id, input.CategoryIds, cancellationToken);
         await _auditLogWriter.LogAsync(
             actor.Id, "RoadmapTemplateCreated", nameof(ReadingRoadmap), roadmap.Id,
             beforeState: null,
@@ -93,7 +93,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             {
                 name = roadmap.Name,
                 ageBand = roadmap.AgeBand.ToString(),
-                mainCategoryId = roadmap.MainCategoryId,
+                categoryIds = input.CategoryIds,
                 targetAge = roadmap.TargetAge,
                 domain = roadmap.Domain?.ToString(),
                 skills = input.SkillCodes
@@ -115,7 +115,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         {
             name = roadmap.Name,
             ageBand = roadmap.AgeBand.ToString(),
-            mainCategoryId = roadmap.MainCategoryId,
+            categoryIds = await LoadCategoryIdsAsync(roadmap.Id, cancellationToken),
             readingLevelMin = roadmap.ReadingLevelMin,
             readingLevelMax = roadmap.ReadingLevelMax,
             targetAge = roadmap.TargetAge,
@@ -126,7 +126,6 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         roadmap.Name = input.Name;
         roadmap.Description = input.Description;
         roadmap.AgeBand = input.AgeBand;
-        roadmap.MainCategoryId = input.MainCategoryId;
         roadmap.ReadingLevelMin = input.ReadingLevelMin;
         roadmap.ReadingLevelMax = input.ReadingLevelMax;
         roadmap.DefaultDaysPerStory = input.DefaultDaysPerStory;
@@ -136,6 +135,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         _unitOfWork.Repository<ReadingRoadmap>().Update(roadmap);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await ReplaceSkillsAsync(roadmap.Id, input.SkillCodes, cancellationToken);
+        await ReplaceCategoriesAsync(roadmap.Id, input.CategoryIds, cancellationToken);
         await _auditLogWriter.LogAsync(
             actor.Id, "RoadmapTemplateUpdated", nameof(ReadingRoadmap), roadmap.Id,
             beforeState: before,
@@ -143,7 +143,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             {
                 name = roadmap.Name,
                 ageBand = roadmap.AgeBand.ToString(),
-                mainCategoryId = roadmap.MainCategoryId,
+                categoryIds = input.CategoryIds,
                 readingLevelMin = roadmap.ReadingLevelMin,
                 readingLevelMax = roadmap.ReadingLevelMax,
                 targetAge = roadmap.TargetAge,
@@ -197,8 +197,8 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
                 item => item.ReadingRoadmapId == roadmapId, cancellationToken: cancellationToken))
             .OrderBy(item => item.Position).ToList();
         var checks = await _checker.EvaluateAsync(roadmap, items, cancellationToken);
-        var category = await _unitOfWork.Repository<ContentCategory>()
-            .GetByIdAsync(roadmap.MainCategoryId, cancellationToken);
+        var categories = (await RoadmapCategories.LoadAsync(
+            _unitOfWork, new[] { roadmap.Id }, cancellationToken)).GetValueOrDefault(roadmap.Id) ?? new List<RoadmapCategoryDto>();
         var creator = await _unitOfWork.Repository<UserAccount>()
             .GetByIdAsync(roadmap.CreatedByUserId, cancellationToken);
         var retired = roadmap.Status == RoadmapTemplateStatus.Published
@@ -211,15 +211,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             Name = roadmap.Name,
             Description = roadmap.Description,
             AgeBand = RoadmapAge.ToText(roadmap.AgeBand),
-            MainCategory = category == null
-                ? null
-                : new RoadmapCategoryDto
-                {
-                    Id = category.Id,
-                    Code = category.Code,
-                    DisplayName = category.DisplayName,
-                    Group = category.Group.ToString()
-                },
+            Categories = categories,
             ReadingLevelMin = roadmap.ReadingLevelMin,
             ReadingLevelMax = roadmap.ReadingLevelMax,
             DefaultDaysPerStory = roadmap.DefaultDaysPerStory,
@@ -319,11 +311,18 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             throw new BadRequestException("Độ tuổi không khớp tuổi mục tiêu.");
         }
 
-        var category = await _unitOfWork.Repository<ContentCategory>()
-            .GetByIdAsync(request.MainCategoryId, cancellationToken);
-        if (category == null || category.IsDeleted || !category.IsActive)
+        var categoryIds = (request.CategoryIds ?? new List<int>()).Distinct().ToList();
+        if (categoryIds.Count == 0 || categoryIds.Count > RoadmapCategories.MaxPerRoadmap)
         {
-            throw new BadRequestException("Chủ đề chính không tồn tại hoặc không còn hoạt động.");
+            throw new BadRequestException(
+                $"Phải chọn từ 1 đến {RoadmapCategories.MaxPerRoadmap} chủ đề.");
+        }
+
+        var chosen = await _unitOfWork.Repository<ContentCategory>().FindAsync(
+            candidate => categoryIds.Contains(candidate.Id), cancellationToken: cancellationToken);
+        if (categoryIds.Any(id => !chosen.Any(candidate => candidate.Id == id && !candidate.IsDeleted && candidate.IsActive)))
+        {
+            throw new BadRequestException("Có chủ đề không tồn tại hoặc không còn hoạt động.");
         }
 
         if (request.ReadingLevelMin < RoadmapTemplatePolicy.MinReadingLevel
@@ -374,7 +373,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         }
 
         return new ValidatedInput(
-            name, description, ageBand, category.Id, request.ReadingLevelMin,
+            name, description, ageBand, categoryIds, request.ReadingLevelMin,
             request.ReadingLevelMax, request.DefaultDaysPerStory, age, domain, codes, outcome);
     }
 
@@ -392,6 +391,26 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             codes.Select(code => new ReadingRoadmapSkill { ReadingRoadmapId = roadmapId, SkillCode = code }), ct);
         await _unitOfWork.SaveChangesAsync(ct);
     }
+
+    private async Task ReplaceCategoriesAsync(int roadmapId, IReadOnlyList<int> categoryIds, CancellationToken ct)
+    {
+        var repository = _unitOfWork.Repository<ReadingRoadmapCategory>();
+        var existing = await repository.FindAsync(link => link.ReadingRoadmapId == roadmapId, cancellationToken: ct);
+        if (existing.Count > 0)
+        {
+            repository.DeleteRange(existing);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }
+
+        await repository.AddRangeAsync(
+            categoryIds.Select(id => new ReadingRoadmapCategory { ReadingRoadmapId = roadmapId, ContentCategoryId = id }), ct);
+        await _unitOfWork.SaveChangesAsync(ct);
+    }
+
+    private async Task<List<int>> LoadCategoryIdsAsync(int roadmapId, CancellationToken ct) =>
+        (await _unitOfWork.Repository<ReadingRoadmapCategory>().FindAsync(
+            link => link.ReadingRoadmapId == roadmapId && !link.IsDeleted, cancellationToken: ct))
+        .OrderBy(link => link.Id).Select(link => link.ContentCategoryId).ToList();
 
     private async Task<List<string>> LoadSkillCodesAsync(int roadmapId, CancellationToken ct) =>
         (await _unitOfWork.Repository<ReadingRoadmapSkill>().FindAsync(

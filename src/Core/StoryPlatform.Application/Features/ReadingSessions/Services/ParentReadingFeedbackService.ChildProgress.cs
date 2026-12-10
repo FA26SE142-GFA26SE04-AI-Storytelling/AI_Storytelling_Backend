@@ -40,7 +40,7 @@ public partial class ParentReadingFeedbackService : IChildStoryProgressReader
                 return new ParentReadingFeedbackItemDto
                 {
                     SessionId = session.Id,
-                    PagesCompleted = session.PagesCompleted,
+                    PagesCompleted = PagesDone(session, versionId.HasValue ? pageCounts.GetValueOrDefault(versionId.Value) : 0),
                     TotalPages = versionId.HasValue ? pageCounts.GetValueOrDefault(versionId.Value) : 0,
                     QuizTotalQuestions = quizCount,
                     QuizBestPercent = quizCount == 0 ? null : QuizRunCalculator.BestPercent(quiz.RunsOf(versionId), quizCount),

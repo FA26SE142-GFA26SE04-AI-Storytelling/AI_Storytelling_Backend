@@ -2,6 +2,9 @@
   "AIStoryInputController.GetContext#GET children/{childProfileId:int}/context": [
     "User"
   ],
+  "AIStoryInputController.GetInputWarnings#POST input-warnings": [
+    "User"
+  ],
   "AIStoryInputController.GetProgress#GET stories/{storyId:int}/requests/{requestId:int}": [
     "User"
   ],
@@ -166,6 +169,13 @@
     "Moderator",
     "User"
   ],
+  "AuthController.RemoveAvatar#DELETE me/avatar": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
   "AuthController.RequestEmailChange#POST change-email": [
     "User"
   ],
@@ -195,6 +205,13 @@
     "User"
   ],
   "AuthController.UpdateProfile#PUT me": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
+  "AuthController.UploadAvatar#POST me/avatar": [
     "Administrator",
     "ContentCreator",
     "CreatorApplicant",
@@ -373,6 +390,9 @@
   "ChildQuizController.SubmitAnswer#POST sessions/{sessionId:int}/answers": [
     "child"
   ],
+  "ChildQuizController.Transcribe#POST sessions/{sessionId:int}/transcribe": [
+    "child"
+  ],
   "ChildReadingController.Complete#POST sessions/{sessionId:int}/complete": [
     "child"
   ],
@@ -484,21 +504,6 @@
   "ChildStorySummaryController.SendRecording#POST recording": [
     "child"
   ],
-  "ChildWishesController.ListCards#GET /api/v1/child/wish-cards": [
-    "child"
-  ],
-  "ChildWishesController.ListMine#GET ": [
-    "child"
-  ],
-  "ChildWishesController.SelectCard#PUT draft/cards": [
-    "child"
-  ],
-  "ChildWishesController.StartDraft#POST draft": [
-    "child"
-  ],
-  "ChildWishesController.Submit#POST draft/submit": [
-    "child"
-  ],
   "ContentCategoryController.CreateContentCategory#POST ": [
     "Moderator"
   ],
@@ -552,6 +557,9 @@
     "Moderator"
   ],
   "CreatorAIStoryInputController.GetContext#GET context": [
+    "ContentCreator"
+  ],
+  "CreatorAIStoryInputController.GetInputWarnings#POST input-warnings": [
     "ContentCreator"
   ],
   "CreatorAIStoryInputController.GetProgress#GET stories/{storyId:int}/requests/{requestId:int}": [
@@ -838,6 +846,9 @@
     "ContentCreator"
   ],
   "CreatorTierController.Get#GET ": [
+    "Administrator"
+  ],
+  "CreatorTierController.Reevaluate#POST reevaluate": [
     "Administrator"
   ],
   "CreatorTierController.Revoke#POST revoke": [
@@ -1388,6 +1399,21 @@
   "ParentAuthoringController.Workflow#GET {storyId:int}/workflow": [
     "User"
   ],
+  "ParentOutlineExpansionController.Cancel#POST {expansionId:int}/cancel": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Close#POST {expansionId:int}/close": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Create#POST ": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Draft#POST {expansionId:int}/draft": [
+    "User"
+  ],
+  "ParentOutlineExpansionController.Get#GET {expansionId:int}": [
+    "User"
+  ],
   "ParentPackageAssetsController.Get#GET {assetId:int}": [
     "User"
   ],
@@ -1464,30 +1490,6 @@
     "User"
   ],
   "ParentStoryTrashController.Restore#POST {storyId:int}/restore": [
-    "User"
-  ],
-  "ParentWishSuggestionsController.Get#GET {wishId:int}/suggestions": [
-    "User"
-  ],
-  "ParentWishesController.CreateStory#POST {wishId:int}/create-story": [
-    "User"
-  ],
-  "ParentWishesController.Decline#POST {wishId:int}/decline": [
-    "User"
-  ],
-  "ParentWishesController.Get#GET {wishId:int}": [
-    "User"
-  ],
-  "ParentWishesController.GetGenerationForm#GET {wishId:int}/generation-form": [
-    "User"
-  ],
-  "ParentWishesController.GetGenerationProgress#GET {wishId:int}/generation": [
-    "User"
-  ],
-  "ParentWishesController.List#GET ": [
-    "User"
-  ],
-  "ParentWishesController.UseExisting#POST {wishId:int}/use-existing": [
     "User"
   ],
   "ParentalGateController.Verify#POST verify": [
@@ -1970,6 +1972,15 @@
     "ContentCreator",
     "User"
   ],
+  "StoryOutlineTemplatesController.Get#GET ": [
+    "User"
+  ],
+  "StoryOutlineTemplatesController.GetById#GET {templateId}": [
+    "User"
+  ],
+  "StoryOutlineTemplatesController.Render#POST {templateId}/render": [
+    "User"
+  ],
   "StoryPackageConfirmationController.Confirm#POST ": [
     "Administrator",
     "ContentCreator",
@@ -2021,45 +2032,5 @@
   ],
   "TokenQuotaController.ListAdjustments#GET admin/adjustments": [
     "Administrator"
-  ],
-  "WishCardManagementController.Create#POST ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.Get#GET {id:int}": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.List#GET ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.SetActive#PUT {id:int}/active": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardManagementController.Update#PUT {id:int}": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.Add#POST ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.Coverage#GET coverage": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.List#GET ": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.MatchWithAi#POST ai-match": [
-    "Administrator",
-    "Moderator"
-  ],
-  "WishCardMatchManagementController.Remove#DELETE {wishCardId:int}": [
-    "Administrator",
-    "Moderator"
   ]
 }

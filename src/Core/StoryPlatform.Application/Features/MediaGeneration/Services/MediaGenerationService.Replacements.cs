@@ -130,7 +130,8 @@ public sealed partial class MediaGenerationService
         finally { _unitOfWork.DiscardTrackedChanges(); }
     }
 
-    private async Task RecordAssetFailureAsync(int jobId, string token, int contextId, MediaAsset asset, CancellationToken ct)
+    private async Task RecordAssetFailureAsync(int jobId, string token, int contextId, MediaAsset asset, CancellationToken ct,
+        bool providerDeferred = false)
     {
         await _unitOfWork.BeginTransactionAsync(ct);
         try
@@ -139,7 +140,10 @@ public sealed partial class MediaGenerationService
             await _unitOfWork.AcquireTransactionLockAsync(job.StoryId, ct);
             await AssertFreshAsync(jobId, token, asset.StoryVersionId, contextId, ct);
             var fresh = await FreshAsync<MediaAsset>(asset.Id, ct) ?? throw new InvalidOperationException("STALE_MEDIA_RESULT");
-            fresh.Status = fresh.AttemptCount >= _assetMaxAttempts || asset.Status == MediaStatus.ManualReview ? MediaStatus.ManualReview : MediaStatus.Failed;
+            // A provider cooldown or quota rejection produced no image. Keep the attempt budget for a real generation.
+            if (providerDeferred && fresh.AttemptCount > 0) fresh.AttemptCount--;
+            fresh.Status = providerDeferred ? MediaStatus.Queued :
+                fresh.AttemptCount >= _assetMaxAttempts || asset.Status == MediaStatus.ManualReview ? MediaStatus.ManualReview : MediaStatus.Failed;
             fresh.ValidationStatus = asset.ValidationStatus;
             fresh.LastValidationReason = asset.LastValidationReason is { Length: > 500 } reason ? reason[..500] : asset.LastValidationReason;
             fresh.ValidationResultJson = asset.ValidationResultJson;

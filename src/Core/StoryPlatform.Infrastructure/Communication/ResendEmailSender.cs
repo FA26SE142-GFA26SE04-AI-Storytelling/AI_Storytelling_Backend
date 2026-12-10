@@ -30,11 +30,28 @@ public class ResendEmailSender : IEmailSender
     public Task SendPasswordResetEmailAsync(string toEmail, string toName, string rawResetToken, CancellationToken cancellationToken = default)
     {
         const string subject = "Yêu cầu đặt lại mật khẩu";
+        // Nút mở thẳng form đặt lại mật khẩu; thiếu/sai cấu hình thì vẫn gửi mã để người dùng tự nhập.
+        var resetButton = string.Empty;
+        if (TryGetFrontendUri(_options.PasswordResetUrl, out var resetUri))
+        {
+            var resetLink = $"{resetUri.AbsoluteUri}#email={Uri.EscapeDataString(toEmail)}&token={Uri.EscapeDataString(rawResetToken)}";
+            resetButton = $"""
+                <p><a href="{System.Net.WebUtility.HtmlEncode(resetLink)}" style="display:inline-block;padding:12px 20px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;">Đặt lại mật khẩu</a></p>
+                <p>Hoặc nhập mã dưới đây vào form đặt lại mật khẩu:</p>
+                """;
+        }
+        else
+        {
+            _logger.LogWarning("ResendSettings:PasswordResetUrl chưa cấu hình hợp lệ; email đặt lại mật khẩu chỉ chứa mã.");
+            resetButton = "<p>Mã đặt lại mật khẩu của bạn là:</p>";
+        }
+
         var html = $"""
-            <p>Chào {toName},</p>
-            <p>Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản AI Storytelling Platform. Mã đặt lại mật khẩu của bạn là:</p>
-            <p style="font-size:22px;font-weight:bold;letter-spacing:2px;">{rawResetToken}</p>
-            <p>Mã này có hiệu lực trong 1 giờ. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>
+            <p>Chào {System.Net.WebUtility.HtmlEncode(toName)},</p>
+            <p>Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản AI Storytelling Platform.</p>
+            {resetButton}
+            <p style="font-size:22px;font-weight:bold;letter-spacing:2px;">{System.Net.WebUtility.HtmlEncode(rawResetToken)}</p>
+            <p>Mã này có hiệu lực trong 10 phút. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>
             """;
 
         return SendAsync(toEmail, subject, html, cancellationToken);
@@ -135,10 +152,7 @@ public class ResendEmailSender : IEmailSender
         string toEmail, string toName, string inviterName, string roleLabel, string rawInviteToken,
         CancellationToken cancellationToken = default)
     {
-        if (!Uri.TryCreate(_options.StaffActivationUrl, UriKind.Absolute, out var activationUri)
-            || (activationUri.Scheme != Uri.UriSchemeHttps
-                && !(activationUri.Scheme == Uri.UriSchemeHttp && activationUri.IsLoopback))
-            || !string.IsNullOrEmpty(activationUri.Fragment))
+        if (!TryGetFrontendUri(_options.StaffActivationUrl, out var activationUri))
         {
             throw new InvalidOperationException(
                 "ResendSettings:StaffActivationUrl phải là URL trang kích hoạt frontend dùng HTTPS (hoặc HTTP localhost khi phát triển).");
@@ -155,6 +169,14 @@ public class ResendEmailSender : IEmailSender
             """;
 
         return SendAsync(toEmail, subject, html, cancellationToken);
+    }
+
+    /// <summary>URL trang frontend dùng trong email: HTTPS (hoặc HTTP localhost khi phát triển), chưa có fragment.</summary>
+    private static bool TryGetFrontendUri(string? value, out Uri uri)
+    {
+        return Uri.TryCreate(value, UriKind.Absolute, out uri!)
+            && (uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))
+            && string.IsNullOrEmpty(uri.Fragment);
     }
 
     private async Task SendAsync(string toEmail, string subject, string html, CancellationToken cancellationToken)

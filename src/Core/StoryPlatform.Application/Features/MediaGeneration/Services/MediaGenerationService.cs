@@ -29,6 +29,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMediaContextBuilder _contextBuilder;
+    private readonly IMediaContextExtractor? _contextExtractor;
     private readonly IProviderMediaContextProjector _contextProjector;
     private readonly IStoryBlockParser _blockParser;
     private readonly ISceneSegmentationProvider _segmenter;
@@ -82,8 +83,10 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
         StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
         IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null,
-        INarrationDirector? narrationDirector = null)
+        INarrationDirector? narrationDirector = null,
+        IMediaContextExtractor? contextExtractor = null)
     {
+        _contextExtractor = contextExtractor;
         _audioWordAligner = audioWordAligner;
         _narrationDirector = narrationDirector;
         _planSettings = planSettings;
@@ -353,7 +356,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 .FirstOrDefault()
                 ?? throw new NotFoundException("Media generation job", storyId);
 
-            if (job.Status != GenerationJobStatus.Failed)
+            var failedImageBranch = job.Status == GenerationJobStatus.Processing
+                ? await FindFailedImageBranchAsync(job, cancellationToken) : null;
+            if (job.Status != GenerationJobStatus.Failed && failedImageBranch is null)
                 throw new ConflictException("MEDIA_JOB_NOT_FAILED");
             if (job.StoryVersionId is not int versionId)
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
@@ -362,7 +367,15 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             if (version is null || version.StoryId != storyId || !version.IsCurrent || string.IsNullOrWhiteSpace(version.Content))
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
             await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
-            await ValidateParentContextAsync(story, versionId, cancellationToken);
+            if (failedImageBranch is not null)
+            {
+                await RequeueFailedImageBranchAsync(job, failedImageBranch, cancellationToken);
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                _logger.LogInformation("Media image retry queued Story={StoryId} Version={VersionId} Job={JobId} Branch={BranchId}",
+                    storyId, versionId, job.Id, failedImageBranch.Id);
+                return await GetProgressAsync(userId, storyId, cancellationToken);
+            }
+            await ValidateOrRefreshParentContextAsync(story, versionId, cancellationToken);
             if (await ListeningMediaRecovery.QueueAsync(_unitOfWork, story, version, job, userId,
                 _clock.GetUtcNow().UtcDateTime, cancellationToken))
             {
@@ -503,6 +516,34 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
     }
 
+    /// <summary>
+    /// Chỉ dùng khi phụ huynh bấm "Tạo lại media". Bối cảnh bé đã đổi so với lúc bắt đầu thì chỉ cho tạo tiếp khi phụ huynh ĐÃ xác nhận lại
+    /// nội dung theo thiết lập hiện tại của bé (bản xác nhận mới có dấu vân tay trùng bối cảnh hiện tại); khi đó cập nhật bối cảnh của gói media.
+    /// Chưa xác nhận lại thì vẫn chặn (AUDIENCE_CONTEXT_STALE): không bao giờ tạo media theo thiết lập mà chưa có người duyệt.
+    /// </summary>
+    private async Task ValidateOrRefreshParentContextAsync(Story story, int versionId, CancellationToken ct)
+    {
+        try { await ValidateParentContextAsync(story, versionId, ct); return; }
+        catch (StoryPlatform.Application.Features.CreatorAssistance.AssistanceException ex) when (ex.Code == "AUDIENCE_CONTEXT_STALE") { }
+        if (story.Scope != StoryScope.Parent || !ParentStoryContext.IsEditorStory(story) || _supervision is null || story.ChildProfileId is null)
+            throw new StoryPlatform.Application.Features.CreatorAssistance.AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        var fingerprint = await ParentAuthoringService.CurrentContextFingerprintAsync(_unitOfWork, story, ct);
+        var reconfirmed = await _unitOfWork.Repository<ParentStoryOperation>().ExistsAsync(x => x.StoryId == story.Id &&
+            x.Kind == "ContentConfirmation" && x.StoryVersionId == versionId && !x.IsDeleted && x.RevokedAt == null &&
+            x.ContextFingerprint == fingerprint, ct);
+        if (!reconfirmed) throw new StoryPlatform.Application.Features.CreatorAssistance.AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        // CaptureContextAsync kiểm lại đồng ý, trạng thái bé, chính sách hợp lệ trước khi nhận bối cảnh mới.
+        var fresh = await new ParentAssistanceAccessPolicy(_unitOfWork, _supervision).CaptureContextAsync(story, ct)
+            ?? throw new StoryPlatform.Application.Features.CreatorAssistance.AssistanceException("AUDIENCE_CONTEXT_STALE", 409);
+        var context = (await _unitOfWork.Repository<MediaContext>().FindAsync(x => x.StoryVersionId == versionId, cancellationToken: ct))
+            .OrderByDescending(x => x.Revision).FirstOrDefault() ?? throw new ConflictException("MEDIA_CONTEXT_REQUIRED");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(context.ContextJson)!;
+        node["storyFacts"]!["acceptedContext"] = System.Text.Json.Nodes.JsonNode.Parse(fresh);
+        context.ContextJson = node.ToJsonString();
+        _unitOfWork.Repository<MediaContext>().Update(context);
+        _logger.LogInformation("Parent media context refreshed after re-confirmation Story={StoryId} Version={VersionId}", story.Id, versionId);
+    }
+
     private async Task ValidateParentContextAsync(Story story, int versionId, CancellationToken ct)
     {
         if (story.Scope != StoryScope.Parent) return;
@@ -620,6 +661,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             : null;
         var isAiStory = state.Story.Source == StorySource.Ai;
         var quick = isAiStory && UsesQuickGeneration(request?.ContextSnapshotJson);
+        // Truyện tự viết của phụ huynh: mỗi đoạn (cảnh) đúng một ảnh; luồng AI không đổi.
+        var singleBeat = state.Story.Source == StorySource.Manual && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(state.Story);
         var mediaContext = await GetOrCreateContextAsync(state, request, cancellationToken);
         var segmentationStart = Stopwatch.GetTimestamp();
         var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken);
@@ -631,7 +674,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         var layoutStart = Stopwatch.GetTimestamp();
         foreach (var batch in scenes.OrderBy(x => x.SceneIndex).Chunk(planningConcurrency))
         {
-            await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, batch, cancellationToken, quick);
+            await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, batch, cancellationToken, quick, singleBeat);
             foreach (var scene in batch)
                 await PrepareSegmentsAsync(scene, cancellationToken);
         }
@@ -656,6 +699,23 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                value.ValueKind == JsonValueKind.True;
     }
 
+    // Best effort: any failure other than cancellation or a privacy block falls back to the generic style (previous behavior).
+    private async Task<ExtractedMediaContext?> ExtractVisualGuideAsync(
+        string title, string content, string? lesson, CancellationToken cancellationToken)
+    {
+        if (_contextExtractor is null) return null;
+        try
+        {
+            return await _contextExtractor.ExtractAsync(
+                new MediaContextBuildRequest(0, title, content, lesson, null, null, null, null, null), cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException and not MediaProviderPrivacyException)
+        {
+            _logger.LogWarning("Visual guide extraction failed ErrorType={ErrorType}; using generic style", ex.GetType().Name);
+            return null;
+        }
+    }
+
     private async Task<MediaContext> GetOrCreateContextAsync(MediaState state, StoryGenerationRequest? request, CancellationToken cancellationToken)
     {
         var existing = (await _unitOfWork.Repository<MediaContext>().FindAsync(
@@ -663,6 +723,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             .OrderByDescending(x => x.Revision).FirstOrDefault();
         if (existing is not null) return existing;
 
+        // One character/style guide per story version, stored in the context so every image reuses the same look.
+        var guide = await ExtractVisualGuideAsync(state.Version.Title, state.Version.Content!, state.Version.Lesson, cancellationToken);
         var context = new MediaContext
         {
             StoryVersionId = state.Version.Id,
@@ -672,7 +734,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineOpening : null,
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineDevelopment : null,
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineEnding : null,
-                request?.AcceptedInputJson, request?.ContextSnapshotJson)
+                request?.AcceptedInputJson, request?.ContextSnapshotJson,
+                guide?.CharacterList, guide?.VisualStyleGuidance)
                 )
         };
         await AssertHandoffFreshAsync(state.Job.Id, state.Job.ConcurrencyToken, state.Version.Id, cancellationToken);
@@ -734,7 +797,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
     private async Task<IReadOnlyDictionary<int, IReadOnlyList<IllustrationBeat>>> GetOrCreateBeatsAsync(
         int jobId, string token, int versionId, MediaContext mediaContext, IReadOnlyList<StoryScene> scenes,
-        CancellationToken cancellationToken, bool quick = false)
+        CancellationToken cancellationToken, bool quick = false, bool singleBeat = false)
     {
         var beatsByScene = new Dictionary<int, IReadOnlyList<IllustrationBeat>>();
         var pending = new List<(StoryScene Scene, MediaAsset? LegacyAsset)>();
@@ -760,7 +823,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         var hasInteractions = await _unitOfWork.Repository<ListeningInteraction>().ExistsAsync(
             x => x.StoryVersionId == versionId && !x.IsDeleted && x.ParentStoryPackageId == null,
             cancellationToken);
-        var maxBeats = hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
+        // singleBeat (truyện tự viết của phụ huynh): mỗi cảnh một ảnh bao trùm cả cảnh, không nhờ AI chia beat.
+        var maxBeats = singleBeat ? 1 : hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
         var plans = new Dictionary<int, IReadOnlyList<IllustrationBeatSelection>>();
         if (!quick && maxBeats > 1 && pending.Any(x => x.LegacyAsset is null))
         {
@@ -864,6 +928,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         int jobId, string claimedToken, int storyId, int versionId, MediaContext mediaContext,
         MediaAsset asset, SceneSpecification baseSpecification, string pathStem, CancellationToken cancellationToken)
     {
+        _imageGenerationCompleted = false;
         // Failure-feedback history for this asset (reset when retrying).
         var failureHistory = new List<(string Code, string Reason)>();
         if (!string.IsNullOrWhiteSpace(asset.LastValidationReason)) failureHistory.Add(("PREVIOUS_VALIDATION_FAILED", asset.LastValidationReason));
@@ -954,7 +1019,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {
-            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
+            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken,
+                providerDeferred: _parentMediaScope is not null && IsProviderDeferral(exception));
             throw;
         }
 

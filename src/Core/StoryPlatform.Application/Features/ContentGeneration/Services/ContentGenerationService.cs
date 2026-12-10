@@ -484,7 +484,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 var quality = _qualityEvaluator.Evaluate(source, ToOutline(handoff.BaseVersion), handoff.Input, handoff.Context);
                 if (!quality.Safety.Passed && !quality.Safety.CanRefine) throw new ConflictException("CONTENT_SAFETY_BLOCKED");
                 var repaired = await RefineContentAsync(handoff, source, quality, 1, RemainingCallBudget(timer, 90), cancellationToken);
-                storyContent = repaired.Story;
+                storyContent = CanonicalStoryContent.WithoutHeadings(repaired.Story);
                 metadata = repaired.Metadata;
                 refinement = 1;
             }
@@ -493,7 +493,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 var response = await _aiClient.GenerateStoryContentAsync(
                     BuildContentRequest(handoff.Job, handoff.BaseVersion, handoff.Input, handoff.Context, handoff.SplitParagraphs) with
                     { ExecutionBudgetSeconds = RemainingCallBudget(timer, 90) }, cancellationToken);
-                storyContent = response.Story;
+                storyContent = CanonicalStoryContent.WithoutHeadings(response.Story);
                 metadata = response.Metadata;
             }
         }
@@ -626,7 +626,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
 
             refinement++;
             var refined = await RefineContentAsync(handoff, storyContent, quality, refinement, RemainingCallBudget(timer, 90), cancellationToken);
-            storyContent = refined.Story;
+            storyContent = CanonicalStoryContent.WithoutHeadings(refined.Story);
             metadata = refined.Metadata;
         }
     }

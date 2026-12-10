@@ -54,7 +54,6 @@ public partial class RoadmapTemplateService
             Name = source.Name,
             Description = source.Description,
             AgeBand = source.AgeBand,
-            MainCategoryId = source.MainCategoryId,
             ReadingLevelMin = source.ReadingLevelMin,
             ReadingLevelMax = source.ReadingLevelMax,
             DefaultDaysPerStory = source.DefaultDaysPerStory,
@@ -66,6 +65,7 @@ public partial class RoadmapTemplateService
             ClonedFromId = source.Id
         };
         var sourceSkills = await LoadSkillCodesAsync(source.Id, cancellationToken);
+        var sourceCategoryIds = await LoadCategoryIdsAsync(source.Id, cancellationToken);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -92,6 +92,11 @@ public partial class RoadmapTemplateService
             if (sourceSkills.Count > 0)
             {
                 await ReplaceSkillsAsync(clone.Id, sourceSkills, cancellationToken);
+            }
+
+            if (sourceCategoryIds.Count > 0)
+            {
+                await ReplaceCategoriesAsync(clone.Id, sourceCategoryIds, cancellationToken);
             }
 
             await _auditLogWriter.LogAsync(

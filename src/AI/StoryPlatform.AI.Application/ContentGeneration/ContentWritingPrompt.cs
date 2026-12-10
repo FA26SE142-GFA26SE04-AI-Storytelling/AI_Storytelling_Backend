@@ -24,9 +24,13 @@ internal static class ContentWritingPrompt
         {
             prompt += FormattableString.Invariant($"\nReading limits: grade <= {limits.MaximumGradeLevel}, ease >= {limits.MinimumEaseScore}, average lexical units per sentence <= {limits.MaximumAverageWordsPerSentence}. Use many short, complete sentences and concrete, familiar words. Aim for average sentence length comfortably below the limit. Reach the total length through events, actions and dialogue, not longer sentences.");
             var sentenceTarget = limits.SentenceTarget(language);
-            prompt += "\nCore evaluates readability on the exact saved text, including section headings. Keep headings very short or omit optional headings; headings must not make otherwise short sentences exceed the readability targets.";
+            prompt += "\nCore evaluates readability on the exact saved text.";
             prompt += FormattableString.Invariant($"\nAim for about {sentenceTarget} lexical units per sentence, with roughly {(int)Math.Ceiling((double)target / sentenceTarget)} complete sentences across the body. This is a planning aid, not an extra output field. Use sentence-ending punctuation; commas alone do not split long sentences.");
         }
+        // Heading is a required schema field, but the saved text prepends it to each section; a title line breaks the narration for the child.
+        prompt += "\nSet every storySections[].heading to an empty string. Do not name or title sections or paragraphs; the story must read as one continuous narration that flows from one paragraph to the next.";
+        // Listening RolePlay/WhoSaidIt are planned only from quoted speech, so spoken lines must stay as direct quotes.
+        prompt += "\nWrite character speech as direct dialogue inside double quotation marks, for example: Mít said, “Mình chia bánh cho bạn nhé.” Keep each spoken line short (at most 12 words) and attribute it to a named character. If the story idea (topic) or outline contains quoted speech, keep those lines verbatim as direct quotes in the story body; never turn them into reported speech. Put at least two spoken lines in paragraphs before the final paragraph, not only in the last one.";
         if (feedback is not null)
         {
             if (feedback.Readability is { } measured && feedback.FailedGateCodes.Contains("CONTENT_READABILITY_NOT_MET"))

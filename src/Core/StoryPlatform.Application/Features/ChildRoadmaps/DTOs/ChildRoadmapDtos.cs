@@ -53,7 +53,6 @@ public enum RoadmapInsertPosition
 
 public static class ChildRoadmapPolicy
 {
-    public const string WishNote = "Từ điều ước của em";
     public const int MaxNoteLength = 500;
     public const int MinExpectedDays = 1;
     public const int MaxExpectedDays = 90;
@@ -72,6 +71,9 @@ public static class ChildRoadmapSkipCodes
     public const string TooLong = "too_long";
     public const string StoryUnavailable = "story_unavailable";
     public const string AlreadyInRoadmap = "already_in_roadmap";
+    public const string FamilyConfirmationRequired = "family_confirmation_required";
+    public const string FamilyStoryNoInteraction = "family_story_no_interaction";
+    public const string FamilyStorySkillMismatch = "family_story_skill_mismatch";
 }
 
 public class AddRoadmapStoryRequestDto
@@ -102,12 +104,6 @@ public class ChildAddResultDto
 public class AddRoadmapStoryResultDto
 {
     public List<ChildAddResultDto> Results { get; set; } = new();
-}
-
-public class WishRoadmapResultDto
-{
-    public int ItemId { get; set; }
-    public string Outcome { get; set; } = string.Empty;
 }
 
 public class ReorderRoadmapRequestDto

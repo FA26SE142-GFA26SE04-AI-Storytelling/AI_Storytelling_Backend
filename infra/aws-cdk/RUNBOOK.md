@@ -169,6 +169,13 @@ task. There is no ALB, listener or target group, and no inbound rule on the task
 starts once `ApiContainer` is healthy, and during a rolling deploy the old and new tasks both hold a
 connector on the same tunnel, so a deploy causes no downtime.
 
+The sidecar connects over **HTTP/2** (TCP 7844), not QUIC: the task definition sets
+`TUNNEL_TRANSPORT_PROTOCOL=http2` from `StoryPlatformCoreStack.CloudflaredTransportProtocol`. On
+2026-12-03 every new connector failed to register over QUIC (`initial tunnel connection failed`) and
+cloudflared exited instead of retrying over HTTP/2, so the task restarted in a loop and the API was
+down. To switch back to QUIC (or to `auto`), change that constant and run `cdk deploy` — the Deploy
+Core API workflow does not apply CDK changes.
+
 The API reads the visitor IP from `CF-Connecting-IP` and only trusts it from loopback
 (`ForwardedHeaders__*` env vars in the task definition), so the rate limiter counts real client IPs.
 
@@ -193,6 +200,12 @@ The API reads the visitor IP from `CF-Connecting-IP` and only trusts it from loo
 **Troubleshooting:** Cloudflare error 1033 = no connector is online (task not running, or the
 sidecar cannot authenticate — check the token and the `cloudflared` log stream). Error 502 = the
 connector is up but `localhost:8080` did not answer (API container unhealthy or crashed).
+Error 530 together with `Register tunnel error from server side ... context deadline exceeded` /
+`initial tunnel connection failed` in the `cloudflared` stream, while `ApiContainer` starts fine and
+ECS keeps restarting the task (`CloudflaredContainer` exit code 1): the connector cannot reach
+Cloudflare's edge. Check https://www.cloudflarestatus.com, then try the other transport
+(`http2` ↔ `quic`) via `CloudflaredTransportProtocol` and `cdk deploy`. If both fail, the outage is on
+Cloudflare's side.
 To rotate the token, refresh it in the dashboard, update the secret key, then force a new deployment.
 
 ## Setting the real Resend / SePay / Redis secret values post-deploy

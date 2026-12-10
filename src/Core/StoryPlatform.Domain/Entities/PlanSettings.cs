@@ -10,6 +10,11 @@ public class PlanSettings : BaseEntity
     public const int DefaultValidReadsPerStoryPerChildPerDay = 3;
     public const int DefaultValidReadsPerChildPerDay = 10;
     public const int DefaultValidReadsPerFamilyPerMonth = 200;
+    public const int DefaultPartnerWindowDays = 90;
+    public const int DefaultPartnerMinPublishedStories = 10;
+    public const int DefaultPartnerMinCompletionPercent = 60;
+    public const int DefaultPartnerMinValidReads = 600;
+    public const int DefaultPartnerMaxViolationRemovals = 0;
 
     public int ReadingFundPercent { get; set; } = 30;
     public int CreativeFundPercent { get; set; } = 10;
@@ -23,9 +28,15 @@ public class PlanSettings : BaseEntity
 
     public int CreatorMonthlyAiCredits { get; set; } = 2;
     public int CreatorMonthlySubmitCredits { get; set; } = 5;
-    /// <summary>Hạn mức Creator đối tác; chỉ lưu, chưa có hạng đối tác.</summary>
+    /// <summary>Hạn mức hằng tháng của Creator đối tác.</summary>
     public int PartnerMonthlyAiCredits { get; set; } = 6;
     public int PartnerMonthlySubmitCredits { get; set; } = 10;
+
+    public int PartnerWindowDays { get; set; } = DefaultPartnerWindowDays;
+    public int PartnerMinPublishedStories { get; set; } = DefaultPartnerMinPublishedStories;
+    public int PartnerMinCompletionPercent { get; set; } = DefaultPartnerMinCompletionPercent;
+    public int PartnerMinValidReads { get; set; } = DefaultPartnerMinValidReads;
+    public int PartnerMaxViolationRemovals { get; set; } = DefaultPartnerMaxViolationRemovals;
 
     public int MinimumReadSeconds { get; set; } = 60;
     public int ValidReadsPerStoryPerChildPerDay { get; set; } = DefaultValidReadsPerStoryPerChildPerDay;

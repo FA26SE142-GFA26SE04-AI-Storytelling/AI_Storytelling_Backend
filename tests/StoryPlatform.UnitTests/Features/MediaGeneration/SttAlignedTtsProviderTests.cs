@@ -25,7 +25,7 @@ public sealed class SttAlignedTtsProviderTests
         public int Calls;
         public Task<IReadOnlyList<TimedWord>> RecognizeWordsAsync(byte[] audio, CancellationToken ct = default)
         {
-            Calls++;
+            Interlocked.Increment(ref Calls);
             return Task.FromResult(heard());
         }
     }
@@ -116,6 +116,118 @@ public sealed class SttAlignedTtsProviderTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
         await Assert.ThrowsAsync<OperationCanceledException>(() => Create(new FakeInner(), aligner).GenerateAsync("Thỏ con", cts.Token));
+    }
+
+    /// <summary>WAV 24 kHz 16-bit mono: tín hiệu vuông biên độ lớn, im lặng ở các khoảng (giây) cho trước.</summary>
+    private static byte[] MakeWav(int seconds, params (double From, double To)[] silences)
+    {
+        const int rate = 24_000;
+        var pcm = new byte[seconds * rate * 2];
+        for (var i = 0; i < seconds * rate; i++)
+        {
+            var t = (double)i / rate;
+            var silent = silences.Any(s => t >= s.From && t < s.To);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(pcm.AsSpan(i * 2, 2),
+                silent ? (short)0 : (short)(i % 40 < 20 ? 8000 : -8000));
+        }
+        return PcmAudioConverter.WrapAsWav(pcm, "audio/L16;codec=pcm;rate=24000");
+    }
+
+    [Fact]
+    public void SplitWav_CutsAtQuietPoints_AndKeepsEverySample()
+    {
+        var wav = MakeWav(100, (39, 41), (79, 81));
+
+        var slices = PcmAudioConverter.SplitWavAtQuietPoints(wav, 40, 5)!;
+
+        Assert.Equal(3, slices.Count);
+        Assert.Equal(0, slices[0].StartSeconds);
+        Assert.InRange(slices[1].StartSeconds, 39, 41);
+        Assert.InRange(slices[2].StartSeconds, 79, 81);
+        Assert.All(slices, s => Assert.True(s.Wav.Length <= 2_800_000));
+        Assert.Equal(wav.Length - 44, slices.Sum(s => s.Wav.Length - 44));
+    }
+
+    [Fact]
+    public void SplitWav_MergesShortTailIntoPreviousSlice()
+    {
+        // Yên lặng ở 36–38 s nên chỗ cắt đầu rơi sớm (≈36 s); phần còn lại (≈44 s) không đáng thành 2 lát.
+        var wav = MakeWav(80, (36, 38));
+
+        var slices = PcmAudioConverter.SplitWavAtQuietPoints(wav, 40, 5)!;
+
+        Assert.Equal(2, slices.Count);
+        Assert.InRange(slices[1].StartSeconds, 36, 38);
+        Assert.Equal(wav.Length - 44, slices.Sum(s => s.Wav.Length - 44));
+    }
+
+    [Fact]
+    public void SplitWav_DoesNotMergeTail_WhenMergedSliceWouldExceedSttLimit()
+    {
+        // 130 s, yên lặng ở 44–46 s và 89–91 s: lát cuối ngắn (~40 s) nhưng gộp vào lát trước sẽ vượt 55 s.
+        var wav = MakeWav(130, (44, 46), (89, 91));
+
+        var slices = PcmAudioConverter.SplitWavAtQuietPoints(wav, 40, 5)!;
+
+        Assert.All(slices, s => Assert.True(s.Wav.Length - 44 <= 55 * 48_000));
+    }
+
+    [Fact]
+    public void SplitWav_ReturnsNull_WhenNotPcmWav()
+    {
+        Assert.Null(PcmAudioConverter.SplitWavAtQuietPoints(Wav, 40, 5));
+        Assert.Null(PcmAudioConverter.SplitWavAtQuietPoints([1, 2, 3], 40, 5));
+    }
+
+    [Fact]
+    public async Task LongAudio_IsAlignedInSlices_WithOffsetsAdded()
+    {
+        var wav = MakeWav(100, (39, 41), (79, 81));
+        var slices = PcmAudioConverter.SplitWavAtQuietPoints(wav, 40, 5)!;
+        // Mỗi lát "nghe" cùng hai chữ ở giây 1 và 2 (cục bộ); văn bản có đúng 3 lần như vậy.
+        var aligner = new FakeAligner(() => [new TimedWord("xin", 1, 1.4), new TimedWord("chào", 2, 2.4)]);
+
+        var audio = await Create(new FakeInner(wav), aligner).GenerateAsync("Xin chào xin chào xin chào");
+
+        Assert.Equal(3, aligner.Calls);
+        Assert.Equal("true", audio.GetMetadata("hasWordTimings"));
+        Assert.Equal(wav, audio.Content);
+        var words = System.Text.Json.JsonDocument.Parse(audio.GetMetadata("wordTimingsJson")!).RootElement
+            .EnumerateArray().Select(e => e.GetProperty("start").GetDouble()).ToArray();
+        Assert.Equal(6, words.Length);
+        Assert.Equal(1 + slices[0].StartSeconds, words[0], 2);
+        Assert.Equal(1 + slices[1].StartSeconds, words[2], 2);
+        Assert.Equal(1 + slices[2].StartSeconds, words[4], 2);
+        Assert.True(words.SequenceEqual(words.OrderBy(w => w)));
+    }
+
+    [Fact]
+    public async Task LongAudio_OneSliceFails_ReturnsOriginalAudioWithoutTimings()
+    {
+        var wav = MakeWav(100, (39, 41), (79, 81));
+        var calls = 0;
+        var aligner = new FakeAligner(() => Interlocked.Increment(ref calls) == 2
+            ? throw new InvalidOperationException("stt down")
+            : [new TimedWord("xin", 1, 1.4)]);
+
+        var audio = await Create(new FakeInner(wav), aligner).GenerateAsync("Xin xin xin");
+
+        Assert.Equal("false", audio.GetMetadata("hasWordTimings"));
+        Assert.Null(audio.GetMetadata("wordTimingsJson"));
+        Assert.Equal(wav, audio.Content);
+    }
+
+    [Fact]
+    public async Task LongAudio_BeyondChunkedLimit_SkipsAlignment()
+    {
+        var wav = MakeWav(100, (39, 41), (79, 81));
+        var aligner = new FakeAligner(() => Heard("xin"));
+        var options = new TtsServiceOptions { AlignWordTimingsWithStt = true, MaxChunkedAudioBytes = 1_000_000 };
+
+        var audio = await Create(new FakeInner(wav), aligner, options).GenerateAsync("Xin");
+
+        Assert.Equal(0, aligner.Calls);
+        Assert.Equal("false", audio.GetMetadata("hasWordTimings"));
     }
 
     [Fact]

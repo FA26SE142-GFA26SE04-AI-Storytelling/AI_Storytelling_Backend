@@ -130,8 +130,8 @@ public class StoryPlatformCoreStackTests
         template.ResourceCountIs("AWS::ECS::TaskDefinition", 1);
         template.HasResourceProperties("AWS::ECS::TaskDefinition", Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
         {
-            ["Cpu"] = "256",
-            ["Memory"] = "1024",
+            ["Cpu"] = "1024",
+            ["Memory"] = "2048",
             ["RuntimePlatform"] = Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
             {
                 ["CpuArchitecture"] = "ARM64",
@@ -200,6 +200,14 @@ public class StoryPlatformCoreStackTests
         var json = System.Text.Json.JsonSerializer.Serialize(SynthTemplate().ToJSON());
 
         Assert.Contains("\"Name\":\"ResendSettings__StaffActivationUrl\",\"Value\":\"https://taletale.site/?auth=activate\"", json);
+    }
+
+    [Fact]
+    public void Stack_ApiContainerHasHttpsPasswordResetUrl()
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(SynthTemplate().ToJSON());
+
+        Assert.Contains("\"Name\":\"ResendSettings__PasswordResetUrl\",\"Value\":\"https://taletale.site/?auth=reset\"", json);
     }
 
     [Fact]
@@ -381,6 +389,31 @@ public class StoryPlatformCoreStackTests
             })
         }));
         Assert.Matches(@"^cloudflare/cloudflared:\d{4}\.\d+\.\d+$", StoryPlatformCoreStack.CloudflaredImage);
+    }
+
+    [Fact]
+    public void Stack_ConfiguresCloudflaredToUseHttp2()
+    {
+        var template = SynthTemplate();
+        template.HasResourceProperties("AWS::ECS::TaskDefinition", Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
+        {
+            ["ContainerDefinitions"] = Match.ArrayWith(new object[]
+            {
+                Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
+                {
+                    ["Name"] = "CloudflaredContainer",
+                    ["Environment"] = Match.ArrayWith(new object[]
+                    {
+                        Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
+                        {
+                            ["Name"] = "TUNNEL_TRANSPORT_PROTOCOL",
+                            ["Value"] = "http2"
+                        })
+                    })
+                })
+            })
+        }));
+        Assert.Equal("http2", StoryPlatformCoreStack.CloudflaredTransportProtocol);
     }
 
     [Fact]

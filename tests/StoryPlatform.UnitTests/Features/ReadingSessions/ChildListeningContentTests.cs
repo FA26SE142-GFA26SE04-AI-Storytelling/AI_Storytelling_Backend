@@ -604,7 +604,7 @@ public sealed class ChildListeningContentTests
         Assert.Equal("seg-2.mp3", item.ModelAudioUrl);
         Assert.Equal("Có ai không?", item.ModelSentence);
         Assert.Equal("Thỏ", item.CharacterName);
-        Assert.Equal("Em hãy đóng vai Thỏ, nghe mẫu rồi nói theo câu này nhé!", item.Instruction);
+        Assert.Equal("Bé hãy đóng vai Thỏ, nghe mẫu rồi nói theo câu này nhé!", item.Instruction);
         Assert.Equal(new[] { "instruction", "match" }, item.AudioUrls.Keys.Order(StringComparer.Ordinal));
         Assert.Equal("listen-4-i-instruction.mp3", item.AudioUrls["instruction"]);
     }
@@ -629,7 +629,7 @@ public sealed class ChildListeningContentTests
 
         var item = (await Content()).Scenes[1].Interaction!;
 
-        Assert.Equal("Em hãy đóng vai Thỏ, nghe mẫu rồi nói theo câu này nhé!", item.Instruction);
+        Assert.Equal("Bé hãy đóng vai Thỏ, nghe mẫu rồi nói theo câu này nhé!", item.Instruction);
         Assert.False(item.AudioUrls.ContainsKey("instruction"));
     }
 

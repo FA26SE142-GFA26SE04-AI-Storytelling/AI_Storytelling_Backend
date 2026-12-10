@@ -18,8 +18,8 @@ Chưa thay cấu hình/kết nối Core AWS; không xóa service staging. Secret
 - Cloud Run service: `taletale-ai-production`, region `asia-southeast1`.
 - Registry: `asia-southeast1-docker.pkg.dev/gen-lang-client-0675088605/taletale-ai/ai-api`.
 - Mặc định model: `gemini-3.8-flash`, Vertex location `global`.
-- 1 CPU, 1 GiB RAM, concurrency 4, request timeout 300 giây, provider timeout 120 giây.
-- Min instances 0, max instances 2. Scale-to-zero có cold start; credit/quota không bảo đảm mọi lượt gọi miễn phí.
+- 1 CPU, 1 GiB RAM, concurrency 16, request timeout 300 giây, provider timeout 120 giây.
+- Min instances 0, max instances 4. Scale-to-zero có cold start; credit/quota không bảo đảm mọi lượt gọi miễn phí.
 
 Workflow không còn deploy staging và không yêu cầu project production riêng.
 Service staging cũ không bị xóa hoặc chuyển traffic. Không thay URL Core đang dùng trước khi production được kiểm chứng.

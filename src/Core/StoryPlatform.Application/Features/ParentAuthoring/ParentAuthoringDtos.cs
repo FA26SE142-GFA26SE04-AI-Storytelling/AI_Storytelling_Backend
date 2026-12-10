@@ -14,7 +14,8 @@ public sealed record CreateParentDraftRequest : CreatorCommand
 }
 public sealed record ParentDraftDto(CreatorDraftDto Story, int? ChildProfileId, string Purpose,
     bool IsReadOnly = false, string? ReadOnlyReason = null,
-    bool CanUseAiAssistance = false, string? AiUnavailableReason = null);
+    bool CanUseAiAssistance = false, string? AiUnavailableReason = null,
+    IReadOnlyList<string>? BlockedCategoryCodes = null);
 public sealed record ParentSetupRequest : CreatorVersionCommand
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -22,6 +23,8 @@ public sealed record ParentSetupRequest : CreatorVersionCommand
     public string? Purpose { get; init; }
     public string? Language { get; init; }
     public string? ExperienceMode { get; init; }
+    /// <summary>Tên thể loại (tên hiển thị của danh mục nội dung); null giữ nguyên, chuỗi rỗng bỏ thể loại.</summary>
+    [StringLength(50)] public string? Genre { get; init; }
 }
 public sealed record ParentCheckRequest : CreatorVersionCommand;
 public sealed record ParentChecklist(bool IntendedMeaning, bool SuitableForChild, bool PrivacyChecked, bool EndingChecked);
@@ -65,6 +68,6 @@ public sealed record ParentPreparationDto(int PreparationId, int StoryId, int St
 }
 public sealed record ParentFamilyConfirmationDto(int ConfirmationId, int StoryId, int StoryVersionId,
     int ChildProfileId, int PreparationId, DateTime ConfirmedAt)
-{ public int? ParentStoryPackageId { get; init; } }
+{ public int? ParentStoryPackageId { get; init; } public string? Title { get; init; } }
 public sealed record ParentOperationDto(int Id, string Kind, int? StoryVersionId, bool SourceIsCurrent,
     DateTime? RevokedAt, System.Text.Json.JsonElement Result);

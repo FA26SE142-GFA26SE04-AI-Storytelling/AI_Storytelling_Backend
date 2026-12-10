@@ -17,7 +17,6 @@ public static class DefaultRolePermissions
         Permissions.Review.RoadmapTemplateView,
         Permissions.Review.RubricManage,
         Permissions.Review.GuideManage,
-        Permissions.Review.WishCardManage,
         Permissions.Moderation.EventOperate,
     ];
 
@@ -98,7 +97,6 @@ public static class DefaultRolePermissions
     [
         Permissions.Review.RubricManage,
         Permissions.Review.GuideManage,
-        Permissions.Review.WishCardManage,
         Permissions.Review.RoadmapTemplateAuthor,
     ];
 

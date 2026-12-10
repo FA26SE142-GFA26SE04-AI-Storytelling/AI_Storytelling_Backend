@@ -114,7 +114,8 @@ public class ChildRoadmapInserter : IChildRoadmapInserter
                 ExpectedDays = step.ExpectedDays,
                 EnrollmentId = request.EnrollmentId,
                 Phase = step.Phase,
-                FocusInteractionType = step.Focus
+                FocusInteractionType = step.Focus,
+                FamilyConfirmationId = step.FamilyConfirmationId
             };
             fresh.Add(row);
             seenFresh[step.StoryId] = row;

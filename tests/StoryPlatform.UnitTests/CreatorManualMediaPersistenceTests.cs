@@ -24,7 +24,7 @@ public sealed class CreatorManualMediaPersistenceTests
         protected override void OnModelCreating(ModelBuilder b)
         {
             Type[] types = [typeof(CreditUsage), typeof(CreditLot), typeof(UserAccount), typeof(Story), typeof(StoryVersion), typeof(StoryGenerationJob),
-                typeof(StoryGenerationRequest), typeof(StoryAssistanceTask), typeof(ParentStoryPackage),
+                typeof(StoryGenerationRequest), typeof(StoryAssistanceTask), typeof(ParentOutlineExpansion), typeof(ParentStoryPackage),
                 typeof(MediaContext), typeof(ModerationItem), typeof(ContentCategory), typeof(StoryScene),
                 typeof(StorySegment), typeof(IllustrationBeat), typeof(MediaAsset), typeof(StoryAuthoringOperation), typeof(MediaAssetGenerationTask),
                 typeof(LearningArtifactGenerationBatch), typeof(StoryVocabulary), typeof(ListeningInteraction), typeof(ListeningInteractionOption)];

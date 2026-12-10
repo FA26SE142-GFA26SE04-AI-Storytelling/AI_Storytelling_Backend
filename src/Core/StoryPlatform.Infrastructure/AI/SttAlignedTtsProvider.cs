@@ -32,7 +32,7 @@ internal sealed class SttAlignedTtsProvider(
             : inner.GenerateAsync(exactSceneText, narrationDirection, cancellationToken)).ConfigureAwait(false);
         if (!_options.AlignWordTimingsWithStt
             || string.Equals(audio.GetMetadata("hasWordTimings"), "true", StringComparison.OrdinalIgnoreCase)
-            || audio.Content.Length == 0 || audio.Content.Length > _options.MaxAlignedAudioBytes)
+            || audio.Content.Length == 0 || audio.Content.Length > _options.MaxChunkedAudioBytes)
             return audio;
 
         var tokens = SsmlTokenizer.Tokenize(exactSceneText);
@@ -40,9 +40,8 @@ internal sealed class SttAlignedTtsProvider(
 
         try
         {
-            using var scope = scopes.CreateScope();
-            var aligner = scope.ServiceProvider.GetRequiredService<IAudioWordAligner>();
-            var heard = await aligner.RecognizeWordsAsync(audio.Content, cancellationToken).ConfigureAwait(false);
+            var heard = await RecognizeAsync(audio.Content, cancellationToken).ConfigureAwait(false);
+            if (heard is null) return audio;   // audio quá dài mà không cắt được lát: giữ nguyên, không mốc
             var json = WordTimingAligner.BuildWordTimingsJson(tokens, heard, _options.MinAlignmentCoverage);
             if (json is null)
             {
@@ -68,5 +67,48 @@ internal sealed class SttAlignedTtsProvider(
             logger.LogWarning("TTS word alignment failed Error={Error}; audio kept without timings", exception.GetType().Name);
             return audio;
         }
+    }
+
+    /// <summary>
+    /// Audio ngắn: nghe một lần. Audio dài hơn giới hạn STT đồng bộ: cắt thành lát tại chỗ im lặng, nghe song song
+    /// (giới hạn số lát cùng lúc) rồi cộng mốc bắt đầu của lát vào từng chữ. Trả null nếu không cắt được.
+    /// </summary>
+    private async Task<IReadOnlyList<TimedWord>?> RecognizeAsync(byte[] content, CancellationToken cancellationToken)
+    {
+        if (content.Length <= _options.MaxAlignedAudioBytes)
+            return await RecognizeOneAsync(content, cancellationToken).ConfigureAwait(false);
+
+        var slices = PcmAudioConverter.SplitWavAtQuietPoints(content, _options.AlignChunkSeconds, searchSeconds: 5);
+        if (slices is null || slices.Any(s => s.Wav.Length > _options.MaxAlignedAudioBytes))
+        {
+            logger.LogWarning("TTS word alignment skipped: audio too long and cannot be sliced for STT");
+            return null;
+        }
+
+        using var gate = new SemaphoreSlim(Math.Max(1, _options.AlignMaxParallelism));
+        var tasks = slices.Select(async slice =>
+        {
+            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                var words = await RecognizeOneAsync(slice.Wav, cancellationToken).ConfigureAwait(false);
+                return words.Select(w => w with
+                {
+                    StartSeconds = w.StartSeconds + slice.StartSeconds,
+                    EndSeconds = w.EndSeconds + slice.StartSeconds
+                }).ToList();
+            }
+            finally { gate.Release(); }
+        }).ToList();
+
+        var perSlice = await Task.WhenAll(tasks).ConfigureAwait(false);
+        return perSlice.SelectMany(words => words).ToList();
+    }
+
+    private async Task<IReadOnlyList<TimedWord>> RecognizeOneAsync(byte[] wav, CancellationToken cancellationToken)
+    {
+        using var scope = scopes.CreateScope();
+        var aligner = scope.ServiceProvider.GetRequiredService<IAudioWordAligner>();
+        return await aligner.RecognizeWordsAsync(wav, cancellationToken).ConfigureAwait(false);
     }
 }

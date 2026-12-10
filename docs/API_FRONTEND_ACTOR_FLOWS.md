@@ -8,7 +8,7 @@
 
 > 2026-11-11: gỡ luồng phụ huynh nộp truyện Community; chỉ Content Creator đăng truyện công khai qua PublicStorySubmission.
 
-> 2026-11-11: chi tiết mục duyệt `PublicStoryRemoval` / `PublicStoryReview` có thêm `storyImpact` (thẻ ước, điều ước đang chờ, lộ trình, nhắc rà thẻ khi công khai lại).
+> 2026-11-11: chi tiết mục duyệt `PublicStoryRemoval` / `PublicStoryReview` có thêm `storyImpact` (số mục lộ trình của bé đang chờ/mở chứa truyện).
 
 > Gói và thanh toán cho phụ huynh (10/11/2026): [PARENT_PLANS_PAYMENT_API_GUIDE.md](PARENT_PLANS_PAYMENT_API_GUIDE.md). Thay cho mô tả `Payment` và `TokenQuota` bên dưới: gói có `planType`, thêm `GET /Payment/transactions/me` và `GET /TokenQuota/me`, gỡ `POST/GET /TokenQuota/config`. Cần migration `AddSubscriptionCyclesAndCreditLots`.
 
@@ -591,7 +591,8 @@ Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. F
 - Mỗi lần đổi bộ lọc chỉ gọi một API. Huỷ request cũ khi có request mới.
 - Cùng một khái niệm cho ra cùng một số ở mọi tab (ví dụ `completedReadings`, `activeChildren` của `overview` và `learning`).
 - Tham số cũ `statuses`, `confirmation` của tab Doanh thu bị bỏ qua (vẫn 200).
-- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
+- Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai.
+- Quỹ nhà sáng tạo (`creatorFund` / `creatorFundVnd`, cập nhật 08/12/2026) không theo ngày tiền về như doanh thu: phần trích của mỗi gói Đọc / Sáng tạo được chia đều theo những ngày gói còn hạn, kỳ chỉ nhận phần của các ngày trong kỳ. Vì vậy kỳ có thể có quỹ dù không có giao dịch nào, và doanh thu cao chưa chắc quỹ cao. Chi tiết ở `PARENT_PLANS_PAYMENT_API_GUIDE.md` mục 7.2. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
 - Khối "Cần xử lý" ở frontend lấy từ các API của `adminTodo`, không thuộc AdminStatistics.
 - Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 
@@ -2448,9 +2449,7 @@ Guard/nghiệp vụ: [PublicStorySubmissionService.cs](../src/Core/StoryPlatform
 
 MO1. Moderator/Admin theo eligibility, không tự duyệt. Claim 2 giờ; Open đúng người nhận. Review-views không thay claim. Riêng mục `ContentReport` chỉ Moderator claim: Administrator nhận 403, kể cả khi không còn Moderator (không có cơ chế dự phòng như các loại mục khác).
 
-Với `PublicStoryRemoval` / `PublicStoryReview`, claim/open trả thêm `storyImpact`. Màn duyệt gỡ nên hiện danh sách thẻ ước, đánh dấu thẻ có `otherPublishedStoryCount = 0` ("gỡ xong thẻ này hết truyện để gợi ý — nên gắn thẻ cho truyện khác"), cùng `pendingWishCount` / `activeRoadmapItemCount`. Màn duyệt công khai hiện nhắc rà thẻ khi `wishCardsNeedReview = true` (rà bằng `api/v1/moderation/stories/{storyId}/wish-cards`). Không chặn quyết định.
-
-Màn gắn thẻ ước gọi `GET api/v1/moderation/stories/{storyId}/wish-cards/coverage` sau mỗi lần gắn/gỡ/`ai-match`: khi `canBeSuggested = false`, hiện `warning` ("Truyện chưa có thẻ Nhân vật hoặc Nơi chốn nên sẽ không xuất hiện trong gợi ý điều ước."). Chỉ cảnh báo, không chặn.
+Với `PublicStoryRemoval` / `PublicStoryReview`, claim/open trả thêm `storyImpact` với `activeRoadmapItemCount` (số mục lộ trình của bé đang chờ/mở chứa truyện). Chỉ để tham khảo, không chặn quyết định.
 
 Guard/nghiệp vụ: [ModerationQueueService.cs](../src/Core/StoryPlatform.Application/Features/Moderation/Services/ModerationQueueService.cs).
 
@@ -2515,7 +2514,7 @@ Chỉ `ContentCreator`; mã Creator luôn lấy từ token (tham số `creatorId
 #### GET /api/v1/CreatorStatistics/content
 
 - Request: **query** `periodStart`, `periodEnd` (như trên; sai thứ tự → 400).
-- Response: ApiResponse.data = `CreatorContentStatisticsDto`: `periodStart`, `periodEnd`; số truyện chưa archive `published`, `pendingReview`, `ready`, `draft` (mỗi truyện một nhóm); lượt gửi duyệt trong kỳ `submissionsApproved`, `submissionsRejected`, `submissionsChangesRequested` (theo ngày quyết định), `submissionsWithdrawn` (theo ngày rút); `remainingAiCredits`, `remainingSubmitCredits` (từ `ITokenQuotaService.GetCreatorQuotaAsync`); `tier` (hiện luôn `"Creator"`); `partnerProgress`: `windowStart`, `windowEnd` (90 ngày gần nhất theo UTC, độc lập với kỳ), `isEligible`, `criteria[]` (`key` ∈ `published_stories` ≥10, `completion_rate` ≥0.6, `valid_reads` ≥200, `no_violation_removals` = 0; kèm `current`, `target`, `met`). Chỉ tính tiến độ, chưa nâng hạng hay cấp hạn mức đối tác. HTTP: 200.
+- Response: ApiResponse.data = `CreatorContentStatisticsDto`: `periodStart`, `periodEnd`; số truyện chưa archive `published`, `pendingReview`, `ready`, `draft` (mỗi truyện một nhóm); lượt gửi duyệt trong kỳ `submissionsApproved`, `submissionsRejected`, `submissionsChangesRequested` (theo ngày quyết định), `submissionsWithdrawn` (theo ngày rút); `remainingAiCredits`, `remainingSubmitCredits` (từ `ITokenQuotaService.GetCreatorQuotaAsync`); `tier` (`"PartnerCreator"` khi Creator đang là đối tác, còn lại `"Creator"`); `partnerProgress`: `windowStart`, `windowEnd`, `windowDays` (cửa sổ trượt `windowDays` ngày gần nhất theo UTC, độc lập với kỳ), `isEligible`, `criteria[]` (`key` ∈ `published_stories` ≥ `partnerMinPublishedStories`, `completion_rate` ≥ `partnerMinCompletionPercent / 100` (tỷ lệ 0–1), `valid_reads` ≥ `partnerMinValidReads`, `no_violation_removals` ≤ `partnerMaxViolationRemovals`; kèm `current`, `target`, `met`). Ngưỡng và `windowDays` lấy từ cấu hình chung `GET/PUT /api/v1/Payment/admin/settings`, mặc định 90 ngày / 10 truyện / 0.6 / 600 lượt / tối đa 0 truyện bị gỡ vì vi phạm. Endpoint này chỉ tính tiến độ; việc lên/xuống hạng chạy trong lần xét hằng tháng (`CreatorTierService`), hoặc khi Admin bấm "Xét lại ngay" (`POST /api/v1/admin/creators/{creatorUserId}/partner-tier/reevaluate`). HTTP: 200.
 - Frontend: **CHƯA_MAP** — chưa có màn hình.
 
 <a id="controller-publicstoryreview"></a>
@@ -2776,7 +2775,7 @@ Moderator ghi (tạo/sửa/xoá); mọi tài khoản đăng nhập đọc danh m
 <a id="ep-contentcategory-deletecontentcategory-delete"></a>
 #### DELETE /api/v1/ContentCategory/{contentCategoryId}
 
-- Action/chức năng: **DeleteContentCategory** — Xoá hẳn một danh mục nội dung chưa được dùng. Còn được dùng ở truyện, chính sách an toàn, thẻ điều ước, lộ trình đọc hoặc nhãn đề xuất của hồ sơ gửi duyệt → 409 "Không thể xoá Content Category đang được dùng trong: …. Hãy tắt danh mục (IsActive = false) thay vì xoá.". [ContentCategoryController](../src/Core/StoryPlatform.Api/Controllers/ContentCategoryController.cs#L55).
+- Action/chức năng: **DeleteContentCategory** — Xoá hẳn một danh mục nội dung chưa được dùng. Còn được dùng ở truyện, chính sách an toàn, lộ trình đọc hoặc nhãn đề xuất của hồ sơ gửi duyệt → 409 "Không thể xoá Content Category đang được dùng trong: …. Hãy tắt danh mục (IsActive = false) thay vì xoá.". [ContentCategoryController](../src/Core/StoryPlatform.Api/Controllers/ContentCategoryController.cs#L55).
 - Quyền: (Moderator); kèm guard nghiệp vụ của nhóm.
 - Request: **path** contentCategoryId: `int`; bắt buộc.
 - Response: ApiResponse.data: `object?`. Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
@@ -3986,7 +3985,6 @@ Ví dụ dưới schema request là hình dạng tham khảo; thay placeholder/I
 | [StoryDto](#dto-storydto) | [StoryDtos.cs](../src/Core/StoryPlatform.Application/Features/Stories/DTOs/StoryDtos.cs#L7) |
 | [StoryFilterRequestDto](#dto-storyfilterrequestdto) | [StoryDtos.cs](../src/Core/StoryPlatform.Application/Features/Stories/DTOs/StoryDtos.cs#L59) |
 | [StoryImpactDto](#dto-storyimpactdto) | [ModerationQueueDtos.cs](../src/Core/StoryPlatform.Application/Features/Moderation/DTOs/ModerationQueueDtos.cs) |
-| [StoryImpactWishCardDto](#dto-storyimpactwishcarddto) | [ModerationQueueDtos.cs](../src/Core/StoryPlatform.Application/Features/Moderation/DTOs/ModerationQueueDtos.cs) |
 | [StoryMediaPackage](#dto-storymediapackage) | [MediaGenerationModels.cs](../src/Core/StoryPlatform.Application/Features/MediaGeneration/Models/MediaGenerationModels.cs#L94) |
 | [StoryRatingDecisionResultDto](#dto-storyratingdecisionresultdto) | [StoryRatingModerationDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRatings/DTOs/StoryRatingModerationDtos.cs) |
 | [StoryRatingDto](#dto-storyratingdto) | [StoryRatingDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRatings/DTOs/StoryRatingDtos.cs) |
@@ -6100,24 +6098,7 @@ Nguồn: [ModerationQueueDtos.cs](../src/Core/StoryPlatform.Application/Features
 
 | JSON field | Kiểu C# / schema con | Nullable | Default / validation / ghi chú |
 |---|---|---|---|
-| `wishCards` | [List&lt;StoryImpactWishCardDto&gt;](#dto-storyimpactwishcarddto) | Không | default `new()`; theo nhóm rồi thứ tự hiển thị |
-| `pendingWishCount` | `int` | Không | Số điều ước Pending/Accepted có truyện trong gợi ý; chỉ con số |
 | `activeRoadmapItemCount` | `int` | Không | Số mục lộ trình Waiting/Open chứa truyện; chỉ con số |
-| `wishCardsNeedReview` | `bool` | Không | `true` ở mục `PublicStoryReview` khi truyện từng công khai và đang có thẻ: nhắc rà lại thẻ |
-
-<a id="dto-storyimpactwishcarddto"></a>
-### StoryImpactWishCardDto
-
-Nguồn: [ModerationQueueDtos.cs](../src/Core/StoryPlatform.Application/Features/Moderation/DTOs/ModerationQueueDtos.cs).
-
-| JSON field | Kiểu C# / schema con | Nullable | Default / validation / ghi chú |
-|---|---|---|---|
-| `wishCardId` | `int` | Không | — |
-| `group` | `string` | Không | `Character` / `Place` / `Challenge` / `Lesson` |
-| `label` | `string` | Không | — |
-| `source` | `string` | Không | `Moderator` / `Ai` |
-| `isActive` | `bool` | Không | `false` = thẻ đã ẩn |
-| `otherPublishedStoryCount` | `int` | Không | Số truyện Creator khác đang công khai, cùng nhóm tuổi, còn mang thẻ. `0` = gỡ truyện này thì thẻ hết truyện để gợi ý cho nhóm tuổi đó |
 
 <a id="dto-moderationitemstatus"></a>
 ### ModerationItemStatus
@@ -7503,7 +7484,6 @@ Nguồn: [SafetyPolicyDtos.cs](../src/Core/StoryPlatform.Application/Features/Ch
 | `consentedByUserId` | `int?` | Có | — |
 | `safetyScoreThreshold` | `decimal?` | Có | — |
 | `readabilityScoreThreshold` | `decimal?` | Có | — |
-| `storyWishesEnabled` | `bool` | Không | — |
 | `allowInteractiveStories` | `bool` | Không | — |
 | `childCreationEnabled` | `bool` | Không | — |
 | `childCreationMode` | `string` | Không | default `string.Empty` |
@@ -7657,7 +7637,6 @@ Nguồn: [SafetyPolicyDtos.cs](../src/Core/StoryPlatform.Application/Features/Ch
 | `consentRecorded` | `bool` | Không | — |
 | `safetyScoreThreshold` | `decimal?` | Có | `[Range(typeof(decimal), "0", "100", ErrorMessage = "Ngưỡng safety phải nằm trong khoảng 0 đến 100.")]` |
 | `readabilityScoreThreshold` | `decimal?` | Có | `[Range(typeof(decimal), "0", "100", ErrorMessage = "Ngưỡng readability phải nằm trong khoảng 0 đến 100.")]` |
-| `storyWishesEnabled` | `bool` | Không | default `true` |
 | `allowInteractiveStories` | `bool` | Không | default `true` |
 | `childCreationEnabled` | `bool` | Không | default `true` |
 | `childCreationMode` | [ChildCreationMode](#dto-childcreationmode) | Không | default `ChildCreationMode.ReviewFirst`; `[JsonConverter(typeof(JsonStringEnumConverter))]` |
@@ -7676,7 +7655,6 @@ Ví dụ JSON minh họa shape request:
   "consentRecorded": false,
   "safetyScoreThreshold": null,
   "readabilityScoreThreshold": null,
-  "storyWishesEnabled": true,
   "allowInteractiveStories": true,
   "childCreationEnabled": true,
   "childCreationMode": "ReviewFirst",

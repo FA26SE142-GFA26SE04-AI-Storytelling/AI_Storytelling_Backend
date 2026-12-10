@@ -30,7 +30,7 @@ public static class PermissionCatalog
         Own(Permissions.Parent.AccountSelfManage, ParentGroup, "Đổi email, xem trước và xóa tài khoản của mình"),
         P(Permissions.Parent.ChildProfileManage, ParentGroup, "Quản lý hồ sơ trẻ, hồ sơ học tập, lộ trình và đăng nhập của trẻ"),
         P(Permissions.Parent.StoryAuthor, ParentGroup, "Tạo, sửa và duyệt truyện cho con"),
-        P(Permissions.Parent.FeedbackManage, ParentGroup, "Xem phản hồi đọc, tóm tắt và điều ước của trẻ"),
+        P(Permissions.Parent.FeedbackManage, ParentGroup, "Xem phản hồi đọc và tóm tắt của trẻ"),
         P(Permissions.Parent.ContentReportSubmit, ParentGroup, "Gửi báo cáo vi phạm nội dung"),
         P(Permissions.Parent.StoryRatingWrite, ParentGroup, "Chấm sao và nhận xét truyện cộng đồng"),
         Own(Permissions.Parent.QuotaView, ParentGroup, "Xem gói và lượt của mình"),
@@ -68,7 +68,6 @@ public static class PermissionCatalog
         P(Permissions.Review.RoadmapTemplateAuthor, ModerationGroup, "Soạn và gửi duyệt lộ trình mẫu"),
         P(Permissions.Review.RubricManage, ModerationGroup, "Quản lý bộ tiêu chí vùng xám"),
         P(Permissions.Review.GuideManage, ModerationGroup, "Quản lý hướng dẫn sáng tác"),
-        P(Permissions.Review.WishCardManage, ModerationGroup, "Quản lý thẻ ước và ghép truyện"),
 
         P(Permissions.Admin.StaffAccountManage, AdminGroup, "Mời và quản lý tài khoản vận hành"),
         P(Permissions.Admin.CreatorAccountManage, AdminGroup, "Quản lý tài khoản nhà sáng tạo"),

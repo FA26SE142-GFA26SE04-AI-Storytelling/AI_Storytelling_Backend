@@ -436,6 +436,14 @@ public partial class ManualAuthoringService
             (await uow.Repository<ModerationItem>().FindAsync(m => m.StoryId.HasValue && creatorIds.Contains(m.StoryId.Value)
                 && !m.IsDeleted && (m.ItemType == ModerationItemType.PublicStoryReview || m.ItemType == ModerationItemType.PublicStoryRemoval)
                 && (m.Status == ModerationItemStatus.Pending || m.Status == ModerationItemStatus.Claimed), cancellationToken: ct)).ToList();
+        var operationRepo = uow.Repository<ParentStoryOperation>();
+        var deliveredByStory = operationRepo is null
+            ? new Dictionary<int, int>()
+            : (await operationRepo.FindAsync(
+                    o => storyIds.Contains(o.StoryId) && o.Kind == "FamilyConfirmation" && !o.IsDeleted && o.RevokedAt == null,
+                    cancellationToken: ct))
+                .GroupBy(o => o.StoryId)
+                .ToDictionary(g => g.Key, g => g.Select(o => o.ChildProfileId).Distinct().Count());
         var trashEligibility = creatorStories.Count == 0
             ? new Dictionary<int, StoryPlatform.Application.Features.CreatorAuthoring.Services.CreatorTrashEligibilityResult>()
             : await StoryPlatform.Application.Features.CreatorAuthoring.Services.CreatorStoryTrashPolicy.EvaluateBatchAsync(uow, creatorStories, ct);
@@ -498,6 +506,7 @@ public partial class ManualAuthoringService
                 CanReuseIdea = savedInputStoryIds.Contains(x.Id) &&
                     StoryPlatform.Application.Features.Moderation.StoryIdeaReusePolicy.HasReuseApproval(x),
                 CanMoveToTrash = canMoveToTrash,
+                DeliveredChildCount = deliveredByStory.GetValueOrDefault(x.Id),
                 TrashedAt = x.TrashedAt,
                 RestoreDeadlineAt = x.RestoreDeadlineAt
             };

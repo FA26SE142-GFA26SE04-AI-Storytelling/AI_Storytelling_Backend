@@ -772,6 +772,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("ExpectedDays")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("FamilyConfirmationId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("FocusInteractionType")
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
@@ -834,6 +837,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.HasIndex("AddedByUserId");
 
                     b.HasIndex("EnrollmentId");
+
+                    b.HasIndex("FamilyConfirmationId");
 
                     b.HasIndex("RemovedByUserId");
 
@@ -1201,6 +1206,11 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<long>("DistributedVnd")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("FundBasis")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
@@ -3152,6 +3162,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<int?>("QuizItemId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("ReferenceImageAssetId")
                         .HasColumnType("integer");
 
@@ -3221,6 +3234,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("ListeningInteractionOptionId");
 
+                    b.HasIndex("QuizItemId")
+                        .HasFilter("\"QuizItemId\" IS NOT NULL");
+
                     b.HasIndex("ReplacesMediaAssetId")
                         .IsUnique()
                         .HasFilter("\"ReplacesMediaAssetId\" IS NOT NULL AND \"ReplacementResolvedAt\" IS NULL AND \"IsDeleted\" = false");
@@ -3260,6 +3276,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                             t.HasCheckConstraint("CK_media_assets_interaction_required_for_listening_audio", "\"Type\" <> 'ListeningAudio' OR \"ListeningInteractionId\" IS NOT NULL");
 
                             t.HasCheckConstraint("CK_media_assets_option_required_for_listening_image", "\"Type\" <> 'ListeningImage' OR \"ListeningInteractionOptionId\" IS NOT NULL");
+
+                            t.HasCheckConstraint("CK_media_assets_quiz_item_required_for_quiz_audio", "\"Type\" <> 'QuizAudio' OR \"QuizItemId\" IS NOT NULL");
 
                             t.HasCheckConstraint("CK_media_assets_segment_must_be_null_for_illustration", "\"Type\" <> 'Illustration' OR \"StorySegmentId\" IS NULL");
 
@@ -3830,6 +3848,149 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.ToTable("notifications", (string)null);
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ParentOutlineExpansion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ActiveOperationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("AgeBand")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("AudienceRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContextJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("CreateOperationId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("CreateRequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("CreateResponseJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("DraftCount")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ErrorCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<DateTime?>("LastDraftAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastOperationId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime?>("LeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Model")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("OutlineHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("OutlineJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("OwnerUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PromptVersion")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Provider")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("SectionKey")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("SnapshotHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("SourceRevisionToken")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int?>("SourceVersionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TaskRevision")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerUserId");
+
+                    b.HasIndex("SourceVersionId");
+
+                    b.HasIndex("StoryId", "OwnerUserId", "CreateOperationId")
+                        .IsUnique();
+
+                    b.HasIndex("StoryId", "OwnerUserId", "CreatedAt");
+
+                    b.ToTable("parent_outline_expansions", (string)null);
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ParentStoryOperation", b =>
                 {
                     b.Property<int>("Id")
@@ -4243,11 +4404,36 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("OutlineRegenerationLimit")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PartnerMaxViolationRemovals")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("PartnerMinCompletionPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(60);
+
+                    b.Property<int>("PartnerMinPublishedStories")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(10);
+
+                    b.Property<int>("PartnerMinValidReads")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(600);
+
                     b.Property<int>("PartnerMonthlyAiCredits")
                         .HasColumnType("integer");
 
                     b.Property<int>("PartnerMonthlySubmitCredits")
                         .HasColumnType("integer");
+
+                    b.Property<int>("PartnerWindowDays")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(90);
 
                     b.Property<int>("PartnerWritingAssistPerDay")
                         .HasColumnType("integer");
@@ -4293,6 +4479,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                             t.HasCheckConstraint("CK_plan_settings_min_read_seconds", "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
 
+                            t.HasCheckConstraint("CK_plan_settings_partner_criteria", "\"PartnerWindowDays\" BETWEEN 30 AND 365 AND \"PartnerMinPublishedStories\" BETWEEN 1 AND 1000 AND \"PartnerMinCompletionPercent\" BETWEEN 0 AND 100 AND \"PartnerMinValidReads\" BETWEEN 0 AND 1000000 AND \"PartnerMaxViolationRemovals\" BETWEEN 0 AND 50");
+
                             t.HasCheckConstraint("CK_plan_settings_payout_account_change_hold_days", "\"PayoutAccountChangeHoldDays\" BETWEEN 0 AND 30");
 
                             t.HasCheckConstraint("CK_plan_settings_valid_read_limits", "\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND 10 AND \"ValidReadsPerChildPerDay\" BETWEEN 1 AND 100 AND \"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND 3000");
@@ -4320,8 +4508,13 @@ namespace StoryPlatform.Infrastructure.Migrations
                             MinimumPayoutVnd = 200000L,
                             MinimumReadSeconds = 60,
                             OutlineRegenerationLimit = 3,
+                            PartnerMaxViolationRemovals = 0,
+                            PartnerMinCompletionPercent = 60,
+                            PartnerMinPublishedStories = 10,
+                            PartnerMinValidReads = 600,
                             PartnerMonthlyAiCredits = 6,
                             PartnerMonthlySubmitCredits = 10,
+                            PartnerWindowDays = 90,
                             PartnerWritingAssistPerDay = 40,
                             PayoutAccountChangeHoldDays = 3,
                             ReadingFundPercent = 30,
@@ -4677,9 +4870,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("MainCategoryId")
-                        .HasColumnType("integer");
-
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -4727,11 +4917,42 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.HasIndex("CreatedByUserId");
 
-                    b.HasIndex("MainCategoryId");
-
                     b.HasIndex("PublishedByUserId");
 
                     b.ToTable("reading_roadmaps", (string)null);
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ContentCategoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("ReadingRoadmapId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContentCategoryId");
+
+                    b.HasIndex("ReadingRoadmapId", "ContentCategoryId")
+                        .IsUnique();
+
+                    b.ToTable("reading_roadmap_categories", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapItem", b =>
@@ -5311,11 +5532,6 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<int?>("StoryLengthTarget")
                         .HasColumnType("integer");
-
-                    b.Property<bool>("StoryWishesEnabled")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(true);
 
                     b.Property<string>("StorytellingSettings")
                         .HasColumnType("jsonb");
@@ -6813,205 +7029,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.ToTable("story_vocabulary", (string)null);
                 });
 
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryWish", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<int?>("ChallengeCardId")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("CharacterCardId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("ChildProfileId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("DeclineReason")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
-                    b.Property<DateTime?>("ExpiryWarnedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("FulfilledStoryId")
-                        .HasColumnType("integer");
-
-                    b.Property<bool>("FulfilledWithExistingStory")
-                        .HasColumnType("boolean");
-
-                    b.Property<int?>("GeneratedStoryId")
-                        .HasColumnType("integer");
-
-                    b.Property<int?>("GenerationRequestId")
-                        .HasColumnType("integer");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("Kind")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
-
-                    b.Property<int?>("LessonCardId")
-                        .HasColumnType("integer");
-
-                    b.Property<bool>("LessonLeftToParent")
-                        .HasColumnType("boolean");
-
-                    b.Property<DateTime?>("PendingSince")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("PlaceCardId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("ResolutionNote")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
-
-                    b.Property<DateTime?>("ResolvedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("ResolvedByUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
-
-                    b.Property<DateTime?>("SubmittedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ChallengeCardId");
-
-                    b.HasIndex("CharacterCardId");
-
-                    b.HasIndex("ChildProfileId")
-                        .IsUnique()
-                        .HasDatabaseName("IX_story_wishes_one_draft_per_child")
-                        .HasFilter("\"Status\" = 'Draft' AND \"IsDeleted\" = false");
-
-                    b.HasIndex("FulfilledStoryId");
-
-                    b.HasIndex("GeneratedStoryId");
-
-                    b.HasIndex("LessonCardId");
-
-                    b.HasIndex("PlaceCardId");
-
-                    b.HasIndex("Status", "PendingSince")
-                        .HasDatabaseName("IX_story_wishes_status_pending_since");
-
-                    b.HasIndex("ChildProfileId", "Status", "SubmittedAt")
-                        .HasDatabaseName("IX_story_wishes_child_status_submitted");
-
-                    b.ToTable("story_wishes", (string)null);
-                });
-
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryWishCardMatch", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("CreatedByUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("Source")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)");
-
-                    b.Property<int>("StoryId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int>("WishCardId")
-                        .HasColumnType("integer");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("WishCardId");
-
-                    b.HasIndex("StoryId", "WishCardId")
-                        .IsUnique();
-
-                    b.ToTable("story_wish_card_matches", (string)null);
-                });
-
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryWishSuggestion", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<int?>("CommunitySubmissionId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("MatchedCardIds")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<int>("Rank")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("Score")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("StoryId")
-                        .HasColumnType("integer");
-
-                    b.Property<int>("StoryWishId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("StoryId");
-
-                    b.HasIndex("StoryWishId", "Rank")
-                        .IsUnique();
-
-                    b.HasIndex("StoryWishId", "StoryId")
-                        .IsUnique();
-
-                    b.ToTable("story_wish_suggestions", (string)null);
-                });
-
             modelBuilder.Entity("StoryPlatform.Domain.Entities.SubscriptionPlan", b =>
                 {
                     b.Property<int>("Id")
@@ -7140,7 +7157,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = true,
                             IsDeleted = false,
                             MaxChildProfiles = 0,
-                            Name = "Add-on",
+                            Name = "Gói bổ sung",
                             PlanType = "AddOn",
                             PriceVnd = 29000,
                             SubmitCredits = 0,
@@ -7346,6 +7363,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int>("ResetFailedAttempts")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("ResetTokenExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -7486,67 +7506,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("vocabulary_notebook_entries", (string)null);
-                });
-
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.WishCard", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
-
-                    b.Property<string>("AgeBand")
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
-
-                    b.Property<string>("AudioUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
-                    b.Property<int?>("ContentCategoryId")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<int?>("CreatedByUserId")
-                        .HasColumnType("integer");
-
-                    b.Property<string>("Group")
-                        .IsRequired()
-                        .HasMaxLength(30)
-                        .HasColumnType("character varying(30)");
-
-                    b.Property<string>("ImageUrl")
-                        .IsRequired()
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
-
-                    b.Property<bool>("IsDeleted")
-                        .HasColumnType("boolean");
-
-                    b.Property<string>("Label")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)");
-
-                    b.Property<int>("SortOrder")
-                        .HasColumnType("integer");
-
-                    b.Property<DateTime?>("UpdatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("ContentCategoryId");
-
-                    b.HasIndex("Group", "IsActive", "SortOrder");
-
-                    b.ToTable("wish_cards", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.Achievement", b =>
@@ -8346,6 +8305,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasForeignKey("ParentStoryPackageId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("StoryPlatform.Domain.Entities.QuizItem", "QuizItem")
+                        .WithMany()
+                        .HasForeignKey("QuizItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("StoryPlatform.Domain.Entities.MediaAsset", null)
                         .WithMany()
                         .HasForeignKey("ReplacesMediaAssetId")
@@ -8377,6 +8341,8 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("ListeningInteraction");
 
                     b.Navigation("ListeningInteractionOption");
+
+                    b.Navigation("QuizItem");
 
                     b.Navigation("StoryScene");
 
@@ -8607,6 +8573,26 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("RecipientUser");
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ParentOutlineExpansion", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryVersion", null)
+                        .WithMany()
+                        .HasForeignKey("SourceVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", null)
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ParentStoryOperation", b =>
                 {
                     b.HasOne("StoryPlatform.Domain.Entities.UserAccount", null)
@@ -8819,12 +8805,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("StoryPlatform.Domain.Entities.ContentCategory", "MainCategory")
-                        .WithMany()
-                        .HasForeignKey("MainCategoryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("StoryPlatform.Domain.Entities.UserAccount", "PublishedByUser")
                         .WithMany()
                         .HasForeignKey("PublishedByUserId")
@@ -8836,9 +8816,26 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Navigation("CreatedByUser");
 
-                    b.Navigation("MainCategory");
-
                     b.Navigation("PublishedByUser");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapCategory", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.ContentCategory", "ContentCategory")
+                        .WithMany()
+                        .HasForeignKey("ContentCategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.ReadingRoadmap", "ReadingRoadmap")
+                        .WithMany("Categories")
+                        .HasForeignKey("ReadingRoadmapId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ContentCategory");
+
+                    b.Navigation("ReadingRoadmap");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmapItem", b =>
@@ -9638,97 +9635,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("StoryVersion");
                 });
 
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryWish", b =>
-                {
-                    b.HasOne("StoryPlatform.Domain.Entities.WishCard", "ChallengeCard")
-                        .WithMany()
-                        .HasForeignKey("ChallengeCardId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("StoryPlatform.Domain.Entities.WishCard", "CharacterCard")
-                        .WithMany()
-                        .HasForeignKey("CharacterCardId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("StoryPlatform.Domain.Entities.ChildProfile", "ChildProfile")
-                        .WithMany()
-                        .HasForeignKey("ChildProfileId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("StoryPlatform.Domain.Entities.Story", "FulfilledStory")
-                        .WithMany()
-                        .HasForeignKey("FulfilledStoryId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("StoryPlatform.Domain.Entities.Story", "GeneratedStory")
-                        .WithMany()
-                        .HasForeignKey("GeneratedStoryId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("StoryPlatform.Domain.Entities.WishCard", "LessonCard")
-                        .WithMany()
-                        .HasForeignKey("LessonCardId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.HasOne("StoryPlatform.Domain.Entities.WishCard", "PlaceCard")
-                        .WithMany()
-                        .HasForeignKey("PlaceCardId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.Navigation("ChallengeCard");
-
-                    b.Navigation("CharacterCard");
-
-                    b.Navigation("ChildProfile");
-
-                    b.Navigation("FulfilledStory");
-
-                    b.Navigation("GeneratedStory");
-
-                    b.Navigation("LessonCard");
-
-                    b.Navigation("PlaceCard");
-                });
-
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryWishCardMatch", b =>
-                {
-                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
-                        .WithMany()
-                        .HasForeignKey("StoryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("StoryPlatform.Domain.Entities.WishCard", "WishCard")
-                        .WithMany()
-                        .HasForeignKey("WishCardId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("Story");
-
-                    b.Navigation("WishCard");
-                });
-
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryWishSuggestion", b =>
-                {
-                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
-                        .WithMany()
-                        .HasForeignKey("StoryId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("StoryPlatform.Domain.Entities.StoryWish", "StoryWish")
-                        .WithMany()
-                        .HasForeignKey("StoryWishId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.Navigation("Story");
-
-                    b.Navigation("StoryWish");
-                });
-
             modelBuilder.Entity("StoryPlatform.Domain.Entities.TelemetryLog", b =>
                 {
                     b.HasOne("StoryPlatform.Domain.Entities.ReadingSession", "ReadingSession")
@@ -9806,16 +9712,6 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("StoryVocabulary");
                 });
 
-            modelBuilder.Entity("StoryPlatform.Domain.Entities.WishCard", b =>
-                {
-                    b.HasOne("StoryPlatform.Domain.Entities.ContentCategory", "ContentCategory")
-                        .WithMany()
-                        .HasForeignKey("ContentCategoryId")
-                        .OnDelete(DeleteBehavior.Restrict);
-
-                    b.Navigation("ContentCategory");
-                });
-
             modelBuilder.Entity("StoryPlatform.Domain.Entities.AuthoringGuideCatalog", b =>
                 {
                     b.Navigation("Versions");
@@ -9842,6 +9738,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ReadingRoadmap", b =>
                 {
+                    b.Navigation("Categories");
+
                     b.Navigation("Items");
 
                     b.Navigation("Skills");

@@ -59,12 +59,69 @@ public class ChildReadAloudServiceTests
         Assert.Equal(new[] { "good", "retry", "good", "good" }, result.Words.Select(word => word.Status));
         Assert.Equal(ReadAloudHint.Tone, result.Words[1].Hint);
         Assert.Equal((3, 1, 0, 4), (result.GoodCount, result.RetryCount, result.SkippedCount, result.TotalCount));
-        Assert.Equal("Em đọc hay quá! Thử đọc lại các chữ màu vàng nhé.", result.Message);
+        Assert.Equal("Bé đọc hay quá! Thử đọc lại các chữ màu vàng nhé.", result.Message);
         Assert.Equal(segment.Id, result.SegmentId);
         var log = Assert.Single(_h.Telemetry, t => t.EventType == TelemetryEventType.AsrWordResult);
         Assert.Equal(session.Id, log.ReadingSessionId);
         Assert.Contains("\"good\":3", log.EventPayload);
         Assert.DoesNotContain("còn", log.EventPayload);
+    }
+
+    [Fact]
+    public async Task TranscribeQuizAnswerAsync_ReturnsTheWordsHeardAsText_WithoutStoringAudio()
+    {
+        VoiceOn();
+        var session = _h.AddSession(SessionStatus.Completed);
+        Hears(("vì", null), ("bông", 0.8), ("thích", 0.9), ("hoa", 0.9));
+
+        var result = await _sut.TranscribeQuizAnswerAsync(ReadingHarness.Child, session.Id, Audio());
+
+        Assert.Equal("vì bông thích hoa", result.Text);
+        _storage.Verify(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task TranscribeQuizAnswerAsync_NothingHeard_ReturnsEmptyText()
+    {
+        VoiceOn();
+        var session = _h.AddSession(SessionStatus.Completed);
+        Hears();
+
+        Assert.Equal(string.Empty, (await _sut.TranscribeQuizAnswerAsync(ReadingHarness.Child, session.Id, Audio())).Text);
+    }
+
+    [Fact]
+    public async Task TranscribeQuizAnswerAsync_VoiceOff_IsForbidden_WithoutCallingGoogle()
+    {
+        VoiceOn(enabled: false);
+        var session = _h.AddSession(SessionStatus.Completed);
+
+        var error = await Assert.ThrowsAsync<ForbiddenException>(() =>
+            _sut.TranscribeQuizAnswerAsync(ReadingHarness.Child, session.Id, Audio()));
+
+        Assert.Equal(ReadAloudPolicy.VoiceOffMessage, error.Message);
+        _recognizer.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task TranscribeQuizAnswerAsync_SessionNotCompleted_IsConflict()
+    {
+        VoiceOn();
+        var session = _h.AddSession();
+
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            _sut.TranscribeQuizAnswerAsync(ReadingHarness.Child, session.Id, Audio()));
+        _recognizer.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task TranscribeQuizAnswerAsync_AnotherChildsSession_IsNotFound()
+    {
+        VoiceOn();
+        var session = _h.AddSession(SessionStatus.Completed, ReadingHarness.OtherChild);
+
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            _sut.TranscribeQuizAnswerAsync(ReadingHarness.Child, session.Id, Audio()));
     }
 
     [Fact]
@@ -165,7 +222,7 @@ public class ChildReadAloudServiceTests
 
         var result = await _sut.CheckAsync(ReadingHarness.Child, session.Id, segment.Id, Audio());
 
-        Assert.Equal("Em đọc hay quá!", result.Message);
+        Assert.Equal("Bé đọc hay quá!", result.Message);
     }
     private ListeningInteraction Practice(string text = "Thỏ con ra vườn chơi.")
     {
@@ -412,7 +469,7 @@ public class ChildReadAloudServiceTests
         Assert.Equal((5, 0, 0, 5), (result.GoodCount, result.RetryCount, result.SkippedCount, result.TotalCount));
         Assert.Equal(practice.Id, result.InteractionId);
         Assert.Null(result.SegmentId);
-        Assert.Equal("Em đọc hay quá!", result.Message);
+        Assert.Equal("Bé đọc hay quá!", result.Message);
         var log = Assert.Single(_h.Telemetry, t => t.EventType == TelemetryEventType.AsrWordResult);
         Assert.Contains($"\"interactionId\":{practice.Id}", log.EventPayload);
         Assert.DoesNotContain("segmentId", log.EventPayload);

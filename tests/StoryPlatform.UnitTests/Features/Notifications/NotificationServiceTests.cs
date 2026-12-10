@@ -19,7 +19,7 @@ public class NotificationServiceTests
     {
         _repository.Setup(x => x.AddAsync(It.IsAny<Notification>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Notification row, CancellationToken _) => { row.Id = 42; return row; });
-        var result = await _sut.CreateStoredAsync(7, NotificationType.StoryWishExpiring, "{\"childProfileId\":1}");
+        var result = await _sut.CreateStoredAsync(7, NotificationType.StorySummarySent, "{\"childProfileId\":1}");
         Assert.Equal(42, result.Id);
         _unitOfWork.Verify(x => x.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
         _publisher.VerifyNoOtherCalls();

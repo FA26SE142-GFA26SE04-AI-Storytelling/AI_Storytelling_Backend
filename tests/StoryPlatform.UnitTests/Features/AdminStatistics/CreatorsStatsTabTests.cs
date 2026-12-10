@@ -29,7 +29,7 @@ public class CreatorsStatsTabTests
         _store.Seed(new UserSubscription
         {
             UserId = 1, PlanId = 2, Status = SubscriptionStatus.Active,
-            StartAt = From.AddDays(-30), EndAt = To.AddDays(1), PaymentId = 1
+            StartAt = From, EndAt = To.AddDays(1), PaymentId = 1
         });
         _store.Seed(new PaymentTransaction
         {

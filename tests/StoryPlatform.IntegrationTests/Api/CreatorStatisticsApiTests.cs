@@ -76,7 +76,8 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
 
             db.Add(new UserSubscription
             {
-                UserId = parent.Id, PlanId = 3, Status = SubscriptionStatus.Active, StartAt = now.AddDays(-1), EndAt = now.AddDays(29), PaymentId = payment.Id
+                UserId = parent.Id, PlanId = 3, Status = SubscriptionStatus.Active,
+                StartAt = now.Date.AddDays(-1), EndAt = now.Date.AddDays(1), PaymentId = payment.Id
             });
             void AddCompleted(StoryVersion version, ChildProfile reader)
             {
@@ -129,11 +130,15 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
         Assert.DoesNotContain("Mây", reading.GetRawText());
 
         var revenue = await AdminApi.GetDataAsync(client, $"/api/v1/CreatorStatistics/revenue?{period}");
-        // Quỹ 10.000 đ, 1 lượt của mình trên tổng 4 lượt → 2.500 đ.
+        // Quỹ 10.000 đ, 4 lượt → thu nhập của mình 2.500 đ.
         Assert.Equal(
-            (10000L, 4, 1, 2500L),
-            (revenue.GetProperty("creatorFundVnd").GetInt64(), revenue.GetProperty("totalValidReadsAllCreators").GetInt32(),
-                revenue.GetProperty("myValidReads").GetInt32(), revenue.GetProperty("estimatedEarningsVnd").GetInt64()));
+            (1, 2500L),
+            (revenue.GetProperty("myValidReads").GetInt32(), revenue.GetProperty("estimatedEarningsVnd").GetInt64()));
+        Assert.True(revenue.TryGetProperty("closedEarningsVnd", out _));
+        Assert.True(revenue.TryGetProperty("unclosedEstimatedEarningsVnd", out _));
+        Assert.True(revenue.TryGetProperty("closedThrough", out _));
+        Assert.False(revenue.TryGetProperty("creatorFundVnd", out _));
+        Assert.False(revenue.TryGetProperty("totalValidReadsAllCreators", out _));
         Assert.Equal([storyId], revenue.GetProperty("stories").EnumerateArray().Select(item => item.GetProperty("storyId").GetInt32()));
 
         // Truyện của Creator khác → 403 ở cả hai endpoint.

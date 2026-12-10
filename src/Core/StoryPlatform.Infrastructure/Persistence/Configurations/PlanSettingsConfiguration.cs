@@ -27,6 +27,12 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
                 $"\"ValidReadsPerStoryPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerStoryPerChildPerDay} AND " +
                 $"\"ValidReadsPerChildPerDay\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerChildPerDay} AND " +
                 $"\"ValidReadsPerFamilyPerMonth\" BETWEEN 1 AND {PlanSettingsService.MaxValidReadsPerFamilyPerMonth}");
+            table.HasCheckConstraint("CK_plan_settings_partner_criteria",
+                $"\"PartnerWindowDays\" BETWEEN {PlanSettingsService.MinPartnerWindowDays} AND {PlanSettingsService.MaxPartnerWindowDays} AND " +
+                $"\"PartnerMinPublishedStories\" BETWEEN {PlanSettingsService.MinPartnerMinPublishedStories} AND {PlanSettingsService.MaxPartnerMinPublishedStories} AND " +
+                $"\"PartnerMinCompletionPercent\" BETWEEN {PlanSettingsService.MinPartnerMinCompletionPercent} AND {PlanSettingsService.MaxPartnerMinCompletionPercent} AND " +
+                $"\"PartnerMinValidReads\" BETWEEN {PlanSettingsService.MinPartnerMinValidReads} AND {PlanSettingsService.MaxPartnerMinValidReads} AND " +
+                $"\"PartnerMaxViolationRemovals\" BETWEEN {PlanSettingsService.MinPartnerMaxViolationRemovals} AND {PlanSettingsService.MaxPartnerMaxViolationRemovals}");
         });
 
         builder.HasKey(x => x.Id);
@@ -37,6 +43,15 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
         builder.Property(x => x.ValidReadsPerStoryPerChildPerDay).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerStoryPerChildPerDay);
         builder.Property(x => x.ValidReadsPerChildPerDay).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerChildPerDay);
         builder.Property(x => x.ValidReadsPerFamilyPerMonth).HasDefaultValue(PlanSettingsService.DefaultValidReadsPerFamilyPerMonth);
+        builder.Property(x => x.PartnerWindowDays).HasDefaultValue(PlanSettings.DefaultPartnerWindowDays)
+            .HasSentinel(PlanSettings.DefaultPartnerWindowDays);
+        builder.Property(x => x.PartnerMinPublishedStories).HasDefaultValue(PlanSettings.DefaultPartnerMinPublishedStories)
+            .HasSentinel(PlanSettings.DefaultPartnerMinPublishedStories);
+        builder.Property(x => x.PartnerMinCompletionPercent).HasDefaultValue(PlanSettings.DefaultPartnerMinCompletionPercent)
+            .HasSentinel(PlanSettings.DefaultPartnerMinCompletionPercent);
+        builder.Property(x => x.PartnerMinValidReads).HasDefaultValue(PlanSettings.DefaultPartnerMinValidReads)
+            .HasSentinel(PlanSettings.DefaultPartnerMinValidReads);
+        builder.Property(x => x.PartnerMaxViolationRemovals).HasDefaultValue(PlanSettings.DefaultPartnerMaxViolationRemovals);
 
         // Dòng cấu hình duy nhất, giá trị mặc định theo Luồng 5 (5a).
         builder.HasData(new PlanSettings { Id = PlanSettings.SingletonId, CreatedAt = SeedCreatedAt });

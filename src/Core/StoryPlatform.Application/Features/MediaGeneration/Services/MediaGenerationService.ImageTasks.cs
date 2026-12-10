@@ -72,6 +72,54 @@ public sealed partial class MediaGenerationService
         else _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
     }
 
+    // Caller owns the story lock and transaction. Only a Failed image branch of the live package revision qualifies;
+    // "choose" mode (creator picks/uploads media) keeps the existing full retry.
+    private async Task<StoryGenerationJob?> FindFailedImageBranchAsync(StoryGenerationJob parent, CancellationToken ct)
+    {
+        if (parent.Status != GenerationJobStatus.Processing || parent.MediaContextId is null ||
+            parent.MediaPackageRevision is null || CreatorMediaSelection.Mode(parent) == "choose") return null;
+        var branch = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.ParentJobId == parent.Id &&
+                x.Operation == GenerationJobOperation.GenerateIllustration &&
+                x.MediaPackageRevision == parent.MediaPackageRevision && !x.IsDeleted, cancellationToken: ct))
+            .OrderByDescending(x => x.Id).FirstOrDefault();
+        if (branch is null || branch.Status != GenerationJobStatus.Failed || branch.MediaContextId != parent.MediaContextId) return null;
+        var hasFailedTask = await _unitOfWork.Repository<MediaAssetGenerationTask>().ExistsAsync(x =>
+            x.BranchJobId == branch.Id && x.PackageRevision == branch.MediaPackageRevision && x.Status == GenerationJobStatus.Failed, ct);
+        return hasFailedTask ? branch : null;
+    }
+
+    // Re-queues only the failed image tasks/assets. The parent stays Processing; its token is rotated so a sweeper
+    // that read the old Failed branch cannot mark the parent Failed (MarkFailedAsync compares the token).
+    private async Task RequeueFailedImageBranchAsync(StoryGenerationJob parent, StoryGenerationJob branch, CancellationToken ct)
+    {
+        var versionId = branch.StoryVersionId ?? throw new ConflictException("INVALID_MEDIA_HANDOFF");
+        var failed = (await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x =>
+            x.BranchJobId == branch.Id && x.PackageRevision == branch.MediaPackageRevision &&
+            x.Status == GenerationJobStatus.Failed, cancellationToken: ct)).ToList();
+        foreach (var task in failed)
+        {
+            var asset = await FreshAsync<MediaAsset>(task.MediaAssetId, ct);
+            if (asset is null || task.IllustrationBeatId is not int beatId) throw new ConflictException("INVALID_MEDIA_HANDOFF");
+            asset.Status = MediaStatus.Queued;
+            asset.ValidationStatus = ValidationStatus.Pending;
+            asset.AttemptCount = 0;
+            asset.LastValidationReason = null;
+            if (asset.Source != MediaAssetSource.UserUpload) asset.ValidationResultJson = null;
+            asset.CompletedAt = null;
+            _unitOfWork.Repository<MediaAsset>().Update(asset);
+            await UpsertImageTaskAsync(branch, versionId, asset.Id, beatId, ct);
+        }
+        branch.Status = GenerationJobStatus.Processing;
+        branch.Stage = JobStage.MediaGenerating;
+        branch.ErrorCode = null;
+        branch.CompletedAt = null;
+        branch.LeaseExpiresAt = null;
+        _unitOfWork.Repository<StoryGenerationJob>().Update(branch);
+        RotateToken(branch);
+        _unitOfWork.Repository<StoryGenerationJob>().Update(parent);
+        RotateToken(parent);
+    }
+
     private async Task ReconcileImageBranchesAsync(CancellationToken ct)
     {
         var branches = await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x =>

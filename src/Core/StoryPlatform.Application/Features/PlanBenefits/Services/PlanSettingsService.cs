@@ -43,6 +43,11 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.CreatorMonthlySubmitCredits = request.CreatorMonthlySubmitCredits;
         settings.PartnerMonthlyAiCredits = request.PartnerMonthlyAiCredits;
         settings.PartnerMonthlySubmitCredits = request.PartnerMonthlySubmitCredits;
+        settings.PartnerWindowDays = request.PartnerWindowDays ?? settings.PartnerWindowDays;
+        settings.PartnerMinPublishedStories = request.PartnerMinPublishedStories ?? settings.PartnerMinPublishedStories;
+        settings.PartnerMinCompletionPercent = request.PartnerMinCompletionPercent ?? settings.PartnerMinCompletionPercent;
+        settings.PartnerMinValidReads = request.PartnerMinValidReads ?? settings.PartnerMinValidReads;
+        settings.PartnerMaxViolationRemovals = request.PartnerMaxViolationRemovals ?? settings.PartnerMaxViolationRemovals;
         settings.MinimumReadSeconds = request.MinimumReadSeconds;
         settings.ValidReadsPerStoryPerChildPerDay = request.ValidReadsPerStoryPerChildPerDay ?? settings.ValidReadsPerStoryPerChildPerDay;
         settings.ValidReadsPerChildPerDay = request.ValidReadsPerChildPerDay ?? settings.ValidReadsPerChildPerDay;
@@ -84,6 +89,16 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
     public const int MaxValidReadsPerStoryPerChildPerDay = 10;
     public const int MaxValidReadsPerChildPerDay = 100;
     public const int MaxValidReadsPerFamilyPerMonth = 3000;
+    public const int MinPartnerWindowDays = 30;
+    public const int MaxPartnerWindowDays = 365;
+    public const int MinPartnerMinPublishedStories = 1;
+    public const int MaxPartnerMinPublishedStories = 1000;
+    public const int MinPartnerMinCompletionPercent = 0;
+    public const int MaxPartnerMinCompletionPercent = 100;
+    public const int MinPartnerMinValidReads = 0;
+    public const int MaxPartnerMinValidReads = 1_000_000;
+    public const int MinPartnerMaxViolationRemovals = 0;
+    public const int MaxPartnerMaxViolationRemovals = 50;
 
     public const int DefaultValidReadsPerStoryPerChildPerDay = PlanSettings.DefaultValidReadsPerStoryPerChildPerDay;
     public const int DefaultValidReadsPerChildPerDay = PlanSettings.DefaultValidReadsPerChildPerDay;
@@ -131,6 +146,31 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
             throw new BadRequestException($"Số lượt mỗi gia đình mỗi tháng phải từ 1 đến {MaxValidReadsPerFamilyPerMonth}.");
         }
 
+        if (request.PartnerWindowDays is < MinPartnerWindowDays or > MaxPartnerWindowDays)
+        {
+            throw new BadRequestException("Số ngày tính tiêu chí đối tác phải từ 30 đến 365.");
+        }
+
+        if (request.PartnerMinPublishedStories is < MinPartnerMinPublishedStories or > MaxPartnerMinPublishedStories)
+        {
+            throw new BadRequestException("Số truyện công khai tối thiểu để lên đối tác phải từ 1 đến 1000.");
+        }
+
+        if (request.PartnerMinCompletionPercent is < MinPartnerMinCompletionPercent or > MaxPartnerMinCompletionPercent)
+        {
+            throw new BadRequestException("Tỷ lệ đọc hết tối thiểu để lên đối tác phải từ 0 đến 100%.");
+        }
+
+        if (request.PartnerMinValidReads is < MinPartnerMinValidReads or > MaxPartnerMinValidReads)
+        {
+            throw new BadRequestException("Số lượt đọc hợp lệ tối thiểu để lên đối tác phải từ 0 đến 1.000.000.");
+        }
+
+        if (request.PartnerMaxViolationRemovals is < MinPartnerMaxViolationRemovals or > MaxPartnerMaxViolationRemovals)
+        {
+            throw new BadRequestException("Số truyện bị gỡ vì vi phạm tối đa để lên đối tác phải từ 0 đến 50.");
+        }
+
         if (request.FreeMaxChildProfiles < 1)
         {
             throw new BadRequestException("Mức Miễn phí phải cho phép ít nhất 1 hồ sơ trẻ.");
@@ -170,6 +210,11 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         CreatorMonthlySubmitCredits = settings.CreatorMonthlySubmitCredits,
         PartnerMonthlyAiCredits = settings.PartnerMonthlyAiCredits,
         PartnerMonthlySubmitCredits = settings.PartnerMonthlySubmitCredits,
+        PartnerWindowDays = settings.PartnerWindowDays,
+        PartnerMinPublishedStories = settings.PartnerMinPublishedStories,
+        PartnerMinCompletionPercent = settings.PartnerMinCompletionPercent,
+        PartnerMinValidReads = settings.PartnerMinValidReads,
+        PartnerMaxViolationRemovals = settings.PartnerMaxViolationRemovals,
         MinimumReadSeconds = settings.MinimumReadSeconds,
         ValidReadsPerStoryPerChildPerDay = settings.ValidReadsPerStoryPerChildPerDay,
         ValidReadsPerChildPerDay = settings.ValidReadsPerChildPerDay,

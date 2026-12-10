@@ -183,17 +183,36 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         sb.AppendLine($"People policy: {options.PersonGeneration}. Do not depict children in unsafe, sexualized, or exploitative situations.");
         sb.AppendLine("--- Story media context: preserve character appearance, style and safety across all beats ---");
         sb.AppendLine(ProviderMediaContextSerializer.Serialize(spec.MediaContext));
-        sb.AppendLine("--- Visual description ---");
-        if (!string.IsNullOrWhiteSpace(spec.BeatText))
+        if (!string.IsNullOrWhiteSpace(spec.MediaContext.VisualDesign.Characters))
         {
-            sb.AppendLine("Illustrate ONLY this visual beat, while preserving the scene's continuity:");
-            sb.AppendLine(spec.BeatText);
-            sb.AppendLine("Specific visual focus:");
-            sb.AppendLine(spec.BeatVisualFocus);
-            sb.AppendLine("Full scene context (do not depict all moments at once):");
+            sb.AppendLine("--- Character design sheet (fixed for the whole story) ---");
+            sb.AppendLine("Draw each character below with EXACTLY this face, hair, skin tone, clothing and colors in every illustration. Never change outfits, hairstyles or colors between images:");
+            sb.AppendLine(spec.MediaContext.VisualDesign.Characters);
+        }
+        sb.AppendLine("--- Art style (identical for every illustration of this story) ---");
+        sb.AppendLine(spec.MediaContext.VisualDesign.Style);
+        if (spec.IsCharacterPortrait)
+        {
+            sb.AppendLine("--- Character portrait ---");
+            sb.AppendLine("Draw ONLY the single character described below as a clear 2D storybook portrait: the character centered, facing the viewer, " +
+                          "head and upper body fully visible, on a simple soft plain background. Use the character's appearance and art style from the story media context. " +
+                          "Do not show any other character or animal, and do not draw a scene.");
             sb.AppendLine(spec.SceneText);
         }
-        else sb.AppendLine(spec.VisualDescription ?? spec.SceneText);
+        else
+        {
+            sb.AppendLine("--- Visual description ---");
+            if (!string.IsNullOrWhiteSpace(spec.BeatText))
+            {
+                sb.AppendLine("Illustrate ONLY this visual beat, while preserving the scene's continuity:");
+                sb.AppendLine(spec.BeatText);
+                sb.AppendLine("Specific visual focus:");
+                sb.AppendLine(spec.BeatVisualFocus);
+                sb.AppendLine("Full scene context (do not depict all moments at once):");
+                sb.AppendLine(spec.SceneText);
+            }
+            else sb.AppendLine(spec.VisualDescription ?? spec.SceneText);
+        }
         sb.AppendLine("--- Must show ---");
         foreach (var must in spec.MustShow) sb.AppendLine($"- {must}");
         sb.AppendLine("--- Must not contradict ---");

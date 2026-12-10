@@ -25,10 +25,6 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<LearningProfile> LearningProfiles => Set<LearningProfile>();
     public DbSet<LearningProfileTopic> LearningProfileTopics => Set<LearningProfileTopic>();
     public DbSet<ContentCategory> ContentCategories => Set<ContentCategory>();
-    public DbSet<WishCard> WishCards => Set<WishCard>();
-    public DbSet<StoryWishCardMatch> StoryWishCardMatches => Set<StoryWishCardMatch>();
-    public DbSet<StoryWishSuggestion> StoryWishSuggestions => Set<StoryWishSuggestion>();
-    public DbSet<StoryWish> StoryWishes => Set<StoryWish>();
     public DbSet<StorySummary> StorySummaries => Set<StorySummary>();
     public DbSet<StorySummaryFlag> StorySummaryFlags => Set<StorySummaryFlag>();
     public DbSet<ReadAloudRecording> ReadAloudRecordings => Set<ReadAloudRecording>();
@@ -46,6 +42,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<StoryVersion> StoryVersions => Set<StoryVersion>();
     public DbSet<StoryAuthoringOperation> StoryAuthoringOperations => Set<StoryAuthoringOperation>();
     public DbSet<StoryAssistanceTask> StoryAssistanceTasks => Set<StoryAssistanceTask>();
+    public DbSet<ParentOutlineExpansion> ParentOutlineExpansions => Set<ParentOutlineExpansion>();
     public DbSet<StoryAssistanceStep> StoryAssistanceSteps => Set<StoryAssistanceStep>();
     public DbSet<StoryGenerationJob> StoryGenerationJobs => Set<StoryGenerationJob>();
     public DbSet<StoryGenerationRequest> StoryGenerationRequests => Set<StoryGenerationRequest>();
@@ -77,6 +74,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ReadingRoadmap> ReadingRoadmaps => Set<ReadingRoadmap>();
     public DbSet<ReadingRoadmapItem> ReadingRoadmapItems => Set<ReadingRoadmapItem>();
     public DbSet<ReadingRoadmapSkill> ReadingRoadmapSkills => Set<ReadingRoadmapSkill>();
+    public DbSet<ReadingRoadmapCategory> ReadingRoadmapCategories => Set<ReadingRoadmapCategory>();
     public DbSet<ChildRoadmapItem> ChildRoadmapItems => Set<ChildRoadmapItem>();
     public DbSet<ChildRoadmapEnrollment> ChildRoadmapEnrollments => Set<ChildRoadmapEnrollment>();
 

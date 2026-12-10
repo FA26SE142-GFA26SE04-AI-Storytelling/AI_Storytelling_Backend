@@ -51,6 +51,7 @@ public sealed class GeminiIllustrationBeatPlanner : IIllustrationBeatPlanner
             .AppendLine("Return ONLY a JSON array of objects: [{\"beatOrder\":1,\"anchorText\":\"exact excerpt\",\"visualFocus\":\"specific visible moment\"}].")
             .AppendLine("Use contiguous beatOrder starting at 1. Each focus must be specific and different.")
             .AppendLine("Describe visible characters, actions and scenery only; never request captions, dialogue lettering or written story text in visualFocus.")
+            .AppendLine("Refer to characters by name only; never re-describe or change their appearance in visualFocus (their fixed look is in the media context).")
             .AppendLine("Media context (maintain characters, style, and child safety):")
             .AppendLine(serializedContext)
             .AppendLine("Scene visual description:").AppendLine(request.SceneVisualDescription)

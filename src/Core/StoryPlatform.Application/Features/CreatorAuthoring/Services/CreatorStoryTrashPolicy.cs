@@ -61,7 +61,9 @@ public static class CreatorStoryTrashPolicy
         var moderationHistoryIds = modRepo is null
             ? []
             : (await modRepo.FindAsync(
+                    // A withdrawn request was never reviewed, so it does not count as moderation history.
                     m => m.StoryId.HasValue && candidateIds.Contains(m.StoryId.Value) && !m.IsDeleted
+                         && m.Status != ModerationItemStatus.Withdrawn
                          && (m.ItemType == ModerationItemType.PublicStoryReview
                              || m.ItemType == ModerationItemType.PublicStoryRemoval
                              || m.ItemType == ModerationItemType.CommunitySubmission

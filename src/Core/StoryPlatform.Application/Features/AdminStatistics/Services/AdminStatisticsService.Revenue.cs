@@ -1,6 +1,7 @@
 using System.Globalization;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AdminStatistics.DTOs;
+using StoryPlatform.Application.Features.BusinessReports.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -47,8 +48,13 @@ public partial class AdminStatisticsService
             .ToDictionary(group => group.Key, group => group.Select(item => item.PaidAt).Order().Skip(1).FirstOrDefault());
 
         var paid = PaidInWindow(filtered, window).ToList();
-        var currentSummary = Summarize(window, paid);
-        var previousSummary = previous is null ? null : Summarize(previous, PaidInWindow(filtered, previous).ToList());
+        var includePlan = (SubscriptionPlan plan) =>
+            (planIds.Count == 0 || planIds.Contains(plan.Id))
+            && (planTypes.Count == 0 || planTypes.Contains(plan.PlanType));
+        var currentSummary = await SummarizeAsync(window, paid);
+        var previousSummary = previous is null
+            ? null
+            : await SummarizeAsync(previous, PaidInWindow(filtered, previous).ToList());
         var paidByDay = PaidInWindow(filtered, new StatWindow(previous?.From ?? window.From, window.ToExclusive))
             .ToLookup(item => item.PaidAt!.Value.Date);
         var (series, previousSeries) = StatSeries.Build(window, previous, groupBy,
@@ -82,15 +88,12 @@ public partial class AdminStatisticsService
             }).ToList()
         };
 
-        Dictionary<string, decimal> Summarize(StatWindow period, List<PaymentTransaction> periodPaid)
+        async Task<Dictionary<string, decimal>> SummarizeAsync(StatWindow period, List<PaymentTransaction> periodPaid)
         {
             var metrics = SalesMetrics(period, periodPaid, out var repeatBuyingParents);
-            var paidByType = periodPaid.ToLookup(TypeOf);
-            var readingRevenue = TotalAmount(paidByType[PlanType.Reading]);
-            var creativeRevenue = TotalAmount(paidByType[PlanType.Creative]);
             metrics["repeatBuyingParents"] = repeatBuyingParents;
-            metrics["creatorFund"] = (readingRevenue * settings.ReadingFundPercent
-                + creativeRevenue * settings.CreativeFundPercent) / 100;
+            metrics["creatorFund"] = await CreatorFundCalculator.CalculateAsync(
+                _unitOfWork, settings, plans, period.From, period.ToExclusive, includePlan, cancellationToken);
             return metrics;
         }
 

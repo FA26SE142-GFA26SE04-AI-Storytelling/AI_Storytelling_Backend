@@ -32,7 +32,7 @@ public sealed class ListeningAudioPartsAge8Tests
         Assert.Contains(parts, p => p.OptionId is null && p.PartKey == ListeningAudioParts.Text && p.Text == "Thỏ run. Thỏ sợ.");
         Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.Prompt);
         Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.Explanation);
-        Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.RetryLookClose && p.Text == "Em hãy nhìn kĩ lại nhé.");
+        Assert.Contains(parts, p => p.PartKey == ListeningAudioParts.RetryLookClose && p.Text == "Bé hãy nhìn kĩ lại nhé.");
         Assert.Equal([20, 21], parts.Where(p => p.OptionId is not null).Select(p => p.OptionId!.Value));
     }
 
@@ -74,7 +74,10 @@ public sealed class ListeningAudioPartsAge8Tests
     [InlineData(T.InferenceQuestion, null, "text", true)]
     [InlineData(T.InferenceQuestion, null, "prompt", true)]
     [InlineData(T.InferenceQuestion, null, "explanation", false)]
-    [InlineData(T.InferenceQuestion, 20, "text", false)]     // đáp án không cần mốc
+    [InlineData(T.InferenceQuestion, 20, "text", true)]      // đáp án dạng câu chữ cũng tô theo giọng đọc
+    [InlineData(T.Checkpoint, 20, "text", true)]
+    [InlineData(T.Checkpoint, 20, "feedback", false)]
+    [InlineData(T.WhoSaidIt, 20, "text", false)]             // tên nhân vật, không cần mốc
     [InlineData(T.SentenceBuilder, null, "sentence:2", true)]
     [InlineData(T.SentenceBuilder, 10, "text", false)]
     [InlineData(T.CauseEffect, 30, "chain", false)]

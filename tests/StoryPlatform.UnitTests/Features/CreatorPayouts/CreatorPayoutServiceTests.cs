@@ -723,6 +723,17 @@ public sealed class CreatorPayoutServiceTests
     }
 
     [Fact]
+    public async Task CloseNow_RecordsCycleDaysFundBasis()
+    {
+        SetupEarnings();
+
+        await _sut.CloseNowAsync(AdminId, new DateTime(2026, 11, 26, 3, 0, 0, DateTimeKind.Utc));
+
+        var period = _store.Items<CreatorEarningPeriod>().Single();
+        Assert.Equal(CreatorFundBasis.CycleDays, period.FundBasis);
+    }
+
+    [Fact]
     public async Task CloseDue_AfterCloseNow_ClosesOnlyTheRestOfTheMonth()
     {
         SeedPeriod(1, Day(10, 1), Day(10, 31));

@@ -150,7 +150,6 @@ public sealed class AccessPolicyTests
     [Theory]
     [InlineData(Permissions.Review.GuideManage)]
     [InlineData(Permissions.Review.RubricManage)]
-    [InlineData(Permissions.Review.WishCardManage)]
     [InlineData(Permissions.Review.RoadmapTemplateAuthor)]
     public async Task Admin_WriteModerationConfig_OnlyWhenNoActiveModerator(string permission)
     {
@@ -234,7 +233,7 @@ public sealed class AccessPolicyTests
         if (!moderatorActive) DeactivateModerator();
         var access = await Describe(RoleCodes.Administrator);
         foreach (var code in new[] { Permissions.Review.GuideManage, Permissions.Review.RubricManage,
-                     Permissions.Review.WishCardManage, Permissions.Review.RoadmapTemplateAuthor })
+                     Permissions.Review.RoadmapTemplateAuthor })
         {
             var error = await Record.ExceptionAsync(() => Policy().EnsureAsync(AdminId, code));
             Assert.Equal(access[code].State == "Blocked", error is ForbiddenException);

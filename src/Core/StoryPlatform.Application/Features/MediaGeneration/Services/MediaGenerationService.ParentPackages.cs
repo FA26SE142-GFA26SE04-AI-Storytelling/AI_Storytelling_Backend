@@ -43,6 +43,9 @@ public sealed partial class MediaGenerationService
             var work = JsonSerializer.Deserialize<ParentPackageWorkState>(observed.GenerationMetadataJson ?? "{}", ParentPackageContext.Json)!;
             MediaContext context;
             IReadOnlyList<StoryScene> scenes;
+            // Provider call stays outside the story lock; only needed when this package has no context yet.
+            StoryPlatform.Application.Features.MediaGeneration.Interfaces.ExtractedMediaContext? guide =await _unitOfWork.Repository<MediaContext>().ExistsAsync(x => x.ParentStoryPackageId == p.Id, ct)
+                ? null : await ExtractVisualGuideAsync(version.Title, version.Content!, version.Lesson, ct);
             await _unitOfWork.BeginTransactionAsync(ct);
             try
             {
@@ -53,7 +56,8 @@ public sealed partial class MediaGenerationService
                     ?? new MediaContext { StoryVersionId = p.StoryVersionId, ParentStoryPackageId = p.Id, Revision = p.Revision,
                         ContextJson = _contextBuilder.Build(new(p.StoryVersionId, version.Title, version.Content!, version.Lesson, null, null, null, null,
                             JsonSerializer.Serialize(new { audience = JsonSerializer.Deserialize<JsonElement>(p.ContextSnapshotJson),
-                                ttsConfigurationFingerprint = _ttsProvider.ConfigurationFingerprint }))) };
+                                ttsConfigurationFingerprint = _ttsProvider.ConfigurationFingerprint }),
+                            guide?.CharacterList, guide?.VisualStyleGuidance)) };
                 _contextProjector.Project(context.ContextJson);
                 var pinnedTts = JsonSerializer.Deserialize<JsonElement>(context.ContextJson).GetProperty("storyFacts").GetProperty("acceptedContext").GetProperty("ttsConfigurationFingerprint").GetString();
                 if (pinnedTts != _ttsProvider.ConfigurationFingerprint) throw new ConflictException("MEDIA_CONFIGURATION_CHANGED");
@@ -70,9 +74,11 @@ public sealed partial class MediaGenerationService
             {
                 if (c.Images || c.Listening)
                 {
-                    var beatsByScene = await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, [scene], ct);
+                    // Truyện tự viết: mỗi cảnh một ảnh. Cảnh đã có nhiều beat từ trước thì chỉ dùng beat đầu, không xóa dữ liệu cũ.
+                    var beatsByScene = await GetOrCreateBeatsAsync(observed.Id, token, version.Id, context, [scene], ct, singleBeat: true);
+                    var beats = beatsByScene[scene.Id].OrderBy(x => x.BeatOrder).Take(1).ToArray();
                     if (c.Images)
-                        foreach (var beat in beatsByScene[scene.Id])
+                        foreach (var beat in beats)
                         {
                             var spec = _specificationBuilder.Build(version.Id, scene.Id, scene.SceneIndex, scene.SceneText, scene.VisualDescription, _contextProjector.Project(context.ContextJson))
                                 .ForBeat(scene.SceneText[beat.StartOffset..beat.EndOffset], beat.VisualFocus);
@@ -185,7 +191,10 @@ public sealed partial class MediaGenerationService
                 var failedForGood = false;
                 if (job?.ConcurrencyToken == token && p?.Status == "Generating")
                 {
-                    var retry = (ex is TransientMediaGenerationException || ex is TimeoutException or OperationCanceledException) && job.AttemptNo < job.MaxAttempts;
+                    var providerDeferred = IsProviderDeferral(ex);
+                    if (providerDeferred && job.AttemptNo > 0) job.AttemptNo--;
+                    var retry = providerDeferred ||
+                        (ex is TransientMediaGenerationException || ex is TimeoutException or OperationCanceledException) && job.AttemptNo < job.MaxAttempts;
                     job.Status = retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed; job.ErrorCode = PublicErrorCode(ex); job.LeaseExpiresAt = null;
                     job.NextAttemptAt = retry ? _clock.GetUtcNow().UtcDateTime.Add((ex as TransientMediaGenerationException)?.RetryAfter ?? TimeSpan.FromSeconds(60)) : null;
                     p.Status = retry ? "Generating" : "Failed"; p.LastErrorCode = job.ErrorCode; ParentStoryPackageService.Rotate(_unitOfWork, p);

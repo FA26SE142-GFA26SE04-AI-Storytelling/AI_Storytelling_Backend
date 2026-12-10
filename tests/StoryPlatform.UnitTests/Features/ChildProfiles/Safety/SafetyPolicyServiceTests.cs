@@ -376,13 +376,11 @@ public class SafetyPolicyServiceTests
             .Callback<SafetyPolicy, CancellationToken>((value, _) => added = value)
             .ReturnsAsync((SafetyPolicy value, CancellationToken _) => value);
         var request = ValidRequest();
-        request.StoryWishesEnabled = false;
         request.ChildCreationMode = ChildCreationMode.ListenNow;
 
         var result = await _sut.SetSafetyPolicyAsync(1, 2, request);
 
-        Assert.False(added!.StoryWishesEnabled);
-        Assert.True(added.AllowInteractiveStories);
+        Assert.True(added!.AllowInteractiveStories);
         Assert.True(added.ChildCreationEnabled);
         Assert.Equal(ChildCreationMode.ListenNow, added.ChildCreationMode);
         Assert.False(added.VoiceAnswersEnabled);

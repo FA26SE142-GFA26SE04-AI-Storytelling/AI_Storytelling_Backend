@@ -29,7 +29,7 @@ public class ChildRoadmapItem : BaseEntity
     public int? SourceReadingRoadmapId { get; set; }
     public virtual ReadingRoadmap? SourceReadingRoadmap { get; set; }
 
-    /// <summary>Đăng ký lộ trình mẫu mà dòng này thuộc về; null với truyện thêm tay, điều ước hoặc bộ chép trước khi có đăng ký.</summary>
+    /// <summary>Đăng ký lộ trình mẫu mà dòng này thuộc về; null với truyện thêm tay hoặc bộ chép trước khi có đăng ký.</summary>
     public int? EnrollmentId { get; set; }
     public virtual ChildRoadmapEnrollment? Enrollment { get; set; }
 
@@ -38,6 +38,12 @@ public class ChildRoadmapItem : BaseEntity
 
     /// <summary>Tương tác trọng tâm chép từ bộ mẫu lúc chép.</summary>
     public ListeningInteractionType? FocusInteractionType { get; set; }
+
+    /// <summary>
+    /// Xác nhận gia đình đã ghim cho truyện tự viết (gói truyện của phụ huynh); null với mọi truyện khác.
+    /// Truyện tự viết chỉ tới bé qua gói đã xác nhận, nên mục lộ trình nhớ đúng gói đã được kiểm lúc thêm.
+    /// </summary>
+    public int? FamilyConfirmationId { get; set; }
 
     public int AddedByUserId { get; set; }
     public virtual UserAccount? AddedByUser { get; set; }

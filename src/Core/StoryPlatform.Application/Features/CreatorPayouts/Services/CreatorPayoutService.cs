@@ -511,6 +511,7 @@ public class CreatorPayoutService : ICreatorPayoutService
                 PeriodMonth = new DateTime(periodStart.Year, periodStart.Month, 1, 0, 0, 0, DateTimeKind.Utc),
                 PeriodStart = periodStart,
                 PeriodEnd = periodEnd,
+                FundBasis = CreatorFundBasis.CycleDays,
                 CreatorFundVnd = earnings.CreatorFundVnd,
                 TotalValidReads = earnings.TotalValidReads,
                 DistributedVnd = credited.Sum(row => row.EarningsVnd),

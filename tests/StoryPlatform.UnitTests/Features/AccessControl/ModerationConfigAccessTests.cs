@@ -11,8 +11,6 @@ using StoryPlatform.Application.Features.Moderation.Rubrics;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.Services;
-using StoryPlatform.Application.Features.WishCards;
-using StoryPlatform.Application.Features.WishCards.Services;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -69,21 +67,6 @@ public sealed class ModerationConfigAccessTests
 
         NoActiveModerator();
         await AssertPassesAccessGate(() => sut.CreateDraftAsync(AdminId, request));
-    }
-
-    [Fact]
-    public async Task WishCards_AdminEditsOnlyWithoutActiveModerator()
-    {
-        var cards = new WishCardManagementService(_uow.Object, _audit);
-        var matches = new WishCardMatchService(_uow.Object, _audit);
-        var request = new CreateWishCardRequestDto();
-
-        await AssertBlockedForAdmin(() => cards.CreateAsync(AdminId, request));
-        await AssertBlockedForAdmin(() => cards.SetActiveAsync(AdminId, 5, false));
-        await AssertBlockedForAdmin(() => matches.AddAsync(AdminId, 7, 5));
-
-        NoActiveModerator();
-        await AssertPassesAccessGate(() => cards.CreateAsync(AdminId, request));
     }
 
     [Fact]

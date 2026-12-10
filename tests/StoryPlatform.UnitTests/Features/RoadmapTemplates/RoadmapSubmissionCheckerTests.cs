@@ -23,7 +23,7 @@ public class RoadmapSubmissionCheckerTests
         checks.Single(check => check.Code == code);
 
     [Fact]
-    public async Task EvaluateAsync_ValidSkillRoadmap_ReturnsElevenChecksInStableOrder_OnlyEvidenceWarns()
+    public async Task EvaluateAsync_ValidSkillRoadmap_ReturnsTenChecksInStableOrder_OnlyEvidenceWarns()
     {
         var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, RoadmapHarness.ModeratorId);
 
@@ -34,7 +34,7 @@ public class RoadmapSubmissionCheckerTests
             RoadmapCheckCodes.NotEmpty, RoadmapCheckCodes.StoriesReady, RoadmapCheckCodes.AgeMatch,
             RoadmapCheckCodes.LevelInRange, RoadmapCheckCodes.NoDuplicateStories, RoadmapCheckCodes.SkillsValid,
             RoadmapCheckCodes.PhasesComplete, RoadmapCheckCodes.FocusReady, RoadmapCheckCodes.SkillsCovered,
-            RoadmapCheckCodes.EnoughEvidence, RoadmapCheckCodes.ComboUnique
+            RoadmapCheckCodes.EnoughEvidence
         }, checks.Select(check => check.Code));
         Assert.All(checks.Where(check => !check.IsWarning), check => Assert.True(check.Passed, check.Code));
         var evidence = Get(checks, RoadmapCheckCodes.EnoughEvidence);
@@ -52,7 +52,7 @@ public class RoadmapSubmissionCheckerTests
         var checks = await _sut.EvaluateAsync(roadmap, []);
 
         Assert.False(checks.Single(check => check.Code == RoadmapCheckCodes.NotEmpty).Passed);
-        Assert.Equal(11, checks.Count);
+        Assert.Equal(10, checks.Count);
     }
 
     [Fact]
@@ -151,7 +151,8 @@ public class RoadmapSubmissionCheckerTests
         var check = Get(await Evaluate(roadmap), RoadmapCheckCodes.FocusReady);
 
         Assert.False(check.Passed);
-        Assert.Equal("Truyện chưa có tương tác trọng tâm dùng được cho bé 7 tuổi: 11, 13.", check.Message);
+        Assert.Equal("Truyện không có tương tác của kỹ năng “Trình tự” cho bé 7 tuổi: “Truyện 11”, “Truyện 13”. "
+            + "Hãy đổi tương tác trọng tâm hoặc thay truyện.", check.Message);
     }
 
     [Fact]
@@ -166,6 +167,18 @@ public class RoadmapSubmissionCheckerTests
 
         Assert.False(check.Passed);
         Assert.Contains("10", check.Message);
+    }
+
+    [Fact]
+    public async Task EvaluateAsync_FocusNotChosen_SaysFocusWasNotChosen()
+    {
+        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, RoadmapHarness.ModeratorId);
+        _h.RoadmapItems.Single(item => item.ReadingRoadmapId == 1 && item.StoryId == 10).FocusInteractionType = null;
+
+        var check = Get(await Evaluate(roadmap), RoadmapCheckCodes.FocusReady);
+
+        Assert.False(check.Passed);
+        Assert.Equal("Chưa chọn tương tác trọng tâm cho truyện: “Truyện 10”.", check.Message);
     }
 
     [Fact]
@@ -189,41 +202,5 @@ public class RoadmapSubmissionCheckerTests
 
         Assert.True(Get(checks, RoadmapCheckCodes.EnoughEvidence).IsWarning);
         Assert.All(checks, check => Assert.True(check.Passed || check.IsWarning, check.Code));
-    }
-
-    [Fact]
-    public async Task EvaluateAsync_PublishedSameAgeAndSkillSet_FailsComboUnique()
-    {
-        _h.AddSkillReadyRoadmap(9, RoadmapTemplateStatus.Published, RoadmapHarness.OtherModeratorId, categoryId: 6);
-        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, RoadmapHarness.ModeratorId);
-
-        var check = Get(await Evaluate(roadmap), RoadmapCheckCodes.ComboUnique);
-
-        Assert.False(check.Passed);
-        Assert.Equal(9, check.RelatedRoadmapId);
-        Assert.Equal(
-            "Đã có bộ công khai cùng tuổi và cùng kỹ năng (bộ 9). Hãy Nhân bản bộ đó thay vì tạo bộ mới.",
-            check.Message);
-    }
-
-    [Fact]
-    public async Task EvaluateAsync_SameAgeButDifferentSkills_OrLegacyPublishedRoadmap_DoNotBlock()
-    {
-        _h.AddRoadmap(8, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Published, RoadmapHarness.OtherModeratorId, 10);
-        _h.AddRoadmap(9, AgeBand.Age_6_8, 6, RoadmapTemplateStatus.Published, RoadmapHarness.OtherModeratorId,
-            [10], 7, SkillDomain.Thinking, ["FollowInstructions"]);
-        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, RoadmapHarness.ModeratorId);
-
-        Assert.True(Get(await Evaluate(roadmap), RoadmapCheckCodes.ComboUnique).Passed);
-    }
-
-    [Fact]
-    public async Task EvaluateAsync_CloneDoesNotConflictWithItsSource()
-    {
-        _h.AddSkillReadyRoadmap(9, RoadmapTemplateStatus.Published, RoadmapHarness.OtherModeratorId, categoryId: 6);
-        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, RoadmapHarness.ModeratorId);
-        roadmap.ClonedFromId = 9;
-
-        Assert.True(Get(await Evaluate(roadmap), RoadmapCheckCodes.ComboUnique).Passed);
     }
 }

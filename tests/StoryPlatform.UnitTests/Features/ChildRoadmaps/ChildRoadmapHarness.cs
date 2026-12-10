@@ -80,9 +80,10 @@ public sealed class ChildRoadmapHarness
     public readonly List<ReadingRoadmap> Roadmaps = new();
     public readonly List<ReadingRoadmapItem> RoadmapItems = new();
     public readonly List<ReadingRoadmapSkill> RoadmapSkills = new();
+    public readonly List<ReadingRoadmapCategory> RoadmapCategories = new();
     public readonly List<ContentCategory> Categories = new();
-    public readonly List<StoryWish> Wishes = new();
-    public readonly List<StoryWishSuggestion> WishSuggestions = new();
+    public readonly List<ParentStoryOperation> FamilyGrants = new();
+    public readonly List<ParentStoryPackage> ParentPackages = new();
 
     public ChildRoadmapHarness()
     {
@@ -104,9 +105,10 @@ public sealed class ChildRoadmapHarness
         Back(Roadmaps);
         Back(RoadmapItems);
         Back(RoadmapSkills);
+        Back(RoadmapCategories);
         Back(Categories);
-        Back(Wishes);
-        Back(WishSuggestions);
+        Back(FamilyGrants);
+        Back(ParentPackages);
 
         AddChild(Child, ChildProfileStatus.Active);
         AddChild(OtherChild, ChildProfileStatus.Active);
@@ -155,6 +157,26 @@ public sealed class ChildRoadmapHarness
         };
         Stories.Add(story);
         return story;
+    }
+
+    /// <summary>Truyện tự viết của phụ huynh (trình biên tập): Manual + có CreateOperationId.</summary>
+    public Story AddEditorStory(int id)
+    {
+        var story = AddStory(id);
+        story.Source = StorySource.Manual;
+        story.CreateOperationId = $"op-{id}";
+        return story;
+    }
+
+    public ParentStoryOperation AddFamilyGrant(int id, int storyId, int childId, bool revoked = false)
+    {
+        var grant = new ParentStoryOperation
+        {
+            Id = id, StoryId = storyId, ChildProfileId = childId, Kind = "FamilyConfirmation", ActorUserId = ParentId,
+            RevokedAt = revoked ? DateTime.UtcNow : null
+        };
+        FamilyGrants.Add(grant);
+        return grant;
     }
 
     /// <summary>Thêm một bước vào lộ trình; Position mặc định = số bước hiện có của trẻ + 1.</summary>
@@ -243,13 +265,17 @@ public sealed class ChildRoadmapHarness
             Name = $"Bộ {id}",
             Description = $"Mô tả bộ {id}",
             AgeBand = age,
-            MainCategoryId = categoryId,
             ReadingLevelMin = 1,
             ReadingLevelMax = 3,
             DefaultDaysPerStory = 2,
             Status = status,
             CreatedByUserId = ModeratorId
         };
+        RoadmapCategories.Add(new ReadingRoadmapCategory
+        {
+            Id = RoadmapCategories.Count + 1, ReadingRoadmapId = id, ContentCategoryId = categoryId
+        });
+
         if (status == RoadmapTemplateStatus.Published)
         {
             roadmap.PublishedAt = DateTime.UtcNow.AddDays(-2);

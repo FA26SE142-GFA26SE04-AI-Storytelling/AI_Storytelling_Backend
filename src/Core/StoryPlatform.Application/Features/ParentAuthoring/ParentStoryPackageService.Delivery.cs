@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
@@ -96,12 +97,44 @@ public sealed partial class ParentStoryPackageService
     {
         var p = await Package(actor, storyId, id, ct);
         var (_, version, _) = await ParentPackageContext.ValidateAsync(uow, guard, p, ct);
-        var manifest = p.Status == "Confirmed" ? JsonSerializer.Deserialize<ParentPackageManifest>(p.ManifestJson, Json)! : await BuildManifestAsync(p, ct);
+        try
+        {
+            return await DetailedPreviewAsync(actor, storyId, id, p, version, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            // Scene/media metadata is optional for viewing. Keep confirmed story and assets accessible if enrichment fails.
+            _logger.LogWarning(ex, "Parent package preview metadata failed for Story={StoryId} Package={PackageId}", storyId, id);
+            return await BasicPreviewAsync(actor, storyId, id, p, version, ct);
+        }
+    }
+
+    private async Task<ParentPackagePreviewDto> DetailedPreviewAsync(int actor, int storyId, int id,
+        ParentStoryPackage p, StoryVersion version, CancellationToken ct)
+    {
+        // Preview is also available while media is running or failed. Only validated, stored assets can be fetched.
+        var completedManifest = p.ManifestJson == "{}" ? null : JsonSerializer.Deserialize<ParentPackageManifest>(p.ManifestJson, Json);
+        var ownAssets = await uow.Repository<MediaAsset>().FindAsync(x => x.ParentStoryPackageId == p.Id && x.IsCurrent && !x.IsDeleted,
+            cancellationToken: ct);
+        var selectedIds = completedManifest?.MediaAssetIds ?? [];
+        var selectedAssets = selectedIds.Length == 0 ? [] : await uow.Repository<MediaAsset>().FindAsync(x => selectedIds.Contains(x.Id) && !x.IsDeleted,
+            cancellationToken: ct);
+        var assets = completedManifest is null ? ownAssets : selectedAssets;
+        var ready = assets.Where(x => x.Status == MediaStatus.Ready && x.ValidationStatus == ValidationStatus.Passed &&
+            !string.IsNullOrWhiteSpace(x.Url)).ToArray();
+        var manifest = completedManifest ?? ParentPackageManifest.Empty with { MediaAssetIds = ready.Select(x => x.Id).ToArray() };
         var words = await uow.Repository<StoryVocabulary>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
         var quiz = await uow.Repository<QuizItem>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
         var listening = await uow.Repository<ListeningInteraction>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
         var listeningIds = listening.Select(x => x.Id).ToList();
         var options = await uow.Repository<ListeningInteractionOption>().FindAsync(x => listeningIds.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct);
+        var scenes = await uow.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == p.StoryVersionId && !x.IsDeleted, cancellationToken: ct);
+        var sceneIds = scenes.Select(x => x.Id).ToArray();
+        var beats = await uow.Repository<IllustrationBeat>().FindAsync(x => sceneIds.Contains(x.StorySceneId) && !x.IsDeleted, cancellationToken: ct);
+        var segments = await uow.Repository<StorySegment>().FindAsync(x => sceneIds.Contains(x.StorySceneId) && !x.IsDeleted, cancellationToken: ct);
+        var sceneById = scenes.ToDictionary(x => x.Id);
+        var beatById = beats.ToDictionary(x => x.Id);
+        var segmentById = segments.ToDictionary(x => x.Id);
         // Parent preview includes answers; child APIs use separate projections that hide them.
         var wordView = words.Select(x => new { x.Id, x.Term, x.Definition, x.SourceQuote, x.SourceStart, x.SourceEnd, x.Example }).ToArray();
         var quizView = quiz.Select(x => new { x.Id, Type = x.Type.ToString(), x.Question, x.CorrectAnswer, x.Choices, x.Explanation, x.Hint,
@@ -111,8 +144,51 @@ public sealed partial class ParentStoryPackageService
             x.MatchFeedback, x.NoMatchFeedback, x.WaitFeedback, Options = options.Where(o => o.ListeningInteractionId == x.Id)
                 .OrderBy(o => o.SortOrder).Select(o => new { o.Id, o.SortOrder, o.Text, o.Feedback, o.IsMatch, o.CorrectOrder, o.ImageDescription }).ToArray() }).ToArray();
         // URLs are issued through the separately authorized asset endpoint; stored paths never leave this boundary.
-        return new(await GetAsync(actor, storyId, id, ct), version.Title, version.Content!, manifest, wordView, quizView, listeningView,
-            manifest.MediaAssetIds.Select(assetId => new { assetId, previewUrl = $"/api/v1/parent/stories/{storyId}/packages/{id}/assets/{assetId}" }).ToArray());
+        var mediaView = assets.Select(asset =>
+        {
+            var isReady = ready.Any(x => x.Id == asset.Id);
+            var scene = asset.StorySceneId is int sceneId && sceneById.TryGetValue(sceneId, out var found) ? found : null;
+            var beat = asset.IllustrationBeatId is int beatId && beatById.TryGetValue(beatId, out var visual) ? visual : null;
+            var segment = asset.StorySegmentId is int segmentId && segmentById.TryGetValue(segmentId, out var spoken) ? spoken : null;
+            var excerpt = beat is not null && scene is not null && beat.StartOffset >= 0 && beat.EndOffset <= scene.SceneText.Length && beat.EndOffset > beat.StartOffset
+                ? scene.SceneText[beat.StartOffset..beat.EndOffset] : segment?.TextContent;
+            return new ParentPackagePreviewMediaDto(asset.Id, asset.Type.ToString(), isReady ? "Ready" : asset.Status.ToString(),
+                scene?.SceneIndex, beat?.BeatOrder ?? segment?.SegmentOrder, excerpt,
+                isReady ? $"/api/v1/parent/stories/{storyId}/packages/{id}/assets/{asset.Id}" : null,
+                asset.StoryVocabularyId, asset.ListeningInteractionId, asset.ListeningInteractionOptionId, asset.AudioPartKey);
+        }).OrderBy(x => x.SceneIndex ?? int.MaxValue).ThenBy(x => x.Order ?? int.MaxValue).ThenBy(x => x.AssetId).ToArray();
+        return new(await GetAsync(actor, storyId, id, ct), version.Title, version.Content!, manifest, wordView, quizView, listeningView, mediaView)
+        {
+            Scenes = scenes.OrderBy(x => x.SceneIndex).Select(x => new ParentPackagePreviewSceneDto(x.SceneIndex, x.SceneText)).ToArray()
+        };
+    }
+
+    private async Task<ParentPackagePreviewDto> BasicPreviewAsync(int actor, int storyId, int id,
+        ParentStoryPackage p, StoryVersion version, CancellationToken ct)
+    {
+        var manifest = p.ManifestJson == "{}" ? ParentPackageManifest.Empty :
+            JsonSerializer.Deserialize<ParentPackageManifest>(p.ManifestJson, Json) ?? ParentPackageManifest.Empty;
+        var words = await uow.Repository<StoryVocabulary>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
+        var quiz = await uow.Repository<QuizItem>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
+        var listening = await uow.Repository<ListeningInteraction>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
+        var listeningIds = listening.Select(x => x.Id).ToList();
+        var options = await uow.Repository<ListeningInteractionOption>().FindAsync(x => listeningIds.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct);
+        var wordView = words.Select(x => new { x.Id, x.Term, x.Definition, x.SourceQuote, x.SourceStart, x.SourceEnd, x.Example }).ToArray();
+        var quizView = quiz.Select(x => new { x.Id, Type = x.Type.ToString(), x.Question, x.CorrectAnswer, x.Choices, x.Explanation, x.Hint,
+            x.LearningGoal, x.SourceQuote, x.SourceStart, x.SourceEnd }).ToArray();
+        var listeningView = listening.Select(x => new { x.Id, Type = x.Type.ToString(), x.AnchorOffset, x.StorySceneId, x.Prompt,
+            x.SourceQuote, x.SourceStart, x.SourceEnd, x.CharacterName, x.HiddenWord, x.Hint, x.RevealOffset, x.Explanation,
+            x.MatchFeedback, x.NoMatchFeedback, x.WaitFeedback, Options = options.Where(o => o.ListeningInteractionId == x.Id)
+                .OrderBy(o => o.SortOrder).Select(o => new { o.Id, o.SortOrder, o.Text, o.Feedback, o.IsMatch, o.CorrectOrder, o.ImageDescription }).ToArray() }).ToArray();
+        var media = new List<ParentPackagePreviewMediaDto>();
+        foreach (var assetId in manifest.MediaAssetIds ?? [])
+        {
+            var asset = await uow.Repository<MediaAsset>().GetByIdAsync(assetId, ct);
+            media.Add(new ParentPackagePreviewMediaDto(assetId, asset?.Type.ToString() ?? "Unknown", "Ready", null,
+                null, null, $"/api/v1/parent/stories/{storyId}/packages/{id}/assets/{assetId}",
+                asset?.StoryVocabularyId, asset?.ListeningInteractionId, asset?.ListeningInteractionOptionId, asset?.AudioPartKey));
+        }
+        return new(await GetAsync(actor, storyId, id, ct), version.Title, version.Content!, manifest, wordView, quizView, listeningView, media.ToArray());
     }
 
     private async Task<ParentPackageManifest> BuildManifestAsync(ParentStoryPackage p, CancellationToken ct)

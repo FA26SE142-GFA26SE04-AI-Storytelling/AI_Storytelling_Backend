@@ -220,11 +220,12 @@ public static class ChildListeningContent
         {
             dto.AudioUrls.Remove(ListeningAudioParts.Explanation);
             dto.AudioWordTimings.Remove(ListeningAudioParts.Explanation);
-            ReadingInteractionOptionDto Card(ListeningInteractionOption option) => new()
+            ReadingInteractionOptionDto Card(ListeningInteractionOption option)
             {
-                Id = option.Id, Text = option.Text,
-                AudioUrl = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url
-            };
+                var audio = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text);
+                return new() { Id = option.Id, Text = option.Text, AudioUrl = audio?.Url,
+                    WordTimings = string.IsNullOrWhiteSpace(audio?.WordTimings) ? null : audio.WordTimings };
+            }
             var nodes = own.Where(o => o.Role == ListeningOptionRole.Node).ToArray();
             var cardOptions = own.Where(o => o.Role == ListeningOptionRole.Card).ToArray();
             if (nodes.Length > 0) dto.Subjects = nodes.Select(option => new ReadingMapNodeDto(option.Id, option.Text,
@@ -316,11 +317,12 @@ public static class ChildListeningContent
             return dto;
         }
 
-        ReadingInteractionOptionDto Age9Card(ListeningInteractionOption option) => new()
+        ReadingInteractionOptionDto Age9Card(ListeningInteractionOption option)
         {
-            Id = option.Id, Text = option.Text,
-            AudioUrl = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url
-        };
+            var audio = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text);
+            return new() { Id = option.Id, Text = option.Text, AudioUrl = audio?.Url,
+                WordTimings = string.IsNullOrWhiteSpace(audio?.WordTimings) ? null : audio.WordTimings };
+        }
 
         if (interaction.Type == ListeningInteractionType.PictureSearch)
         {
@@ -433,18 +435,23 @@ public static class ChildListeningContent
         }
         var withFeedback = interaction.Type == ListeningInteractionType.PicturePrediction ||
             interaction.Type == ListeningInteractionType.Checkpoint && interaction.Kind != CheckpointKind.Literal;
-        var cards = own.Select(option => new ReadingInteractionOptionDto
+        var cards = own.Select(option =>
         {
-            Id = option.Id,
-            Text = option.Text,
-            ImageUrl = interaction.Type == ListeningInteractionType.EventOrdering
-                ? EventSceneImageUrl(option, scenes, beats, assets)
-                : ListeningMediaRequirements.FindImage(assets, option.Id)?.Url,
-            AudioUrl = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text)?.Url,
-            Feedback = withFeedback ? option.Feedback : null,
-            FeedbackAudioUrl = withFeedback
-                ? ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Feedback)?.Url
-                : null
+            var audio = ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Text);
+            return new ReadingInteractionOptionDto
+            {
+                Id = option.Id,
+                Text = option.Text,
+                ImageUrl = interaction.Type == ListeningInteractionType.EventOrdering
+                    ? EventSceneImageUrl(option, scenes, beats, assets)
+                    : ListeningMediaRequirements.FindImage(assets, option.Id)?.Url,
+                AudioUrl = audio?.Url,
+                WordTimings = string.IsNullOrWhiteSpace(audio?.WordTimings) ? null : audio.WordTimings,
+                Feedback = withFeedback ? option.Feedback : null,
+                FeedbackAudioUrl = withFeedback
+                    ? ListeningMediaRequirements.FindAudio(assets, interaction.Id, option.Id, ListeningAudioParts.Feedback)?.Url
+                    : null
+            };
         }).ToList();
         dto.Options = interaction.Type == ListeningInteractionType.EventOrdering
             ? Shuffle(sessionId, interaction.Id, cards, own) : cards;

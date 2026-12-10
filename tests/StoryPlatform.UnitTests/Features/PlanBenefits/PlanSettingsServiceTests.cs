@@ -41,6 +41,8 @@ public sealed class PlanSettingsServiceTests
             settings.CreatorMonthlyAiCredits, settings.CreatorMonthlySubmitCredits, settings.MinimumReadSeconds,
             settings.TrialAiCredits, settings.FreeMaxChildProfiles, settings.FreeWeeklyNewLibraryStories));
         AssertValidReadLimits((3, 10, 200), settings);
+        AssertPartnerCriteria((90, 10, 60, 600), settings);
+        Assert.Equal(0, settings.PartnerMaxViolationRemovals);
     }
 
     [Fact]
@@ -50,6 +52,92 @@ public sealed class PlanSettingsServiceTests
 
         AssertValidReadLimits((4, 7, 50), await _sut.UpdateAsync(AdminId, request));
         AssertValidReadLimits((4, 7, 50), await _sut.GetAsync());
+    }
+
+    [Fact]
+    public async Task Update_PartnerCriteria_AreSavedAuditedAndReturned()
+    {
+        object? after = null;
+        _audit.Setup(writer => writer.LogAsync(AdminId, "PlanSettingsUpdated", nameof(PlanSettings), PlanSettings.SingletonId,
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback<int?, string, string, int, object?, object?, CancellationToken>((_, _, _, _, _, a, _) => after = a)
+            .Returns(Task.CompletedTask);
+
+        var result = await _sut.UpdateAsync(AdminId, PartnerCriteriaRequest(30, 3, 50, 100));
+
+        AssertPartnerCriteria((30, 3, 50, 100), result);
+        AssertPartnerCriteria((30, 3, 50, 100), await _sut.GetAsync());
+        _audit.Verify(writer => writer.LogAsync(AdminId, "PlanSettingsUpdated", nameof(PlanSettings), PlanSettings.SingletonId,
+            It.IsAny<object?>(), It.Is<object?>(value => ((PlanSettingsDto)value!).PartnerWindowDays == 30),
+            It.IsAny<CancellationToken>()), Times.Once);
+        AssertPartnerCriteria((30, 3, 50, 100), (PlanSettingsDto)after!);
+    }
+
+    [Fact]
+    public async Task Update_PartnerCriteriaOmitted_KeepsStoredValues()
+    {
+        await _sut.UpdateAsync(AdminId, PartnerCriteriaRequest(45, 5, 70, 300));
+
+        AssertPartnerCriteria((45, 5, 70, 300), await _sut.UpdateAsync(AdminId, Defaults()));
+        AssertPartnerCriteria((45, 5, 70, 300), await _sut.GetAsync());
+    }
+
+    [Fact]
+    public async Task Update_PartnerMaxViolationRemovals_SavesAuditedBeforeAfter_AndKeepsWhenOmitted()
+    {
+        object? before = null, after = null;
+        _audit.Setup(writer => writer.LogAsync(AdminId, "PlanSettingsUpdated", nameof(PlanSettings), PlanSettings.SingletonId,
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback<int?, string, string, int, object?, object?, CancellationToken>((_, _, _, _, b, a, _) => (before, after) = (b, a))
+            .Returns(Task.CompletedTask);
+        var request = Defaults();
+        request.PartnerMaxViolationRemovals = 2;
+
+        Assert.Equal(2, (await _sut.UpdateAsync(AdminId, request)).PartnerMaxViolationRemovals);
+        Assert.Equal(0, ((PlanSettingsDto)before!).PartnerMaxViolationRemovals);
+        Assert.Equal(2, ((PlanSettingsDto)after!).PartnerMaxViolationRemovals);
+        request.PartnerMaxViolationRemovals = null;
+        Assert.Equal(2, (await _sut.UpdateAsync(AdminId, request)).PartnerMaxViolationRemovals);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(51)]
+    public async Task Update_PartnerMaxViolationRemovalsOutOfRange_Throws(int value)
+    {
+        var request = Defaults();
+        request.PartnerMaxViolationRemovals = value;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
+
+        Assert.Equal("Số truyện bị gỡ vì vi phạm tối đa để lên đối tác phải từ 0 đến 50.", error.Message);
+    }
+
+    [Theory]
+    [InlineData(29, null, null, null, "Số ngày tính tiêu chí đối tác phải từ 30 đến 365.")]
+    [InlineData(366, null, null, null, "Số ngày tính tiêu chí đối tác phải từ 30 đến 365.")]
+    [InlineData(null, 0, null, null, "Số truyện công khai tối thiểu để lên đối tác phải từ 1 đến 1000.")]
+    [InlineData(null, 1001, null, null, "Số truyện công khai tối thiểu để lên đối tác phải từ 1 đến 1000.")]
+    [InlineData(null, null, -1, null, "Tỷ lệ đọc hết tối thiểu để lên đối tác phải từ 0 đến 100%.")]
+    [InlineData(null, null, 101, null, "Tỷ lệ đọc hết tối thiểu để lên đối tác phải từ 0 đến 100%.")]
+    [InlineData(null, null, null, -1, "Số lượt đọc hợp lệ tối thiểu để lên đối tác phải từ 0 đến 1.000.000.")]
+    [InlineData(null, null, null, 1_000_001, "Số lượt đọc hợp lệ tối thiểu để lên đối tác phải từ 0 đến 1.000.000.")]
+    public async Task Update_PartnerCriterionOutOfRange_Throws(int? days, int? stories, int? percent, int? reads, string message)
+    {
+        var exception = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.UpdateAsync(AdminId, PartnerCriteriaRequest(days, stories, percent, reads)));
+
+        Assert.Equal(message, exception.Message);
+    }
+
+    [Theory]
+    [InlineData(30, 1, 0, 0)]
+    [InlineData(365, 1000, 100, 1_000_000)]
+    public async Task Update_PartnerCriterionAtBoundary_Saves(int days, int stories, int percent, int reads)
+    {
+        await _sut.UpdateAsync(AdminId, PartnerCriteriaRequest(days, stories, percent, reads));
+
+        AssertPartnerCriteria((days, stories, percent, reads), await _sut.GetAsync());
     }
 
     [Fact]
@@ -97,6 +185,20 @@ public sealed class PlanSettingsServiceTests
         return request;
     }
 
+    private static UpdatePlanSettingsRequestDto PartnerCriteriaRequest(int? days, int? stories, int? percent, int? reads)
+    {
+        var request = Defaults();
+        request.PartnerWindowDays = days;
+        request.PartnerMinPublishedStories = stories;
+        request.PartnerMinCompletionPercent = percent;
+        request.PartnerMinValidReads = reads;
+        return request;
+    }
+
+    private static void AssertPartnerCriteria((int Days, int Stories, int Percent, int Reads) expected, PlanSettingsDto settings) =>
+        Assert.Equal(expected, (settings.PartnerWindowDays, settings.PartnerMinPublishedStories,
+            settings.PartnerMinCompletionPercent, settings.PartnerMinValidReads));
+
     private static void AssertValidReadLimits((int PerStory, int PerChild, int PerFamily) expected, PlanSettingsDto settings)
     {
         Assert.Equal(expected, (settings.ValidReadsPerStoryPerChildPerDay, settings.ValidReadsPerChildPerDay,
@@ -141,6 +243,7 @@ public sealed class PlanSettingsServiceTests
         var settings = await new PlanSettingsService(empty, new PlanSettingsProvider(empty), _audit.Object).GetAsync();
 
         Assert.Equal(30, settings.ReadingFundPercent);
+        AssertPartnerCriteria((90, 10, 60, 600), settings);
     }
 
     [Fact]

@@ -18,6 +18,8 @@ using StoryPlatform.Infrastructure.Persistence.Configurations;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
 using StoryPlatform.UnitTests.Features.ChildRoadmaps;
+using StoryPlatform.Application.Features.MediaGeneration;
+using StoryPlatform.Application.Features.MediaGeneration.Models;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.ReadingSessions;
@@ -378,6 +380,99 @@ public class ChildReadingServiceTests
         Assert.Null(content.Scenes[0].Segments[1].AudioUrl);
         Assert.Equal("https://cdn.test/i2.png", content.Scenes[1].IllustrationUrl);
         Assert.Equal("cà rốt", content.Vocabulary.Single().Term);
+    }
+
+    [Theory]
+    [InlineData(StoryOutputMode.Learning)]
+    [InlineData(StoryOutputMode.ReadingMediaOnly)]
+    public async Task ST_TC_37_StorytellingConversationDoesNotDependOnLearningMode(StoryOutputMode mode)
+    {
+        _h.Stories.Single(story => story.Id == ReadingHarness.Story).OutputMode = mode;
+        var session = _h.AddSession();
+        var scene = _h.AddScene(0, "Thỏ con ra vườn.");
+        _h.AddSegment(scene, 1, "Thỏ con ra vườn.");
+        var packages = new Mock<StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService>();
+        packages.Setup(service => service.LoadApprovedForVersionAsync(session.StoryId, ReadingHarness.Version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoryPlatform.Application.Features.MediaGeneration.Models.StorytellingPackageState(
+                1, session.StoryId, ReadingHarness.Version, 4, true, null, null, []));
+        var service = new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object,
+            storytellingConversation: new StorytellingConversationOptions { Enabled = true },
+            storytellingPackages: packages.Object);
+
+        var content = await service.GetContentAsync(ReadingHarness.Child, session.Id);
+
+        Assert.True(content.StorytellingConversationEnabled);
+        Assert.Equal(4, content.StorytellingPackageRevision);
+    }
+
+    [Theory]
+    [InlineData(null, null, true, "WindowAndPushToTalk", false, 1.0, false, true)]
+    [InlineData("{\"bedtimeMode\":true}", null, true, "WindowAndPushToTalk", true, 0.9, false, false)]
+    [InlineData("{\"bedtimeMode\":true}", "{\"playbackRate\":1.15}", true, "WindowAndPushToTalk", true, 1.0, false, false)]
+    [InlineData("{\"voiceInputMode\":\"PushToTalk\"}", "{\"playbackRate\":0.85,\"conversationMuted\":true}", true, "PushToTalk", false, 0.85, true, true)]
+    [InlineData("{\"conversationEnabled\":false}", null, false, "WindowAndPushToTalk", false, 1.0, false, false)]
+    public async Task EP07_ContentCarriesParentSettingsAndChildPreferences(string? settings, string? preferences,
+        bool conversation, string voiceMode, bool bedtime, double rate, bool muted, bool hasCue)
+    {
+        var session = _h.AddSession();
+        const string sceneText = "Thỏ con ra vườn hái cà rốt, gặp bạn sóc nhỏ đang tìm hạt dẻ dưới gốc cây sồi già.";
+        var scene = _h.AddScene(0, sceneText);
+        var segment = _h.AddSegment(scene, 1, sceneText);
+        _h.Policies.Add(new SafetyPolicy { ChildProfileId = ReadingHarness.Child, StorytellingSettings = settings });
+        _h.Children.Single(child => child.Id == ReadingHarness.Child).StorytellingPreferences = preferences;
+        var items = StorytellingAudioCatalog.BuildPartsForScene(scene, [segment], false)
+            .Select(spec => new StorytellingPackageItemState(
+                spec.PartKey, scene.Id, scene.SceneIndex, segment.Id, spec.PartKey, spec.Kind,
+                spec.Intent, spec.CueId, spec.Text, spec.TriggerRatio, spec.TimeoutMs, "source-hash",
+                "Ready", $"storytelling/{spec.PartKey}.wav", "audio/wav", null))
+            .ToList();
+        var packages = new Mock<StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService>();
+        packages.Setup(service => service.LoadApprovedForVersionAsync(session.StoryId, ReadingHarness.Version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorytellingPackageState(1, session.StoryId, ReadingHarness.Version, 2, true, null, null, items));
+        var service = new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object,
+            storytellingConversation: new StorytellingConversationOptions { Enabled = true },
+            storytellingPackages: packages.Object);
+
+        var content = await service.GetContentAsync(ReadingHarness.Child, session.Id);
+
+        Assert.Equal(conversation, content.StorytellingConversationEnabled);
+        Assert.Equal(voiceMode, content.StorytellingVoiceInputMode);
+        Assert.Equal(bedtime, content.StorytellingBedtimeMode);
+        Assert.Equal(rate, content.StorytellingPlaybackRate);
+        Assert.Equal(muted, content.StorytellingConversationMuted);
+        Assert.Equal(hasCue, content.Scenes.Single().StorytellingCue is not null);
+    }
+
+    [Fact]
+    public async Task StorytellingConversationOn_WithoutApprovedPackage_StaysOff()
+    {
+        var session = _h.AddSession();
+        var scene = _h.AddScene(0, "Thỏ con ra vườn.");
+        _h.AddSegment(scene, 1, "Thỏ con ra vườn.");
+        var packages = new Mock<StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService>();
+        packages.Setup(service => service.LoadApprovedForVersionAsync(session.StoryId, ReadingHarness.Version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((StorytellingPackageState?)null);
+        var service = new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object,
+            storytellingConversation: new StorytellingConversationOptions { Enabled = true },
+            storytellingPackages: packages.Object);
+
+        var content = await service.GetContentAsync(ReadingHarness.Child, session.Id);
+
+        Assert.False(content.StorytellingConversationEnabled);
+        Assert.Null(content.StorytellingPackageRevision);
+    }
+
+    [Fact]
+    public async Task StorytellingConversationOff_HidesConversationAndPackage()
+    {
+        var session = _h.AddSession();
+        var scene = _h.AddScene(0, "Thỏ con ra vườn.");
+        _h.AddSegment(scene, 1, "Thỏ con ra vườn.");
+
+        var content = await _sut.GetContentAsync(ReadingHarness.Child, session.Id);
+
+        Assert.False(content.StorytellingConversationEnabled);
+        Assert.Null(content.StorytellingPackageRevision);
     }
 
     [Fact]

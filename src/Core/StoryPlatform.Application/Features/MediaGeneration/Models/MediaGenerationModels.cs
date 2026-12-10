@@ -93,10 +93,12 @@ public sealed record MediaGenerationProgress(
     public IReadOnlyList<int> MissingListeningAges { get; init; } = [];
     public string? FailureMessage { get; init; }
     public string MediaMode { get; init; } = "auto";
+    public string NarrationMode { get; init; } = "standard";
     /// <summary>Số ảnh / số lần audio đã sinh lại và giới hạn của truyện; frontend khoá nút khi Remaining = 0.</summary>
     public StoryPlatform.Application.Features.PlanBenefits.DTOs.RegenerationCounterDto? ImageRegeneration { get; init; }
     public StoryPlatform.Application.Features.PlanBenefits.DTOs.RegenerationCounterDto? AudioRegeneration { get; init; }
     public bool IsAwaitingSelection { get; init; }
+    public bool StorytellingAvailable { get; init; }
 }
 
 /// <summary>Current package diagnostics only; no provider response, prompt or storage URL.</summary>
@@ -133,16 +135,23 @@ public sealed record SceneMediaItem(int SceneId, int SceneIndex, IReadOnlyList<I
 
 public sealed record AudioMediaItem(int SegmentId, int SegmentOrder, string Text, int? AssetId,
     string Status, string? Url, string? WordTimings)
-{ public string Source { get; init; } = "AiGenerated"; }
+{
+    public string Source { get; init; } = "AiGenerated";
+    public bool CanPreviewNarration { get; init; }
+    public bool IsNarrationPreview { get; init; }
+    public string? NarrationDirectionSource { get; init; }
+}
 
 public sealed record VocabularyAudioMediaItem(int VocabularyId, string Term, int? AssetId, string Status, string? Url);
 
 public sealed record StoryMediaPackage(int StoryId, int StoryVersionId, IReadOnlyList<SceneMediaItem> Scenes)
 {
     public string MediaMode { get; init; } = "auto";
+    public string NarrationMode { get; init; } = "standard";
     public bool IsAwaitingSelection { get; init; }
     public IReadOnlyList<MediaReplacementItem> Replacements { get; init; } = [];
     public IReadOnlyList<VocabularyAudioMediaItem> Vocabulary { get; init; } = [];
+    public bool CanPrepareStorytelling { get; init; }
     public bool IsReady { get; init; }
     public int PackageRevision { get; init; }
     public bool IsGenerated { get; init; }
@@ -172,7 +181,9 @@ public sealed record RegenerateMediaRequest(
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
     [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)] int PackageRevision,
     [System.ComponentModel.DataAnnotations.Required] bool? ExpectedConfirmed,
-    [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100)] string OperationId = "");
+    [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100)] string OperationId = "",
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool NarrationPreview = false);
 
 public sealed record KeepCurrentMediaRequest(
     [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100)] string OperationId,

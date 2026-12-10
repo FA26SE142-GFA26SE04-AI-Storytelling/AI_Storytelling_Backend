@@ -20,9 +20,16 @@ internal sealed class SttAlignedTtsProvider(
     public string? ConfigurationFingerprint =>
         inner.ConfigurationFingerprint is { } fingerprint && _options.AlignWordTimingsWithStt ? fingerprint + "+stt1" : inner.ConfigurationFingerprint;
 
-    public async Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+    public bool SupportsNarrationDirection => inner.SupportsNarrationDirection;
+
+    public Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default) =>
+        GenerateAsync(exactSceneText, null, cancellationToken);
+
+    public async Task<GeneratedMedia> GenerateAsync(string exactSceneText, string? narrationDirection, CancellationToken cancellationToken = default)
     {
-        var audio = await inner.GenerateAsync(exactSceneText, cancellationToken).ConfigureAwait(false);
+        var audio = await (narrationDirection is null
+            ? inner.GenerateAsync(exactSceneText, cancellationToken)
+            : inner.GenerateAsync(exactSceneText, narrationDirection, cancellationToken)).ConfigureAwait(false);
         if (!_options.AlignWordTimingsWithStt
             || string.Equals(audio.GetMetadata("hasWordTimings"), "true", StringComparison.OrdinalIgnoreCase)
             || audio.Content.Length == 0 || audio.Content.Length > _options.MaxAlignedAudioBytes)

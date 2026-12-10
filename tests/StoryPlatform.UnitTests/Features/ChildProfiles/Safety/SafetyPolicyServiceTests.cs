@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.ChildProfiles.Safety.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Safety.Services;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
 using StoryPlatform.Application.Features.ContentGeneration;
+using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -49,6 +50,20 @@ public class SafetyPolicyServiceTests
     }
 
     [Fact]
+    public void AiIntentConsent_OldGrantWithoutDisclosureVersionIsIneffective()
+    {
+        var now = DateTime.UtcNow;
+        var policy = new SafetyPolicy
+        {
+            ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion,
+            VoiceAnswersEnabled = true, VoiceConsentAt = now, AiIntentUnderstandingEnabled = true,
+            AiIntentConsentAt = now, AiIntentConsentByUserId = 2
+        };
+
+        Assert.False(AiIntentConsentPolicy.IsGranted(policy, 2));
+    }
+
+    [Fact]
     public async Task SetSafetyPolicyAsync_WithoutPermission_StopsBeforeWrite()
     {
         _guard.Setup(g => g.EnsureOwnerAsync(
@@ -59,6 +74,41 @@ public class SafetyPolicyServiceTests
             _sut.SetSafetyPolicyAsync(1, 3, ValidRequest()));
 
         _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetSafetyPolicyAsync_RecordsAiConsentAndRevokesItWhenVoiceIsDisabled()
+    {
+        AllowPermission();
+        var policy = new SafetyPolicy
+        {
+            Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion,
+            VoiceAnswersEnabled = true, VoiceConsentAt = DateTime.UtcNow
+        };
+        SetupExistingPolicy(policy);
+        var request = ValidRequest();
+        request.VoiceAnswersEnabled = true;
+        request.AiIntentUnderstandingEnabled = true;
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetSafetyPolicyAsync(1, 2, request));
+        Assert.False(policy.AiIntentUnderstandingEnabled);
+
+        request.AiIntentConsentAccepted = true;
+        request.AiIntentConsentVersion = AiIntentConsentPolicy.CurrentVersion;
+        var enabled = await _sut.SetSafetyPolicyAsync(1, 2, request);
+        Assert.True(enabled.EffectiveAiIntentUnderstandingEnabled);
+        Assert.NotNull(enabled.AiIntentConsentAt);
+        Assert.Equal(2, policy.AiIntentConsentByUserId);
+        Assert.False(AiIntentConsentPolicy.IsGranted(policy, 3));
+        Assert.Contains("\"AiIntentConsentByUserId\":2", _audits.Last().After);
+
+        request.AiIntentUnderstandingEnabled = null;
+        request.AiIntentConsentAccepted = false;
+        request.VoiceAnswersEnabled = false;
+        var disabled = await _sut.SetSafetyPolicyAsync(1, 2, request);
+        Assert.False(disabled.EffectiveAiIntentUnderstandingEnabled);
+        Assert.False(disabled.AiIntentUnderstandingEnabled);
+        Assert.Null(policy.AiIntentConsentAt);
+        Assert.Null(policy.AiIntentConsentByUserId);
     }
 
     [Fact]
@@ -437,6 +487,48 @@ public class SafetyPolicyServiceTests
     }
 
     [Fact]
+    public async Task ReconsentAsync_OutdatedVersion_DoesNotRestoreEarlierAiIntentConsent()
+    {
+        var aiConsentAt = DateTime.UtcNow.AddDays(-3);
+        var policy = new SafetyPolicy
+        {
+            Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = 0,
+            ConsentRecordedAt = aiConsentAt.AddDays(-1), ConsentedByUserId = 2,
+            VoiceAnswersEnabled = true, VoiceConsentAt = aiConsentAt.AddDays(-1),
+            AiIntentUnderstandingEnabled = true, AiIntentConsentAt = aiConsentAt, AiIntentConsentByUserId = 2
+        };
+        SetupExistingPolicy(policy);
+        Assert.False(AiIntentConsentPolicy.IsGranted(policy, 2));
+
+        var result = await _sut.ReconsentAsync(1, 2);
+
+        Assert.False(result.ConsentOutdated);
+        Assert.False(result.EffectiveAiIntentUnderstandingEnabled);
+        Assert.False(AiIntentConsentPolicy.IsGranted(policy, 2));
+    }
+
+    [Fact]
+    public async Task SetSafetyPolicyAsync_AiConsentGivenAfterCurrentConsent_IsGranted()
+    {
+        AllowPermission();
+        var policy = new SafetyPolicy
+        {
+            Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion,
+            ConsentRecordedAt = DateTime.UtcNow.AddDays(-1), VoiceAnswersEnabled = true, VoiceConsentAt = DateTime.UtcNow.AddDays(-1)
+        };
+        SetupExistingPolicy(policy);
+        var request = ValidRequest();
+        request.VoiceAnswersEnabled = true;
+        request.AiIntentUnderstandingEnabled = true;
+        request.AiIntentConsentAccepted = true;
+        request.AiIntentConsentVersion = AiIntentConsentPolicy.CurrentVersion;
+
+        var enabled = await _sut.SetSafetyPolicyAsync(1, 2, request);
+
+        Assert.True(enabled.EffectiveAiIntentUnderstandingEnabled);
+    }
+
+    [Fact]
     public async Task ReconsentAsync_AlreadyCurrent_DoesNothing()
     {
         var policy = new SafetyPolicy
@@ -771,4 +863,65 @@ public class SafetyPolicyServiceTests
             new() { ContentCategoryId = 1, Rule = PolicyRule.Blocked }
         }
     };
+
+    [Fact]
+    public async Task SetSafetyPolicyAsync_SavesStorytellingSettingsAndShowsChildPreferences()
+    {
+        var child = new ChildProfile { Id = 1, OwnerUserId = 2, StorytellingPreferences = "{\"playbackRate\":0.85,\"conversationMuted\":true}" };
+        _guard.Setup(g => g.EnsureOwnerAsync(1, 2, It.IsAny<CancellationToken>())).ReturnsAsync(child);
+        var policy = new SafetyPolicy { Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion };
+        SetupExistingPolicy(policy);
+        var request = ValidRequest();
+        request.StorytellingConversationEnabled = false;
+        request.StorytellingVoiceInputMode = StorytellingVoiceInputMode.PushToTalk;
+        request.StorytellingBedtimeMode = true;
+
+        var dto = await _sut.SetSafetyPolicyAsync(1, 2, request);
+
+        Assert.False(dto.StorytellingConversationEnabled);
+        Assert.Equal("PushToTalk", dto.StorytellingVoiceInputMode);
+        Assert.True(dto.StorytellingBedtimeMode);
+        Assert.Equal(0.85, dto.ChildStorytellingPlaybackRate);
+        Assert.True(dto.ChildStorytellingConversationMuted);
+        Assert.Equal(new StorytellingSettings(false, StorytellingVoiceInputMode.PushToTalk, true),
+            StorytellingSettings.Parse(policy.StorytellingSettings));
+        Assert.Contains("StorytellingSettings", _audits.Last().After);
+    }
+
+    [Fact]
+    public async Task SetSafetyPolicyAsync_WithoutStorytellingFields_KeepsStoredSettings()
+    {
+        AllowPermission();
+        var stored = new StorytellingSettings(BedtimeMode: true).ToJson();
+        var policy = new SafetyPolicy
+        {
+            Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion,
+            StorytellingSettings = stored
+        };
+        SetupExistingPolicy(policy);
+
+        var dto = await _sut.SetSafetyPolicyAsync(1, 2, ValidRequest());
+
+        Assert.Equal(stored, policy.StorytellingSettings);
+        Assert.True(dto.StorytellingBedtimeMode);
+        Assert.True(dto.StorytellingConversationEnabled);
+        Assert.Equal("WindowAndPushToTalk", dto.StorytellingVoiceInputMode);
+    }
+
+    [Fact]
+    public async Task SetSafetyPolicyAsync_ResetChildPreferences_ClearsThemOnTheProfile()
+    {
+        var child = new ChildProfile { Id = 1, OwnerUserId = 2, StorytellingPreferences = "{\"playbackRate\":1.2}" };
+        _guard.Setup(g => g.EnsureOwnerAsync(1, 2, It.IsAny<CancellationToken>())).ReturnsAsync(child);
+        SetupExistingPolicy(new SafetyPolicy { Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion });
+        var request = ValidRequest();
+        request.ResetChildStorytellingPreferences = true;
+
+        var dto = await _sut.SetSafetyPolicyAsync(1, 2, request);
+
+        Assert.Null(child.StorytellingPreferences);
+        Assert.Null(dto.ChildStorytellingPlaybackRate);
+        Assert.False(dto.ChildStorytellingConversationMuted);
+        _profileRepo.Verify(r => r.Update(child), Times.Once);
+    }
 }

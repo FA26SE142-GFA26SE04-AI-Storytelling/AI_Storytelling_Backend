@@ -29,6 +29,11 @@ public class SafetyPolicy : BaseEntity
     public bool ChildCreationEnabled { get; set; } = true;
     public ChildCreationMode ChildCreationMode { get; set; } = ChildCreationMode.ReviewFirst;
     public bool VoiceAnswersEnabled { get; set; }
+    public bool AiIntentUnderstandingEnabled { get; set; }
+    public DateTime? AiIntentConsentAt { get; set; }
+    public int? AiIntentConsentByUserId { get; set; }
+    /// <summary>Cài đặt kể chuyện của phụ huynh dạng JSON (jsonb); null = mặc định. Xem StorytellingSettings.</summary>
+    public string? StorytellingSettings { get; set; }
 
     // Quyền của bé (phụ huynh bật/tắt từng chức năng trong phiên của bé); mặc định bật.
     public bool QuizEnabled { get; set; } = true;

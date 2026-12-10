@@ -64,6 +64,17 @@ public class ReadingContentDto
     public string? Lesson { get; set; }
     /// <summary>"Chỉ nghe truyện" của truyện này; true thì app không dừng để hỏi tương tác.</summary>
     public bool ListenOnly { get; set; }
+    /// <summary>Hội thoại cùng người kể có được bật trên máy chủ không; false thì app ẩn nút hỏi và không tự mời.</summary>
+    public bool StorytellingConversationEnabled { get; set; }
+    /// <summary>Phụ huynh cho micro ở lượt nào: Off / WindowOnly / PushToTalk / WindowAndPushToTalk (EP-07).</summary>
+    public string StorytellingVoiceInputMode { get; set; } = nameof(ReadingSessions.StorytellingVoiceInputMode.WindowAndPushToTalk);
+    /// <summary>Bedtime: không lời mời, coi như Chỉ nghe, tốc độ mặc định chậm hơn.</summary>
+    public bool StorytellingBedtimeMode { get; set; }
+    /// <summary>Tốc độ kể khởi đầu theo sở thích của bé (và Bedtime).</summary>
+    public double StorytellingPlaybackRate { get; set; } = 1.0;
+    /// <summary>Bé đã tự tắt hội thoại ở lần trước.</summary>
+    public bool StorytellingConversationMuted { get; set; }
+    public int? StorytellingPackageRevision { get; set; }
     public List<ReadingSceneDto> Scenes { get; set; } = new();
     public List<ReadingVocabularyDto> Vocabulary { get; set; } = new();
     /// <summary>Đoạn luyện đọc to: hiện sau scene cuối (sau Sắp xếp), trước quiz; null nếu chưa có hoặc thiếu audio.</summary>
@@ -85,8 +96,23 @@ public class ReadingSceneDto
     public List<ReadingSegmentDto> Segments { get; set; } = new();
     /// <summary>Tương tác hiện khi nghe hết scene này; null nếu không có.</summary>
     public ReadingInteractionDto? Interaction { get; set; }
+    /// <summary>Lời mời hội thoại chủ động do máy chủ cấp kèm audio đã duyệt; null nếu chưa kích hoạt.</summary>
+    public ReadingStorytellingCueDto? StorytellingCue { get; set; }
     /// <summary>Trẻ đã thử tương tác này trong phiên hiện tại, nên mở lại thì không hỏi nữa.</summary>
     public bool AttemptedInSession { get; set; }
+}
+
+public sealed class ReadingStorytellingCueDto
+{
+    public string CueId { get; set; } = string.Empty;
+    public int SegmentId { get; set; }
+    public string Trigger { get; set; } = "AFTER_PROGRESS";
+    public double ProgressRatio { get; set; } = 0.55;
+    public string PromptText { get; set; } = string.Empty;
+    public string? PromptAudioUrl { get; set; }
+    public IReadOnlyList<string> AcceptedIntents { get; set; } = [];
+    public int TimeoutMs { get; set; } = 7000;
+    public bool Skippable { get; set; } = true;
 }
 
 /// <summary>Tương tác lúc nghe cho trẻ. Không có đáp án: không IsMatch, CorrectOrder, HiddenWord, Explanation.</summary>

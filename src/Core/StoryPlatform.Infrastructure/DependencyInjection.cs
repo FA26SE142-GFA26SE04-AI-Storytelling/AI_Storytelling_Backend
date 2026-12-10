@@ -78,6 +78,18 @@ public static class DependencyInjection
 
         services.AddSingleton<IPasswordHasher, PasswordHasher>();
         services.AddSingleton(TimeProvider.System);
+        services.Configure<OpenAiOptions>(configuration.GetSection(OpenAiOptions.SectionName));
+        services.Configure<StorytellingIntentOptions>(configuration.GetSection(StorytellingIntentOptions.SectionName));
+        services.AddHttpClient<IStorytellingIntentClassifier, GeminiStorytellingIntentClassifier>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
+        services.AddHttpClient<IStorytellingGroundedAnswerComposer, GeminiStorytellingGroundedAnswerComposer>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
+        services.AddHttpClient<IStorytellingClaimVerifier, GeminiStorytellingClaimVerifier>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
+        services.AddSingleton<IStorytellingAiDispatchLimiter, PostgresStorytellingAiDispatchLimiter>();
         services.AddSingleton<IClientAttemptLimiter, InMemoryClientAttemptLimiter>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.Configure<ResendOptions>(configuration.GetSection(ResendOptions.SectionName));
@@ -142,6 +154,15 @@ public static class DependencyInjection
         var mediaOptions = new MediaGenerationOptions();
         configuration.GetSection(MediaGenerationOptions.SectionName).Bind(mediaOptions);
         services.AddSingleton(mediaOptions);
+        var storytellingConversationOptions = new StoryPlatform.Application.Features.ReadingSessions.StorytellingConversationOptions();
+        configuration.GetSection(StoryPlatform.Application.Features.ReadingSessions.StorytellingConversationOptions.SectionName)
+            .Bind(storytellingConversationOptions);
+        if (configuration.GetValue<int?>($"{StorytellingIntentOptions.SectionName}:GroundedTurnTimeoutMs") is { } intentGroundedTimeout
+            && configuration.GetValue<int?>($"{StoryPlatform.Application.Features.ReadingSessions.StorytellingConversationOptions.SectionName}:GroundedTurnTimeoutMs") is null)
+        {
+            storytellingConversationOptions.GroundedTurnTimeoutMs = intentGroundedTimeout;
+        }
+        services.AddSingleton(storytellingConversationOptions);
 
         // Gemini / Vertex AI options
         services.Configure<GeminiOptions>(configuration.GetSection(GeminiOptions.SectionName));
@@ -203,6 +224,9 @@ public static class DependencyInjection
             services.AddHttpClient<GeminiTtsProvider>(client => client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ttsOptions.TimeoutSeconds, 1, 600))),
             new MediaGenerationOptions { CircuitBreaker = mediaOptions.Audio.CircuitBreaker }, 0, ttsOptions.TransportRetryBaseDelayMs);
         ConfigureMediaHttpClient(
+            services.AddHttpClient("StorytellingReplyTts", client => client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ttsOptions.TimeoutSeconds, 1, 600))),
+            new MediaGenerationOptions { CircuitBreaker = mediaOptions.Audio.CircuitBreaker }, 0, ttsOptions.TransportRetryBaseDelayMs);
+        ConfigureMediaHttpClient(
             services.AddHttpClient<GeminiMediaAlignmentEvaluator>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, evaluationOptions.TransportRetryCount, evaluationOptions.TransportRetryBaseDelayMs);
         ConfigureMediaHttpClient(
@@ -218,6 +242,15 @@ public static class DependencyInjection
             services.AddHttpClient<GeminiIllustrationBeatPlanner>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
         ConfigureMediaHttpClient(
+            services.AddHttpClient<GeminiNarrationDirector>(client => client.Timeout = TimeSpan.FromMinutes(1)),
+            mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
+        ConfigureMediaHttpClient(
+            services.AddHttpClient<GeminiStorytellingResponseAuthor>(client => client.Timeout = TimeSpan.FromMinutes(1)),
+            mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
+        ConfigureMediaHttpClient(
+            services.AddHttpClient<GeminiStorytellingFactAuthor>(client => client.Timeout = TimeSpan.FromMinutes(1)),
+            mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
+        ConfigureMediaHttpClient(
             services.AddHttpClient<GeminiMediaContextExtractor>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
 
@@ -225,15 +258,40 @@ public static class DependencyInjection
         services.AddSingleton<IImageGenerationProvider>(sp => new GatedImageProvider(sp.GetRequiredService<GeminiImageGenerationProvider>(),
             new MediaBranchProviderGate(mediaOptions.Images, sp.GetRequiredService<ILoggerFactory>().CreateLogger("MediaProviderTiming"), "Image")));
         services.AddSingleton<GoogleCloudTtsProvider>();
-        services.AddSingleton<ITtsProvider>(sp =>
-        {
-            ITtsProvider inner = ttsOptions.Provider.Trim().ToUpperInvariant() switch
+        ITtsProvider ResolveRawTtsProvider(IServiceProvider sp) =>
+            ttsOptions.Provider.Trim().ToUpperInvariant() switch
             {
                 "GEMINI" or "GEMINITTS" => sp.GetRequiredService<GeminiTtsProvider>(),
                 "GOOGLECLOUD" or "GOOGLECLOUDTTS" => sp.GetRequiredService<GoogleCloudTtsProvider>(),
                 _ => throw new InvalidOperationException(
                     $"Unsupported AI:TTS:Provider '{ttsOptions.Provider}'. Supported values: GeminiTTS, GoogleCloudTTS.")
             };
+
+        ITtsProvider ResolveStorytellingReplyTtsProvider(IServiceProvider sp)
+        {
+            var opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TtsServiceOptions>>().Value;
+            var replyModel = opts.StorytellingReplyModel?.Trim();
+            if (opts.Provider.Trim().ToUpperInvariant() is "GEMINI" or "GEMINITTS"
+                && !string.IsNullOrWhiteSpace(replyModel)
+                && !string.Equals(replyModel, opts.Model.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return new GeminiTtsProvider(
+                    sp.GetRequiredService<IHttpClientFactory>().CreateClient("StorytellingReplyTts"),
+                    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GeminiOptions>>(),
+                    sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VertexOptions>>(),
+                    Microsoft.Extensions.Options.Options.Create(opts.WithModel(replyModel)),
+                    sp.GetRequiredService<ILogger<GeminiTtsProvider>>(),
+                    sp.GetService<IMediaOutboundPrivacyGuard>());
+            }
+
+            return ResolveRawTtsProvider(sp);
+        }
+
+        services.AddSingleton<IStorytellingSpeechSynthesizer>(sp =>
+            new DirectStorytellingSpeechSynthesizer(ResolveStorytellingReplyTtsProvider(sp)));
+        services.AddSingleton<ITtsProvider>(sp =>
+        {
+            var inner = ResolveRawTtsProvider(sp);
             // Gemini không trả mốc từng chữ: bật thì nghe lại audio bằng STT để lấy mốc (giữ một giọng duy nhất).
             if (ttsOptions.AlignWordTimingsWithStt && inner is GeminiTtsProvider)
                 inner = new SttAlignedTtsProvider(inner, sp.GetRequiredService<IServiceScopeFactory>(),
@@ -262,6 +320,9 @@ public static class DependencyInjection
         services.AddSingleton<IMediaSafetyEvaluator>(sp => sp.GetRequiredService<GeminiMediaSafetyEvaluator>());
         services.AddSingleton<ISemanticSceneSegmentationProvider>(sp => sp.GetRequiredService<GeminiSemanticSceneSegmentationProvider>());
         services.AddSingleton<IIllustrationBeatPlanner>(sp => sp.GetRequiredService<GeminiIllustrationBeatPlanner>());
+        services.AddSingleton<INarrationDirector>(sp => sp.GetRequiredService<GeminiNarrationDirector>());
+        services.AddSingleton<IStorytellingResponseAuthor>(sp => sp.GetRequiredService<GeminiStorytellingResponseAuthor>());
+        services.AddSingleton<IStorytellingFactAuthor>(sp => sp.GetRequiredService<GeminiStorytellingFactAuthor>());
         services.AddSingleton<ParagraphSceneSegmentationProvider>();
         services.AddSingleton<IParagraphSceneSegmentationProvider>(sp => sp.GetRequiredService<ParagraphSceneSegmentationProvider>());
         services.AddSingleton<IMediaContextExtractor>(sp => sp.GetRequiredService<GeminiMediaContextExtractor>());
@@ -328,6 +389,13 @@ public static class DependencyInjection
         services.AddHostedService<StoryTrashExpirationWorker>();
 
         return services;
+    }
+
+    private sealed class DirectStorytellingSpeechSynthesizer(ITtsProvider rawProvider) : IStorytellingSpeechSynthesizer
+    {
+        public Task<StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia> SynthesizeAsync(
+            string text, CancellationToken ct = default) =>
+            rawProvider.GenerateAsync(text, ct);
     }
 
     private static void ConfigureMediaHttpClient(

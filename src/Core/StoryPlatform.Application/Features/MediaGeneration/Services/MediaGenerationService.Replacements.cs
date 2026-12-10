@@ -3,14 +3,124 @@ using System.Text;
 using System.Text.Json;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using Microsoft.Extensions.Logging;
 
 namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 
 public sealed partial class MediaGenerationService
 {
+    private const int NarrationPreviewVersion = 1;
+    private static readonly TimeSpan NarrationDirectorBudget = TimeSpan.FromSeconds(30);
+
+    /// <summary>Hướng dẫn cách kể theo cảnh cho bản nghe thử: vị trí cảnh trong truyện, cảm xúc và lời thoại của đoạn.</summary>
+    /// <remarks>Khi bật đạo diễn AI (thử nghiệm) thì hỏi Gemini trước; lỗi hoặc chỉ đạo không dùng được thì về luật tất định.
+    /// Source là "ai" hoặc "rule", lưu trên audio nghe thử để so sánh.</remarks>
+    private async Task<(string Direction, string Source)> NarrationDirectionForAsync(
+        int versionId, StoryScene scene, StorySegment segment, CancellationToken ct)
+    {
+        var indexes = (await _unitOfWork.Repository<StoryScene>().FindAsync(
+                x => x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: ct))
+            .Select(x => x.SceneIndex).ToList();
+        var isFirst = indexes.Count == 0 || scene.SceneIndex <= indexes.Min();
+        var isLast = indexes.Count > 0 && scene.SceneIndex >= indexes.Max();
+
+        if (_options.EnableAiNarrationDirector && _narrationDirector is not null)
+        {
+            try
+            {
+                // Ngân sách riêng để bản nghe thử không chờ đạo diễn quá lâu; hết giờ thì dùng luật.
+                using var directorBudget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                directorBudget.CancelAfter(NarrationDirectorBudget);
+                var plan = await _narrationDirector.DirectAsync(
+                    new NarrationDirectorRequest(segment.TextContent, scene.SceneText, isFirst, isLast), directorBudget.Token);
+                var aiDirection = plan is null ? null : NarrationDirection.FromPlan(plan, segment.TextContent, isFirst, isLast);
+                if (aiDirection is not null) return (aiDirection, "ai");
+                _logger.LogInformation("AI narration director gave no usable plan; using rule direction");
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("AI narration director unavailable ({ErrorType}); using rule direction", error.GetType().Name);
+            }
+        }
+
+        return (NarrationDirection.ForScene(segment.TextContent, scene.SceneText, isFirst, isLast), "rule");
+    }
+
+    /// <summary>Giữ các khóa nhận diện bản nghe thử (nếu có) và thêm chỉ dẫn đã dùng cùng nguồn của nó.</summary>
+    private static string WithNarrationDirectionMetadata(string? existingJson, string direction, string source)
+    {
+        System.Text.Json.Nodes.JsonObject node;
+        try
+        {
+            node = string.IsNullOrWhiteSpace(existingJson)
+                ? new()
+                : System.Text.Json.Nodes.JsonNode.Parse(existingJson) as System.Text.Json.Nodes.JsonObject ?? new();
+        }
+        catch (JsonException)
+        {
+            node = new();
+        }
+        node["narrationDirectionSource"] = source;
+        node["narrationDirection"] = direction;
+        return node.ToJsonString();
+    }
+
+    private static string? NarrationDirectionSourceOf(MediaAsset? asset)
+    {
+        if (asset is not { Type: MediaType.TtsAudio, ValidationResultJson: { } json } || string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            using var metadata = JsonDocument.Parse(json);
+            var root = metadata.RootElement;
+            if (root.ValueKind == JsonValueKind.Object &&
+                root.TryGetProperty("narrationDirectionSource", out var source) &&
+                source.ValueKind == JsonValueKind.String)
+            {
+                var value = source.GetString();
+                if (value is "ai" or "rule") return value;
+            }
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private bool CanPreviewNarration(Story story, StoryVersion version, MediaAsset? audio) =>
+        _options.EnableNarrationPreview && _ttsProvider.SupportsNarrationDirection &&
+        !string.IsNullOrWhiteSpace(_ttsProvider.ConfigurationFingerprint) &&
+        story.Status == StoryStatus.MediaReview && !MediaPackageConfirmation.IsConfirmed(version) &&
+        audio is { Type: MediaType.TtsAudio, Status: MediaStatus.Ready, Source: MediaAssetSource.AiGenerated, ParentStoryPackageId: null };
+
+    private static string? NarrationPreviewFingerprint(MediaAsset? asset)
+    {
+        if (asset is not { Type: MediaType.TtsAudio, ReplacesMediaAssetId: not null, ParentStoryPackageId: null, ValidationResultJson: { } json })
+            return null;
+
+        try
+        {
+            using var metadata = JsonDocument.Parse(json);
+            var root = metadata.RootElement;
+            return root.ValueKind == JsonValueKind.Object &&
+                   root.TryGetProperty("narrationPreviewVersion", out var version) &&
+                   version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var schemaVersion) &&
+                   schemaVersion == NarrationPreviewVersion &&
+                   root.TryGetProperty("previewProviderFingerprint", out var fingerprint) && fingerprint.ValueKind == JsonValueKind.String
+                ? fingerprint.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private Task<T?> FreshAsync<T>(int id, CancellationToken ct) where T : BaseEntity =>
         _unitOfWork.Repository<T>().FirstOrDefaultAsync(x => x.Id == id && !x.IsDeleted, cancellationToken: ct);
 
@@ -167,13 +277,20 @@ public sealed partial class MediaGenerationService
                 ?? throw new NotFoundException("Media asset", targetId);
             var scene = current.StorySceneId.HasValue ? await FreshAsync<StoryScene>(current.StorySceneId.Value, ct) : null;
             if (scene?.StoryVersionId != version.Id || current.Status != MediaStatus.Ready) throw new ConflictException("MEDIA_NOT_IN_CURRENT_VERSION");
+            if (input.NarrationPreview && !CanPreviewNarration(story, version, current))
+                throw new ConflictException("NARRATION_PREVIEW_UNAVAILABLE");
             MediaPackageConfirmation.Invalidate(version);
             _unitOfWork.Repository<StoryVersion>().Update(version);
             await _unitOfWork.Repository<MediaAsset>().AddAsync(new()
             {
                 StoryVersionId = version.Id, StorySceneId = current.StorySceneId, IllustrationBeatId = current.IllustrationBeatId,
                 StorySegmentId = current.StorySegmentId, SceneIndex = current.SceneIndex, Type = type, IsCurrent = false,
-                ReplacesMediaAssetId = current.Id, RequestedPackageRevision = version.MediaState.MediaPackageRevision
+                ReplacesMediaAssetId = current.Id, RequestedPackageRevision = version.MediaState.MediaPackageRevision,
+                ValidationResultJson = input.NarrationPreview ? JsonSerializer.Serialize(new
+                {
+                    narrationPreviewVersion = NarrationPreviewVersion,
+                    previewProviderFingerprint = _ttsProvider.ConfigurationFingerprint
+                }) : null
             }, ct);
             parent.RequestedByUserId = userId;
             parent.Status = GenerationJobStatus.Pending;
@@ -215,15 +332,34 @@ public sealed partial class MediaGenerationService
                 await EnsureNoActiveJobAsync(storyId, ct);
                 await ValidateParentContextAsync(story, version.Id, ct);
                 var candidate = await FreshAsync<MediaAsset>(candidateAssetId, ct);
-                if (candidate is null || candidate.StoryVersionId != version.Id || candidate.IsCurrent || candidate.ReplacesMediaAssetId is null ||
-                    candidate.RequestedPackageRevision != input.PackageRevision || candidate.ReplacementResolvedAt.HasValue ||
-                    candidate.Status is not (MediaStatus.Failed or MediaStatus.ManualReview))
+                if (candidate is null || candidate.StoryVersionId != version.Id || candidate.ParentStoryPackageId.HasValue ||
+                    candidate.ReplacesMediaAssetId is null || candidate.RequestedPackageRevision != input.PackageRevision)
                     throw new ConflictException("MEDIA_REPLACEMENT_NOT_FAILED");
+                var discardPreview = candidate.IsCurrent && candidate.Status == MediaStatus.Ready &&
+                    NarrationPreviewFingerprint(candidate) is not null && story.Status == StoryStatus.MediaReview &&
+                    !MediaPackageConfirmation.IsConfirmed(version);
+                var discardFailure = !candidate.IsCurrent && !candidate.ReplacementResolvedAt.HasValue &&
+                    candidate.Status is MediaStatus.Failed or MediaStatus.ManualReview;
+                if (!discardPreview && !discardFailure) throw new ConflictException("MEDIA_REPLACEMENT_NOT_FAILED");
                 var previous = await FreshAsync<MediaAsset>(candidate.ReplacesMediaAssetId.Value, ct);
-                if (previous?.IsCurrent != true || previous.Status != MediaStatus.Ready) throw new ConflictException("MEDIA_PREVIOUS_ASSET_UNAVAILABLE");
+                if (previous is null || previous.IsCurrent == discardPreview || previous.Status != MediaStatus.Ready ||
+                    previous.StoryVersionId != version.Id || previous.ParentStoryPackageId.HasValue ||
+                    previous.Type != candidate.Type || previous.StorySegmentId != candidate.StorySegmentId ||
+                    previous.IllustrationBeatId != candidate.IllustrationBeatId)
+                    throw new ConflictException("MEDIA_PREVIOUS_ASSET_UNAVAILABLE");
+                candidate.IsCurrent = false;
                 candidate.ReplacementResolvedAt = _clock.GetUtcNow().UtcDateTime;
                 _unitOfWork.Repository<MediaAsset>().Update(candidate);
                 await _unitOfWork.SaveChangesAsync(ct);
+                if (discardPreview)
+                {
+                    previous.IsCurrent = true;
+                    _unitOfWork.Repository<MediaAsset>().Update(previous);
+                    // Invalidate any confirmation in flight for the preview that was just discarded.
+                    MediaPackageConfirmation.Invalidate(version);
+                    _unitOfWork.Repository<StoryVersion>().Update(version);
+                    await _unitOfWork.SaveChangesAsync(ct);
+                }
                 if (!(await _readinessService.CheckAsync(version.Id, null, ct)).IsReady) throw new ConflictException("MEDIA_PACKAGE_INCOMPLETE");
                 var parent = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.StoryVersionId == version.Id &&
                     x.Operation == GenerationJobOperation.GenerateMediaPackage, cancellationToken: ct) ?? throw new ConflictException("INVALID_MEDIA_HANDOFF");
@@ -232,11 +368,12 @@ public sealed partial class MediaGenerationService
                 parent.CompletedAt = _clock.GetUtcNow().UtcDateTime;
                 parent.ErrorCode = null;
                 parent.FallbackMessage = null;
+                if (discardPreview) parent.MediaPackageRevision = version.MediaState.MediaPackageRevision;
                 _unitOfWork.Repository<StoryGenerationJob>().Update(parent);
                 RotateToken(parent);
                 story.Status = StoryStatus.MediaReview;
                 _unitOfWork.Repository<Story>().Update(story);
-                await SaveMediaReceiptAsync(userId, storyId, version.Id, input.OperationId, "media-keep-current", hash, input.PackageRevision, ct);
+                await SaveMediaReceiptAsync(userId, storyId, version.Id, input.OperationId, "media-keep-current", hash, version.MediaState.MediaPackageRevision, ct);
             }
             await _unitOfWork.CommitTransactionAsync(ct);
         }

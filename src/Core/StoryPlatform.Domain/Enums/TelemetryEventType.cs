@@ -18,5 +18,8 @@ public enum TelemetryEventType
     BadgeUnlocked = 14,
     StoryBookmarked = 15,
     StoryFavorited = 16,
-    LibrarySearched = 17
+    LibrarySearched = 17,
+    /// <summary>Một lượt hội thoại cùng người kể đã được server phân giải; chỉ server ghi, không chứa transcript hay audio.</summary>
+    StorytellingTurn = 18,
+    StorytellingAiDispatchReserved = 19
 }

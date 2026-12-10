@@ -39,9 +39,10 @@ public class ChildReadingControllerTests
     private readonly Mock<IChildReadAloudService> _readAloud = new(MockBehavior.Strict);
     private readonly Mock<IChildListeningService> _listening = new(MockBehavior.Strict);
     private readonly Mock<IChildFreeAnswerService> _freeAnswer = new(MockBehavior.Strict);
+    private readonly Mock<IChildStorytellingService> _storytelling = new(MockBehavior.Strict);
 
     private ChildReadingController Controller(params Claim[] claims) =>
-        new(_browse.Object, _reading.Object, _notebook.Object, _readAloud.Object, _listening.Object, _freeAnswer.Object)
+        new(_browse.Object, _reading.Object, _notebook.Object, _readAloud.Object, _listening.Object, _freeAnswer.Object, _storytelling.Object)
     {
         ControllerContext = new ControllerContext
         {
@@ -66,7 +67,21 @@ public class ChildReadingControllerTests
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(method => method.Name).OrderBy(name => name).ToArray();
 
-        Assert.Equal(new[] { "Complete", "GetContent", "GetDefinition", "GetSignal", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt" }, methods);
+        Assert.Equal(new[] { "Complete", "GetContent", "GetDefinition", "GetSignal", "InteractStorytelling", "InteractStorytellingVoice", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt", "UpdateStorytellingPreferences" }, methods);
+    }
+
+    [Fact]
+    public async Task UpdateStorytellingPreferences_ForwardsSessionAndIdentity()
+    {
+        Assert.Equal("sessions/{sessionId:int}/storytelling/preferences",
+            typeof(ChildReadingController).GetMethod("UpdateStorytellingPreferences")!.GetCustomAttribute<HttpPatchAttribute>()!.Template);
+        var request = new UpdateStorytellingPreferencesRequestDto { PlaybackRate = 0.9 };
+        var expected = new StorytellingPreferencesDto(0.9, false);
+        _storytelling.Setup(s => s.UpdatePreferencesAsync(100, 22, request, It.IsAny<CancellationToken>())).ReturnsAsync(expected);
+        var result = await Controller(new Claim(ClaimTypes.NameIdentifier, "100"))
+            .UpdateStorytellingPreferences(22, request, default);
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Same(expected, Assert.IsType<ApiResponse<StorytellingPreferencesDto>>(ok.Value).Data);
     }
 
     [Fact]

@@ -9,6 +9,9 @@ using StoryPlatform.Application.Features.ContentGeneration;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
+using StoryPlatform.Application.Features.ReadingSessions;
+using StoryPlatform.Application.Features.ReadingSessions.Services;
+
 namespace StoryPlatform.Application.Features.ChildProfiles.Safety.Services;
 
 public class SafetyPolicyService : ISafetyPolicyService
@@ -17,24 +20,27 @@ public class SafetyPolicyService : ISafetyPolicyService
     private readonly IChildProfileAccessGuard _accessGuard;
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly LearningBatchOptions _learningOptions;
+    private readonly StorytellingSessionMemory? _sessionMemory;
 
     public SafetyPolicyService(
         IUnitOfWork unitOfWork,
         IChildProfileAccessGuard accessGuard,
         IAuditLogWriter auditLogWriter,
-        LearningBatchOptions? learningOptions = null)
+        LearningBatchOptions? learningOptions = null,
+        StorytellingSessionMemory? sessionMemory = null)
     {
         _unitOfWork = unitOfWork;
         _accessGuard = accessGuard;
         _auditLogWriter = auditLogWriter;
         _learningOptions = learningOptions ?? new LearningBatchOptions();
+        _sessionMemory = sessionMemory;
     }
 
     public async Task<SafetyPolicyDto> SetSafetyPolicyAsync(
         int childProfileId, int currentUserId, SetSafetyPolicyRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        await _accessGuard.EnsureOwnerAsync(
+        var child = await _accessGuard.EnsureOwnerAsync(
             childProfileId, currentUserId, cancellationToken);
         var isOwner = true;
         ValidateRequest(request);
@@ -63,10 +69,10 @@ public class SafetyPolicyService : ISafetyPolicyService
             var applyPreset = request.ApplyAgePreset ?? request.Categories.Count == 0;
             if (applyPreset)
             {
-                var child = await _unitOfWork.Repository<ChildProfile>()
+                var profile = await _unitOfWork.Repository<ChildProfile>()
                     .GetByIdAsync(childProfileId, cancellationToken)
                     ?? throw new NotFoundException("Hồ sơ trẻ", childProfileId);
-                var presetIds = await GetBlockedPresetIdsAsync(child.AgeBand, cancellationToken);
+                var presetIds = await GetBlockedPresetIdsAsync(profile.AgeBand, cancellationToken);
                 foreach (var presetId in presetIds
                              .Where(id => request.Categories.All(category => category.ContentCategoryId != id)))
                 {
@@ -90,9 +96,10 @@ public class SafetyPolicyService : ISafetyPolicyService
 
             beforeState = Snapshot(policy, existingCategories.Select(ToCategoryDto));
 
+            // Attach the original timestamp before changing it so a concurrent consent revocation wins.
+            policyRepo.Update(policy);
             ApplyRequest(policy, request, isOwner);
             policy.UpdatedAt = DateTime.UtcNow;
-            policyRepo.Update(policy);
 
             if (existingCategories.Count > 0)
             {
@@ -103,6 +110,13 @@ public class SafetyPolicyService : ISafetyPolicyService
         if (needsConsent)
         {
             RecordConsent(policy, currentUserId);
+        }
+        ApplyAiIntentSetting(policy, request, currentUserId);
+        ApplyStorytellingSettings(policy, request);
+        if (request.ResetChildStorytellingPreferences && child.StorytellingPreferences is not null)
+        {
+            child.StorytellingPreferences = null;
+            _unitOfWork.Repository<ChildProfile>().Update(child);
         }
 
         foreach (var category in request.Categories)
@@ -116,6 +130,13 @@ public class SafetyPolicyService : ISafetyPolicyService
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (!policy.VoiceAnswersEnabled
+            || !policy.AiIntentUnderstandingEnabled
+            || !StorytellingSettings.Parse(policy.StorytellingSettings).ConversationEnabled)
+        {
+            _sessionMemory?.ClearChild(childProfileId);
+        }
 
         var categoryDtos = request.Categories.Select(value => new SafetyPolicyCategoryDto
         {
@@ -135,13 +156,13 @@ public class SafetyPolicyService : ISafetyPolicyService
                 cancellationToken);
         }
 
-        return MapToDto(policy, categoryDtos);
+        return MapToDto(policy, categoryDtos, currentUserId, child);
     }
 
     public async Task<SafetyPolicyDto> GetSafetyPolicyAsync(
         int childProfileId, int currentUserId, CancellationToken cancellationToken = default)
     {
-        await _accessGuard.EnsureOwnerAsync(childProfileId, currentUserId, cancellationToken);
+        var child = await _accessGuard.EnsureOwnerAsync(childProfileId, currentUserId, cancellationToken);
 
         var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
             value => value.ChildProfileId == childProfileId, cancellationToken: cancellationToken);
@@ -153,13 +174,13 @@ public class SafetyPolicyService : ISafetyPolicyService
         var categories = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
             value => value.SafetyPolicyId == policy.Id, cancellationToken: cancellationToken);
 
-        return MapToDto(policy, categories.Select(ToCategoryDto).ToList());
+        return MapToDto(policy, categories.Select(ToCategoryDto).ToList(), currentUserId, child);
     }
 
     public async Task<SafetyPolicyDto> ReconsentAsync(
         int childProfileId, int currentUserId, CancellationToken cancellationToken = default)
     {
-        await _accessGuard.EnsureOwnerAsync(childProfileId, currentUserId, cancellationToken);
+        var child = await _accessGuard.EnsureOwnerAsync(childProfileId, currentUserId, cancellationToken);
 
         var policyRepo = _unitOfWork.Repository<SafetyPolicy>();
         var policy = await policyRepo.FirstOrDefaultAsync(
@@ -176,13 +197,13 @@ public class SafetyPolicyService : ISafetyPolicyService
         var categoryDtos = categories.Select(ToCategoryDto).ToList();
         if (!ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion))
         {
-            return MapToDto(policy, categoryDtos);
+            return MapToDto(policy, categoryDtos, currentUserId, child);
         }
 
         var previousVersion = policy.ConsentPolicyVersion;
+        policyRepo.Update(policy);
         RecordConsent(policy, currentUserId);
         policy.UpdatedAt = DateTime.UtcNow;
-        policyRepo.Update(policy);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         await _auditLogWriter.LogAsync(
@@ -191,7 +212,7 @@ public class SafetyPolicyService : ISafetyPolicyService
             new { consentPolicyVersion = policy.ConsentPolicyVersion },
             cancellationToken);
 
-        return MapToDto(policy, categoryDtos);
+        return MapToDto(policy, categoryDtos, currentUserId, child);
     }
 
     public async Task<AgePresetDto> GetAgePresetAsync(
@@ -248,8 +269,8 @@ public class SafetyPolicyService : ISafetyPolicyService
             }, cancellationToken);
         }
 
-        policy.UpdatedAt = DateTime.UtcNow;
         policyRepo.Update(policy);
+        policy.UpdatedAt = DateTime.UtcNow;
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var resultCategories = existing.Except(toRemove).Select(ToCategoryDto)
@@ -262,7 +283,7 @@ public class SafetyPolicyService : ISafetyPolicyService
             currentUserId, "APPLY_AGE_PRESET", nameof(SafetyPolicy), policy.Id,
             before, Snapshot(policy, resultCategories), cancellationToken);
 
-        return MapToDto(policy, resultCategories);
+        return MapToDto(policy, resultCategories, currentUserId, child);
     }
 
     public async Task DeleteSafetyPolicyAsync(
@@ -296,6 +317,13 @@ public class SafetyPolicyService : ISafetyPolicyService
 
         policyRepo.Delete(policy);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (!policy.VoiceAnswersEnabled
+            || !policy.AiIntentUnderstandingEnabled
+            || !StorytellingSettings.Parse(policy.StorytellingSettings).ConversationEnabled)
+        {
+            _sessionMemory?.ClearChild(childProfileId);
+        }
 
         await _auditLogWriter.LogAsync(
             currentUserId, "DELETE_SAFETY_POLICY", nameof(SafetyPolicy), policy.Id,
@@ -372,6 +400,27 @@ public class SafetyPolicyService : ISafetyPolicyService
         Rule = category.Rule.ToString()
     };
 
+    // SetSafetyPolicyAsync verifies Owner access before reaching this method.
+    private static void ApplyAiIntentSetting(SafetyPolicy policy, SetSafetyPolicyRequestDto request, int ownerUserId)
+    {
+        if (request.AiIntentUnderstandingEnabled == true)
+        {
+            if (!AiIntentConsentPolicy.HasEffectiveVoice(policy) || !request.AiIntentConsentAccepted
+                || request.AiIntentConsentVersion != AiIntentConsentPolicy.CurrentVersion)
+                throw new BadRequestException("Cần bật giọng nói và xác nhận đồng ý gửi câu hỏi đến Google Vertex AI.");
+
+            policy.AiIntentUnderstandingEnabled = true;
+            policy.AiIntentConsentAt = DateTime.UtcNow;
+            policy.AiIntentConsentByUserId = ownerUserId;
+        }
+        else if (request.AiIntentUnderstandingEnabled == false || !AiIntentConsentPolicy.HasEffectiveVoice(policy))
+        {
+            policy.AiIntentUnderstandingEnabled = false;
+            policy.AiIntentConsentAt = null;
+            policy.AiIntentConsentByUserId = null;
+        }
+    }
+
     private static object Snapshot(SafetyPolicy policy, IEnumerable<SafetyPolicyCategoryDto> categories) => new
     {
         policy.MaxStoryLength,
@@ -386,40 +435,71 @@ public class SafetyPolicyService : ISafetyPolicyService
         ChildCreationMode = policy.ChildCreationMode.ToString(),
         policy.VoiceAnswersEnabled,
         policy.VoiceConsentAt,
+        policy.AiIntentUnderstandingEnabled,
+        policy.AiIntentConsentAt,
+        policy.AiIntentConsentByUserId,
+        policy.StorytellingSettings,
         Categories = categories.Select(c => new { c.ContentCategoryId, c.Rule }).ToList()
     };
 
-    private static SafetyPolicyDto MapToDto(SafetyPolicy policy, List<SafetyPolicyCategoryDto> categories) => new()
+    private static SafetyPolicyDto MapToDto(
+        SafetyPolicy policy, List<SafetyPolicyCategoryDto> categories, int ownerUserId, ChildProfile? child)
     {
-        Id = policy.Id,
-        ChildProfileId = policy.ChildProfileId,
-        MaxStoryLength = policy.MaxStoryLength,
-        StoryLengthTarget = policy.StoryLengthTarget,
-        RequiredApprovalMode = policy.RequiredApprovalMode.ToString(),
-        ParentalGateEnabled = policy.ParentalGateEnabled,
-        ConsentRecorded = policy.ConsentRecorded,
-        ConsentRecordedAt = policy.ConsentRecordedAt,
-        ConsentPolicyVersion = policy.ConsentPolicyVersion,
-        ConsentedByUserId = policy.ConsentedByUserId,
-        SafetyScoreThreshold = policy.SafetyScoreThreshold,
-        ReadabilityScoreThreshold = policy.ReadabilityScoreThreshold,
-        StoryWishesEnabled = policy.StoryWishesEnabled,
-        AllowInteractiveStories = policy.AllowInteractiveStories,
-        ChildCreationEnabled = policy.ChildCreationEnabled,
-        ChildCreationMode = policy.ChildCreationMode.ToString(),
-        VoiceAnswersEnabled = policy.VoiceAnswersEnabled,
-        VoiceConsentAt = policy.VoiceConsentAt,
-        VoiceConsentRequired = policy.VoiceEnableRequestedAt.HasValue,
-        ConsentOutdated = ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion),
-        EffectiveVoiceAnswersEnabled = policy.VoiceAnswersEnabled
-                                       && !ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion),
-        QuizEnabled = policy.QuizEnabled,
-        NotebookEnabled = policy.NotebookEnabled,
-        LibraryBrowseEnabled = policy.LibraryBrowseEnabled,
-        ReflectionEnabled = policy.ReflectionEnabled,
-        RewardsEnabled = policy.RewardsEnabled,
-        Categories = categories
-    };
+        var storytelling = StorytellingSettings.Parse(policy.StorytellingSettings);
+        var preferences = StorytellingPreferences.Parse(child?.StorytellingPreferences);
+        return new SafetyPolicyDto
+        {
+            StorytellingConversationEnabled = storytelling.ConversationEnabled,
+            StorytellingVoiceInputMode = storytelling.VoiceInputMode.ToString(),
+            StorytellingBedtimeMode = storytelling.BedtimeMode,
+            ChildStorytellingPlaybackRate = preferences.PlaybackRate,
+            ChildStorytellingConversationMuted = preferences.ConversationMuted,
+            Id = policy.Id,
+            ChildProfileId = policy.ChildProfileId,
+            MaxStoryLength = policy.MaxStoryLength,
+            StoryLengthTarget = policy.StoryLengthTarget,
+            RequiredApprovalMode = policy.RequiredApprovalMode.ToString(),
+            ParentalGateEnabled = policy.ParentalGateEnabled,
+            ConsentRecorded = policy.ConsentRecorded,
+            ConsentRecordedAt = policy.ConsentRecordedAt,
+            ConsentPolicyVersion = policy.ConsentPolicyVersion,
+            ConsentedByUserId = policy.ConsentedByUserId,
+            SafetyScoreThreshold = policy.SafetyScoreThreshold,
+            ReadabilityScoreThreshold = policy.ReadabilityScoreThreshold,
+            StoryWishesEnabled = policy.StoryWishesEnabled,
+            AllowInteractiveStories = policy.AllowInteractiveStories,
+            ChildCreationEnabled = policy.ChildCreationEnabled,
+            ChildCreationMode = policy.ChildCreationMode.ToString(),
+            VoiceAnswersEnabled = policy.VoiceAnswersEnabled,
+            VoiceConsentAt = policy.VoiceConsentAt,
+            VoiceConsentRequired = policy.VoiceEnableRequestedAt.HasValue,
+            ConsentOutdated = ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion),
+            EffectiveVoiceAnswersEnabled = policy.VoiceAnswersEnabled
+                                           && !ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion),
+            AiIntentUnderstandingEnabled = policy.AiIntentUnderstandingEnabled,
+            AiIntentConsentAt = policy.AiIntentConsentAt,
+            EffectiveAiIntentUnderstandingEnabled = AiIntentConsentPolicy.IsGranted(policy, ownerUserId),
+            QuizEnabled = policy.QuizEnabled,
+            NotebookEnabled = policy.NotebookEnabled,
+            LibraryBrowseEnabled = policy.LibraryBrowseEnabled,
+            ReflectionEnabled = policy.ReflectionEnabled,
+            RewardsEnabled = policy.RewardsEnabled,
+            Categories = categories
+        };
+    }
+
+    private static void ApplyStorytellingSettings(SafetyPolicy policy, SetSafetyPolicyRequestDto request)
+    {
+        var current = StorytellingSettings.Parse(policy.StorytellingSettings);
+        policy.StorytellingSettings = (current with
+        {
+            AiIntentConsentVersion = !policy.AiIntentUnderstandingEnabled ? null
+                : request.AiIntentUnderstandingEnabled == true ? AiIntentConsentPolicy.CurrentVersion : current.AiIntentConsentVersion,
+            ConversationEnabled = request.StorytellingConversationEnabled ?? current.ConversationEnabled,
+            VoiceInputMode = request.StorytellingVoiceInputMode is { } mode && Enum.IsDefined(mode) ? mode : current.VoiceInputMode,
+            BedtimeMode = request.StorytellingBedtimeMode ?? current.BedtimeMode
+        }).ToJson();
+    }
 
     private async Task<List<int>> GetBlockedPresetIdsAsync(
         AgeBand ageBand, CancellationToken cancellationToken)

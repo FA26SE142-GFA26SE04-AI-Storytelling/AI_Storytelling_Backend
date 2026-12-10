@@ -12,6 +12,8 @@ public class ChildProfileConfiguration : IEntityTypeConfiguration<ChildProfile>
 
         builder.HasKey(x => x.Id);
 
+        builder.Property(x => x.StorytellingPreferences).HasColumnType("jsonb");
+
         builder.Property(x => x.Nickname)
             .IsRequired()
             .HasMaxLength(150);

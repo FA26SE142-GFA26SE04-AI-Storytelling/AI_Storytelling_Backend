@@ -39,6 +39,7 @@ public sealed record ParentPrepareRequest : CreatorVersionCommand
 public sealed record ParentMediaGenerateRequest : CreatorVersionCommand
 {
     [Range(1, int.MaxValue)] public int ContentConfirmationId { get; init; }
+    public string? NarrationMode { get; init; }
 }
 public sealed record ParentMediaGenerationDto(int StoryId, int StoryVersionId, int JobId, int PackageRevision,
     string ProgressUrl, string PackageUrl);

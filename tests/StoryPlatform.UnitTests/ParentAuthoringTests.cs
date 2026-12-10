@@ -279,6 +279,13 @@ public sealed class ParentAuthoringTests
         Assert.Equal(saved.Version.VersionId, childReads.StoryVersionId);
         Assert.Equal(Text, string.Concat(childReads.Segments.Select(x => x.Text)));
         Assert.Single(await s.Service.ChildLibraryAsync(3, Ct));
+        // Bài đọc tĩnh cũng dừng khi phiên bản đã giao bị HardBlock.
+        var granted = s.Items<StoryVersion>().Single(x => x.Id == saved.Version.VersionId);
+        var zone = granted.Moderation.ModerationZone;
+        granted.Moderation.ModerationZone = ModerationZone.HardBlock;
+        var blocked = await Assert.ThrowsAsync<ConflictException>(() => s.Service.ReadChildPackageAsync(3, grant.ConfirmationId, Ct));
+        Assert.Equal("SAFETY_MODERATION_REQUIRED", blocked.Message);
+        granted.Moderation.ModerationZone = zone;
         var workflow = await s.Service.WorkflowAsync(1, saved.Story.StoryId, Ct);
         Assert.True(Assert.Single(workflow, x => x.Id == package.PreparationId).SourceIsCurrent);
         Assert.False(s.Items<Story>()[0].IsPublished); Assert.Equal(StoryStatus.Draft, s.Items<Story>()[0].Status);

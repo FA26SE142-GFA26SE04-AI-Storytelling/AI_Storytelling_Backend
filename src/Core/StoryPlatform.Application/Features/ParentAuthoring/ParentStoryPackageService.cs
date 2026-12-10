@@ -12,8 +12,10 @@ namespace StoryPlatform.Application.Features.ParentAuthoring;
 public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildProfileAccessGuard guard,
     StoryPlatform.Application.Features.ContentGeneration.LearningBatchOptions? learningOptions = null,
     StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null)
+        StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
+        StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService? storytelling = null)
 {
+    private readonly StoryPlatform.Application.Features.MediaGeneration.Interfaces.IStorytellingPackageService? _storytelling = storytelling;
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity =
         aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(uow);
     private static readonly JsonSerializerOptions Json = ParentPackageContext.Json;
@@ -62,6 +64,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             if (!await IsContentFinalizedAsync(uow, storyId, ct)) throw new ConflictException("PARENT_CONTENT_FINALIZATION_REQUIRED");
             if (request.Recipients.Length is < 1 or > 100 || request.Recipients.Select(x => x.ChildProfileId).Distinct().Count() != request.Recipients.Length)
                 throw new BadRequestException("PACKAGE_RECIPIENTS_INVALID");
+            foreach (var recipient in request.Recipients) EnsureConversationNeedsNarration(recipient.Components);
             await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
             var result = new List<ParentPackageDto>();
             foreach (var recipient in request.Recipients.OrderBy(x => x.ChildProfileId))
@@ -79,6 +82,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             if (version.Id != previous.StoryVersionId) throw new ConflictException("PARENT_PACKAGE_SOURCE_CHANGED");
             var known = new[] { "vocabulary", "quiz", "listening", "images", "narration" };
             if (request.Regenerate.Any(x => !known.Contains(x))) throw new BadRequestException("PACKAGE_COMPONENT_INVALID");
+            EnsureConversationNeedsNarration(request.Components);
             await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
             return Dto(await AddPackage(story, version, actor, previous.ChildProfileId, request.Components, previous, request.Regenerate, ct));
         }, ct, packageId);
@@ -167,12 +171,27 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
         var quiz = await uow.Repository<QuizItem>().CountAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, ct);
         var listening = await uow.Repository<ListeningInteraction>().CountAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, ct);
         string Progress(GenerationJobOperation op) => jobs.FirstOrDefault(x => x.Operation == op)?.Status.ToString() ?? "NotStarted";
+        var conversation = !c.Conversation ? "NotRequested"
+            : await ApprovedStorytellingRevisionAsync(p, ct) is null ? "Pending" : "Completed";
         return Dto(p) with { VocabularyCount = vocabulary, QuizCount = quiz, ListeningCount = listening,
             ComponentStatus = new Dictionary<string, string> { ["check"] = Progress(GenerationJobOperation.CheckParentPackage),
                 ["vocabulary"] = !c.Vocabulary ? "NotRequested" : vocabulary > 0 ? "Completed" : Progress(GenerationJobOperation.BuildParentPackage),
                 ["quiz"] = !c.Quiz ? "NotRequested" : quiz > 0 ? "Completed" : Progress(GenerationJobOperation.BuildParentPackage),
                 ["listening"] = !c.Listening ? "NotRequested" : Progress(GenerationJobOperation.BuildParentPackage),
-                ["media"] = c.Images || c.Narration || c.Listening ? Progress(GenerationJobOperation.GenerateMediaPackage) : "NotRequested" } };
+                ["media"] = c.Images || c.Narration || c.Listening ? Progress(GenerationJobOperation.GenerateMediaPackage) : "NotRequested",
+                ["conversation"] = conversation } };
+    }
+
+    /// <summary>Bản gói hội thoại phụ huynh đã xác nhận cho đúng phiên bản truyện của gói (null nếu chưa có).</summary>
+    private async Task<int?> ApprovedStorytellingRevisionAsync(ParentStoryPackage p, CancellationToken ct) =>
+        _storytelling is null ? null
+            : (await _storytelling.LoadApprovedForVersionAsync(p.StoryId, p.StoryVersionId, ct))?.PackageRevision;
+
+    /// <summary>Hội thoại với người kể chỉ chạy khi gói có giọng đọc.</summary>
+    private static void EnsureConversationNeedsNarration(ParentPackageComponents? components)
+    {
+        if (components is { Conversation: true, Narration: false })
+            throw new BadRequestException("PACKAGE_CONVERSATION_REQUIRES_NARRATION");
     }
 
     private async Task<ParentStoryPackage> AddPackage(Story story, StoryVersion version, int actor, int childId,

@@ -41,6 +41,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
     private readonly IMediaAlignmentEvaluator _alignmentEvaluator;
     private readonly IPictureObjectLocator? _pictureObjectLocator;
     private readonly IAudioWordAligner? _audioWordAligner;
+    private readonly INarrationDirector? _narrationDirector;
     private readonly IMediaSafetyEvaluator _safetyEvaluator;
     private readonly IAudioQualityGate _audioQualityGate;
     private readonly IStorySegmentService _segmentService;
@@ -80,9 +81,11 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         IPlanSettingsProvider? planSettings = null,
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
         StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
-        IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null)
+        IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null,
+        INarrationDirector? narrationDirector = null)
     {
         _audioWordAligner = audioWordAligner;
+        _narrationDirector = narrationDirector;
         _planSettings = planSettings;
         _tokenQuota = tokenQuota;
         _unitOfWork = unitOfWork;
@@ -152,7 +155,11 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             ImageRegeneration = RegenerationCounterDto.From(regeneration.Images),
             AudioRegeneration = RegenerationCounterDto.From(regeneration.Audio),
             MediaMode = CreatorMediaSelection.Mode(job),
+            NarrationMode = NarrationModeSelection.Read(job),
             IsAwaitingSelection = await HasUnselectedCreatorMediaAsync(job, cancellationToken),
+            StorytellingAvailable = _options.EnableStorytellingAudio
+                && story.Status is StoryStatus.MediaReview or StoryStatus.Ready
+                && readiness.SceneCount > 0,
             IsGenerated = readiness.IsReady,
             IsAwaitingConfirmation = story.Status == StoryStatus.MediaReview && readiness.IsReady && !confirmed,
             IsConfirmed = readiness.IsReady && confirmed,
@@ -228,9 +235,16 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 Audio = segments.Where(x => x.StorySceneId == scene.Id).OrderBy(x => x.SegmentOrder).Select(segment =>
                 {
                     var audio = assets.FirstOrDefault(x => x.IsCurrent && x.StorySegmentId == segment.Id && x.Type == MediaType.TtsAudio);
+                    var isPreview = NarrationPreviewFingerprint(audio) is not null;
+                    var directionSource = NarrationDirectionSourceOf(audio);
                     return new AudioMediaItem(segment.Id, segment.SegmentOrder, segment.TextContent, audio?.Id,
                         audio?.Source == MediaAssetSource.Unspecified ? "AwaitingSelection" : audio?.Status.ToString() ?? "Queued", audio?.Url, audio?.WordTimings)
-                        { Source = audio?.Source.ToString() ?? "Unspecified" };
+                        {
+                            Source = audio?.Source.ToString() ?? "Unspecified",
+                            CanPreviewNarration = !isPreview && directionSource is null && CanPreviewNarration(story, version, audio),
+                            IsNarrationPreview = isPreview,
+                            NarrationDirectionSource = directionSource
+                        };
                 }).ToArray()
             }).ToArray());
         var readiness = await _readinessService.CheckAsync(version.Id, null, cancellationToken);
@@ -240,7 +254,11 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         package = package with
         {
             MediaMode = CreatorMediaSelection.Mode(mediaJob),
+            NarrationMode = NarrationModeSelection.Read(mediaJob),
             IsAwaitingSelection = await HasUnselectedCreatorMediaAsync(mediaJob, cancellationToken),
+            CanPrepareStorytelling = _options.EnableStorytellingAudio
+                && story.Status is StoryStatus.MediaReview or StoryStatus.Ready
+                && scenes.Length > 0,
             PackageRevision = version.MediaState.MediaPackageRevision,
             IsGenerated = readiness.IsReady,
             IsAwaitingConfirmation = story.Status == StoryStatus.MediaReview && readiness.IsReady && !confirmed,
@@ -297,16 +315,17 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         return package with { Scenes = scenes, Vocabulary = vocabulary };
     }
 
-    private Task<string> PreviewUrlAsync(StoryMediaPackage package, string path, CancellationToken ct, bool legacy)
+    private Task<string?> PreviewUrlAsync(StoryMediaPackage package, string path, CancellationToken ct, bool legacy)
     {
         // Previously completed seeded packages may contain external HTTPS URLs, not storage keys.
         if (Uri.TryCreate(path, UriKind.Absolute, out var uri))
         {
             if ((legacy || package.PackageRevision == 0 && package.IsConfirmed) && uri.Scheme == Uri.UriSchemeHttps)
-                return Task.FromResult(path);
+                return Task.FromResult<string?>(path);
             throw new ConflictException("MEDIA_STORAGE_PATH_REQUIRED");
         }
-        return _mediaStorage.GetSignedUrlAsync(path, TimeSpan.FromMinutes(10), ct);
+        // Một file đã mất khỏi kho chỉ làm mục đó không có link (giao diện cho tạo lại), không làm hỏng cả gói.
+        return _mediaStorage.TryGetSignedUrlAsync(path, TimeSpan.FromMinutes(10), _logger, ct);
     }
 
     public async Task<MediaGenerationProgress> RetryAsync(
@@ -365,7 +384,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 asset.AttemptCount = 0;
                 asset.LastValidationReason = null;
                 // Uploaded file identity and rights declarations are needed by the next validation attempt.
-                if (asset.Source != MediaAssetSource.UserUpload) asset.ValidationResultJson = null;
+                if (asset.Source != MediaAssetSource.UserUpload && NarrationPreviewFingerprint(asset) is null)
+                    asset.ValidationResultJson = null;
                 asset.CompletedAt = null;
                 _unitOfWork.Repository<MediaAsset>().Update(asset);
             }
@@ -1013,8 +1033,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, cancellationToken);
             await StartAssetAttemptAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
 
+            // Ngân sách TTS chỉ bắt đầu ngay trước lời gọi TTS: bước đạo diễn (nếu có) không được ăn vào thời gian đọc.
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
             using var ttsScope = _logger.BeginScope(new Dictionary<string, object>
             {
                 ["StoryId"] = storyId, ["MediaJobId"] = jobId, ["SceneId"] = scene.Id,
@@ -1023,10 +1043,34 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             _logger.LogInformation("TTS segment started Characters={Characters} ApplicationTimeoutSeconds={ApplicationTimeoutSeconds}",
                 segment.TextContent.Length, _options.Audio.ProviderTimeoutSeconds);
             StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia audio;
+            (string Direction, string Source)? narration = null;
             try
             {
+                var previewFingerprint = NarrationPreviewFingerprint(asset);
+                var preview = previewFingerprint is not null;
+                if (preview && (!_options.EnableNarrationPreview || !_ttsProvider.SupportsNarrationDirection))
+                    throw new PermanentMediaGenerationException("NARRATION_PREVIEW_UNAVAILABLE");
+                if (preview && !string.Equals(previewFingerprint, _ttsProvider.ConfigurationFingerprint, StringComparison.Ordinal))
+                    throw new PermanentMediaGenerationException("NARRATION_PREVIEW_PROVIDER_CHANGED");
+                var offsetsValid = segment.StartOffset >= 0 && segment.EndOffset > segment.StartOffset &&
+                    segment.EndOffset <= scene.SceneText.Length &&
+                    scene.SceneText.AsSpan(segment.StartOffset, segment.EndOffset - segment.StartOffset).SequenceEqual(segment.TextContent.AsSpan());
+                if (preview && !offsetsValid)
+                    throw new PermanentMediaGenerationException("NARRATION_PREVIEW_SOURCE_MISMATCH");
+                var directedJob = !preview && NarrationModeSelection.Read(await FreshAsync<StoryGenerationJob>(jobId, cancellationToken)) == NarrationModeSelection.Directed
+                    && _options.EnableNarrationPreview && _ttsProvider.SupportsNarrationDirection;
+                if (directedJob && !offsetsValid)
+                    _logger.LogWarning("Directed narration skipped due to offset mismatch Job={JobId} Segment={SegmentId}", jobId, segment.Id);
+                var useDirection = preview || (directedJob && offsetsValid);
+                narration = useDirection
+                    ? await NarrationDirectionForAsync(versionId, scene, segment, cancellationToken)
+                    : null;
+                var direction = narration?.Direction;
+                timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
                 audio = await MeasureMediaStageAsync("TtsGeneration", jobId, asset,
-                    () => _ttsProvider.GenerateAsync(segment.TextContent, timeout.Token));
+                    () => useDirection
+                        ? _ttsProvider.GenerateAsync(segment.TextContent, direction, timeout.Token)
+                        : _ttsProvider.GenerateAsync(segment.TextContent, timeout.Token));
             }
             catch (OperationCanceledException)
             {
@@ -1066,6 +1110,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             asset.Model = audio.GetMetadata("model") ?? "unknown";
             if (_parentMediaScope is not null)
                 asset.ValidationResultJson = JsonSerializer.Serialize(new { ttsConfigurationFingerprint = _ttsProvider.ConfigurationFingerprint });
+            if (narration is { } used)
+                asset.ValidationResultJson = WithNarrationDirectionMetadata(asset.ValidationResultJson, used.Direction, used.Source);
             asset.Status = MediaStatus.Ready;
             asset.ValidationStatus = ValidationStatus.Passed;
             asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;

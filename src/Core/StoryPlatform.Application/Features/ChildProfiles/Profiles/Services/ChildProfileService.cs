@@ -412,11 +412,11 @@ public class ChildProfileService : IChildProfileService
                 "Điều khoản đồng thuận đã thay đổi — Owner cần đồng ý bản mới để tiếp tục.");
         }
 
+        policyRepo.Update(policy);
         policy.ConsentPolicyVersion = ConsentPolicy.CurrentVersion;
         policy.ConsentRecordedAt = DateTime.UtcNow;
         policy.ConsentedByUserId = currentUserId;
         policy.UpdatedAt = DateTime.UtcNow;
-        policyRepo.Update(policy);
     }
 
     private async Task WriteChildProfileAuditAsync(

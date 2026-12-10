@@ -25,6 +25,7 @@ public class SafetyPolicyConfiguration : IEntityTypeConfiguration<SafetyPolicy>
             .HasColumnType("decimal(5,2)");
 
         builder.Property(x => x.StoryWishesEnabled).HasDefaultValue(true);
+        builder.Property(x => x.StorytellingSettings).HasColumnType("jsonb");
         builder.Property(x => x.AllowInteractiveStories).HasDefaultValue(true);
         builder.Property(x => x.ChildCreationEnabled).HasDefaultValue(true);
         builder.Property(x => x.ChildCreationMode)
@@ -34,6 +35,8 @@ public class SafetyPolicyConfiguration : IEntityTypeConfiguration<SafetyPolicy>
             .HasDefaultValue(ChildCreationMode.ReviewFirst)
             .HasSentinel(ChildCreationMode.ReviewFirst);
         builder.Property(x => x.VoiceAnswersEnabled).HasDefaultValue(false);
+        builder.Property(x => x.AiIntentUnderstandingEnabled).HasDefaultValue(false);
+        builder.Property(x => x.UpdatedAt).IsConcurrencyToken();
         builder.Property(x => x.QuizEnabled).HasDefaultValue(true);
         builder.Property(x => x.NotebookEnabled).HasDefaultValue(true);
         builder.Property(x => x.LibraryBrowseEnabled).HasDefaultValue(true);

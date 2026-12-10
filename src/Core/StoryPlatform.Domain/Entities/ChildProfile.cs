@@ -27,4 +27,6 @@ public class ChildProfile : BaseEntity
     /// trên các hồ sơ của tài khoản là lần đổi gần nhất (giới hạn 1 lần mỗi tuần).
     /// </summary>
     public DateTime? ReadingSlotSelectedAt { get; set; }
+    /// <summary>Sở thích kể chuyện bé tự chọn dạng JSON (jsonb); null = mặc định. Xem StorytellingPreferences.</summary>
+    public string? StorytellingPreferences { get; set; }
 }

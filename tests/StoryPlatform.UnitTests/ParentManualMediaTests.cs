@@ -219,4 +219,34 @@ public sealed class ParentManualMediaTests
         Assert.Contains("SAFETY_MODERATION_REQUIRED", checkHard.Errors);
         Assert.True(await GrayZoneGate.IsBlockedAsync(storeHard.Uow.Object, storeHard.Items<Story>().Single(), storeHard.Items<StoryVersion>().Single(), default));
     }
+
+    [Fact]
+    public async Task GenerateMedia_DirectedNarrationMode_PersistsMetadataAndRejectsInvalidMode()
+    {
+        var (store, parent, _, _) = Setup();
+        var content = await Content(parent);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => parent.GenerateMediaAsync(1, content.StoryId, new()
+        {
+            OperationId = "generate-bad-mode",
+            RevisionToken = content.Revision,
+            BaseVersionId = content.VersionId,
+            ContentConfirmationId = content.ConfirmationId,
+            NarrationMode = "invalid"
+        }, default));
+
+        await parent.GenerateMediaAsync(1, content.StoryId, new()
+        {
+            OperationId = "generate-directed",
+            RevisionToken = content.Revision,
+            BaseVersionId = content.VersionId,
+            ContentConfirmationId = content.ConfirmationId,
+            NarrationMode = "directed"
+        }, default);
+
+        var job = Assert.Single(store.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        Assert.Equal(
+            StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Directed,
+            StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Read(job));
+    }
 }

@@ -6,7 +6,7 @@ using StoryPlatform.Contracts.AI.Responses;
 namespace StoryPlatform.Application.Features.ParentAuthoring;
 
 public sealed record ParentPackageComponents(bool Vocabulary = false, bool Quiz = false, bool Listening = false,
-    bool Images = false, bool Narration = false);
+    bool Images = false, bool Narration = false, bool Conversation = false);
 public sealed record ParentPackageRecipient([Range(1, int.MaxValue)] int ChildProfileId, ParentPackageComponents Components);
 public sealed record CreateParentPackagesRequest : CreatorVersionCommand
 {
@@ -71,9 +71,12 @@ public sealed record ParentPackageCheck(bool Passed, string[] Errors, decimal? S
     public ParentPackageAssessmentAcknowledgement? Acknowledgement { get; init; }
 }
 public sealed record ParentPackageManifest(int[] VocabularyIds, int[] QuizIds, int[] ListeningIds, int[] SceneIds,
-    int[] SegmentIds, int[] MediaAssetIds)
+    int[] SegmentIds, int[] MediaAssetIds, int? StorytellingRevision = null)
 {
     public static ParentPackageManifest Empty => new([], [], [], [], [], []);
+
+    /// <summary>Hội thoại chỉ bật khi gói đã ghi đúng bản gói hội thoại phụ huynh xác nhận cho phiên bản truyện này.</summary>
+    public bool AllowsConversation(int? approvedRevision) => StorytellingRevision is int pinned && pinned == approvedRevision;
 }
 public sealed record ParentPackageDto(int PackageId, int StoryId, int StoryVersionId, int ChildProfileId, int Revision,
     string PackageToken, string Status, ParentPackageComponents Components, ParentPackageCheck? Check,

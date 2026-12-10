@@ -21,7 +21,7 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.ParentAuthoring;
 
 /// <summary>Family-only editing and handoff. AI suggestions are optional, through the separate assistance API.</summary>
-public sealed class ParentAuthoringService : ManualAuthoringService
+public sealed class ParentAuthoringService : ManualAuthoringService, IParentManualReadingAuthority
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly IUnitOfWork _uow;
@@ -182,6 +182,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
 
     public async Task<ParentMediaGenerationDto> GenerateMediaAsync(int user, int id, ParentMediaGenerateRequest request, CancellationToken ct)
     {
+        var narrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(request.NarrationMode);
         await GetDraftAsync(user, id, ct);
         var story = await StoryAsync(user, id, ct);
         string? contextSnapshot = null;
@@ -226,6 +227,7 @@ public sealed class ParentAuthoringService : ManualAuthoringService
                 RequestedByUserId = user,
                 OperationKey = $"p5:{id}:{version.Id}",
                 Operation = GenerationJobOperation.GenerateMediaPackage,
+                GenerationMetadataJson = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.WriteMetadata(null, narrationMode),
                 Status = GenerationJobStatus.Pending,
                 Stage = JobStage.MediaPending,
                 MaxAttempts = 3,
@@ -283,6 +285,9 @@ public sealed class ParentAuthoringService : ManualAuthoringService
             return new ParentFamilyConfirmationDto(operation.Id, id, version.Id, package.ChildProfileId, package.PreparationId, DateTime.UtcNow);
         }, ct);
 
+    Task IParentManualReadingAuthority.AuthorizeAsync(int childId, int grantId, CancellationToken ct) =>
+        ReadChildPackageAsync(childId, grantId, ct);
+
     public async Task<ParentPreparationDto> ReadChildPackageAsync(int childId, int confirmationId, CancellationToken ct)
     {
         var grant = await _uow.Repository<ParentStoryOperation>().GetByIdAsync(confirmationId, ct);
@@ -291,14 +296,8 @@ public sealed class ParentAuthoringService : ManualAuthoringService
         if (grant.ParentStoryPackageId.HasValue)
             return await new ParentStoryPackageReader(_uow, _guard).ReadAsync(childId, confirmationId, ct);
         var decision = JsonSerializer.Deserialize<ParentFamilyConfirmationDto>(grant.ResultJson, Json)!;
-        if (decision.ChildProfileId != childId) throw new NotFoundException("Family confirmation", confirmationId);
         var story = await _uow.Repository<Story>().GetByIdAsync(grant.StoryId, ct) ?? throw new NotFoundException("Story", grant.StoryId);
-        await _policy.AuthorizeAsync(grant.ActorUserId, story, ct); // Revoked supervision revokes the issuing authority.
-        await _guard.EnsureOwnerAsync(childId, grant.ActorUserId, ct);
-        await _guard.EnsureOwnerAsync(childId, grant.ActorUserId, ct);
-        var issuer = await _uow.Repository<UserAccount>().GetByIdAsync(grant.ActorUserId, ct);
-        if (issuer is null || issuer.IsDeleted || issuer.Status != AccountStatus.Active || issuer.LockedUntil > DateTime.UtcNow)
-            throw new ForbiddenException("GRANT_ISSUER_INACTIVE");
+        await new ParentManualGrantReader(_uow, _guard, _policy).AuthorizeGrantAsync(childId, grant, story, ct);
         var preparation = await LinkedAsync<ParentPreparationDto>(story, decision.PreparationId, "Preparation", decision.StoryVersionId, ct, pinnedSetup: true);
         var version = await _uow.Repository<StoryVersion>().GetByIdAsync(decision.StoryVersionId, ct)
             ?? throw new NotFoundException("StoryVersion", decision.StoryVersionId);

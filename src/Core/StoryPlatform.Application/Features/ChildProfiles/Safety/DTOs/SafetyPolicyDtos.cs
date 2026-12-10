@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ChildProfiles.Safety.DTOs;
@@ -27,6 +28,16 @@ public class SafetyPolicyDto
     public bool VoiceConsentRequired { get; set; }
     public bool ConsentOutdated { get; set; }
     public bool EffectiveVoiceAnswersEnabled { get; set; }
+    public bool AiIntentUnderstandingEnabled { get; set; }
+    public bool EffectiveAiIntentUnderstandingEnabled { get; set; }
+    public DateTime? AiIntentConsentAt { get; set; }
+    /// <summary>Cài đặt kể chuyện của phụ huynh (EP-07).</summary>
+    public bool StorytellingConversationEnabled { get; set; } = true;
+    public string StorytellingVoiceInputMode { get; set; } = nameof(ReadingSessions.StorytellingVoiceInputMode.WindowAndPushToTalk);
+    public bool StorytellingBedtimeMode { get; set; }
+    /// <summary>Sở thích bé đã tự chọn, phụ huynh xem và đặt lại được; null = chưa chọn.</summary>
+    public double? ChildStorytellingPlaybackRate { get; set; }
+    public bool ChildStorytellingConversationMuted { get; set; }
     public bool QuizEnabled { get; set; }
     public bool NotebookEnabled { get; set; }
     public bool LibraryBrowseEnabled { get; set; }
@@ -81,6 +92,17 @@ public class SetSafetyPolicyRequestDto
 
     /// <summary>Owner đồng ý mục (e) giọng nói khi bật lần đầu.</summary>
     public bool VoiceConsentAccepted { get; set; }
+    public bool? AiIntentUnderstandingEnabled { get; set; }
+    public bool AiIntentConsentAccepted { get; set; }
+    public int? AiIntentConsentVersion { get; set; }
+
+    /// <summary>Cài đặt kể chuyện; null (client cũ không gửi) = giữ giá trị đang lưu.</summary>
+    public bool? StorytellingConversationEnabled { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public StorytellingVoiceInputMode? StorytellingVoiceInputMode { get; set; }
+    public bool? StorytellingBedtimeMode { get; set; }
+    /// <summary>true = xoá tốc độ và trạng thái tắt hội thoại bé đã chọn.</summary>
+    public bool ResetChildStorytellingPreferences { get; set; }
 
     /// <summary>null = tự áp khi tạo mới và chưa khai danh mục; false = không áp.</summary>
     public bool? ApplyAgePreset { get; set; }

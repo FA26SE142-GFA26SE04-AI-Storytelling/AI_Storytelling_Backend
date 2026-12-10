@@ -89,11 +89,13 @@ public sealed class GeminiTtsProviderTests
             };
         });
 
-        var provider = CreateProvider(handler, new TtsServiceOptions { VoiceName = "Kore", LanguageCode = "vi-VN" });
-        await provider.GenerateAsync("Xin chào các bạn nhỏ!");
+        var provider = CreateProvider(handler, new TtsServiceOptions { Model = "gemini-2.5-flash-tts", VoiceName = "Kore", LanguageCode = "vi-VN" });
+        const string canonical = "Xin chào các bạn nhỏ!";
+        await provider.GenerateAsync(canonical);
 
         Assert.NotNull(capturedBody);
         using var doc = JsonDocument.Parse(capturedBody);
+        Assert.Equal(canonical, doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString());
         var genConfig = doc.RootElement.GetProperty("generationConfig");
         var modalities = genConfig.GetProperty("responseModalities");
         Assert.Equal("AUDIO", modalities[0].GetString());
@@ -106,6 +108,81 @@ public sealed class GeminiTtsProviderTests
             .GetProperty("voiceName")
             .GetString();
         Assert.Equal("Kore", voiceName);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_NarrationDirection_PreservesCanonicalTextAndReturnsUsage()
+    {
+        const string canonical = "Thỏ Trắng lắng nghe.\n“Chỉ là nước chảy thôi.”";
+        const string direction = "Hạ giọng ở câu đầu.";
+        string? prompt = null;
+        var responseJson = CreateGeminiAudioResponseJson(ValidWavBytes).TrimEnd()[..^1]
+            + ""","usageMetadata":{"promptTokenCount":41,"candidatesTokenCount":87,"totalTokenCount":128}}""";
+        var handler = new MockHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(cancellationToken));
+            prompt = body.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var audio = await CreateProvider(handler, new TtsServiceOptions { Model = "gemini-2.5-flash-tts" }).GenerateAsync(canonical, direction);
+
+        Assert.NotNull(prompt);
+        Assert.Contains(direction, prompt);
+        Assert.EndsWith($"VĂN BẢN\n{canonical}",
+            prompt.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Equal("41", audio.GetMetadata("promptTokens"));
+        Assert.Equal("87", audio.GetMetadata("outputTokens"));
+        Assert.Equal("128", audio.GetMetadata("totalTokens"));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_NarrationDirectionWithContactInformation_DoesNotCallProvider()
+    {
+        var calls = 0;
+        var handler = new MockHttpMessageHandler((_, _) =>
+        {
+            calls++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        });
+
+        await Assert.ThrowsAsync<MediaProviderPrivacyException>(() => CreateProvider(handler)
+            .GenerateAsync("Thỏ Trắng lắng nghe.", "Liên hệ ví dụ: sample@example.com"));
+        Assert.Equal(0, calls);
+    }
+
+    [Theory]
+    [InlineData("gemini-3.8-flash-tts", "Kể chậm, giọng trấn an.")]
+    [InlineData("gemini-3.8-flash-lite-tts", null)]
+    public async Task GenerateAsync_SpeechMetadataModel_SendsTranscriptVerbatim(string model, string? style)
+    {
+        const string transcript = "Thỏ Trắng lắng nghe.\n“Chỉ là nước chảy thôi.”";
+        string? requestBody = null;
+        var handler = new MockHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            Assert.EndsWith($"/{model}:generateContent", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+            requestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(CreateGeminiAudioResponseJson(ValidWavBytes), Encoding.UTF8, "application/json")
+            };
+        });
+
+        var audio = await CreateProvider(handler, new TtsServiceOptions { Model = model }).GenerateAsync(transcript, style);
+
+        using var request = JsonDocument.Parse(Assert.IsType<string>(requestBody));
+        var root = request.RootElement;
+        var part = root.GetProperty("contents")[0].GetProperty("parts")[0];
+        Assert.Equal(transcript, part.GetProperty("text").GetString());
+        Assert.Equal(style is not null, part.TryGetProperty("speechMetadata", out var metadata));
+        if (style is not null) Assert.Equal(style, metadata.GetProperty("style").GetString());
+        var speech = root.GetProperty("generationConfig").GetProperty("speechConfig");
+        Assert.Equal("vi-VN", speech.GetProperty("languageCode").GetString());
+        Assert.Equal("Kore", speech.GetProperty("voiceConfig").GetProperty("voice").GetString());
+        Assert.Equal(model, audio.GetMetadata("model"));
     }
 
     [Fact]
@@ -158,7 +235,39 @@ public sealed class GeminiTtsProviderTests
         Assert.Equal(ValidWavBytes, result.Content);
         Assert.Equal("GeminiTTS", result.GetMetadata("provider"));
         Assert.Equal("false", result.GetMetadata("hasWordTimings")); // Single TTS mode contract
-        Assert.Equal("gemini-2.5-flash-tts", result.GetMetadata("model"));
+        Assert.Equal("gemini-3.8-flash-tts", result.GetMetadata("model"));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DefaultModel_UsesGemini38SpeechMetadataAndReturnsUsage()
+    {
+        const string canonical = "Thỏ Trắng lắng nghe.\n“Chỉ là nước chảy thôi.”";
+        const string direction = "Hạ giọng ở câu đầu.";
+        string? requestBody = null;
+        var responseJson = CreateGeminiAudioResponseJson(ValidWavBytes).TrimEnd()[..^1]
+            + ""","usageMetadata":{"promptTokenCount":41,"candidatesTokenCount":87,"totalTokenCount":128}}""";
+        var handler = new MockHttpMessageHandler(async (request, cancellationToken) =>
+        {
+            Assert.EndsWith("/gemini-3.8-flash-tts:generateContent", request.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+            requestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var audio = await CreateProvider(handler).GenerateAsync(canonical, direction);
+
+        using var doc = JsonDocument.Parse(Assert.IsType<string>(requestBody));
+        var part = doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0];
+        Assert.Equal(canonical, part.GetProperty("text").GetString());
+        Assert.Equal(direction, part.GetProperty("speechMetadata").GetProperty("style").GetString());
+        var speech = doc.RootElement.GetProperty("generationConfig").GetProperty("speechConfig");
+        Assert.Equal("Kore", speech.GetProperty("voiceConfig").GetProperty("voice").GetString());
+        Assert.Equal("gemini-3.8-flash-tts", audio.GetMetadata("model"));
+        Assert.Equal("41", audio.GetMetadata("promptTokens"));
+        Assert.Equal("87", audio.GetMetadata("outputTokens"));
+        Assert.Equal("128", audio.GetMetadata("totalTokens"));
     }
 
     [Fact]

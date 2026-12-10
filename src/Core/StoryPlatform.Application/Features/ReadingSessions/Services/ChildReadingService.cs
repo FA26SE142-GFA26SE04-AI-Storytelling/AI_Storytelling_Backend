@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging;
+using StoryPlatform.Application.Common;
+using StoryPlatform.Application.Features.ChildProfiles.Profiles.Services;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.ParentAuthoring;
 using System.Text.Json;
@@ -19,6 +21,8 @@ using StoryPlatform.Application.Features.Payments.Services;
 using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
+using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
+using StoryPlatform.Application.Features.MediaGeneration.Models;
 
 namespace StoryPlatform.Application.Features.ReadingSessions.Services;
 
@@ -37,6 +41,10 @@ public class ChildReadingService : IChildReadingService
     private readonly IReadingTimeGate? _readingTime;
     private readonly TimeProvider _clock;
     private readonly ISubscriptionService? _subscriptions;
+    private readonly bool _storytellingConversationEnabled;
+    private readonly IStorytellingPackageService? _storytellingPackages;
+    private readonly IParentManualReadingAuthority? _manualReading;
+    private readonly StorytellingSessionMemory? _sessionMemory;
 
     /// <param name="readingSlots">Hồ sơ đang chỉ xem (vượt số hồ sơ của gói) không mở được phiên đọc; null thì không chặn.</param>
     public ChildReadingService(
@@ -52,8 +60,16 @@ public class ChildReadingService : IChildReadingService
         ILogger<ChildReadingService>? logger = null,
         IReadingTimeGate? readingTime = null,
         TimeProvider? clock = null,
-        ISubscriptionService? subscriptions = null)
+        ISubscriptionService? subscriptions = null,
+        StorytellingConversationOptions? storytellingConversation = null,
+        IStorytellingPackageService? storytellingPackages = null,
+        IParentManualReadingAuthority? manualReading = null,
+        StorytellingSessionMemory? sessionMemory = null)
     {
+        _sessionMemory = sessionMemory;
+        _manualReading = manualReading;
+        _storytellingConversationEnabled = storytellingConversation?.Enabled == true;
+        _storytellingPackages = storytellingPackages;
         _clock = clock ?? TimeProvider.System;
         _subscriptions = subscriptions;
         _readingTime = readingTime;
@@ -105,8 +121,9 @@ public class ChildReadingService : IChildReadingService
 
         var (story, version) = await ResolveTargetAsync(childProfileId, request, ct);
         var versionId = version.Id;
+        var isParentManualStory = !request.FamilyConfirmationId.HasValue && ParentStoryContext.IsEditorStory(story);
 
-        if (!request.FamilyConfirmationId.HasValue && await _eligibility.EvaluateAsync(child, story, ct) != null)
+        if (!request.FamilyConfirmationId.HasValue && !isParentManualStory && await _eligibility.EvaluateAsync(child, story, ct) != null)
         {
             throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
         }
@@ -131,7 +148,18 @@ public class ChildReadingService : IChildReadingService
             // Serialize starts before checking sessions and the unique progress row.
             await _unitOfWork.AcquireTransactionLockAsync(storyId, ct);
             if (request.FamilyConfirmationId is int lockedGrant)
-                await new ParentStoryPackageReader(_unitOfWork, new StoryPlatform.Application.Features.ChildProfiles.Profiles.Services.ChildProfileAccessGuard(_unitOfWork)).AuthorizeAsync(childProfileId, lockedGrant, ct);
+            {
+                var family = await new ParentStoryPackageReader(_unitOfWork, new ChildProfileAccessGuard(_unitOfWork)).AuthorizeAsync(childProfileId, lockedGrant, ct);
+                await EnsureFamilyStoryHasScenesAsync(family.Version.Id, ChildListeningCatalog.ManifestOf(family.Package), ct);
+            }
+            else if (isParentManualStory)
+            {
+                var reader = CreateManualGrantReader();
+                var activeGrant = await reader.FindActiveAsync(childProfileId, storyId, versionId, ct)
+                                  ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
+                await AuthorizeManualReadingAsync(childProfileId, activeGrant.Id, ct);
+                await reader.AuthorizeForReadingAsync(childProfileId, activeGrant, story, version, ct);
+            }
 
             var utcNow = _clock.GetUtcNow().UtcDateTime;
             var startOfToday = VietnamTime.StartOfDayUtc(utcNow);
@@ -320,6 +348,31 @@ public class ChildReadingService : IChildReadingService
         return (false, false, message, benefits);
     }
 
+    /// <summary>Mở phiên truyện một bé phải qua đúng các kiểm của bài đọc tĩnh; thiếu cửa kiểm hoặc bị từ chối thì truyện không mở.</summary>
+    private async Task AuthorizeManualReadingAsync(int childProfileId, int grantId, CancellationToken ct)
+    {
+        if (_manualReading is null) throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
+        try { await _manualReading.AuthorizeAsync(childProfileId, grantId, ct); }
+        catch (AppException) { throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage); }
+    }
+
+    private ParentManualGrantReader CreateManualGrantReader()
+    {
+        var guard = new ChildProfileAccessGuard(_unitOfWork);
+        return new ParentManualGrantReader(_unitOfWork, guard, new ParentManualAuthoringPolicy(_unitOfWork, guard));
+    }
+
+    private async Task EnsureFamilyStoryHasScenesAsync(int versionId, ParentPackageManifest? manifest, CancellationToken ct)
+    {
+        if (manifest is { SceneIds.Length: 0 })
+            throw new ConflictException("FAMILY_STORY_TEXT_ONLY", "FAMILY_STORY_TEXT_ONLY");
+
+        var hasScenes = await _unitOfWork.Repository<StoryScene>().ExistsAsync(
+            x => x.StoryVersionId == versionId && !x.IsDeleted, ct);
+        if (!hasScenes)
+            throw new ConflictException("FAMILY_STORY_TEXT_ONLY", "FAMILY_STORY_TEXT_ONLY");
+    }
+
     private async Task<(Story Story, StoryVersion Version)> ResolveTargetAsync(
         int childProfileId, StartReadingRequestDto request, CancellationToken ct)
     {
@@ -327,9 +380,24 @@ public class ChildReadingService : IChildReadingService
         StoryVersion? version;
         if (request.FamilyConfirmationId is int familyId)
         {
-            var family = await new ParentStoryPackageReader(_unitOfWork, new StoryPlatform.Application.Features.ChildProfiles.Profiles.Services.ChildProfileAccessGuard(_unitOfWork)).AuthorizeAsync(childProfileId, familyId, ct);
+            var family = await new ParentStoryPackageReader(_unitOfWork, new ChildProfileAccessGuard(_unitOfWork)).AuthorizeAsync(childProfileId, familyId, ct);
+            await EnsureFamilyStoryHasScenesAsync(family.Version.Id, ChildListeningCatalog.ManifestOf(family.Package), ct);
             return (family.Story, family.Version);
         }
+
+        var candidate = await _unitOfWork.Repository<Story>().GetByIdAsync(request.StoryId!.Value, ct);
+        if (candidate != null && !candidate.IsDeleted && ParentStoryContext.IsEditorStory(candidate))
+        {
+            var reader = CreateManualGrantReader();
+            var grant = await reader.FindLatestActiveForStoryAsync(childProfileId, candidate.Id, ct)
+                        ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
+            var grantVersion = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(grant.StoryVersionId, ct)
+                               ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
+            await AuthorizeManualReadingAsync(childProfileId, grant.Id, ct);
+            await reader.AuthorizeForReadingAsync(childProfileId, grant, candidate, grantVersion, ct);
+            return (candidate, grantVersion);
+        }
+
         var found = await ChildStoryLookup.FindAsync(_unitOfWork, childProfileId, request.StoryId!.Value, ct);
         story = found?.Story;
         version = found?.Version;
@@ -378,6 +446,7 @@ public class ChildReadingService : IChildReadingService
         }
 
         await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
+        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
         return session;
     }
 
@@ -434,6 +503,24 @@ public class ChildReadingService : IChildReadingService
         var listening = ChildListeningContent.Build(sessionId, childAge, scenes, segments, interactions, options, assets, attempts, beats);
         var progress = await _unitOfWork.Repository<ReadingProgress>().FirstOrDefaultAsync(
             row => row.ChildProfileId == childProfileId && row.StoryId == session.StoryId, cancellationToken: ct);
+        var listenOnly = progress?.ListenOnly ?? false;
+        var storytellingPolicy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
+            policy => policy.ChildProfileId == childProfileId && !policy.IsDeleted, cancellationToken: ct);
+        var storytellingSettings = StorytellingSettings.Parse(storytellingPolicy?.StorytellingSettings);
+        var storytellingPreferences = StorytellingPreferences.Parse(profile.StorytellingPreferences);
+        var conversationOn = _storytellingConversationEnabled && storytellingSettings.ConversationEnabled;
+        StorytellingPackageState? approvedStorytelling =
+            conversationOn && _storytellingPackages is not null
+                ? await _storytellingPackages.LoadApprovedForVersionAsync(session.StoryId, versionId, ct)
+                : null;
+        // Gói gia đình chỉ có hội thoại khi phụ huynh chọn thành phần này và gói ghi đúng bản hội thoại đã xác nhận.
+        if (manifest is not null && !manifest.AllowsConversation(approvedStorytelling?.PackageRevision))
+        {
+            conversationOn = false;
+            approvedStorytelling = null;
+        }
+        // Mọi câu người kể nói với bé phải nằm trong gói đã được người duyệt: truyện chưa có gói đã xác nhận thì không có hội thoại.
+        if (approvedStorytelling is null) conversationOn = false;
 
         var content = new ReadingContentDto
         {
@@ -441,16 +528,17 @@ public class ChildReadingService : IChildReadingService
             StoryId = session.StoryId,
             Title = version.Title,
             Lesson = version.Lesson,
-            ListenOnly = progress?.ListenOnly ?? false,
-            Scenes = scenes.Select(scene => new ReadingSceneDto
+            ListenOnly = listenOnly,
+            StorytellingConversationEnabled = conversationOn,
+            StorytellingVoiceInputMode = storytellingSettings.VoiceInputMode.ToString(),
+            StorytellingBedtimeMode = storytellingSettings.BedtimeMode,
+            StorytellingPlaybackRate = storytellingPreferences.EffectiveRate(storytellingSettings.BedtimeMode),
+            StorytellingConversationMuted = storytellingPreferences.ConversationMuted,
+            StorytellingPackageRevision = approvedStorytelling?.PackageRevision,
+            Scenes = scenes.Select(scene =>
             {
-                SceneId = scene.Id,
-                SceneIndex = scene.SceneIndex,
-                Text = scene.SceneText,
-                IllustrationUrl = assets.FirstOrDefault(asset =>
-                    asset.Type == MediaType.Illustration && asset.StorySceneId == scene.Id)?.Url,
-                Illustrations = SceneIllustrations(scene.Id, beats, assets),
-                Segments = segments.Where(segment => segment.StorySceneId == scene.Id)
+                var interaction = listening.GetValueOrDefault(scene.Id)?.Interaction;
+                var sceneSegments = segments.Where(segment => segment.StorySceneId == scene.Id)
                     .OrderBy(segment => segment.SegmentOrder)
                     .Select(segment =>
                     {
@@ -466,9 +554,44 @@ public class ChildReadingService : IChildReadingService
                             AudioUrl = audio?.Url,
                             WordTimingsJson = audio?.WordTimings
                         };
-                    }).ToList(),
-                Interaction = listening.GetValueOrDefault(scene.Id)?.Interaction,
-                AttemptedInSession = listening.GetValueOrDefault(scene.Id)?.AttemptedInSession ?? false
+                    }).ToList();
+
+                ReadingStorytellingCueDto? cue = null;
+                // Bedtime: không có lời mời chủ động.
+                if (interaction is null && approvedStorytelling is not null && !storytellingSettings.BedtimeMode)
+                {
+                    var inviteItem = approvedStorytelling.Items.FirstOrDefault(item =>
+                        item.SceneId == scene.Id && string.Equals(item.PartKey, StorytellingAudioCatalog.Invite, StringComparison.Ordinal));
+                    if (inviteItem is not null && !string.IsNullOrWhiteSpace(inviteItem.AudioStoragePath))
+                    {
+                        cue = new ReadingStorytellingCueDto
+                        {
+                            CueId = inviteItem.CueId ?? $"scene-{scene.SceneIndex}-cue",
+                            SegmentId = inviteItem.SegmentId ?? sceneSegments.FirstOrDefault()?.SegmentId ?? 0,
+                            Trigger = "AFTER_PROGRESS",
+                            ProgressRatio = inviteItem.TriggerRatio ?? StorytellingAudioCatalog.DefaultTriggerRatio,
+                            PromptText = inviteItem.Text,
+                            PromptAudioUrl = inviteItem.AudioStoragePath,
+                            AcceptedIntents = StorytellingAudioCatalog.DefaultProactiveAcceptedIntents,
+                            TimeoutMs = inviteItem.TimeoutMs ?? StorytellingAudioCatalog.DefaultTimeoutMs,
+                            Skippable = true
+                        };
+                    }
+                }
+
+                return new ReadingSceneDto
+                {
+                    SceneId = scene.Id,
+                    SceneIndex = scene.SceneIndex,
+                    Text = scene.SceneText,
+                    IllustrationUrl = assets.FirstOrDefault(asset =>
+                        asset.Type == MediaType.Illustration && asset.StorySceneId == scene.Id)?.Url,
+                    Illustrations = SceneIllustrations(scene.Id, beats, assets),
+                    Segments = sceneSegments,
+                    Interaction = interaction,
+                    StorytellingCue = cue,
+                    AttemptedInSession = listening.GetValueOrDefault(scene.Id)?.AttemptedInSession ?? false
+                };
             }).ToList(),
             ReadAloudPractice = ChildListeningContent.BuildReadAloud(childAge,
                 interactions.Where(interaction => scenes.Any(scene => scene.Id == interaction.StorySceneId)).ToArray(), assets),
@@ -587,11 +710,13 @@ public class ChildReadingService : IChildReadingService
             session = await RequireSessionAsync(childProfileId, sessionId, ct);
             if (session.ForceExitRequestedAt != null || session.Status == SessionStatus.ForceExited)
             {
+                _sessionMemory?.ClearSession(session.Id);
                 throw new ForbiddenException(ReadingSessionInterruptPolicy.ChildMessage);
             }
 
             if (session.Status == SessionStatus.Completed)
             {
+                _sessionMemory?.ClearSession(session.Id);
                 var completed = await GetCompletedResultAsync(session, ct);
                 await _unitOfWork.CommitTransactionAsync(ct);
                 await RecordEventActivitySafelyAsync(childProfileId, session.StoryId, session.Id, ct);
@@ -625,6 +750,7 @@ public class ChildReadingService : IChildReadingService
             // The recorder reuses this UOW transaction and may commit it. Queue all completion writes before it.
             var roadmap = await _recorder.RecordSessionCompletedAsync(session.Id, isRetake, ct);
             await _unitOfWork.CommitTransactionAsync(ct);
+            _sessionMemory?.ClearSession(session.Id);
             await RecordEventActivitySafelyAsync(childProfileId, storyId, session.Id, ct);
             return new ReadingCompletedDto
             {

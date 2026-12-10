@@ -1023,7 +1023,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
         int userId, int storyId, ConfirmCreatorContentRequestDto input, CancellationToken cancellationToken = default)
     {
         if (input.VersionId <= 0) throw new BadRequestException("VersionId phải lớn hơn 0.");
-        var versionId = await QueueReviewedMediaAsync(userId, storyId, true, input.VersionId, cancellationToken);
+        var narrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(input.NarrationMode);
+        var versionId = await QueueReviewedMediaAsync(userId, storyId, true, input.VersionId, cancellationToken, narrationMode: narrationMode);
         return new ConfirmCreatorContentResponseDto
         {
             StoryId = storyId,
@@ -1035,7 +1036,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
     // Content confirmation queues media only; public review remains owned by Moderator.
     private async Task<int> QueueReviewedMediaAsync(int userId, int storyId, bool creatorConfirmation,
-        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null)
+        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null, string? narrationMode = null)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
         var storyForAuthorization = await _storyRepo.FirstOrDefaultAsync(
@@ -1130,6 +1131,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 : null;
             StoryPlatform.Application.Features.MediaGeneration.Services.MediaPackageConfirmation.Invalidate(approvedVersion);
             _versionRepo.Update(approvedVersion);
+            var resolvedNarrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(narrationMode ?? package?.NarrationMode);
             await jobs.AddAsync(new StoryGenerationJob
             {
                 StoryId = storyId,
@@ -1139,6 +1141,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 RequestedByUserId = userId,
                 OperationKey = $"p5:{storyId}:{approvedVersion.Id}",
                 Operation = GenerationJobOperation.GenerateMediaPackage,
+                GenerationMetadataJson = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.WriteMetadata(null, resolvedNarrationMode),
                 Stage = JobStage.MediaPending,
                 Status = GenerationJobStatus.Pending,
                 AttemptNo = 0,
@@ -1152,7 +1155,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 await _unitOfWork.Repository<StoryAuthoringOperation>().AddAsync(new()
                 {
                     StoryId = storyId, StoryVersionId = versionId, ActorUserId = userId,
-                    OperationId = package.OperationId.Trim(), Kind = "package-confirm", RequestHash = PackageHash(storyId, versionId),
+                    OperationId = package.OperationId.Trim(), Kind = "package-confirm", RequestHash = PackageHash(storyId, versionId, resolvedNarrationMode),
                     OperationResponseJson = JsonSerializer.Serialize(new ConfirmStoryPackageResponseDto(storyId, versionId,
                         story.Status.ToString(), DateTime.UtcNow), ProposalJsonOptions)
                 }, cancellationToken);

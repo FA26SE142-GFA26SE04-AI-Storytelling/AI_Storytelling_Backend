@@ -165,6 +165,8 @@ public static partial class UserFacingMessages
         ["PACKAGE_IMMUTABLE"] = "Gói truyện đã xác nhận nên không sửa được nữa.",
         ["PACKAGE_COMPONENTS_REQUIRED"] = "Bạn cần chọn ít nhất một thành phần cho gói truyện.",
         ["PACKAGE_COMPONENT_INVALID"] = "Thành phần đã chọn cho gói truyện không hợp lệ.",
+        ["PACKAGE_CONVERSATION_REQUIRES_NARRATION"] = "Cần chọn Giọng đọc trước khi bật Hội thoại với người kể.",
+        ["PACKAGE_CONVERSATION_NOT_READY"] = "Hãy xác nhận gói hội thoại của truyện trước khi chốt gói có hội thoại.",
         ["PACKAGE_RETRY_COMPONENT_INVALID"] = "Thành phần cần làm lại không hợp lệ.",
         ["PACKAGE_RETRY_NOT_AVAILABLE"] = "Gói truyện hiện không thể làm lại.",
         ["PACKAGE_CONTEXT_INVALID"] = "Thiết lập gói truyện chưa hợp lệ.",
@@ -247,6 +249,9 @@ public static partial class UserFacingMessages
         ["MEDIA_OPERATION_ID_CONFLICT"] = Duplicate,
         ["MEDIA_OPERATION_ID_REQUIRED"] = Invalid,
         ["MEDIA_PACKAGE_CONFIRMATION_REQUIRED"] = "Bạn cần xác nhận hình ảnh và giọng đọc trước khi tiếp tục.",
+        ["STORYTELLING_PACKAGE_UNCONFIRMED"] = "Bạn cần duyệt đủ dữ kiện và xác nhận gói hội thoại cùng người kể trước khi gửi duyệt.",
+        ["STORYTELLING_PACKAGE_INCOMPLETE"] = "Gói hội thoại chưa sẵn sàng để xác nhận. Hãy kiểm tra giọng đọc và duyệt đủ tất cả dữ kiện căn cứ.",
+        ["STORYTELLING_FACT_SUGGESTION_UNAVAILABLE"] = "Chưa thể đề xuất dữ kiện tự động lúc này. Bạn có thể tự thêm dữ kiện căn cứ.",
         ["MEDIA_PACKAGE_INCOMPLETE"] = MediaUnavailable,
         ["MEDIA_PACKAGE_NOT_AWAITING_CONFIRMATION"] = "Hình ảnh và giọng đọc hiện không ở bước chờ xác nhận.",
         ["MEDIA_PREPARATION_REQUIRED"] = "Bạn cần chuẩn bị truyện trước khi tạo hình ảnh và giọng đọc.",
@@ -320,6 +325,7 @@ public static partial class UserFacingMessages
         ["ASSISTANCE_RATE_LIMIT"] = "Bạn đang gửi yêu cầu cho trợ lý quá nhanh. Bạn đợi một lát rồi thử lại nhé.",
         ["ASSISTANCE_DAILY_LIMIT"] = "Bạn đã dùng hết lượt trợ lý trong hôm nay. Hẹn bạn ngày mai nhé.",
         ["ASSISTANCE_ACCESS_REVOKED"] = "Bạn không còn quyền dùng trợ lý cho truyện này.",
+        ["FAMILY_STORY_TEXT_ONLY"] = "Truyện này chỉ có chữ, bé đọc ở trang truyện gia đình nhé.",
 
         // Báo cáo, tạo truyện AI
         ["AI_STORY_CONCURRENCY_LIMIT"] = "Bạn đang tạo 2 truyện. Hãy hoàn tất một truyện trước khi bắt đầu truyện khác.",

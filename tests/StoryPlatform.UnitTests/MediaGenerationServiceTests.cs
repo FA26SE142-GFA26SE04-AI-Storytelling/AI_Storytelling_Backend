@@ -4,6 +4,8 @@ using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.MediaStorage.Models;
+using StoryPlatform.Application.Features.ReadingSessions;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.AI;
@@ -986,6 +988,371 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task StorytellingPackage_CreatorStoryWithoutScenes_StillNeedsScenes()
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = StoryStatus.MediaReview;
+        var service = StorytellingService(store, Mock.Of<IChildProfileAccessGuard>());
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.GenerateAsync(1, 1));
+        Assert.Equal("STORYTELLING_SCENES_NOT_READY", error.Message);
+        Assert.Empty(store.Items<StoryScene>());
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_SynthesizesEachDistinctTextOnceAndSharesTheAudio()
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = StoryStatus.MediaReview;
+        string[] texts =
+        [
+            "Cáo Nhỏ và Sóc Đuôi Xù đi tìm bác Cú Mèo trong khu rừng đêm. Chiếc đèn đom đóm bỗng tắt sáng.",
+            "Bác Cú Mèo mở chiếc hộp gỗ dưới gốc cây cổ thụ. Rừng đêm lại bừng sáng và mọi người reo vui.",
+            "Cáo Nhỏ cảm ơn bác Cú Mèo rồi cùng Sóc Đuôi Xù về nhà. Hai bạn hẹn mai lại cùng nhau đi chơi."
+        ];
+        for (var i = 0; i < texts.Length; i++)
+        {
+            store.Seed(new StoryScene { Id = 300 + i, StoryVersionId = 10, SceneIndex = i, SceneText = texts[i] });
+            store.Seed(new StorySegment { Id = 400 + i, StorySceneId = 300 + i, SegmentOrder = 0, TextContent = texts[i] });
+        }
+        var tts = new RecordingTtsProvider();
+        var storage = new RecordingMediaStorage();
+        var service = new StorytellingPackageService(store, tts, new PassingAudioQualityGate(),
+            new MediaGenerationOptions { EnableStorytellingAudio = true, StorytellingAudioConcurrency = 1 }, storage,
+            NullLogger<StorytellingPackageService>.Instance);
+
+        var package = await service.GenerateAsync(1, 1);
+
+        var items = package.Items;
+        Assert.Equal(27, items.Count);
+        Assert.All(items, item => Assert.Equal("Ready", item.AudioStatus));
+        var distinctTexts = items.Select(x => x.Text).Distinct(StringComparer.Ordinal).Count();
+        Assert.True(distinctTexts < items.Count);
+        Assert.Equal(distinctTexts, tts.Inputs.Count);
+        Assert.Equal(distinctTexts, storage.UploadedPaths.Count);
+        Assert.All(items.GroupBy(x => x.Text), group =>
+            Assert.Single(group.Select(x => x.AudioUrl).Distinct(StringComparer.Ordinal)));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_UploadFailurePreservesOtherAudioAndRetriesOnlyFailedText()
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = StoryStatus.MediaReview;
+        var text = FoxSceneTexts[0];
+        store.Seed(new StoryScene { Id = 300, StoryVersionId = 10, SceneIndex = 0, SceneText = text });
+        store.Seed(new StorySegment { Id = 400, StorySceneId = 300, SegmentOrder = 0, TextContent = text });
+        var tts = new RecordingTtsProvider();
+        var storage = new RecordingMediaStorage { FailNextUpload = true };
+        var service = new StorytellingPackageService(store, tts, new PassingAudioQualityGate(),
+            new MediaGenerationOptions { EnableStorytellingAudio = true, StorytellingAudioConcurrency = 1 }, storage,
+            NullLogger<StorytellingPackageService>.Instance);
+
+        var partial = await service.GenerateAsync(1, 1);
+        var failed = Assert.Single(partial.Items, item => item.AudioStatus == "Failed");
+        var ready = partial.Items.Where(item => item.AudioStatus == "Ready").ToList();
+        Assert.NotEmpty(ready);
+        tts.Inputs.Clear();
+
+        var retried = await service.GenerateAsync(1, 1);
+        Assert.Equal(failed.Text, Assert.Single(tts.Inputs));
+        Assert.All(retried.Items, item => Assert.Equal("Ready", item.AudioStatus));
+        Assert.All(ready, old => Assert.Equal(old.AudioUrl, retried.Items.Single(item => item.ItemId == old.ItemId).AudioUrl));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_SynthesizesDistinctTextsInParallelUpToTheLimitAndKeepsItemOrder()
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = StoryStatus.MediaReview;
+        string[] texts =
+        [
+            "Cáo Nhỏ và Sóc Đuôi Xù đi tìm bác Cú Mèo trong khu rừng đêm. Chiếc đèn đom đóm bỗng tắt sáng.",
+            "Bác Cú Mèo mở chiếc hộp gỗ dưới gốc cây cổ thụ. Rừng đêm lại bừng sáng và mọi người reo vui.",
+            "Cáo Nhỏ cảm ơn bác Cú Mèo rồi cùng Sóc Đuôi Xù về nhà. Hai bạn hẹn mai lại cùng nhau đi chơi."
+        ];
+        for (var i = 0; i < texts.Length; i++)
+        {
+            store.Seed(new StoryScene { Id = 300 + i, StoryVersionId = 10, SceneIndex = i, SceneText = texts[i] });
+            store.Seed(new StorySegment { Id = 400 + i, StorySceneId = 300 + i, SegmentOrder = 0, TextContent = texts[i] });
+        }
+        var tts = new ConcurrencyTrackingTtsProvider();
+        var service = new StorytellingPackageService(store, tts, new PassingAudioQualityGate(),
+            new MediaGenerationOptions { EnableStorytellingAudio = true, StorytellingAudioConcurrency = 3 },
+            new MissingObjectStorage("none"), NullLogger<StorytellingPackageService>.Instance);
+
+        var package = await service.GenerateAsync(1, 1);
+
+        Assert.Equal(3, tts.MaxInFlight);
+        Assert.Equal(13, tts.Calls);
+        var expectedOrder = Enumerable.Range(0, texts.Length).SelectMany(i =>
+            StorytellingAudioCatalog.BuildPartsForScene(
+                    store.Items<StoryScene>().Single(s => s.SceneIndex == i),
+                    [store.Items<StorySegment>().Single(s => s.StorySceneId == 300 + i)], false)
+                .Select(spec => StorytellingAudioCatalog.BuildItemId(i, spec.PartKey)));
+        Assert.Equal(expectedOrder, package.Items.Select(x => x.ItemId));
+        Assert.All(package.Items, item => Assert.Equal("Ready", item.AudioStatus));
+    }
+
+    private static readonly string[] FoxSceneTexts =
+    [
+        "Cáo Nhỏ và Sóc Đuôi Xù đi tìm bác Cú Mèo trong khu rừng đêm. Chiếc đèn đom đóm bỗng tắt sáng.",
+        "Bác Cú Mèo mở chiếc hộp gỗ dưới gốc cây cổ thụ. Rừng đêm lại bừng sáng và mọi người reo vui.",
+        "Cáo Nhỏ cảm ơn bác Cú Mèo rồi cùng Sóc Đuôi Xù về nhà. Hai bạn hẹn mai lại cùng nhau đi chơi."
+    ];
+
+    private sealed class StubResponseAuthor(Func<StorytellingSceneBrief, AuthoredSceneResponses?> answer) : IStorytellingResponseAuthor
+    {
+        public List<StorytellingSceneBrief> Briefs { get; } = [];
+
+        public Task<AuthoredSceneResponses?> AuthorAsync(StorytellingSceneBrief brief, CancellationToken ct = default)
+        {
+            lock (Briefs) Briefs.Add(brief);
+            return Task.FromResult(answer(brief));
+        }
+    }
+
+    private static AuthoredSceneResponses FoxAuthored(string character = "Cáo Nhỏ") => new(
+        "Em đang cảm thấy thế nào?",
+        "Cáo Nhỏ và Sóc đi tìm bác Cú Mèo.",
+        null,
+        [new AuthoredQuestion(["Cáo Nhỏ đi tìm ai?"], "Cáo Nhỏ đi tìm bác Cú Mèo trong khu rừng đêm.")],
+        [new AuthoredCharacter(character, [], $"{character} là bạn nhỏ trong rừng.")]);
+
+    private static StorytellingPackageService FoxPackageService(IStorytellingResponseAuthor? author, bool aiEnabled)
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = StoryStatus.MediaReview;
+        for (var i = 0; i < FoxSceneTexts.Length; i++)
+        {
+            store.Seed(new StoryScene { Id = 300 + i, StoryVersionId = 10, SceneIndex = i, SceneText = FoxSceneTexts[i] });
+            store.Seed(new StorySegment { Id = 400 + i, StorySceneId = 300 + i, SegmentOrder = 0, TextContent = FoxSceneTexts[i] });
+        }
+
+        return new StorytellingPackageService(store, new RecordingTtsProvider(), new PassingAudioQualityGate(),
+            new MediaGenerationOptions
+            {
+                EnableStorytellingAudio = true, StorytellingAudioConcurrency = 2, EnableAiStorytellingResponses = aiEnabled
+            },
+            new RecordingMediaStorage(), NullLogger<StorytellingPackageService>.Instance, responseAuthor: author);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AiAuthorFlagOff_KeepsTemplateItems()
+    {
+        var author = new StubResponseAuthor(_ => FoxAuthored());
+
+        var package = await FoxPackageService(author, aiEnabled: false).GenerateAsync(1, 1);
+
+        Assert.Empty(author.Briefs);
+        Assert.Equal(27, package.Items.Count);
+        Assert.All(package.Items, item => Assert.Equal(StorytellingAudioCatalog.OriginTemplate, item.Origin));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AiAuthor_GivesEachSceneOnlyPriorAndCurrentText()
+    {
+        var author = new StubResponseAuthor(_ => null);
+
+        await FoxPackageService(author, aiEnabled: true).GenerateAsync(1, 1);
+
+        Assert.Equal(3, author.Briefs.Count);
+        var second = Assert.Single(author.Briefs, b => b.SceneIndex == 1);
+        Assert.Equal(FoxSceneTexts[1], second.SceneText);
+        Assert.Equal([FoxSceneTexts[0]], second.PriorScenesText);
+        Assert.DoesNotContain(author.Briefs.Where(b => b.SceneIndex < 2).SelectMany(b => b.PriorScenesText.Append(b.SceneText)),
+            text => text == FoxSceneTexts[2]);
+        Assert.Equal("Bác Cú Mèo mở chiếc hộp gỗ dưới gốc cây cổ thụ.", second.SceneTextBeforeInvite);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AiInviteAboutPartNotYetHeardAtInviteTime_FallsBackToTemplate()
+    {
+        var author = new StubResponseAuthor(brief => brief.SceneIndex == 1
+            ? FoxAuthored() with { Invite = "Em có muốn cùng mọi người reo vui không?" }
+            : null);
+
+        var package = await FoxPackageService(author, aiEnabled: true).GenerateAsync(1, 1);
+
+        Assert.Equal(StorytellingAudioCatalog.OriginTemplate, Assert.Single(package.Items, i => i.ItemId == "s1-invite").Origin);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AiAuthor_AddsQuestionAndCharacterItemsWithOrigin()
+    {
+        var author = new StubResponseAuthor(brief => brief.SceneIndex == 0 ? FoxAuthored() : null);
+
+        var package = await FoxPackageService(author, aiEnabled: true).GenerateAsync(1, 1);
+
+        var qa = Assert.Single(package.Items, i => i.ItemId == "s0-qa1");
+        Assert.Equal(["Cáo Nhỏ đi tìm ai?"], qa.MatchPhrases);
+        Assert.Equal(StorytellingAudioCatalog.OriginAi, qa.Origin);
+        Assert.Equal("Ready", qa.AudioStatus);
+        Assert.Single(package.Items, i => i.ItemId == "s0-char1");
+        Assert.Equal(StorytellingAudioCatalog.OriginAi, Assert.Single(package.Items, i => i.ItemId == "s0-invite").Origin);
+        Assert.Equal(StorytellingAudioCatalog.OriginTemplate, Assert.Single(package.Items, i => i.ItemId == "s0-explain").Origin);
+        Assert.Equal(StorytellingAudioCatalog.OriginTemplate, Assert.Single(package.Items, i => i.ItemId == "s1-invite").Origin);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AiAuthorFailsForOneScene_ThatSceneUsesTemplates()
+    {
+        var author = new StubResponseAuthor(brief => brief.SceneIndex == 1
+            ? throw new HttpRequestException("down")
+            : FoxAuthored());
+
+        var package = await FoxPackageService(author, aiEnabled: true).GenerateAsync(1, 1);
+
+        Assert.All(package.Items.Where(i => i.SceneIndex == 1), i => Assert.Equal(StorytellingAudioCatalog.OriginTemplate, i.Origin));
+        Assert.Equal(StorytellingAudioCatalog.OriginAi, Assert.Single(package.Items, i => i.ItemId == "s0-recap").Origin);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AiAuthor_DeduplicatesCharactersAcrossScenes()
+    {
+        var author = new StubResponseAuthor(brief => brief.SceneIndex is 0 or 2 ? FoxAuthored() : null);
+
+        var package = await FoxPackageService(author, aiEnabled: true).GenerateAsync(1, 1);
+
+        var character = Assert.Single(package.Items, i => i.PartKey.StartsWith(StorytellingAudioCatalog.CharacterPrefix, StringComparison.Ordinal));
+        Assert.Equal("s0-char1", character.ItemId);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_DeleteItem_RemovesQuestionButNotRequiredParts()
+    {
+        var service = FoxPackageService(new StubResponseAuthor(brief => brief.SceneIndex == 0 ? FoxAuthored() : null), aiEnabled: true);
+        var draft = await service.GenerateAsync(1, 1);
+
+        var afterDelete = await service.DeleteItemAsync(1, 1, "s0-qa1");
+
+        Assert.DoesNotContain(afterDelete.Items, i => i.ItemId == "s0-qa1");
+        Assert.Equal(draft.PackageRevision + 1, afterDelete.PackageRevision);
+        var required = await Assert.ThrowsAsync<BadRequestException>(() => service.DeleteItemAsync(1, 1, "s0-recap"));
+        Assert.Equal("STORYTELLING_ITEM_NOT_DELETABLE", required.Message);
+        await Assert.ThrowsAsync<NotFoundException>(() => service.DeleteItemAsync(1, 1, "s0-qa9"));
+
+        var confirmed = await service.ConfirmAsync(1, 1, new(10, afterDelete.PackageRevision));
+        var locked = await Assert.ThrowsAsync<ConflictException>(() => service.DeleteItemAsync(1, 1, "s0-char1"));
+        Assert.Equal("STORYTELLING_PACKAGE_ALREADY_CONFIRMED", locked.Message);
+        Assert.True(confirmed.IsConfirmed);
+    }
+
+    private static (StorytellingPackageService Service, StoryReviewServiceTests.FakeUnitOfWork Store) StorytellingPackageForOneScene()
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = StoryStatus.MediaReview;
+        const string text = "Cáo Nhỏ và Sóc Đuôi Xù đi tìm bác Cú Mèo trong khu rừng đêm. Chiếc đèn đom đóm bỗng tắt sáng.";
+        store.Seed(new StoryScene { Id = 300, StoryVersionId = 10, SceneIndex = 0, SceneText = text });
+        store.Seed(new StorySegment { Id = 400, StorySceneId = 300, SegmentOrder = 0, TextContent = text });
+        var service = new StorytellingPackageService(store, new RecordingTtsProvider(), new PassingAudioQualityGate(),
+            new MediaGenerationOptions { EnableStorytellingAudio = true, StorytellingAudioConcurrency = 1 },
+            new RecordingMediaStorage(), NullLogger<StorytellingPackageService>.Instance);
+        return (service, store);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_ConfirmNeedsTheCurrentRevisionAndThenLocksThePackage()
+    {
+        var (service, _) = StorytellingPackageForOneScene();
+        var draft = await service.GenerateAsync(1, 1);
+        Assert.False(draft.IsConfirmed);
+        Assert.Null(await service.LoadApprovedForVersionAsync(1, 10));
+
+        var stale = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.ConfirmAsync(1, 1, new(10, draft.PackageRevision + 1)));
+        Assert.Equal("STALE_STORYTELLING_PACKAGE", stale.Message);
+        var wrongVersion = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.ConfirmAsync(1, 1, new(11, draft.PackageRevision)));
+        Assert.Equal("STALE_STORYTELLING_PACKAGE", wrongVersion.Message);
+
+        var confirmed = await service.ConfirmAsync(1, 1, new(10, draft.PackageRevision));
+        Assert.True(confirmed.IsConfirmed);
+        Assert.Equal(1, confirmed.ConfirmedByUserId);
+        Assert.NotNull(confirmed.ConfirmedAt);
+        Assert.NotNull(await service.LoadApprovedForVersionAsync(1, 10));
+
+        var itemId = confirmed.Items[0].ItemId;
+        foreach (var locked in new Func<Task>[]
+                 {
+                     () => service.UpdateItemAsync(1, 1, itemId, new("Lời mới.")),
+                     () => service.RegenerateItemAsync(1, 1, itemId),
+                     () => service.GenerateAsync(1, 1),
+                     () => service.ConfirmAsync(1, 1, new(10, confirmed.PackageRevision))
+                 })
+        {
+            var error = await Assert.ThrowsAsync<ConflictException>(locked);
+            Assert.Equal("STORYTELLING_PACKAGE_ALREADY_CONFIRMED", error.Message);
+        }
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_EditedTextBlocksConfirmUntilItsAudioIsRegenerated()
+    {
+        var (service, _) = StorytellingPackageForOneScene();
+        var draft = await service.GenerateAsync(1, 1);
+        var item = draft.Items[0];
+
+        var edited = await service.UpdateItemAsync(1, 1, item.ItemId, new("  Em có muốn nghe tiếp không nào?  "));
+        var editedItem = edited.Items.Single(x => x.ItemId == item.ItemId);
+        Assert.Equal("Em có muốn nghe tiếp không nào?", editedItem.Text);
+        Assert.Equal("Stale", editedItem.AudioStatus);
+        Assert.Null(editedItem.AudioUrl);
+        Assert.Equal(draft.PackageRevision + 1, edited.PackageRevision);
+        var incomplete = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.ConfirmAsync(1, 1, new(10, edited.PackageRevision)));
+        Assert.Equal("STORYTELLING_PACKAGE_INCOMPLETE", incomplete.Message);
+
+        var regenerated = await service.RegenerateItemAsync(1, 1, item.ItemId);
+        Assert.Equal("Ready", regenerated.Items.Single(x => x.ItemId == item.ItemId).AudioStatus);
+        Assert.Equal(edited.PackageRevision + 1, regenerated.PackageRevision);
+        Assert.True((await service.ConfirmAsync(1, 1, new(10, regenerated.PackageRevision))).IsConfirmed);
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData(null)]
+    public async Task StorytellingPackage_RejectsBlankOrTooLongItemText(string? text)
+    {
+        var (service, _) = StorytellingPackageForOneScene();
+        var draft = await service.GenerateAsync(1, 1);
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            service.UpdateItemAsync(1, 1, draft.Items[0].ItemId, new(text ?? new string('a', 301))));
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            service.UpdateItemAsync(1, 1, "st:missing", new("Lời hợp lệ.")));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_SceneTextChangedAfterGeneration_IsNotApprovedForChildren()
+    {
+        var (service, store) = StorytellingPackageForOneScene();
+        var draft = await service.GenerateAsync(1, 1);
+        await service.ConfirmAsync(1, 1, new(10, draft.PackageRevision));
+
+        store.Items<StoryScene>().Single().SceneText = "Một nội dung cảnh khác hẳn sau khi gói đã được duyệt xong rồi nhé các em.";
+
+        Assert.Null(await service.LoadApprovedForVersionAsync(1, 10));
+    }
+
+    [Fact]
+    public async Task PackagePreview_MissingStorageObject_LeavesOnlyThatItemWithoutUrl()
+    {
+        var (store, confirm, _) = CreatorManualMediaTests.Setup();
+        await confirm.ConfirmAsync(1, 1, new(10, "rev1"));
+        Assert.True((await Create(store).RunPackageAsync()).Success);
+        var audioPaths = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio && x.Url != null)
+            .Select(x => x.Url!).ToArray();
+        Assert.NotEmpty(audioPaths);
+        var missing = audioPaths[0];
+
+        var package = await Create(store, storage: new MissingObjectStorage(missing)).GetPackageAsync(1, 1);
+
+        var audio = package.Scenes.SelectMany(x => x.Audio).ToArray();
+        Assert.Contains(audio, x => x.Status == "Ready" && x.Url == null);
+        Assert.All(audio.Where(x => x.Url != null), x => Assert.StartsWith("https://media.test/", x.Url));
+        Assert.Equal(audio.Length - 1, audio.Count(x => x.Url != null));
+    }
+
+    [Fact]
     public async Task ConfirmRejectsStaleVersionRevisionAndActiveJob()
     {
         var (store, queue, _) = CreatorManualMediaTests.Setup();
@@ -1059,6 +1426,303 @@ public sealed partial class MediaGenerationServiceTests
         Assert.False((await service.GetProgressAsync(1, 1)).IsReady);
         await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() => service.ConfirmAsync(1, 1, new(10, 1)));
         Assert.True((await service.ConfirmAsync(1, 1, new(10, 2))).IsReady);
+    }
+
+    [Fact]
+    public async Task NarrationPreviewUsesCanonicalSegmentAndRestoresPreviousAudioBeforeConfirmation()
+    {
+        var store = Seed();
+        var tts = new RecordingTtsProvider();
+        var service = Create(store, tts: tts, options: new() { EnableNarrationPreview = true });
+        Assert.True((await service.RunPackageAsync()).Success);
+        var previous = store.Items<MediaAsset>().First(x => x.Type == MediaType.TtsAudio);
+        var segment = store.Items<StorySegment>().Single(x => x.Id == previous.StorySegmentId);
+
+        await service.RegenerateSegmentAudioAsync(1, 1, segment.Id, new(10, 1, false, "preview-audio", true));
+        Assert.True((await service.RunPackageAsync()).Success);
+        Assert.Equal(segment.TextContent, Assert.Single(tts.DirectedInputs));
+        var scenes = store.Items<StoryScene>().Where(x => x.StoryVersionId == previous.StoryVersionId && !x.IsDeleted).ToList();
+        var scene = scenes.Single(x => x.Id == segment.StorySceneId);
+        Assert.Equal(
+            NarrationDirection.ForScene(segment.TextContent, scene.SceneText, scenes.Min(x => x.SceneIndex) == scene.SceneIndex,
+                scenes.Max(x => x.SceneIndex) == scene.SceneIndex),
+            Assert.Single(tts.Directions));
+        var review = await service.GetPackageAsync(1, 1);
+        var audio = review.Scenes.SelectMany(scene => scene.Audio).Single(x => x.SegmentId == segment.Id);
+        Assert.True(audio.IsNarrationPreview);
+        Assert.True(review.IsAwaitingConfirmation);
+
+        var restored = await service.KeepCurrentAsync(1, 1, audio.AssetId!.Value, new("discard-preview", 10, review.PackageRevision));
+        Assert.True(previous.IsCurrent);
+        Assert.Equal(review.PackageRevision + 1, restored.PackageRevision);
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() =>
+            service.ConfirmAsync(1, 1, new(10, review.PackageRevision)));
+        Assert.True((await service.ConfirmAsync(1, 1, new(10, restored.PackageRevision))).IsReady);
+    }
+
+    [Fact]
+    public void NarrationDirection_AlwaysKeepsCanonicalTextRulesAndChildSafeTone()
+    {
+        var direction = NarrationDirection.ForScene("Bạn Thỏ đi dạo.", "Bạn Thỏ đi dạo.", isFirstScene: false, isLastScene: false);
+
+        Assert.Contains("giọng kể nhất quán", direction);
+        Assert.Contains("6 đến 10 tuổi", direction);
+        Assert.DoesNotContain("Bạn Thỏ", direction);
+        Assert.DoesNotContain("mở đầu", direction);
+        Assert.DoesNotContain("phần kết", direction);
+        Assert.True(direction.Length <= NarrationDirection.MaxLength);
+    }
+
+    [Theory]
+    [InlineData("Thỏ con run run nhìn chiếc hộp tối om.", "hồi hộp")]
+    [InlineData("Gấu nhỏ ngồi khóc vì nhớ mẹ.", "buồn")]
+    [InlineData("Ôi, thật bất ngờ, chiếc hộp trống rỗng!", "bất ngờ")]
+    [InlineData("Cả khu rừng reo hò và cười vang.", "vui")]
+    public void NarrationDirection_FollowsTheMoodOfTheSegment(string segment, string expectedMood)
+    {
+        var direction = NarrationDirection.ForScene(segment, segment, isFirstScene: false, isLastScene: false);
+
+        Assert.Contains($"Đoạn này {expectedMood}", direction);
+    }
+
+    [Fact]
+    public void NarrationDirection_PrefersSegmentMoodOverSceneAndUsesWholeWordsOnly()
+    {
+        var calm = NarrationDirection.ForScene("Thỏ bước tiếp.", "Thỏ sợ hãi. Thỏ bước tiếp.", false, false);
+        var wordInsideAnother = NarrationDirection.ForScene("Cây rung rinh trong gió.", "Cây rung rinh trong gió.", false, false);
+
+        Assert.DoesNotContain("Đoạn này", calm);
+        Assert.DoesNotContain("hồi hộp", wordInsideAnother);
+    }
+
+    [Theory]
+    [InlineData("Thỏ hỏi: “Ai đấy?”")]
+    [InlineData("Thỏ hỏi: \"Ai đấy?\"")]
+    [InlineData("- Ai đấy? - Thỏ hỏi.")]
+    public void NarrationDirection_AsksForADistinctCharacterToneOnDialogue(string segment)
+    {
+        var direction = NarrationDirection.ForScene(segment, segment, false, false);
+
+        Assert.Contains("lời thoại", direction);
+    }
+
+    [Fact]
+    public void NarrationDirection_MarksOpeningAndEndingScenes()
+    {
+        Assert.Contains("mở đầu", NarrationDirection.ForScene("Ngày xưa.", "Ngày xưa.", isFirstScene: true, isLastScene: false));
+        Assert.Contains("phần kết", NarrationDirection.ForScene("Hết.", "Hết.", isFirstScene: false, isLastScene: true));
+    }
+
+    [Fact]
+    public void NarrationDirectionFromPlan_RendersFieldsAfterBaseAndKeepsLimit()
+    {
+        var d = NarrationDirection.FromPlan(new("hồi hộp", "chậm dần", "ngừng trước câu cuối", ["tối om"], "Thỏ nói khẽ"),
+            "Khu rừng tối om. Thỏ nói: “Ai đó?”", isFirstScene: false, isLastScene: false)!;
+
+        Assert.StartsWith("Kể tự nhiên, ấm áp cho trẻ 6 đến 10 tuổi", d);
+        Assert.Contains("hồi hộp", d);
+        Assert.Contains("chậm dần", d);
+        Assert.Contains("ngừng trước câu cuối", d);
+        Assert.Contains("“tối om”", d);
+        Assert.Contains("Thỏ nói khẽ", d);
+        Assert.True(d.Length <= NarrationDirection.MaxLength);
+    }
+
+    [Fact]
+    public void NarrationDirectionFromPlan_DropsEmphasisNotInSegmentAndCapsAtThree()
+    {
+        var d = NarrationDirection.FromPlan(new(null, null, null, ["mèo", "rồng", "cá", "chim", "gà"], null),
+            "Mèo, cá, chim và gà chơi.", false, false)!;
+
+        Assert.DoesNotContain("rồng", d);
+        Assert.Contains("“mèo”", d);
+        Assert.Contains("“chim”", d);
+        Assert.DoesNotContain("“gà”", d);
+    }
+
+    [Fact]
+    public void NarrationDirectionFromPlan_StripsInstructionCharactersAndCapsFieldLength()
+    {
+        var d = NarrationDirection.FromPlan(new("[cười] \"vui\" <b>" + new string('a', 200), null, null, null, null), "Vui.", false, false)!;
+
+        Assert.DoesNotContain("[", d);
+        Assert.DoesNotContain("\"", d);
+        Assert.DoesNotContain("<", d);
+        Assert.DoesNotContain(new string('a', NarrationDirection.MaxPlanFieldLength), d);
+    }
+
+    [Fact]
+    public void NarrationDirectionFromPlan_ReturnsNullWhenNothingUsable() =>
+        Assert.Null(NarrationDirection.FromPlan(new(" ", null, "", ["không có"], null), "Thỏ đi.", false, false));
+
+    [Fact]
+    public void NarrationDirectionFromPlan_KeepsOpeningAndEndingHints()
+    {
+        Assert.Contains("mở đầu", NarrationDirection.FromPlan(new("vui", null, null, null, null), "Ngày xưa.", true, false));
+        Assert.Contains("phần kết", NarrationDirection.FromPlan(new("êm", null, null, null, null), "Hết.", false, true));
+    }
+
+    private sealed class StubNarrationDirector(Func<NarrationDirectorRequest, NarrationPlan?> answer) : INarrationDirector
+    {
+        public int Calls { get; private set; }
+        public NarrationDirectorRequest? LastRequest { get; private set; }
+
+        public Task<NarrationPlan?> DirectAsync(NarrationDirectorRequest request, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            LastRequest = request;
+            return Task.FromResult(answer(request));
+        }
+    }
+
+    private sealed class SlowNarrationDirector(TimeSpan delay, NarrationPlan plan) : INarrationDirector
+    {
+        public async Task<NarrationPlan?> DirectAsync(NarrationDirectorRequest request, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(delay, CancellationToken.None);
+            return plan;
+        }
+    }
+
+    [Fact]
+    public async Task AiNarrationDirector_SlowDirectorDoesNotConsumeTheTtsTimeout()
+    {
+        var store = Seed();
+        var tts = new RecordingTtsProvider();
+        var service = Create(store, tts: tts, director: new SlowNarrationDirector(TimeSpan.FromMilliseconds(1500), new("vui", null, null, null, null)),
+            options: new()
+            {
+                EnableNarrationPreview = true, EnableAiNarrationDirector = true, AssetMaxAttempts = 1,
+                Audio = new() { ProviderTimeoutSeconds = 1 }
+            });
+        Assert.True((await service.RunPackageAsync()).Success);
+        var previous = store.Items<MediaAsset>().First(x => x.Type == MediaType.TtsAudio);
+
+        await service.RegenerateSegmentAudioAsync(1, 1, previous.StorySegmentId!.Value, new(10, 1, false, "slow-director", true));
+
+        Assert.True((await service.RunPackageAsync()).Success);
+        Assert.Single(tts.Directions);
+        Assert.Equal(MediaStatus.Ready, store.Items<MediaAsset>().Single(x => x.ReplacesMediaAssetId == previous.Id).Status);
+    }
+
+    private sealed record PreviewRun(
+        StoryPlatform.Application.Features.MediaGeneration.Services.MediaGenerationService Service, RecordingTtsProvider Tts,
+        StorySegment Segment, string RuleDirection, bool IsFirst, bool IsLast, bool Success, MediaAsset? Preview);
+
+    private static async Task<PreviewRun> RunNarrationPreviewAsync(INarrationDirector? director, bool aiEnabled)
+    {
+        var store = Seed();
+        var tts = new RecordingTtsProvider();
+        var service = Create(store, tts: tts, director: director,
+            options: new() { EnableNarrationPreview = true, EnableAiNarrationDirector = aiEnabled });
+        Assert.True((await service.RunPackageAsync()).Success);
+        var previous = store.Items<MediaAsset>().First(x => x.Type == MediaType.TtsAudio);
+        var segment = store.Items<StorySegment>().Single(x => x.Id == previous.StorySegmentId);
+        var scenes = store.Items<StoryScene>().Where(x => x.StoryVersionId == previous.StoryVersionId && !x.IsDeleted).ToList();
+        var scene = scenes.Single(x => x.Id == segment.StorySceneId);
+        var isFirst = scenes.Min(x => x.SceneIndex) == scene.SceneIndex;
+        var isLast = scenes.Max(x => x.SceneIndex) == scene.SceneIndex;
+
+        await service.RegenerateSegmentAudioAsync(1, 1, segment.Id, new(10, 1, false, "preview-audio", true));
+        var success = (await service.RunPackageAsync()).Success;
+        var preview = store.Items<MediaAsset>().SingleOrDefault(x => x.ReplacesMediaAssetId == previous.Id);
+        return new(service, tts, segment, NarrationDirection.ForScene(segment.TextContent, scene.SceneText, isFirst, isLast),
+            isFirst, isLast, success, preview);
+    }
+
+    private static System.Text.Json.JsonElement PreviewMetadata(MediaAsset? preview) =>
+        System.Text.Json.JsonDocument.Parse(Assert.IsType<string>(preview?.ValidationResultJson)).RootElement;
+
+    [Fact]
+    public async Task AiNarrationDirector_PlanIsUsedForPreviewAndRecordedOnAsset()
+    {
+        var plan = new NarrationPlan("vui tươi", "hơi nhanh", null, null, null);
+        var director = new StubNarrationDirector(_ => plan);
+
+        var run = await RunNarrationPreviewAsync(director, aiEnabled: true);
+
+        Assert.True(run.Success);
+        var expected = NarrationDirection.FromPlan(plan, run.Segment.TextContent, run.IsFirst, run.IsLast);
+        Assert.NotNull(expected);
+        Assert.Equal(expected, Assert.Single(run.Tts.Directions));
+        Assert.Equal(run.Segment.TextContent, Assert.Single(run.Tts.DirectedInputs));
+        Assert.Equal(run.Segment.TextContent, director.LastRequest!.SegmentText);
+        var metadata = PreviewMetadata(run.Preview);
+        Assert.Equal("ai", metadata.GetProperty("narrationDirectionSource").GetString());
+        Assert.Equal(expected, metadata.GetProperty("narrationDirection").GetString());
+        Assert.Equal(1, metadata.GetProperty("narrationPreviewVersion").GetInt32());
+        Assert.Equal("test-voice-v1", metadata.GetProperty("previewProviderFingerprint").GetString());
+        var review = await run.Service.GetPackageAsync(1, 1);
+        Assert.True(review.Scenes.SelectMany(s => s.Audio).Single(x => x.SegmentId == run.Segment.Id).IsNarrationPreview);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("throw")]
+    [InlineData("empty")]
+    [InlineData("timeout")]
+    public async Task AiNarrationDirector_UnavailableFallsBackToRuleDirection(string mode)
+    {
+        var director = new StubNarrationDirector(_ => mode switch
+        {
+            "throw" => throw new HttpRequestException("boom"),
+            "timeout" => throw new TaskCanceledException("director budget elapsed"),
+            "empty" => new NarrationPlan(" ", null, null, ["không-có-trong-đoạn"], null),
+            _ => null
+        });
+
+        var run = await RunNarrationPreviewAsync(director, aiEnabled: true);
+
+        Assert.True(run.Success);
+        Assert.Equal(1, director.Calls);
+        Assert.Equal(run.RuleDirection, Assert.Single(run.Tts.Directions));
+        Assert.Equal("rule", PreviewMetadata(run.Preview).GetProperty("narrationDirectionSource").GetString());
+    }
+
+    [Fact]
+    public async Task AiNarrationDirector_FlagOffNeverCallsDirector()
+    {
+        var director = new StubNarrationDirector(_ => new("vui", null, null, null, null));
+
+        var run = await RunNarrationPreviewAsync(director, aiEnabled: false);
+
+        Assert.True(run.Success);
+        Assert.Equal(0, director.Calls);
+        Assert.Equal(run.RuleDirection, Assert.Single(run.Tts.Directions));
+        Assert.Equal("rule", PreviewMetadata(run.Preview).GetProperty("narrationDirectionSource").GetString());
+    }
+
+    [Fact]
+    public async Task AiNarrationDirector_NotUsedForNormalAudio()
+    {
+        var director = new StubNarrationDirector(_ => new("vui", null, null, null, null));
+        var tts = new RecordingTtsProvider();
+        var service = Create(Seed(), tts: tts, director: director,
+            options: new() { EnableNarrationPreview = true, EnableAiNarrationDirector = true });
+
+        Assert.True((await service.RunPackageAsync()).Success);
+
+        Assert.Equal(0, director.Calls);
+        Assert.Empty(tts.Directions);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task NarrationPreviewRejectsDisabledOrConfirmedPackages(bool enabled, bool confirmed)
+    {
+        var store = Seed();
+        var tts = new RecordingTtsProvider();
+        var service = Create(store, tts: tts, options: new() { EnableNarrationPreview = enabled });
+        Assert.True((await service.RunPackageAsync()).Success);
+        if (confirmed) await service.ConfirmAsync(1, 1, new(10, 1));
+        var previous = store.Items<MediaAsset>().First(x => x.Type == MediaType.TtsAudio);
+
+        var error = await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() =>
+            service.RegenerateSegmentAudioAsync(1, 1, previous.StorySegmentId!.Value, new(10, 1, confirmed, "preview-unavailable", true)));
+        Assert.Contains("NARRATION_PREVIEW_UNAVAILABLE", error.Message);
+        Assert.Empty(tts.DirectedInputs);
+        Assert.DoesNotContain(store.Items<MediaAsset>(), asset => asset.ReplacesMediaAssetId == previous.Id);
     }
 
     [Fact]
@@ -1155,6 +1819,68 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(StoryStatus.Ready, store.Items<Story>().Single().Status);
     }
 
+    [Theory]
+    [InlineData(true, StoryStatus.Ready, true, true)]
+    [InlineData(true, StoryStatus.MediaReview, true, true)]
+    [InlineData(false, StoryStatus.Ready, true, false)]
+    [InlineData(true, StoryStatus.Ready, false, false)]
+    [InlineData(true, StoryStatus.MediaProcessing, true, false)]
+    public async Task MediaProgress_StorytellingAvailable_FollowsFlagStatusAndScenes(
+        bool flagEnabled, StoryStatus status, bool hasScenes, bool expected)
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = status;
+        var readiness = new Mock<IMediaReadinessService>();
+        readiness.Setup(x => x.CheckAsync(10, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MediaReadinessResult(status == StoryStatus.Ready, hasScenes ? 1 : 0, 0, 0, 0, [], [], [], []));
+
+        var progress = await Create(store, readiness: readiness.Object, options: new() { EnableStorytellingAudio = flagEnabled })
+            .GetProgressAsync(1, 1);
+
+        Assert.Equal(expected, progress.StorytellingAvailable);
+    }
+
+    [Theory]
+    [InlineData(true, StoryStatus.Ready, true, true, true)]
+    [InlineData(true, StoryStatus.MediaReview, false, true, true)]
+    [InlineData(true, StoryStatus.MediaReview, true, true, true)]
+    [InlineData(false, StoryStatus.Ready, true, true, false)]
+    [InlineData(true, StoryStatus.Ready, true, false, false)]
+    [InlineData(true, StoryStatus.MediaProcessing, false, true, false)]
+    public async Task MediaPackage_CanPrepareStorytelling_FollowsFlagStatusAndScenes(
+        bool flagEnabled, StoryStatus status, bool mediaConfirmed, bool hasScenes, bool expected)
+    {
+        var store = Seed();
+        store.Items<Story>().Single().Status = status;
+        var version = store.Items<StoryVersion>().Single();
+        if (mediaConfirmed)
+        {
+            version.MediaState.MediaPackageRevision = 1;
+            version.MediaState.ConfirmedMediaPackageRevision = 1;
+            version.MediaState.MediaConfirmedByUserId = 1;
+            version.MediaState.MediaConfirmedAt = DateTime.UtcNow;
+        }
+        if (hasScenes)
+        {
+            store.Seed(new StoryScene
+            {
+                Id = 100,
+                StoryVersionId = version.Id,
+                SceneIndex = 0,
+                SceneText = "Cảnh mở đầu"
+            });
+        }
+
+        var readiness = new Mock<IMediaReadinessService>();
+        readiness.Setup(x => x.CheckAsync(version.Id, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MediaReadinessResult(status == StoryStatus.Ready, hasScenes ? 1 : 0, 0, 0, 0, [], [], [], []));
+
+        var package = await Create(store, readiness: readiness.Object, options: new() { EnableStorytellingAudio = flagEnabled })
+            .GetPackageAsync(1, 1);
+
+        Assert.Equal(expected, package.CanPrepareStorytelling);
+    }
+
     private static RegenerateMediaRequest RegenerationRequest(StoryReviewServiceTests.FakeUnitOfWork store)
     {
         var v = store.Items<StoryVersion>().Single(x => x.IsCurrent);
@@ -1174,7 +1900,7 @@ public sealed partial class MediaGenerationServiceTests
         Microsoft.Extensions.Logging.ILogger<MediaGenerationService>? logger = null, MediaGenerationOptions? options = null,
         ISceneSegmentationProvider? segmenter = null,
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        IPictureObjectLocator? locator = null, IAudioWordAligner? aligner = null)
+        IPictureObjectLocator? locator = null, IAudioWordAligner? aligner = null, INarrationDirector? director = null)
     {
         var evaluatorImpl = evaluator ?? new PassingEvaluator();
         var clock = new MediaTestPump.Clock();
@@ -1199,7 +1925,7 @@ public sealed partial class MediaGenerationServiceTests
             readiness ?? new MediaReadinessService(uow),
             options ?? new MediaGenerationOptions { AssetMaxAttempts = 3, JobLeaseMinutes = 5 },
             logger ?? NullLogger<MediaGenerationService>.Instance, supervision ?? new Mock<IChildProfileAccessGuard>().Object, clock, new CreatorMediaUploadValidator(),
-            tokenQuota: tokenQuota, pictureObjectLocator: locator, audioWordAligner: aligner);
+            tokenQuota: tokenQuota, pictureObjectLocator: locator, audioWordAligner: aligner, narrationDirector: director);
         MediaTestPump.Register(service, uow, clock);
         return service;
     }
@@ -1330,14 +2056,36 @@ public sealed partial class MediaGenerationServiceTests
         }
     }
 
+    /// <summary>Dịch vụ gói hội thoại với TTS/kho giả, cho test ngoài lớp này (ví dụ truyện tự viết của phụ huynh).</summary>
+    internal static StorytellingPackageService StorytellingService(StoryPlatform.Application.Abstractions.Persistence.IUnitOfWork uow,
+        IChildProfileAccessGuard supervision, StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null) =>
+        new(uow, new RecordingTtsProvider(), new PassingAudioQualityGate(),
+            new MediaGenerationOptions { EnableStorytellingAudio = true, StorytellingAudioConcurrency = 1 },
+            new RecordingMediaStorage(), NullLogger<StorytellingPackageService>.Instance, supervision,
+            segments: new StorySegmentService(),
+            aiActivity: aiActivity ?? Mock.Of<StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService>());
+
     private sealed class RecordingTtsProvider : ITtsProvider
     {
         public string ConfigurationFingerprint => "test-voice-v1";
+        public bool SupportsNarrationDirection => true;
         public List<string> Inputs { get; } = [];
+        public List<string> DirectedInputs { get; } = [];
+        public List<string> Directions { get; } = [];
         public Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
         {
             Inputs.Add(exactSceneText);
             return Task.FromResult(new GeneratedMedia([4, 5, 6], "audio/mpeg"));
+        }
+
+        public Task<GeneratedMedia> GenerateAsync(string exactSceneText, string? narrationDirection, CancellationToken cancellationToken = default)
+        {
+            if (!string.IsNullOrWhiteSpace(narrationDirection))
+            {
+                DirectedInputs.Add(exactSceneText);
+                Directions.Add(narrationDirection);
+            }
+            return GenerateAsync(exactSceneText, cancellationToken);
         }
     }
 
@@ -1370,10 +2118,16 @@ public sealed partial class MediaGenerationServiceTests
     private sealed class RecordingMediaStorage : IMediaStorage
     {
         public List<string> UploadedPaths { get; } = [];
+        public bool FailNextUpload { get; set; }
 
         public Task<string> UploadAsync(string storagePath, Stream content, string mimeType,
             CancellationToken cancellationToken = default)
         {
+            if (FailNextUpload)
+            {
+                FailNextUpload = false;
+                throw new HttpRequestException("Upload failed");
+            }
             UploadedPaths.Add(storagePath);
             return Task.FromResult(storagePath);
         }
@@ -1384,6 +2138,49 @@ public sealed partial class MediaGenerationServiceTests
 
         public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+    }
+
+    /// <summary>TTS chậm có đếm số lượt đang chạy cùng lúc, để kiểm giới hạn song song.</summary>
+    private sealed class ConcurrencyTrackingTtsProvider : ITtsProvider
+    {
+        private int _inFlight;
+        private int _maxInFlight;
+        private int _calls;
+        public int MaxInFlight => Volatile.Read(ref _maxInFlight);
+        public int Calls => Volatile.Read(ref _calls);
+
+        public async Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _calls);
+            var now = Interlocked.Increment(ref _inFlight);
+            int seen;
+            while (now > (seen = Volatile.Read(ref _maxInFlight)) &&
+                   Interlocked.CompareExchange(ref _maxInFlight, now, seen) != seen) { }
+            try
+            {
+                await Task.Delay(60, cancellationToken);
+                return new GeneratedMedia([4, 5, 6], "audio/mpeg");
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
+        }
+    }
+
+    /// <summary>Kho media đã mất một file: ký link cho file đó lỗi như Supabase trả 400.</summary>
+    private sealed class MissingObjectStorage(string missingPath) : IMediaStorage
+    {
+        public Task<string> UploadAsync(string storagePath, Stream content, string mimeType,
+            CancellationToken cancellationToken = default) => Task.FromResult(storagePath);
+
+        public Task<string> GetSignedUrlAsync(string storagePath, TimeSpan expiry,
+            CancellationToken cancellationToken = default) =>
+            storagePath == missingPath
+                ? throw new HttpRequestException("Object not found")
+                : Task.FromResult($"https://media.test/{storagePath}?token=test");
+
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class SwitchVersionAfterLastAudioStorage(StoryReviewServiceTests.FakeUnitOfWork uow) : IMediaStorage

@@ -38,6 +38,31 @@ public interface IIllustrationBeatPlanner
         IllustrationBeatPlanRequest request, CancellationToken cancellationToken = default);
 }
 
+/// <summary>Bản chỉ đạo giọng kể cho một đoạn do đạo diễn AI đề xuất; chỉ mô tả cách kể, chưa được kiểm tra.</summary>
+public sealed record NarrationPlan(
+    string? Emotion, string? Pace, string? Pauses, IReadOnlyList<string>? Emphasis, string? DialogueTone);
+
+public sealed record NarrationDirectorRequest(string SegmentText, string SceneText, bool IsFirstScene, bool IsLastScene);
+
+/// <summary>Đạo diễn giọng kể (thử nghiệm): đề xuất cách kể một đoạn. Null = không có đề xuất, dùng luật tất định.</summary>
+public interface INarrationDirector
+{
+    Task<NarrationPlan?> DirectAsync(NarrationDirectorRequest request, CancellationToken cancellationToken = default);
+}
+
+/// <summary>Phần truyện đưa cho tác giả AI: cảnh hiện tại và các cảnh trước nó (không bao giờ có cảnh sau).</summary>
+public sealed record StorytellingSceneBrief(int SceneIndex, string SceneText, IReadOnlyList<string> PriorScenesText, bool HasProactiveCue, string SceneTextBeforeInvite = "");
+public sealed record AuthoredQuestion(IReadOnlyList<string> Phrasings, string Answer);
+public sealed record AuthoredCharacter(string Name, IReadOnlyList<string> Aliases, string Intro);
+public sealed record AuthoredSceneResponses(string? Invite, string? Recap, string? Explain,
+    IReadOnlyList<AuthoredQuestion> Questions, IReadOnlyList<AuthoredCharacter> NewCharacters);
+
+/// <summary>Soạn sẵn lời mời / tóm tắt / giải thích / hỏi–đáp / nhân vật cho một cảnh để người tạo duyệt. Null = không có kết quả, dùng câu mẫu.</summary>
+public interface IStorytellingResponseAuthor
+{
+    Task<AuthoredSceneResponses?> AuthorAsync(StorytellingSceneBrief brief, CancellationToken ct = default);
+}
+
 public interface IImageGenerationProvider
 {
     Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default);
@@ -47,7 +72,12 @@ public interface ITtsProvider
 {
     /// <summary>Non-secret identity of voice/format settings. Null disables reuse across packages.</summary>
     string? ConfigurationFingerprint => null;
+    bool SupportsNarrationDirection => false;
     Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default);
+    Task<GeneratedMedia> GenerateAsync(string exactSceneText, string? narrationDirection, CancellationToken cancellationToken = default) =>
+        narrationDirection is null
+            ? GenerateAsync(exactSceneText, cancellationToken)
+            : throw new NotSupportedException("TTS_NARRATION_DIRECTION_UNAVAILABLE");
 }
 
 /// <summary>Một chữ nghe được trong audio, kèm mốc bắt đầu/kết thúc (giây).</summary>

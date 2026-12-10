@@ -1,10 +1,10 @@
+using StoryPlatform.Application.Features.MediaGeneration.Models;
 using System.Reflection;
 using Microsoft.AspNetCore.Authorization;
 using Moq;
 using StoryPlatform.Api.Controllers;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
-using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.Moderation;
@@ -490,5 +490,30 @@ public class PublicStorySubmissionServiceTests
         Assert.Null(item.WithdrawnAt);
         Assert.Equal(ModerationItemStatus.Claimed, item.Status);
         Assert.Equal(VersionReviewStatus.Pending, _h.Versions[0].Moderation.ReviewStatus);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_AllowsAnOptionalUnconfirmedStorytellingPackage()
+    {
+        var ops = new List<StoryAuthoringOperation>
+        {
+            new()
+            {
+                Id = 1,
+                StoryId = StoryId,
+                StoryVersionId = V1,
+                Kind = StoryPlatform.Application.Features.MediaGeneration.Services.StorytellingPackageService.OperationKind,
+                OperationId = $"storytelling-pkg:v{V1}"
+            }
+        };
+        var opRepo = new Mock<StoryPlatform.Application.Abstractions.Persistence.IGenericRepository<StoryAuthoringOperation>>();
+        opRepo.Setup(r => r.ExistsAsync(It.IsAny<System.Linq.Expressions.Expression<Func<StoryAuthoringOperation, bool>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((System.Linq.Expressions.Expression<Func<StoryAuthoringOperation, bool>> pred, CancellationToken _) =>
+                ops.Any(pred.Compile()));
+        _h.UnitOfWork.Setup(u => u.Repository<StoryAuthoringOperation>()).Returns(opRepo.Object);
+
+        var submitted = await SubmitAsync();
+        Assert.Equal("Pending", submitted.Status);
+        Assert.Single(_h.Items);
     }
 }

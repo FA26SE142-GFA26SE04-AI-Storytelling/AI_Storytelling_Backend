@@ -25,10 +25,12 @@ public sealed class ChildReadingController : ControllerBase
     private readonly IChildReadAloudService _readAloud;
     private readonly IChildListeningService _listening;
     private readonly IChildFreeAnswerService _freeAnswer;
+    private readonly IChildStorytellingService _storytelling;
 
     public ChildReadingController(
         IChildStoryBrowseService browse, IChildReadingService reading, IChildNotebookService notebook,
-        IChildReadAloudService readAloud, IChildListeningService listening, IChildFreeAnswerService freeAnswer)
+        IChildReadAloudService readAloud, IChildListeningService listening, IChildFreeAnswerService freeAnswer,
+        IChildStorytellingService storytelling)
     {
         _browse = browse;
         _reading = reading;
@@ -36,6 +38,7 @@ public sealed class ChildReadingController : ControllerBase
         _readAloud = readAloud;
         _listening = listening;
         _freeAnswer = freeAnswer;
+        _storytelling = storytelling;
     }
 
     private int ChildId
@@ -229,6 +232,73 @@ public sealed class ChildReadingController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { saved }));
     }
 
+    /// <summary>Phân giải lượt hội thoại bằng nút/ý định có sẵn trong phiên kể chuyện.</summary>
+    [HttpPost("sessions/{sessionId:int}/storytelling/interact")]
+    public async Task<ActionResult<ApiResponse<StorytellingInteractResponseDto>>> InteractStorytelling(
+        int sessionId, [FromBody] StorytellingInteractRequestDto request, CancellationToken ct)
+    {
+        var result = await _storytelling.InteractAsync(ChildId, sessionId, request, ct);
+        return Ok(ApiResponse<StorytellingInteractResponseDto>.Ok(result));
+    }
+
+    /// <summary>Lưu sở thích kể chuyện lâu dài của bé (tốc độ, tắt hội thoại) từ phiên đang đọc.</summary>
+    [HttpPatch("sessions/{sessionId:int}/storytelling/preferences")]
+    public async Task<ActionResult<ApiResponse<StorytellingPreferencesDto>>> UpdateStorytellingPreferences(
+        int sessionId, [FromBody] UpdateStorytellingPreferencesRequestDto request, CancellationToken ct)
+    {
+        var result = await _storytelling.UpdatePreferencesAsync(ChildId, sessionId, request, ct);
+        return Ok(ApiResponse<StorytellingPreferencesDto>.Ok(result));
+    }
+
+    /// <summary>Phân giải lượt hội thoại bằng giọng nói của trẻ (khi bật quyền Voice và chế độ micro cho phép).</summary>
+    [HttpPost("sessions/{sessionId:int}/storytelling/interact-voice")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(ReadAloudPolicy.MaxAudioBytes + 100_000)]
+    [RequestFormLimits(MemoryBufferThreshold = ReadAloudPolicy.MaxAudioBytes + 100_000,
+        MultipartBodyLengthLimit = ReadAloudPolicy.MaxAudioBytes + 100_000)]
+    [RequireChildFeature(ChildFeatures.Voice)]
+    public async Task<ActionResult<ApiResponse<StorytellingInteractResponseDto>>> InteractStorytellingVoice(
+        int sessionId, [FromForm] StorytellingVoiceInteractForm form, CancellationToken ct)
+    {
+        var voiceRequest = await ReadStorytellingVoiceAsync(form, System.Diagnostics.Stopwatch.GetTimestamp(), ct);
+        var result = await _storytelling.InteractVoiceAsync(ChildId, sessionId, voiceRequest, ct);
+        return Ok(ApiResponse<StorytellingInteractResponseDto>.Ok(result));
+    }
+
+    private static async Task<StorytellingVoiceInteractRequest> ReadStorytellingVoiceAsync(
+        StorytellingVoiceInteractForm form, long startedAtTimestamp, CancellationToken ct)
+    {
+        if (form.Audio is { Length: > ReadAloudPolicy.MaxAudioBytes })
+        {
+            throw new BadRequestException(ReadAloudPolicy.AudioTooLargeMessage);
+        }
+
+        byte[] audio = [];
+        if (form.Audio is { Length: > 0 })
+        {
+            using var buffer = new MemoryStream();
+            await form.Audio.CopyToAsync(buffer, ct);
+            audio = buffer.ToArray();
+        }
+
+        return new StorytellingVoiceInteractRequest
+        {
+            StartedAtTimestamp = startedAtTimestamp,
+            ClientEventId = form.ClientEventId,
+            TurnId = form.TurnId,
+            Initiator = form.Initiator,
+            CueId = form.CueId,
+            PackageRevision = form.PackageRevision,
+            SceneId = form.SceneId,
+            SegmentId = form.SegmentId,
+            PlaybackTimeMs = form.PlaybackTimeMs,
+            HeardTextRatio = form.HeardTextRatio,
+            CurrentPlaybackRate = form.CurrentPlaybackRate,
+            Audio = audio,
+            ContentType = form.Audio?.ContentType
+        };
+    }
+
     // Chặn file quá lớn trước khi đọc vào bộ nhớ để chấm và lưu bản ghi.
     private static async Task<ReadAloudRequest> ReadAudioAsync(ReadAloudForm form, CancellationToken ct)
     {
@@ -255,4 +325,19 @@ public sealed class ReadAloudForm
     public IFormFile? Audio { get; set; }
     /// <summary>Đọc luân phiên: id lượt thoại bé đang đọc (lời của nhân vật bé đã chọn).</summary>
     public int? LineId { get; set; }
+}
+
+public sealed class StorytellingVoiceInteractForm
+{
+    public IFormFile? Audio { get; set; }
+    public string ClientEventId { get; set; } = string.Empty;
+    public string TurnId { get; set; } = string.Empty;
+    public string Initiator { get; set; } = StorytellingInitiators.Child;
+    public string? CueId { get; set; }
+    public int? PackageRevision { get; set; }
+    public int SceneId { get; set; }
+    public int SegmentId { get; set; }
+    public int PlaybackTimeMs { get; set; }
+    public double? HeardTextRatio { get; set; }
+    public double? CurrentPlaybackRate { get; set; }
 }

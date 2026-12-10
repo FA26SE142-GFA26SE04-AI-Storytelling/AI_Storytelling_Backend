@@ -17,7 +17,13 @@ namespace StoryPlatform.Api.Controllers;
 public sealed class MediaGenerationController : ControllerBase
 {
     private readonly IMediaGenerationService _service;
-    public MediaGenerationController(IMediaGenerationService service) => _service = service;
+    private readonly IStorytellingPackageService _storytelling;
+
+    public MediaGenerationController(IMediaGenerationService service, IStorytellingPackageService storytelling)
+    {
+        _service = service;
+        _storytelling = storytelling;
+    }
 
     [HttpGet("progress")]
     public async Task<ActionResult<ApiResponse<MediaGenerationProgress>>> GetProgress(
@@ -104,5 +110,108 @@ public sealed class MediaGenerationController : ControllerBase
         var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
         if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
         return Ok(ApiResponse<MediaGenerationProgress>.Ok(await _service.KeepCurrentAsync(userId, storyId, candidateAssetId, request, ct)));
+    }
+
+    [HttpGet("storytelling")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> GetStorytellingPackage(
+        int storyId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.GetAsync(userId, storyId, ct)));
+    }
+
+    [HttpPost("storytelling/generate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> GenerateStorytellingPackage(
+        int storyId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.GenerateAsync(userId, storyId, ct)));
+    }
+
+    [HttpPut("storytelling/items/{itemId}")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> UpdateStorytellingItem(
+        int storyId, string itemId, UpdateStorytellingItemRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.UpdateItemAsync(userId, storyId, itemId, request, ct)));
+    }
+
+    /// <summary>Xoá một mục hỏi–đáp hoặc nhân vật do AI soạn khỏi gói hội thoại nháp.</summary>
+    [HttpDelete("storytelling/items/{itemId}")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> DeleteStorytellingItem(
+        int storyId, string itemId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.DeleteItemAsync(userId, storyId, itemId, ct)));
+    }
+
+    [HttpPost("storytelling/items/{itemId}/regenerate")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> RegenerateStorytellingItem(
+        int storyId, string itemId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.RegenerateItemAsync(userId, storyId, itemId, ct)));
+    }
+
+    [HttpPost("storytelling/confirm")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> ConfirmStorytellingPackage(
+        int storyId, ConfirmStorytellingPackageRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.ConfirmAsync(userId, storyId, request, ct)));
+    }
+
+    [HttpPost("storytelling/facts/suggest")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> SuggestStorytellingFacts(
+        int storyId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.SuggestFactsAsync(userId, storyId, ct)));
+    }
+
+    [HttpPost("storytelling/facts")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> AddStorytellingFact(
+        int storyId, UpsertStorytellingFactRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.AddFactAsync(userId, storyId, request, ct)));
+    }
+
+    [HttpPut("storytelling/facts/{factId}")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> UpdateStorytellingFact(
+        int storyId, string factId, UpsertStorytellingFactRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.UpdateFactAsync(userId, storyId, factId, request, ct)));
+    }
+
+    [HttpPost("storytelling/facts/{factId}/approve")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> ApproveStorytellingFact(
+        int storyId, string factId, ApproveStorytellingFactRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.SetFactApprovalAsync(userId, storyId, factId, request, ct)));
+    }
+
+    [HttpDelete("storytelling/facts/{factId}")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> DeleteStorytellingFact(
+        int storyId, string factId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.DeleteFactAsync(userId, storyId, factId, ct)));
     }
 }

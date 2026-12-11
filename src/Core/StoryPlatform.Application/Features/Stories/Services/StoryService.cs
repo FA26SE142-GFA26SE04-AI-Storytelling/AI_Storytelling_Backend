@@ -380,6 +380,7 @@ public class StoryService : IStoryService
         }
 
         story.IsPublished = true;
+        story.UnpublishedAt = null;
         story.PublishedAt ??= DateTime.UtcNow;
         storyRepo.Update(story);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

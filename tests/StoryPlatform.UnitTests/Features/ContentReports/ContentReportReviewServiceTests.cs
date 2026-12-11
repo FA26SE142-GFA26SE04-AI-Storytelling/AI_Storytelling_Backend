@@ -706,6 +706,25 @@ public class ContentReportReviewServiceTests
         Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
     }
 
+    [Fact]
+    public async Task DecideStoryAsync_RequestEditAndResubmit_AlreadyUnpublishedStoryKeepsPreviousTimestamp()
+    {
+        var item = _h.AddReportItem(ContentReportReason.SafetyConcern);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = false;
+        story.UnpublishedAt = new DateTime(2026, 11, 10, 2, 0, 0, DateTimeKind.Utc);
+
+        await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = ["content"],
+            TargetVersionId = 50,
+            Reason = "Cần chỉnh sửa nội dung."
+        });
+
+        Assert.Equal(new DateTime(2026, 11, 10, 2, 0, 0, DateTimeKind.Utc), story.UnpublishedAt);
+    }
+
     [Theory]
     [InlineData(ArchivedReason.SafetyConcern)]
     [InlineData(ArchivedReason.Copyright)]
@@ -947,6 +966,7 @@ public class ContentReportReviewServiceTests
         Assert.False(result.StoryArchived);
         Assert.False(result.StoryPublished);
         Assert.False(story.IsPublished);
+        Assert.Equal(item.DecidedAt, story.UnpublishedAt);
         Assert.Null(story.ChildVisibleAt);
         Assert.Null(story.ArchivedAt);
         Assert.Equal(StoryStatus.Ready, story.Status);
@@ -985,6 +1005,8 @@ public class ContentReportReviewServiceTests
     {
         var item = _h.AddReportItem(ContentReportReason.Copyright);
         var story = _h.Stories.Single(x => x.Id == PublicStory);
+        var unpublishedAt = DateTime.UtcNow.AddDays(-10);
+        story.UnpublishedAt = unpublishedAt;
         story.IsPublished = true;
         story.ChildVisibleAt = DateTime.UtcNow.AddDays(-2);
 
@@ -1002,6 +1024,7 @@ public class ContentReportReviewServiceTests
         Assert.True(result.StoryArchived);
         Assert.False(result.StoryPublished);
         Assert.False(story.IsPublished);
+        Assert.Equal(unpublishedAt, story.UnpublishedAt);
         Assert.Null(story.ChildVisibleAt);
         Assert.Equal(StoryStatus.Rejected, story.Status);
         Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);

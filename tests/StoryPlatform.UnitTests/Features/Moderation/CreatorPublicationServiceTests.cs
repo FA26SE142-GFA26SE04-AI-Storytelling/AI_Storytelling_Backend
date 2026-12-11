@@ -87,6 +87,7 @@ public sealed class CreatorPublicationServiceTests
     public async Task RemovalRequest_DoesNotUnlockUntilClaimedModeratorApproves_ThenClonesVersion()
     {
         var old = h.Versions[0];
+        h.Stories[0].UnpublishedAt = DateTime.UtcNow.AddDays(-2);
         h.Vocabulary.Add(new() { Id = 1, StoryVersionId = old.Id, Term = "rÃ¹a", Definition = "con váº­t" });
         var result = await Request();
         Assert.True(h.Stories[0].IsPublished);
@@ -98,6 +99,7 @@ public sealed class CreatorPublicationServiceTests
         var claim = await queue.ClaimAsync(Moderator, result.ItemId!.Value);
         await service.DecideRemovalAsync(Moderator, result.ItemId.Value, new() { Approve = true, Reason = "Cho phÃ©p gá»¡ Ä‘á»ƒ chá»‰nh sá»­a", RowVersion = claim.RowVersion });
         Assert.False(h.Stories[0].IsPublished);
+        Assert.Equal(h.Items.Single(item => item.Id == result.ItemId).RemovedAt, h.Stories[0].UnpublishedAt);
         // Approval removes the public story, but never unlocks the historical version itself.
         await Assert.ThrowsAsync<ConflictException>(() => CreatorPublicationGuard.EnsureWritableAsync(h.UnitOfWork.Object, StoryId, VersionId, default));
         var revision = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId });

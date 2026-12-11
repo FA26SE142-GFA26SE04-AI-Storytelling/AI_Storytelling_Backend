@@ -255,6 +255,7 @@ public partial class ContentReportReviewService
             if (unpublishedNow)
             {
                 story.IsPublished = false;
+                story.UnpublishedAt = now;
                 story.ChildVisibleAt = null;
                 story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
             }

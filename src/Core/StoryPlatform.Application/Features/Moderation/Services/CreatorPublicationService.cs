@@ -407,10 +407,12 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             item.DecisionReason = input.Reason.Trim(); item.RowVersion++;
             if (input.Approve)
             {
+                var removedAt = DateTime.UtcNow;
                 story.IsPublished = false;
+                story.UnpublishedAt = removedAt;
                 story.ChildVisibleAt = null;
                 story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
-                item.RemovedAt = DateTime.UtcNow;
+                item.RemovedAt = removedAt;
                 uow.Repository<Story>().Update(story);
             }
             uow.Repository<ModerationItem>().Update(item);

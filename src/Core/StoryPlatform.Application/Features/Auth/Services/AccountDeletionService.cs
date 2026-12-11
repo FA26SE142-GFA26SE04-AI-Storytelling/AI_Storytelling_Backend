@@ -248,6 +248,7 @@ public class AccountDeletionService : IAccountDeletionService
         user.PasswordHash = _passwordHasher.HashPassword(Guid.NewGuid().ToString("N"));
         user.ResetTokenHash = null;
         user.ResetTokenExpiresAt = null;
+        user.ResetFailedAttempts = 0;
         user.RefreshTokenHash = null;
         user.RefreshTokenExpiresAt = null;
         user.EmailVerificationTokenHash = null;

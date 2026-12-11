@@ -46,16 +46,16 @@ public sealed partial class AIStoryInputServiceTests
         var error = await Assert.ThrowsAsync<BadRequestException>(() =>
             ParentService(CreateEligibleUnitOfWork()).SubmitAsync(1, With(ValidRequest(), characterMode: "specified", characters: characters)));
 
-        Assert.Equal("Danh sách nhân vật tối đa 10 mục và mỗi mục tối đa 100 ký tự.", error.Message);
+        Assert.Equal("Tối đa 10 nhân vật, mỗi nhân vật tối đa 500 ký tự.", error.Message);
     }
 
     [Fact]
-    public async Task SubmitAsync_CharacterLongerThan100_ThrowsBadRequest()
+    public async Task SubmitAsync_CharacterLongerThan500_ThrowsBadRequest()
     {
         var error = await Assert.ThrowsAsync<BadRequestException>(() =>
-            ParentService(CreateEligibleUnitOfWork()).SubmitAsync(1, With(ValidRequest(), characterMode: "specified", characters: [new string('a', 101)])));
+            ParentService(CreateEligibleUnitOfWork()).SubmitAsync(1, With(ValidRequest(), characterMode: "specified", characters: [new string('a', 501)])));
 
-        Assert.Equal("Danh sách nhân vật tối đa 10 mục và mỗi mục tối đa 100 ký tự.", error.Message);
+        Assert.Equal("Tối đa 10 nhân vật, mỗi nhân vật tối đa 500 ký tự.", error.Message);
     }
 
     [Fact]

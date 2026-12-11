@@ -93,10 +93,20 @@ public sealed record StorytellingPackageDto(
     bool CanConfirm,
     IReadOnlyList<StorytellingPackageItemDto> Items,
     IReadOnlyList<StorytellingFactDto>? Facts = null,
-    IReadOnlyList<StorytellingEvidenceSegmentDto>? Segments = null);
+    IReadOnlyList<StorytellingEvidenceSegmentDto>? Segments = null,
+    bool HasLiveVersion = false);
 
 public sealed record UpdateStorytellingItemRequest(
-    [Required, StringLength(300, MinimumLength = 1)] string Text);
+    [Required, StringLength(300, MinimumLength = 1)] string Text,
+    IReadOnlyList<string>? MatchPhrases = null);
+
+public sealed record AddStorytellingQuestionRequest(
+    [Range(1, int.MaxValue)] int SceneId,
+    [Required, MinLength(1)] IReadOnlyList<string> Phrases,
+    [Required, StringLength(300, MinimumLength = 1)] string Answer);
+
+/// <summary>Số lần bé hỏi mà chưa có lời đáp, theo cảnh và loại câu hỏi (WHO, WHERE, WHY…).</summary>
+public sealed record StorytellingUnansweredDto(int SceneId, int SceneIndex, string QuestionKind, int Count);
 
 public sealed record UpsertStorytellingFactRequest(
     [Required, StringLength(32, MinimumLength = 1)] string Category,
@@ -144,6 +154,7 @@ public sealed record StorytellingPackageItemState(
     IReadOnlyList<string>? MatchPhrases = null,
     string? Origin = null);
 
+/// <param name="Approved">Bản đã xác nhận mà bé vẫn dùng trong lúc người tạo mở lại gói để bổ sung; null khi không có.</param>
 public sealed record StorytellingPackageState(
     int SchemaVersion,
     int StoryId,
@@ -153,4 +164,5 @@ public sealed record StorytellingPackageState(
     int? ConfirmedByUserId,
     DateTime? ConfirmedAt,
     List<StorytellingPackageItemState> Items,
-    List<StorytellingFactState>? Facts = null);
+    List<StorytellingFactState>? Facts = null,
+    StorytellingPackageState? Approved = null);

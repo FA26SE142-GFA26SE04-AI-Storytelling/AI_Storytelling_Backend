@@ -1118,7 +1118,35 @@
   "LearningProfileController.SetLearningProfile#PUT {childProfileId:int}": [
     "User"
   ],
+  "MediaGenerationController.AddStorytellingFact#POST storytelling/facts": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.AddStorytellingQuestion#POST storytelling/questions": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.ApproveStorytellingFact#POST storytelling/facts/{factId}/approve": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.Confirm#POST confirm": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.ConfirmStorytellingPackage#POST storytelling/confirm": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.DeleteStorytellingFact#DELETE storytelling/facts/{factId}": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.DeleteStorytellingItem#DELETE storytelling/items/{itemId}": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.GenerateStorytellingPackage#POST storytelling/generate": [
     "ContentCreator",
     "User"
   ],
@@ -1127,6 +1155,14 @@
     "User"
   ],
   "MediaGenerationController.GetProgress#GET progress": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.GetStorytellingPackage#GET storytelling": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.GetUnansweredStorytellingQuestions#GET storytelling/unanswered": [
     "ContentCreator",
     "User"
   ],
@@ -1142,7 +1178,31 @@
     "ContentCreator",
     "User"
   ],
+  "MediaGenerationController.RegenerateStorytellingItem#POST storytelling/items/{itemId}/regenerate": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.ReopenStorytellingPackage#POST storytelling/reopen": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.Retry#POST retry": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.SuggestStorytellingFacts#POST storytelling/facts/suggest": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.SuggestStorytellingQuestions#POST storytelling/questions/suggest": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.UpdateStorytellingFact#PUT storytelling/facts/{factId}": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.UpdateStorytellingItem#PUT storytelling/items/{itemId}": [
     "ContentCreator",
     "User"
   ],

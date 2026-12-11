@@ -1023,7 +1023,7 @@ public sealed partial class MediaGenerationServiceTests
         var package = await service.GenerateAsync(1, 1);
 
         var items = package.Items;
-        Assert.Equal(27, items.Count);
+        Assert.Equal(28, items.Count);
         Assert.All(items, item => Assert.Equal("Ready", item.AudioStatus));
         var distinctTexts = items.Select(x => x.Text).Distinct(StringComparer.Ordinal).Count();
         Assert.True(distinctTexts < items.Count);
@@ -1083,7 +1083,7 @@ public sealed partial class MediaGenerationServiceTests
         var package = await service.GenerateAsync(1, 1);
 
         Assert.Equal(3, tts.MaxInFlight);
-        Assert.Equal(13, tts.Calls);
+        Assert.Equal(14, tts.Calls);
         var expectedOrder = Enumerable.Range(0, texts.Length).SelectMany(i =>
             StorytellingAudioCatalog.BuildPartsForScene(
                     store.Items<StoryScene>().Single(s => s.SceneIndex == i),
@@ -1118,7 +1118,66 @@ public sealed partial class MediaGenerationServiceTests
         [new AuthoredQuestion(["Cáo Nhỏ đi tìm ai?"], "Cáo Nhỏ đi tìm bác Cú Mèo trong khu rừng đêm.")],
         [new AuthoredCharacter(character, [], $"{character} là bạn nhỏ trong rừng.")]);
 
-    private static StorytellingPackageService FoxPackageService(IStorytellingResponseAuthor? author, bool aiEnabled)
+    /// <summary>Truyện Creator đã duyệt và đang công khai: phiên bản đã nộp duyệt nhưng chưa có gói hội thoại.</summary>
+    private static void Publish(StoryReviewServiceTests.FakeUnitOfWork store)
+    {
+        store.Items<UserAccount>().Single(user => user.Id == 1).Role = UserRole.ContentCreator;
+        var story = store.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        story.Status = StoryStatus.Ready;
+        story.IsPublished = true;
+        store.Items<StoryVersion>().Single().Moderation.ReviewStatus = VersionReviewStatus.Approved;
+        store.Seed(new ModerationItem
+        {
+            Id = 900, StoryId = 1, StoryVersionId = 10, ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.Approved
+        });
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_PublishedCreatorStory_CanStillBeReviewedAndConfirmedOnce()
+    {
+        var service = FoxPackageService(null, aiEnabled: false, Publish);
+
+        var draft = await service.GenerateAsync(1, 1);
+        var confirmed = await service.ConfirmAsync(1, 1, new(10, draft.PackageRevision));
+
+        Assert.True(confirmed.IsConfirmed);
+        var locked = await Assert.ThrowsAsync<ConflictException>(() => service.GenerateAsync(1, 1));
+        Assert.Equal("STORYTELLING_PACKAGE_ALREADY_CONFIRMED", locked.Message);
+    }
+
+    [Theory]
+    [InlineData("trash", "STORY_IN_TRASH")]
+    [InlineData("rejected", "CREATOR_PUBLICATION_LOCKED")]
+    [InlineData("removed", "STORY_REMOVED_AND_LOCKED")]
+    [InlineData("removal-open", "CREATOR_PUBLICATION_LOCKED")]
+    [InlineData("review-open", "CREATOR_PUBLICATION_LOCKED")]
+    public async Task StorytellingPackage_StoryHeldByModeration_StaysLocked(string state, string error)
+    {
+        var service = FoxPackageService(null, aiEnabled: false, store =>
+        {
+            Publish(store);
+            var story = store.Items<Story>().Single();
+            if (state == "trash") story.TrashedAt = DateTime.UtcNow;
+            if (state == "rejected") story.Status = StoryStatus.Rejected;
+            if (state == "removed") story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+            if (state.EndsWith("-open", StringComparison.Ordinal))
+                store.Seed(new ModerationItem
+                {
+                    Id = 901, StoryId = 1, StoryVersionId = 10, Status = ModerationItemStatus.Pending,
+                    ItemType = state == "removal-open" ? ModerationItemType.PublicStoryRemoval : ModerationItemType.PublicStoryReview
+                });
+        });
+
+        var locked = await Assert.ThrowsAsync<ConflictException>(() => service.GenerateAsync(1, 1));
+
+        Assert.Equal(error, locked.Message);
+    }
+
+    private static StorytellingPackageService FoxPackageService(
+        IStorytellingResponseAuthor? author, bool aiEnabled, Action<StoryReviewServiceTests.FakeUnitOfWork>? arrange = null)
     {
         var store = Seed();
         store.Items<Story>().Single().Status = StoryStatus.MediaReview;
@@ -1127,6 +1186,7 @@ public sealed partial class MediaGenerationServiceTests
             store.Seed(new StoryScene { Id = 300 + i, StoryVersionId = 10, SceneIndex = i, SceneText = FoxSceneTexts[i] });
             store.Seed(new StorySegment { Id = 400 + i, StorySceneId = 300 + i, SegmentOrder = 0, TextContent = FoxSceneTexts[i] });
         }
+        arrange?.Invoke(store);
 
         return new StorytellingPackageService(store, new RecordingTtsProvider(), new PassingAudioQualityGate(),
             new MediaGenerationOptions
@@ -1144,7 +1204,7 @@ public sealed partial class MediaGenerationServiceTests
         var package = await FoxPackageService(author, aiEnabled: false).GenerateAsync(1, 1);
 
         Assert.Empty(author.Briefs);
-        Assert.Equal(27, package.Items.Count);
+        Assert.Equal(28, package.Items.Count);
         Assert.All(package.Items, item => Assert.Equal(StorytellingAudioCatalog.OriginTemplate, item.Origin));
     }
 
@@ -1237,6 +1297,178 @@ public sealed partial class MediaGenerationServiceTests
         Assert.True(confirmed.IsConfirmed);
     }
 
+    private static async Task<(StorytellingPackageService Service, StorytellingPackageDto Confirmed)> ConfirmedFoxPackage(
+        Func<StorytellingSceneBrief, AuthoredSceneResponses?>? author = null, Action<StoryReviewServiceTests.FakeUnitOfWork>? arrange = null)
+    {
+        var service = FoxPackageService(
+            new StubResponseAuthor(author ?? (brief => brief.SceneIndex == 0 ? FoxAuthored() : null)), aiEnabled: true, arrange);
+        var draft = await service.GenerateAsync(1, 1);
+        return (service, await service.ConfirmAsync(1, 1, new(10, draft.PackageRevision)));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_Reopen_LetsTheAuthorEditWhileChildrenKeepTheConfirmedVersion()
+    {
+        var (service, confirmed) = await ConfirmedFoxPackage(arrange: Publish);
+
+        var reopened = await service.ReopenAsync(1, 1);
+        Assert.False(reopened.IsConfirmed);
+        Assert.True(reopened.HasLiveVersion);
+        Assert.Equal(confirmed.PackageRevision + 1, reopened.PackageRevision);
+
+        await service.UpdateItemAsync(1, 1, "s0-qa1", new("Cáo Nhỏ đi tìm bác Cú Mèo đó em."));
+        await service.DeleteItemAsync(1, 1, "s0-char1");
+        var fact = await service.AddFactAsync(1, 1, new("Event", "Đèn tắt", "Chiếc đèn đom đóm bỗng tắt sáng.", ["đèn"], [400]));
+        await service.DeleteFactAsync(1, 1, fact.Facts![0].FactId);
+        var served = await service.LoadApprovedForVersionAsync(1, 10);
+        Assert.Equal(confirmed.PackageRevision, served!.PackageRevision);
+        Assert.Equal("Cáo Nhỏ đi tìm bác Cú Mèo trong khu rừng đêm.", served.Items.Single(i => i.ItemId == "s0-qa1").Text);
+        Assert.Contains(served.Items, i => i.ItemId == "s0-char1");
+
+        var ready = await service.RegenerateItemAsync(1, 1, "s0-qa1");
+        var again = await service.ConfirmAsync(1, 1, new(10, ready.PackageRevision));
+        Assert.False(again.HasLiveVersion);
+        served = await service.LoadApprovedForVersionAsync(1, 10);
+        Assert.Equal(again.PackageRevision, served!.PackageRevision);
+        Assert.Null(served.Approved);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_RewriteAfterReopen_StillServesTheConfirmedVersion()
+    {
+        var (service, confirmed) = await ConfirmedFoxPackage();
+        await service.ReopenAsync(1, 1);
+
+        var rewritten = await service.GenerateAsync(1, 1);
+
+        Assert.True(rewritten.HasLiveVersion);
+        Assert.Equal(confirmed.PackageRevision, (await service.LoadApprovedForVersionAsync(1, 10))!.PackageRevision);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_Reopen_NeedsAConfirmedPackage()
+    {
+        var service = FoxPackageService(null, aiEnabled: false);
+        Assert.Equal("STORYTELLING_PACKAGE_MISSING", (await Assert.ThrowsAsync<ConflictException>(() => service.ReopenAsync(1, 1))).Message);
+        await service.GenerateAsync(1, 1);
+        Assert.Equal("STORYTELLING_PACKAGE_NOT_CONFIRMED", (await Assert.ThrowsAsync<ConflictException>(() => service.ReopenAsync(1, 1))).Message);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AddQuestion_AppendsAVoicedItemNextToTheSceneQuestions()
+    {
+        var (service, _) = await ConfirmedFoxPackage();
+        var reopened = await service.ReopenAsync(1, 1);
+
+        var added = await service.AddQuestionAsync(1, 1,
+            new(300, ["Chiếc đèn đom đóm bị làm sao?", " Chiếc đèn đom đóm bị làm sao? "], "Chiếc đèn đom đóm bỗng tắt sáng đó em."));
+
+        Assert.Equal(reopened.Items.Count + 1, added.Items.Count);
+        var item = Assert.Single(added.Items, i => i.ItemId == "s0-qa2");
+        Assert.Equal(("Ready", StorytellingAudioCatalog.OriginManual, 300), (item.AudioStatus, item.Origin, item.SceneId));
+        Assert.Equal(["Chiếc đèn đom đóm bị làm sao?"], item.MatchPhrases);
+        Assert.Equal("s0-qa1", added.Items[added.Items.ToList().IndexOf(item) - 1].ItemId);
+        Assert.True((await service.ConfirmAsync(1, 1, new(10, added.PackageRevision))).IsConfirmed);
+    }
+
+    [Theory]
+    [InlineData(300, "Vì sao?", "Vì đêm tối lắm em.")]
+    [InlineData(300, "Cáo Nhỏ đang đi tìm ai?", "Bác Cú Mèo.")]
+    [InlineData(999, "Chiếc đèn đom đóm bị làm sao?", "Đèn tắt rồi.")]
+    public async Task StorytellingPackage_AddQuestion_RejectsWhatTheStorytellerCouldNeverMatch(int sceneId, string phrase, string answer)
+    {
+        var (service, _) = await ConfirmedFoxPackage();
+        await service.ReopenAsync(1, 1);
+
+        await Assert.ThrowsAnyAsync<AppException>(() => service.AddQuestionAsync(1, 1, new(sceneId, [phrase], answer)));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_AddQuestion_IsLockedWhileConfirmed()
+    {
+        var (service, _) = await ConfirmedFoxPackage();
+        var locked = await Assert.ThrowsAsync<ConflictException>(() => service.AddQuestionAsync(1, 1,
+            new(300, ["Chiếc đèn đom đóm bị làm sao?"], "Chiếc đèn tắt sáng.")));
+        Assert.Equal("STORYTELLING_PACKAGE_ALREADY_CONFIRMED", locked.Message);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_UpdateItem_ChangesHowTheChildMayAsk_WithoutLosingTheVoice()
+    {
+        var service = FoxPackageService(new StubResponseAuthor(brief => brief.SceneIndex == 0 ? FoxAuthored() : null), aiEnabled: true);
+        var draft = await service.GenerateAsync(1, 1);
+        var text = draft.Items.Single(i => i.ItemId == "s0-qa1").Text;
+
+        var updated = await service.UpdateItemAsync(1, 1, "s0-qa1", new(text, ["Cáo Nhỏ đi tìm ai?", "Cáo Nhỏ tìm người nào thế?"]));
+
+        var item = updated.Items.Single(i => i.ItemId == "s0-qa1");
+        Assert.Equal(2, item.MatchPhrases!.Count);
+        Assert.Equal("Ready", item.AudioStatus);
+        await Assert.ThrowsAsync<BadRequestException>(() => service.UpdateItemAsync(1, 1, "s0-recap", new("Tóm tắt.", ["Cáo Nhỏ đi đâu?"])));
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_SuggestQuestions_KeepsEditedItemsAndAddsOnlyNewOnes()
+    {
+        var briefs = new List<StorytellingSceneBrief>();
+        var (service, _) = await ConfirmedFoxPackage(brief =>
+        {
+            lock (briefs) briefs.Add(brief);
+            if (brief.SceneIndex != 0) return null;
+            return brief.ExistingQuestions is null ? FoxAuthored() : FoxAuthored() with
+            {
+                Questions =
+                [
+                    new AuthoredQuestion(["Cáo Nhỏ đang đi tìm ai?"], "Cáo Nhỏ đi tìm bác Cú Mèo."),
+                    new AuthoredQuestion(["Cáo Nhỏ đi cùng với ai?"], "Cáo Nhỏ đi cùng Sóc Đuôi Xù.")
+                ]
+            };
+        });
+        await service.ReopenAsync(1, 1);
+        var edited = await service.UpdateItemAsync(1, 1, "s0-recap", new("Câu tóm tắt tôi tự sửa."));
+
+        var suggested = await service.SuggestQuestionsAsync(1, 1);
+
+        Assert.Equal("Câu tóm tắt tôi tự sửa.", suggested.Items.Single(i => i.ItemId == "s0-recap").Text);
+        Assert.Equal(edited.Items.Count + 1, suggested.Items.Count);
+        Assert.Equal(["Cáo Nhỏ đi cùng với ai?"], suggested.Items.Single(i => i.ItemId == "s0-qa2").MatchPhrases);
+        Assert.Contains(briefs, b => b.ExistingQuestions?.Contains("Cáo Nhỏ đi tìm ai?") == true);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_SuggestQuestions_SaysSoWhenTheAuthorIsOff()
+    {
+        var service = FoxPackageService(null, aiEnabled: false);
+        await service.GenerateAsync(1, 1);
+        Assert.Equal("STORYTELLING_QUESTION_SUGGESTION_UNAVAILABLE",
+            (await Assert.ThrowsAsync<ConflictException>(() => service.SuggestQuestionsAsync(1, 1))).Message);
+    }
+
+    [Fact]
+    public async Task StorytellingPackage_UnansweredQuestions_CountsKindsPerScene_OfThisStoryOnly()
+    {
+        static TelemetryLog Turn(int id, int storyId, int sceneId, string? kind, int daysAgo = 1) => new()
+        {
+            Id = id, EventType = TelemetryEventType.StorytellingTurn, OccurredAt = DateTime.UtcNow.AddDays(-daysAgo),
+            ReadingSession = new ReadingSession { Id = id, StoryId = storyId },
+            EventPayload = System.Text.Json.JsonSerializer.Serialize(new { sceneId, unansweredKind = kind })
+        };
+        var service = FoxPackageService(null, aiEnabled: false, store =>
+        {
+            store.Seed(Turn(1, 1, 301, "WHERE"));
+            store.Seed(Turn(2, 1, 301, "WHERE"));
+            store.Seed(Turn(3, 1, 300, "COLOR"));
+            store.Seed(Turn(4, 1, 300, null));
+            store.Seed(Turn(5, 2, 300, "WHO"));
+            store.Seed(Turn(6, 1, 777, "WHO"));
+            store.Seed(Turn(7, 1, 300, "WHO", daysAgo: 400));
+        });
+
+        var report = await service.GetUnansweredAsync(1, 1);
+
+        Assert.Equal([new(301, 1, "WHERE", 2), new(300, 0, "COLOR", 1)], report);
+    }
+
     private static (StorytellingPackageService Service, StoryReviewServiceTests.FakeUnitOfWork Store) StorytellingPackageForOneScene()
     {
         var store = Seed();
@@ -1320,6 +1552,18 @@ public sealed partial class MediaGenerationServiceTests
         await Assert.ThrowsAsync<NotFoundException>(() =>
             service.UpdateItemAsync(1, 1, "st:missing", new("Lời hợp lệ.")));
     }
+
+    [Fact]
+    public async Task StorytellingPackage_EditedText_PassesTheSameSafetyCheckAsNewText()
+    {
+        var (service, _) = StorytellingPackageForOneScene();
+        var draft = await service.GenerateAsync(1, 1);
+        Assert.Null(StorytellingResponseValidator.CleanText(UnsafeAnswer));
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            service.UpdateItemAsync(1, 1, draft.Items[0].ItemId, new(UnsafeAnswer)));
+    }
+
+    private const string UnsafeAnswer = "Pin Vuông làm đồng hồ, liên hệ lienhe@example.com.";
 
     [Fact]
     public async Task StorytellingPackage_SceneTextChangedAfterGeneration_IsNotApprovedForChildren()

@@ -169,6 +169,45 @@ public sealed class MediaGenerationController : ControllerBase
         return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.ConfirmAsync(userId, storyId, request, ct)));
     }
 
+    /// <summary>Mở lại gói đã xác nhận để bổ sung; bé vẫn dùng bản cũ tới khi xác nhận bản mới.</summary>
+    [HttpPost("storytelling/reopen")]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> ReopenStorytellingPackage(int storyId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.ReopenAsync(userId, storyId, ct)));
+    }
+
+    /// <summary>Thêm một câu hỏi–đáp do người tạo tự viết và tạo giọng đọc cho câu đó.</summary>
+    [HttpPost("storytelling/questions")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> AddStorytellingQuestion(
+        int storyId, AddStorytellingQuestionRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.AddQuestionAsync(userId, storyId, request, ct)));
+    }
+
+    [HttpPost("storytelling/questions/suggest")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> SuggestStorytellingQuestions(int storyId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.SuggestQuestionsAsync(userId, storyId, ct)));
+    }
+
+    /// <summary>Số câu bé hỏi chưa có lời đáp, theo cảnh và loại câu hỏi; không có lời bé.</summary>
+    [HttpGet("storytelling/unanswered")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<StorytellingUnansweredDto>>>> GetUnansweredStorytellingQuestions(
+        int storyId, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<IReadOnlyList<StorytellingUnansweredDto>>.Ok(await _storytelling.GetUnansweredAsync(userId, storyId, ct)));
+    }
+
     [HttpPost("storytelling/facts/suggest")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<StorytellingPackageDto>>> SuggestStorytellingFacts(

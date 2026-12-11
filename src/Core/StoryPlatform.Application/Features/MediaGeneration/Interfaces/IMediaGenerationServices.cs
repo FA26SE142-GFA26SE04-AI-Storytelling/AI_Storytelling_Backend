@@ -51,7 +51,8 @@ public interface INarrationDirector
 }
 
 /// <summary>Phần truyện đưa cho tác giả AI: cảnh hiện tại và các cảnh trước nó (không bao giờ có cảnh sau).</summary>
-public sealed record StorytellingSceneBrief(int SceneIndex, string SceneText, IReadOnlyList<string> PriorScenesText, bool HasProactiveCue, string SceneTextBeforeInvite = "");
+public sealed record StorytellingSceneBrief(int SceneIndex, string SceneText, IReadOnlyList<string> PriorScenesText, bool HasProactiveCue, string SceneTextBeforeInvite = "",
+    IReadOnlyList<string>? ExistingQuestions = null);
 public sealed record AuthoredQuestion(IReadOnlyList<string> Phrasings, string Answer);
 public sealed record AuthoredCharacter(string Name, IReadOnlyList<string> Aliases, string Intro);
 public sealed record AuthoredSceneResponses(string? Invite, string? Recap, string? Explain,

@@ -115,7 +115,10 @@ public sealed class GeminiStorytellingResponseAuthor : IStorytellingResponseAuth
                 : "- invite: null.")
             .AppendLine("- recap: tóm tắt CURRENT SCENE trong 1–2 câu.")
             .AppendLine("- explain: giải thích điều quan trọng nhất ở CURRENT SCENE cho trẻ hiểu.")
-            .AppendLine("- questions: 2–3 câu trẻ có thể hỏi về CURRENT SCENE, mỗi câu 2–4 cách hỏi tự nhiên của trẻ, kèm câu trả lời ngắn.")
+            .AppendLine("- questions: 6–8 câu KHÁC NHAU trẻ có thể hỏi về CURRENT SCENE, trải đều các loại có trong cảnh: ai, ở đâu, khi nào, màu gì,")
+            .AppendLine("  trông thế nào, có mấy, làm gì, vì sao, cảm thấy thế nào, chuyện gì vừa xảy ra. Cảnh không nói tới loại nào thì bỏ, không đoán.")
+            .AppendLine("  Mỗi câu 3–5 cách hỏi tự nhiên của trẻ, cách nào cũng nêu rõ tên nhân vật hoặc đồ vật, kèm câu trả lời ngắn.")
+            .AppendLine("  Không thêm lời gọi hay từ đệm vào cách hỏi (\"cô ơi\", \"bác ơi\", \"thế cô\", \"vậy ạ\").")
             .AppendLine("- newCharacters: chỉ nhân vật xuất hiện LẦN ĐẦU ở CURRENT SCENE (không có trong PRIOR SCENES), tên viết đúng như")
             .AppendLine("  trong truyện, aliases là cách gọi khác có trong truyện, intro là một câu giới thiệu nhân vật.")
             .AppendLine("Return ONLY a JSON object {\"invite\":string|null,\"recap\":string,\"explain\":string," +
@@ -129,6 +132,12 @@ public sealed class GeminiStorytellingResponseAuthor : IStorytellingResponseAuth
             .AppendLine(string.IsNullOrWhiteSpace(brief.SceneTextBeforeInvite)
                 ? "(không có)"
                 : brief.SceneTextBeforeInvite.ReplaceLineEndings(" ").Trim());
+        if (brief.ExistingQuestions is { Count: > 0 } existing)
+        {
+            builder.AppendLine("EXISTING QUESTIONS (đã có, hãy soạn câu hỏi về điều khác):");
+            foreach (var question in existing) builder.AppendLine(question.ReplaceLineEndings(" ").Trim());
+        }
+
         return builder.AppendLine("CURRENT SCENE:").Append(brief.SceneText.Trim()).ToString();
     }
 

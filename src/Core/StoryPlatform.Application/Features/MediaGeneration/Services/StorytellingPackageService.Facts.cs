@@ -97,7 +97,8 @@ public sealed partial class StorytellingPackageService
             ConfirmedByUserId: null,
             ConfirmedAt: null,
             existing?.Items ?? [],
-            kept);
+            kept,
+            existing?.Approved);
 
         await SaveStateAsync(userId, story.Id, version.Id, op, nextState, ct);
         return await ToDtoAsync(nextState, scenes, ct, orderedSegments);
@@ -153,7 +154,8 @@ public sealed partial class StorytellingPackageService
             ConfirmedByUserId: null,
             ConfirmedAt: null,
             existing?.Items ?? [],
-            facts);
+            facts,
+            existing?.Approved);
 
         await SaveStateAsync(userId, story.Id, version.Id, op, nextState, ct);
         return await ToDtoAsync(nextState, scenes, ct, segments);

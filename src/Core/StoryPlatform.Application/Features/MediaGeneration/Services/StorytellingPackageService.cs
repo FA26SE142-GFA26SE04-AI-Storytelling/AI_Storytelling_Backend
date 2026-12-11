@@ -38,6 +38,7 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
     private readonly IStorytellingResponseAuthor? _responseAuthor;
     private readonly IStorytellingFactAuthor? _factAuthor;
     private const int MaxConcurrentAuthorCalls = 4;
+    private const int MaxConcurrentSignatures = 12;
     private static readonly TimeSpan AuthorBudgetPerScene = TimeSpan.FromSeconds(45);
 
     public StorytellingPackageService(
@@ -237,7 +238,8 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
             ConfirmedByUserId: null,
             ConfirmedAt: null,
             items,
-            existing?.Facts);
+            existing?.Facts,
+            existing?.Approved);
 
         await SaveStateAsync(userId, story.Id, version.Id, op, nextState, ct);
         return await ToDtoAsync(nextState, scenes, ct);
@@ -246,9 +248,8 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
     public async Task<StorytellingPackageDto> UpdateItemAsync(
         int userId, int storyId, string itemId, UpdateStorytellingItemRequest request, CancellationToken ct = default)
     {
-        var trimmed = request.Text.Trim();
-        if (trimmed.Length is < 1 or > 300)
-            throw new BadRequestException("Nội dung phản hồi cần từ 1 đến 300 ký tự.");
+        var trimmed = StorytellingResponseValidator.CleanText(request.Text)
+                      ?? throw new BadRequestException("Nội dung phản hồi cần từ 1 đến 300 ký tự và phù hợp với trẻ.");
 
         var (story, version) = await LoadAuthorizedStoryAndVersionAsync(userId, storyId, forMutation: true, ct);
         await EnsureEditableStatusAsync(story, ct);
@@ -267,9 +268,12 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
         if (idx < 0) throw new NotFoundException("Mục hội thoại", itemId);
 
         var current = state.Items[idx];
+        if (request.MatchPhrases is not null && !StorytellingAudioCatalog.IsQuestionPart(current.PartKey))
+            throw new BadRequestException("Chỉ câu hỏi–đáp mới có cách hỏi để sửa.");
+        var phrased = request.MatchPhrases is null ? current : current with { MatchPhrases = ValidatePhrases(request.MatchPhrases) };
         var updated = string.Equals(current.Text, trimmed, StringComparison.Ordinal)
-            ? current
-            : current with
+            ? phrased
+            : phrased with
             {
                 Text = trimmed,
                 AudioStatus = "Stale",
@@ -334,7 +338,8 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
     /// Nhân vật trùng tên với cảnh trước bị bỏ để mỗi nhân vật chỉ giới thiệu một lần.
     /// </summary>
     private async Task<Dictionary<int, AuthoredSceneResponses>> AuthorScenesAsync(
-        IReadOnlyList<StoryScene> scenes, IReadOnlyDictionary<int, bool> hasLearningByScene, CancellationToken ct)
+        IReadOnlyList<StoryScene> scenes, IReadOnlyDictionary<int, bool> hasLearningByScene, CancellationToken ct,
+        IReadOnlyDictionary<int, IReadOnlyList<string>>? existingQuestions = null)
     {
         var result = new Dictionary<int, AuthoredSceneResponses>();
         if (!_options.EnableAiStorytellingResponses || _responseAuthor is null) return result;
@@ -353,7 +358,8 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
                 budget.CancelAfter(AuthorBudgetPerScene);
                 var textBeforeInvite = StorytellingAudioCatalog.TextBeforeInvite(scene.SceneText);
                 var raw = await _responseAuthor.AuthorAsync(
-                    new StorytellingSceneBrief(scene.SceneIndex, scene.SceneText, prior, hasProactiveCue, textBeforeInvite),
+                    new StorytellingSceneBrief(scene.SceneIndex, scene.SceneText, prior, hasProactiveCue, textBeforeInvite,
+                        existingQuestions?.GetValueOrDefault(scene.Id)),
                     budget.Token);
                 return (Scene: scene, Authored: raw is null
                     ? null
@@ -467,6 +473,7 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
         {
             IsConfirmed = true,
             ConfirmedByUserId = userId,
+            Approved = null,
             ConfirmedAt = _clock.GetUtcNow().UtcDateTime
         };
 
@@ -479,6 +486,7 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
     {
         var op = await FindOperationAsync(storyId, storyVersionId, ct);
         var state = TryDeserialize(op?.OperationResponseJson);
+        if (state is { IsConfirmed: false, Approved: { } live }) state = live;
         if (state is not { IsConfirmed: true } || state.StoryId != storyId || state.StoryVersionId != storyVersionId)
             return null;
 
@@ -508,7 +516,9 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
         {
             if (!_options.EnableStorytellingAudio)
                 throw new ConflictException("STORYTELLING_AUDIO_UNAVAILABLE");
-            await CreatorPublicationGuard.EnsureWritableAsync(_unitOfWork, storyId, null, ct);
+            // Gói hội thoại nằm ngoài nội dung đã nộp duyệt: truyện đã công khai vẫn cần tác giả nghe và xác nhận thì bé mới dùng được.
+            await CreatorPublicationGuard.EnsureWritableAsync(_unitOfWork, storyId, null, ct,
+                allowSubmittedVersion: true, allowPublished: true);
         }
 
         var version = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
@@ -654,18 +664,12 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
         var sceneIndexById = scenes.ToDictionary(s => s.Id, s => s.SceneIndex);
         var hashBySceneId = scenes.ToDictionary(s => s.Id, s => StorytellingAudioCatalog.ComputeSourceTextHash(s.SceneText));
         var hashBySegmentId = segments.ToDictionary(s => s.Id, s => StorytellingAudioCatalog.ComputeSourceTextHash(s.TextContent));
+        var signedUrls = await SignAudioAsync(state.Items, ct);
         var dtoItems = new List<StorytellingPackageItemDto>(state.Items.Count);
         foreach (var item in state.Items)
         {
             var sourceMatches = hashBySceneId.TryGetValue(item.SceneId, out var expectedHash)
                                 && string.Equals(item.SourceTextHash, expectedHash, StringComparison.Ordinal);
-            string? signedUrl = null;
-            if (item.AudioStatus == "Ready" && !string.IsNullOrWhiteSpace(item.AudioStoragePath))
-            {
-                signedUrl = await _mediaStorage.TryGetSignedUrlAsync(
-                    item.AudioStoragePath, TimeSpan.FromMinutes(10), _logger, ct);
-            }
-
             dtoItems.Add(new StorytellingPackageItemDto(
                 item.ItemId,
                 item.SceneId,
@@ -678,7 +682,7 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
                 item.TriggerRatio,
                 item.TimeoutMs,
                 item.AudioStatus,
-                signedUrl,
+                item is { AudioStatus: "Ready", AudioStoragePath: { } path } ? signedUrls.GetValueOrDefault(path) : null,
                 item.ErrorCode,
                 sourceMatches,
                 item.MatchPhrases,
@@ -718,7 +722,30 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
             canConfirm,
             dtoItems,
             dtoFacts,
-            dtoSegments);
+            dtoSegments,
+            !effectiveConfirmed && IsEffectivelyConfirmed(state.Approved, scenes, segments));
+    }
+
+    /// <summary>Gói dày có hơn trăm câu: ký song song có giới hạn và mỗi file dùng chung chỉ ký một lần.</summary>
+    private async Task<Dictionary<string, string?>> SignAudioAsync(IReadOnlyList<StorytellingPackageItemState> items, CancellationToken ct)
+    {
+        using var gate = new SemaphoreSlim(MaxConcurrentSignatures);
+        var signed = await Task.WhenAll(items
+            .Where(item => item.AudioStatus == "Ready" && !string.IsNullOrWhiteSpace(item.AudioStoragePath))
+            .Select(item => item.AudioStoragePath!).Distinct(StringComparer.Ordinal)
+            .Select(async path =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    return (Path: path, Url: await _mediaStorage.TryGetSignedUrlAsync(path, TimeSpan.FromMinutes(10), _logger, ct));
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }));
+        return signed.ToDictionary(x => x.Path, x => x.Url, StringComparer.Ordinal);
     }
 
     private static bool CanConfirmPackage(

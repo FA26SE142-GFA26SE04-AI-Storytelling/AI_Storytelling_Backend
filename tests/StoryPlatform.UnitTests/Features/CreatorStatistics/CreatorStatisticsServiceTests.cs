@@ -25,6 +25,19 @@ public class CreatorStatisticsServiceTests
         Assert.NotNull(type.GetProperty("ClosedThrough"));
     }
 
+    [Fact]
+    public void RevenueStory_ArchivedReason_SerializesAsEnumName()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var withReason = JsonSerializer.SerializeToElement(
+            new CreatorStoryRevenueDto { ArchivedReason = ArchivedReason.Inappropriate }, options);
+        var withoutReason = JsonSerializer.SerializeToElement(
+            new CreatorStoryRevenueDto { ArchivedReason = null }, options);
+
+        Assert.Equal("Inappropriate", withReason.GetProperty("archivedReason").GetString());
+        Assert.Equal(JsonValueKind.Null, withoutReason.GetProperty("archivedReason").ValueKind);
+    }
+
     private const int CreatorId = 50;
     private const int OtherCreatorId = 51;
     private const int PaidParentId = 1;
@@ -597,6 +610,7 @@ public class CreatorStatisticsServiceTests
         Completed(StoryId, PaidChildId, Morning);
         Completed(SecondStoryId, PaidChildId, Morning);
         var removed = StoryOf(StoryId);
+        removed.Status = StoryStatus.Rejected;
         removed.IsPublished = false;
         removed.ArchivedAt = Morning.AddDays(5);
         removed.ArchivedReason = ArchivedReason.Inappropriate;
@@ -609,10 +623,213 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
+    public async Task ValidRead_StoryUnpublishedForEdit_KeepsReadsBeforeUnpublishedAt()
+    {
+        var story = StoryOf(StoryId);
+        story.IsPublished = false;
+        story.UnpublishedAt = Morning.AddDays(1);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(StoryId, SecondPaidChildId, story.UnpublishedAt.Value.AddMinutes(1));
+
+        Assert.Equal(1, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_StoryRepublishedAfterEdit_KeepsReadsOfThePeriod()
+    {
+        var story = StoryOf(StoryId);
+        story.IsPublished = true;
+        story.UnpublishedAt = null;
+        Completed(StoryId, PaidChildId, Morning);
+
+        Assert.Equal(1, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_UnpublishedWithoutTimestamp_StillDoesNotCount()
+    {
+        StoryOf(StoryId).IsPublished = false;
+        Completed(StoryId, PaidChildId, Morning);
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task ValidRead_UnpublishedForEditThenRemovedForViolation_LosesAllReadsOfThePeriod()
+    {
+        var story = StoryOf(StoryId);
+        story.IsPublished = false;
+        story.Status = StoryStatus.Rejected;
+        story.UnpublishedAt = Morning.AddDays(1);
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+        Completed(StoryId, PaidChildId, Morning);
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task Revenue_StoryRemovedForViolation_ReportsForfeitedReadsAndEstimate()
+    {
+        PaidRevenue(2, 49000, Morning);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(SecondStoryId, SecondPaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+        var row = Assert.Single(result.Stories, item => item.StoryId == StoryId);
+
+        Assert.Equal(1, result.ForfeitedValidReads);
+        Assert.Equal(14700L, result.ForfeitedEarningsVnd);
+        Assert.Equal(1, result.MyValidReads);
+        Assert.Equal(14700L, result.EstimatedEarningsVnd);
+        Assert.Equal(0, row.ValidReads);
+        Assert.Equal(1, row.ForfeitedValidReads);
+        Assert.Equal(14700L, row.ForfeitedEarningsVnd);
+        Assert.Equal(story.ArchivedAt, row.RemovedForViolationAt);
+        Assert.Equal(ArchivedReason.Inappropriate, row.ArchivedReason);
+    }
+
+    [Fact]
+    public async Task Revenue_StoryRemovedAfterThePeriod_HasNoForfeit()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = PeriodEnd.AddDays(10);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(0, result.ForfeitedValidReads);
+        Assert.Equal(0L, result.ForfeitedEarningsVnd);
+        Assert.Equal(1, result.MyValidReads);
+    }
+
+    [Fact]
+    public async Task Revenue_SupervisorPreferenceRemoval_HasNoForfeit()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.SupervisorPreference;
+
+        var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(0, result.ForfeitedValidReads);
+        Assert.Equal(1, result.MyValidReads);
+    }
+
+    [Fact]
+    public async Task ValidRead_RemovedAndLockedAfterThePeriod_KeepsItsValidReads()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = PeriodEnd.AddDays(10);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(1, result.MyValidReads);
+    }
+
+    [Fact]
+    public async Task Revenue_RemovedAndLockedInThePeriod_ReportsForfeit()
+    {
+        PaidRevenue(2, 49000, Morning);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(SecondStoryId, SecondPaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal(1, result.ForfeitedValidReads);
+        Assert.Equal(14700L, result.ForfeitedEarningsVnd);
+        Assert.Equal(1, result.MyValidReads);
+    }
+
+    [Fact]
+    public async Task ValidRead_RejectedWithoutArchive_DoesNotCount()
+    {
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = null;
+        Completed(StoryId, PaidChildId, Morning);
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
+    [Fact]
+    public async Task Revenue_ForfeitInClosedPeriod_UsesThePeriodFundAndTotalReads()
+    {
+        ClosedPeriod(9, PeriodStart, PeriodEnd, 900);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(SecondStoryId, SecondPaidChildId, Morning);
+        var period = _store.Items<CreatorEarningPeriod>().Single();
+        period.CreatorFundVnd = 1800;
+        period.TotalValidReads = 4;
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        var result = await RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc))
+            .GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal((900L, 450L), (result.ClosedEarningsVnd, result.ForfeitedEarningsVnd));
+        Assert.Equal(1, result.ForfeitedValidReads);
+    }
+
+    [Fact]
+    public async Task Revenue_WithStoryId_ForfeitOnlyForThatStory()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(SecondStoryId, SecondPaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        var result = await _sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, SecondStoryId);
+
+        Assert.Equal(0, result.ForfeitedValidReads);
+        Assert.DoesNotContain(result.Stories, row => row.StoryId == StoryId);
+    }
+
+    [Fact]
+    public async Task PeriodEarnings_IgnoresHypotheticalReads()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = Morning.AddDays(5);
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+
+        Assert.Equal(0, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+    }
+
+    [Fact]
     public async Task ValidRead_StoryRemovedAfterThePeriod_KeepsItsValidReads()
     {
         Completed(StoryId, PaidChildId, Morning);
         var removed = StoryOf(StoryId);
+        removed.Status = StoryStatus.Rejected;
         removed.IsPublished = false;
         removed.ArchivedAt = PeriodEnd.AddDays(10);
         removed.ArchivedReason = ArchivedReason.Inappropriate;

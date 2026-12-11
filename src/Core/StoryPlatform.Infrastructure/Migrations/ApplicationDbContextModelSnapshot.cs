@@ -5760,6 +5760,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("TrashedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("UnpublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 

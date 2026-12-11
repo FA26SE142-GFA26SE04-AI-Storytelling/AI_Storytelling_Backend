@@ -410,6 +410,7 @@ public class StoryService : IStoryService
         dto.PublishedAt = story.PublishedAt;
         dto.AuthorUserId = story.AuthorUserId;
         dto.AuthorName = story.Author?.FullName ?? story.Author?.Username;
+        dto.AuthorIsPartner = story.Author?.CreatorTier == CreatorTier.Partner;
         dto.CreatedAt = story.CreatedAt;
         dto.UpdatedAt = story.UpdatedAt;
         return dto;

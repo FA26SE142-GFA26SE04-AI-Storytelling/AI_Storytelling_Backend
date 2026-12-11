@@ -86,6 +86,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<Achievement> Achievements => Set<Achievement>();
     public DbSet<KnowledgeTree> KnowledgeTrees => Set<KnowledgeTree>();
     public DbSet<Badge> Badges => Set<Badge>();
+    public DbSet<BadgeDefinition> BadgeDefinitions => Set<BadgeDefinition>();
     public DbSet<VocabularyNotebookEntry> VocabularyNotebookEntries => Set<VocabularyNotebookEntry>();
 
     // Learning intelligence & governance

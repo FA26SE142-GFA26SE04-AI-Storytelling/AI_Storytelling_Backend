@@ -13,7 +13,7 @@ public sealed class StoryRatingScreeningTests
     [InlineData("   ")]
     public void StarsOnly_IsCleanWithoutComment(string? comment)
     {
-        var result = StoryRatingScreening.Screen(1, comment);
+        var result = StoryRatingScreening.Screen(comment);
 
         Assert.Equal(new StoryRatingScreeningResult(null, false, StoryRatingScreening.Clean), result);
     }
@@ -21,7 +21,7 @@ public sealed class StoryRatingScreeningTests
     [Fact]
     public void CleanText_IsTrimmedAndPublished()
     {
-        var result = StoryRatingScreening.Screen(5, "  Bé rất thích đoạn cá heo gọi bạn  ");
+        var result = StoryRatingScreening.Screen("  Bé rất thích đoạn cá heo gọi bạn  ");
 
         Assert.Equal(new StoryRatingScreeningResult("Bé rất thích đoạn cá heo gọi bạn", false, StoryRatingScreening.Clean), result);
     }
@@ -29,9 +29,9 @@ public sealed class StoryRatingScreeningTests
     [Fact]
     public void PhoneAndEmail_AreMaskedButDoNotHoldTheComment()
     {
-        var result = StoryRatingScreening.Screen(5, "Gọi 0912345678 hoặc mail me@x.com nhé");
+        var result = StoryRatingScreening.Screen("Gọi 0912345678 hoặc mail me@x.com nhé");
 
-        Assert.False(result.NeedsModeration);
+        Assert.False(result.IsBlocked);
         Assert.DoesNotContain("0912345678", result.Comment);
         Assert.DoesNotContain("me@x.com", result.Comment);
         Assert.Contains("[số điện thoại]", result.Comment);
@@ -42,11 +42,11 @@ public sealed class StoryRatingScreeningTests
     [InlineData("Xem thêm ở https://x.io/a")]
     [InlineData("vào www.truyen.vn mà đọc")]
     [InlineData("truyenhay.com có bản hay hơn")]
-    public void Links_WaitForModerator(string comment)
+    public void Links_AreBlocked(string comment)
     {
-        var result = StoryRatingScreening.Screen(5, comment);
+        var result = StoryRatingScreening.Screen(comment);
 
-        Assert.True(result.NeedsModeration);
+        Assert.True(result.IsBlocked);
         Assert.Equal(StoryRatingScreening.Link, result.ReasonCode);
     }
 
@@ -55,38 +55,36 @@ public sealed class StoryRatingScreeningTests
     [InlineData("VCL truyện gì vậy")]
     [InlineData("FUCK")]
     [InlineData("Truyện đéo hay")] // chữ "đéo" ở dạng Unicode tách dấu (NFD)
-    public void BlockedTerms_WaitForModerator_CaseAndUnicodeFormInsensitive(string comment)
+    public void BlockedTerms_AreBlocked_CaseAndUnicodeFormInsensitive(string comment)
     {
-        var result = StoryRatingScreening.Screen(5, comment);
+        var result = StoryRatingScreening.Screen(comment);
 
-        Assert.True(result.NeedsModeration);
+        Assert.True(result.IsBlocked);
         Assert.Equal(StoryRatingScreening.BlockedTerm, result.ReasonCode);
     }
 
     [Fact]
     public void BlockedTerm_InsideAnotherWord_IsNotMatched()
     {
-        var result = StoryRatingScreening.Screen(5, "Bé thích đoạn cuối, admin xem nhé");
+        var result = StoryRatingScreening.Screen("Bé thích đoạn cuối, admin xem nhé");
 
-        Assert.False(result.NeedsModeration);
-    }
-
-    [Theory]
-    [InlineData(1, true)]
-    [InlineData(2, true)]
-    [InlineData(3, false)]
-    public void LowRatingWithText_WaitsForModerator(int rating, bool held)
-    {
-        var result = StoryRatingScreening.Screen(rating, "Kết truyện hơi vội");
-
-        Assert.Equal(held, result.NeedsModeration);
-        Assert.Equal(held ? StoryRatingScreening.LowRatingWithText : StoryRatingScreening.Clean, result.ReasonCode);
+        Assert.False(result.IsBlocked);
     }
 
     [Fact]
-    public void LinkIsReportedBeforeLowRating()
+    public void CriticalTextWithoutLinkOrBlockedTerm_IsClean()
     {
-        Assert.Equal(StoryRatingScreening.Link, StoryRatingScreening.Screen(1, "www.a.vn").ReasonCode);
+        var result = StoryRatingScreening.Screen("Kết truyện hơi vội");
+
+        Assert.False(result.IsBlocked);
+        Assert.Equal(StoryRatingScreening.Clean, result.ReasonCode);
+        Assert.Equal("Kết truyện hơi vội", result.Comment);
+    }
+
+    [Fact]
+    public void ScreeningVersion_IsV2()
+    {
+        Assert.Equal("story-rating-rules-v2", StoryRatingScreening.Version);
     }
 
     [Theory]

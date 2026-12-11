@@ -51,16 +51,6 @@ public class StoryRatingController : BaseApiController
         return HandleResult(result, "Đã xóa đánh giá.");
     }
 
-    /// <summary>Báo cáo một đánh giá đang hiện; mỗi người một lần. Creator chỉ báo cáo đánh giá truyện của mình.</summary>
-    [HasPermission(Permissions.Shared.StoryRatingReport)]
-    [HttpPost("{ratingId:int}/reports")]
-    public async Task<ActionResult<ApiResponse<StoryRatingReportResultDto>>> Report(
-        int ratingId, [FromBody] ReportStoryRatingRequestDto request, CancellationToken cancellationToken)
-    {
-        var result = await _ratingService.ReportAsync(GetCurrentUserId(), ratingId, request, cancellationToken);
-        return HandleResult(result, "Đã gửi báo cáo đánh giá.");
-    }
-
     /// <summary>Creator xem đánh giá đang hiện của truyện mình.</summary>
     [HasPermission(Permissions.Creator.RatingViewOwn)]
     [HttpGet("/api/v1/creator/stories/{storyId:int}/ratings")]

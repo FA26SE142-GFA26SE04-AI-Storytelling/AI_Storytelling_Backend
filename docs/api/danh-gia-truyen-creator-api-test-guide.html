@@ -102,7 +102,7 @@
 <body>
 <header>
   <h1>API và test case — Đánh giá truyện Creator (Task 1 đến 8)</h1>
-  <p class="sub">AI Storytelling Backend · tính năng StoryRating (phụ huynh chấm sao + nhận xét, báo cáo, Moderator kiểm duyệt, điểm trên thư viện) · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
+  <p class="sub">AI Storytelling Backend · tính năng StoryRating (phụ huynh chấm sao + nhận xét đăng ngay, Moderator xem và xóa đánh giá, mục kiểm duyệt cũ, điểm trên thư viện; API báo cáo đã bỏ) · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
 </header>
 
 <div class="layout">
@@ -118,7 +118,7 @@
           <li>Đính kèm <span class="code">Authorization: Bearer {accessToken}</span>. Token trẻ bị mọi API ở trang này từ chối.</li>
           <li>Lỗi nghiệp vụ: <span class="code">{ "success": false, "message": "…", "data": null, "errors": null }</span>. Sai kiểu dữ liệu (ví dụ enum lạ, rating là chữ): 400 <span class="code">"Dữ liệu đầu vào không hợp lệ."</span> kèm <span class="code">errors</span>. Sai vai trò: <b>403 body rỗng</b>; không có token: <b>401</b>.</li>
           <li>Mã lỗi: <b>400</b> sai dữ liệu / sai trạng thái, <b>401</b> chưa đăng nhập, <b>403</b> sai vai trò, chưa đủ điều kiện (RATING_REQUIRES_READING) hoặc không giữ mục, <b>404</b> không có, <b>409</b> đã báo cáo / mục đã có người nhận / claim quá 2 giờ.</li>
-          <li>Enum gửi dạng chuỗi: <span class="code">reason</span> của báo cáo là <span class="code">Offensive</span>, <span class="code">Spam</span>, <span class="code">PersonalInfo</span>, <span class="code">Irrelevant</span>, <span class="code">Other</span>.</li>
+          <li>Báo cáo cũ trong DB (Moderator xem ở chi tiết mục kiểm duyệt cũ) có <span class="code">reason</span> là <span class="code">Offensive</span>, <span class="code">Spam</span>, <span class="code">PersonalInfo</span>, <span class="code">Irrelevant</span>, <span class="code">Other</span>.</li>
         </ul>
       </div>
       <div class="box">
@@ -134,7 +134,7 @@
           <li><b>Lưu ý:</b> test làm đổi dữ liệu. <b>Mỗi Task bắt đầu từ DB vừa nạp seed</b> và chạy các test trong Task theo đúng thứ tự trên trang; kết quả mong đợi tính theo cách chạy đó.</li>
         </ul>
       </div>
-      <div class="note">8 Task theo plan <span class="code">docs/superpowers/plans/2026-11-12-danh-gia-truyen-creator.md</span>: <b>1</b> bảng và migration · <b>2</b> bộ lọc tự động · <b>3</b> phụ huynh xem / tạo / sửa / xóa · <b>4</b> báo cáo + API Creator · <b>5</b> Moderator kiểm duyệt · <b>6</b> điểm trên thư viện · <b>7</b> kịch bản toàn luồng, thông báo, seed · <b>8</b> Swagger và tài liệu. Mục có nhãn SQL là kiểm tra trực tiếp trên database / tài liệu, không gọi API.</div>
+      <div class="note">8 Task theo plan <span class="code">docs/superpowers/plans/2026-11-12-danh-gia-truyen-creator.md</span>, đã cập nhật theo 2 plan ngày 2026-12-11 (<span class="code">2026-12-11-story-rating-publish-immediately.md</span>: đánh giá đăng ngay, link / từ cấm bị từ chối 400, Moderator xem và xóa qua <span class="code">/api/v1/moderation/story-ratings</span>; <span class="code">2026-12-11-remove-story-rating-report.md</span>: bỏ API báo cáo đánh giá). Seed vẫn có rating 2 PendingModeration, mục 30 / 31 và báo cáo 1 từ trước: đó là dữ liệu cũ, Moderator xử lý như bình thường. <b>1</b> bảng và migration · <b>2</b> bộ lọc tự động · <b>3</b> phụ huynh xem / tạo / sửa / xóa · <b>4</b> API Creator (API báo cáo đã bỏ) · <b>5</b> Moderator kiểm duyệt, xem và xóa đánh giá · <b>6</b> điểm trên thư viện · <b>7</b> kịch bản toàn luồng, thông báo, seed · <b>8</b> Swagger và tài liệu. Mục có nhãn SQL là kiểm tra trực tiếp trên database / tài liệu, không gọi API.</div>
       <div class="box" id="vars">
         <h3>Giá trị động (tự thay khi copy)</h3>
         <p class="sub" style="margin:0 0 8px">Giá trị chỉ có sau khi gọi API (id mục vừa tạo…) được viết dạng <span class="code">&lt;TÊN&gt;</span>. Nhập giá trị thật vào ô dưới đây; khung JSON và nút Copy tự thay. Mặc định đúng cho DB vừa nạp seed.</p>
@@ -188,12 +188,12 @@ const STEPS = [
 },
 {
   id: "t2", title: "Task 2 — Bộ lọc tự động nhận xét",
-  desc: "Mọi nhận xét có chữ được lọc bằng quy tắc (không gọi AI, version story-rating-rules-v1). Số điện thoại / email bị che nhưng vẫn hiện. Có link, có từ cấm hoặc ≤ 2 sao kèm chữ thì phải chờ Moderator (PendingModeration), không bị từ chối. Chỉ chấm sao luôn hiện ngay.",
+  desc: "Mọi nhận xét có chữ được lọc bằng quy tắc (không gọi AI, version story-rating-rules-v2 từ 2026-12-11). Số điện thoại / email bị che nhưng vẫn hiện. Có link hoặc từ cấm thì bị từ chối ngay (400, không lưu), phụ huynh sửa rồi gửi lại. Mọi đánh giá hợp lệ đều hiện ngay (Published), kể cả 1–2 sao kèm chữ; không tạo mục kiểm duyệt.",
   flow: [
     "Bắt đầu từ DB vừa seed. Dùng parent_demo1 trên truyện 16 (bé 1 đã đọc truyện 16).",
-    "Trước MỖI test: gọi DELETE /api/v1/StoryRating/story/16/me (bỏ qua 404) để test là đánh giá mới; đánh giá đang chờ khi sửa vẫn bị giữ.",
+    "Trước MỖI test: gọi DELETE /api/v1/StoryRating/story/16/me (bỏ qua 404) để test là đánh giá mới (trừ test ghi KHÔNG xóa trước).",
     "Gọi PUT, đọc data.status và data.comment.",
-    "Muốn xem mã lý do bị giữ: moderator_demo1 lấy mục Pending mới nhất của truyện 16 trong hàng đợi, claim rồi xem chi tiết (API thứ hai của Task này)."
+    "Kết quả 400 thì không có gì được lưu; GET /api/v1/StoryRating/story/16 của parent_demo1 vẫn như trước khi gọi."
   ],
   apis: [
   { m: "PUT", p: "/api/v1/StoryRating/story/{storyId}/me", role: "User (phụ huynh)",
@@ -204,10 +204,10 @@ const STEPS = [
         "2. Che số điện thoại VN (0 / 84 / +84 + 8–10 chữ số, cho phép cách / chấm / gạch) và email → [số điện thoại], [email]. Không giữ lại.",
         "3. Link: http(s)://, www., hoặc tên miền .com .vn .net .org .info .io .me .xyz .link .ly → LINK.",
         "4. Từ cấm (so khớp nguyên từ, không phân biệt hoa thường) → BLOCKED_TERM.",
-        "5. Rating ≤ 2 và có chữ → LOW_RATING_WITH_TEXT.",
-        "Không khớp gì → Published."]],
+        "Số sao không ảnh hưởng bộ lọc (từ rules-v2 không còn giữ 1–2 sao kèm chữ).",
+        "LINK / BLOCKED_TERM → 400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\". Không khớp gì → lưu Published."]],
       ["Danh sách từ cấm", ["địt, đụ, lồn, cặc, buồi, đéo, đm, đcm, dm, dcm, vcl, vkl, clgt, óc chó, mẹ mày, con chó, súc vật, khốn nạn, thằng ngu, con ngu, ngu học, fuck, shit, bitch."]],
-      ["Không bắt được (dựa vào báo cáo)", ["Chửi không dấu / lách luật (dit, đ.m), xúc phạm khéo không dùng từ cấm, tên trường / địa chỉ, quảng cáo không link."]]
+      ["Không bắt được (Moderator tự xem và xóa)", ["Chửi không dấu / lách luật (dit, đ.m), xúc phạm khéo không dùng từ cấm, tên trường / địa chỉ, quảng cáo không link."]]
     ],
     body: J({ rating: 5, comment: "Bé rất thích Mèo Mun" }),
     tests: [
@@ -215,33 +215,33 @@ const STEPS = [
       ["ok", "Nhận xét toàn khoảng trắng", "200; status Published; comment null", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 1, "comment": "   " } (trước đó DELETE cùng URL)`],
       ["ok", "Nhận xét sạch có khoảng trắng hai đầu", "200; status Published; comment \"Bé rất thích\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "  Bé rất thích  " } (trước đó DELETE cùng URL)`],
       ["ok", "Số điện thoại và email bị che, vẫn hiện", "200; status Published; comment \"Gọi [số điện thoại] hoặc mail [email]\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Gọi 0912345678 hoặc mail me@x.com" } (trước đó DELETE cùng URL)`],
-      ["edge", "Link https", "200; status PendingModeration; Moderator xem: screeningReasonCode LINK", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Xem thêm https://x.io/a" } (trước đó DELETE cùng URL)`],
-      ["edge", "Link www.", "200; status PendingModeration; LINK", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "vào www.truyen.vn mà đọc" } (trước đó DELETE cùng URL)`],
-      ["edge", "Tên miền không có http", "200; status PendingModeration; LINK", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 4, "comment": "truyenhay.com có bản hay hơn" } (trước đó DELETE cùng URL)`],
-      ["edge", "Từ cấm có dấu", "200; status PendingModeration; BLOCKED_TERM", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Đồ ngu học" } (trước đó DELETE cùng URL)`],
-      ["edge", "Từ cấm viết hoa", "200; status PendingModeration; BLOCKED_TERM (không phân biệt hoa thường)", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "VCL truyện gì vậy" } (trước đó DELETE cùng URL)`],
+      ["neg", "Link https", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"; không lưu", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Xem thêm https://x.io/a" } (trước đó DELETE cùng URL)`],
+      ["neg", "Link www.", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "vào www.truyen.vn mà đọc" } (trước đó DELETE cùng URL)`],
+      ["neg", "Tên miền không có http", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 4, "comment": "truyenhay.com có bản hay hơn" } (trước đó DELETE cùng URL)`],
+      ["neg", "Từ cấm có dấu", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Đồ ngu học" } (trước đó DELETE cùng URL)`],
+      ["neg", "Từ cấm viết hoa", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\" (không phân biệt hoa thường)", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "VCL truyện gì vậy" } (trước đó DELETE cùng URL)`],
       ["ok", "Từ cấm nằm trong từ khác không bị bắt", "200; status Published (\"dm\" trong \"admin\")", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Bé thích đoạn cuối, admin xem nhé" } (trước đó DELETE cùng URL)`],
-      ["edge", "2 sao kèm chữ", "200; status PendingModeration; LOW_RATING_WITH_TEXT", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 2, "comment": "Kết hơi vội" } (trước đó DELETE cùng URL)`],
+      ["ok", "2 sao kèm chữ: hiện ngay", "200; status Published; GET /api/v1/ModerationQueue?itemType=StoryRating (moderator_demo1) không có mục mới cho truyện 16", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 2, "comment": "Kết hơi vội" } (trước đó DELETE cùng URL)`],
       ["ok", "3 sao kèm chữ", "200; status Published", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 3, "comment": "Tạm được" } (trước đó DELETE cùng URL)`],
-      ["edge", "1 sao kèm link: link xét trước số sao", "200; status PendingModeration; LINK", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 1, "comment": "www.a.vn" } (trước đó DELETE cùng URL)`],
-      ["edge", "Sửa đánh giá đang chờ thành nội dung sạch: vẫn chờ, không tạo mục thứ hai", "200; status vẫn PendingModeration; SQL đếm mục Pending / Claimed có StoryRatingId của đánh giá này = 1", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Đọc lại thấy hay" } ngay sau test "1 sao kèm link" (KHÔNG xóa trước)`]
+      ["neg", "1 sao kèm link", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 1, "comment": "www.a.vn" } (trước đó DELETE cùng URL)`],
+      ["neg", "Sửa đánh giá đang hiện thành nhận xét có link: bị từ chối, bản cũ giữ nguyên", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"; GET truyện 16: myRating vẫn là đánh giá trước đó", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Đọc thêm ở www.a.vn" } ngay sau test \"Số điện thoại và email bị che\" (KHÔNG xóa trước)`]
     ] },
   { m: "GET", p: "/api/v1/StoryRatingModeration/{itemId}", role: "Moderator",
-    what: "Xem vì sao nhận xét bị giữ (screeningReasonCode). Cần claim mục trước.",
+    what: "Mục bị lọc giữ chỉ còn ở dữ liệu cũ (trước rules-v2), ví dụ mục 30 của seed. Cần claim mục trước.",
     tests: [
-      ["ok", "Xem mã lý do của đánh giá vừa bị giữ", "200; holdSource Screening; screeningReasonCode đúng cột kết quả của test PUT tương ứng; ratingStatus PendingModeration; reports []", `Đăng nhập ${MOD1}. GET /api/v1/StoryRatingModeration/<NEW_ITEM_ID> sau khi POST /api/v1/ModerationQueue/<NEW_ITEM_ID>/claim; NEW_ITEM_ID = id mục Pending mới nhất có storyId 16 trong GET /api/v1/ModerationQueue?itemType=StoryRating`],
-      ["ok", "Xóa đánh giá đang chờ đóng mục", "Lần DELETE kế tiếp của parent_demo1: mục NEW_ITEM_ID chuyển Closed, ClosedReason RatingDeleted, không còn trong hàng đợi", `Đăng nhập ${MOD1}. GET /api/v1/ModerationQueue?itemType=StoryRating sau khi parent_demo1 DELETE /api/v1/StoryRating/story/16/me`]
+      ["ok", "Xem mã lý do của mục cũ bị lọc giữ", "200; holdSource Screening; screeningReasonCode LOW_RATING_WITH_TEXT; ratingStatus PendingModeration; reports []", `Đăng nhập ${MOD1}. GET /api/v1/StoryRatingModeration/30 sau khi POST /api/v1/ModerationQueue/30/claim`],
+      ["ok", "Đánh giá mới không tạo mục kiểm duyệt", "200; danh sách chỉ có mục cũ 30, 31; không có mục nào storyId 16", `Đăng nhập ${MOD1}. GET /api/v1/ModerationQueue?itemType=StoryRating sau các test PUT ở trên`]
     ] }
   ]
 },
 {
   id: "t3", title: "Task 3 — Phụ huynh xem, tạo, sửa, xóa đánh giá",
-  desc: "Ba API cho phụ huynh (role User). Truyện phải là truyện Creator đang công khai. Chỉ phụ huynh có bé đang hoạt động đã mở đọc truyện mới tạo / sửa được. Nhận xét sạch hiện ngay và báo Creator; nhận xét nghi ngờ chờ Moderator.",
+  desc: "Ba API cho phụ huynh (role User). Truyện phải là truyện Creator đang công khai. Chỉ phụ huynh có bé đang hoạt động đã mở đọc truyện mới tạo / sửa được. Đánh giá hợp lệ hiện ngay và báo Creator; nhận xét có link / từ cấm bị từ chối 400.",
   flow: [
     "Bắt đầu từ DB vừa seed. Chạy theo thứ tự: GET → PUT → DELETE.",
     "GET: xem danh sách đánh giá đang hiện, điểm tổng hợp, đánh giá của chính mình (mọi trạng thái) và canRate.",
     "PUT /me: tạo hoặc sửa (mỗi phụ huynh 1 đánh giá / truyện).",
-    "DELETE /me: xóa mềm; mục kiểm duyệt đang mở được đóng."
+    "DELETE /me: xóa mềm; mục kiểm duyệt cũ đang mở (nếu có) được đóng."
   ],
   apis: [
   { m: "GET", p: "/api/v1/StoryRating/story/{storyId}?orderBy=&pageIndex=1&pageSize=10", role: "User (phụ huynh)",
@@ -276,8 +276,8 @@ const STEPS = [
   { m: "PUT", p: "/api/v1/StoryRating/story/{storyId}/me", role: "User (phụ huynh)",
     what: "Tạo mới hoặc sửa đánh giá của chính mình (1–5 sao, nhận xét tùy chọn ≤ 1000 ký tự).",
     detail: [
-      ["Hệ thống kiểm lần lượt", ["Token User đang Active → nếu không: 403.", "Truyện Creator đang công khai → nếu không: 404.", "rating 1–5 → nếu không: 400 \"Số sao phải từ 1 đến 5.\"", "comment ≤ 1000 ký tự (cả trước và sau khi che) → nếu không: 400 \"Nhận xét tối đa 1000 ký tự.\"", "Có bé đang hoạt động đã đọc truyện → nếu không: 403 \"RATING_REQUIRES_READING\"."]],
-      ["Trạng thái sau khi lưu", ["PendingModeration nếu bộ lọc giữ lại, HOẶC đánh giá đang PendingModeration / Hidden trước khi sửa; ngược lại Published.", "Khi PendingModeration mà chưa có mục mở → tạo mục StoryRating (Priority Low, SLA 72 giờ, Flags source Screening).", "Chuyển sang Published từ trạng thái khác (tạo mới sạch) → Creator nhận StoryRatingPublished. Sửa đánh giá đang Published thì không báo lại.", "Ghi audit StoryRatingCreated / StoryRatingUpdated."]]
+      ["Hệ thống kiểm lần lượt", ["Token User đang Active → nếu không: 403.", "Truyện Creator đang công khai → nếu không: 404.", "rating 1–5 → nếu không: 400 \"Số sao phải từ 1 đến 5.\"", "comment ≤ 1000 ký tự → nếu không: 400 \"Nhận xét tối đa 1000 ký tự.\"", "Có bé đang hoạt động đã đọc truyện → nếu không: 403 \"RATING_REQUIRES_READING\".", "Nhận xét không có link / từ cấm → nếu có: 400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\" (không lưu).", "Sau khi che số điện thoại / email vẫn ≤ 1000 ký tự → nếu không: 400 \"Nhận xét tối đa 1000 ký tự.\""]],
+      ["Trạng thái sau khi lưu", ["Luôn Published (rules-v2), kể cả 1–2 sao kèm chữ; không tạo mục kiểm duyệt; hiddenReason về null.", "Trước đó chưa Published (mới, đang chờ, bị ẩn) → Creator nhận StoryRatingPublished. Sửa đánh giá đang Published thì không báo lại.", "Trước đó PendingModeration (dữ liệu cũ) → mục kiểm duyệt đang mở chuyển Closed, ClosedReason RatingPublishedOnEdit.", "Ghi audit StoryRatingCreated / StoryRatingUpdated."]]
     ],
     body: J({ rating: 5, comment: "Bé rất thích Mèo Mun" }),
     resp: J({ success: true, message: "Đã lưu đánh giá.", data: { status: "Published", hiddenReason: null, ratingId: 3, reviewerName: "Phụ huynh H***", rating: 5, comment: "Bé rất thích Mèo Mun, gọi mình [số điện thoại]", createdAt: "2026-11-11T09:00:00Z", updatedAt: "2026-11-13T09:00:00Z" }, errors: null }),
@@ -290,13 +290,14 @@ const STEPS = [
       ["neg", "Truyện riêng của gia đình", "404 \"Không tìm thấy Truyện với mã định danh [1].\"", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/1/me với { "rating": 5 }`],
       ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)"],
       ["ok", "Sửa đánh giá đang hiện, nội dung sạch", "200 \"Đã lưu đánh giá.\"; ratingId 3 (sửa, không tạo mới); status Published; comment \"Bé rất thích Mèo Mun, gọi mình [số điện thoại]\" (đã cắt khoảng trắng); creator_demo KHÔNG nhận thông báo mới", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "  Bé rất thích Mèo Mun, gọi mình 0912 345 678  " }`],
-      ["edge", "Sửa thành 1 sao kèm chữ → chờ Moderator", "200; ratingId 3, status PendingModeration; GET /api/v1/ModerationQueue?itemType=StoryRating (moderator_demo1) có mục mới Pending, storyId 16 (id 34 trên DB mới seed); GET của phụ huynh khác không còn thấy rating 3", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 1, "comment": "Kết hơi vội" }`],
-      ["edge", "Sửa tiếp thành 5 sao sạch: vẫn chờ, không tạo mục thứ hai", "200; status vẫn PendingModeration; vẫn chỉ 1 mục mở cho rating 3", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Đọc lại thấy hay" }`]
+      ["ok", "Sửa thành 1 sao kèm chữ: vẫn hiện", "200; ratingId 3, status Published; không có mục mới trong hàng đợi; creator_demo KHÔNG nhận thông báo mới (trước đó đã Published)", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 1, "comment": "Kết hơi vội" }`],
+      ["neg", "Nhận xét có link", "400 \"Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.\"; ratingId 3 giữ nguyên 1 sao", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 5, "comment": "Xem www.abc.vn" }`],
+      ["ok", "Sửa đánh giá cũ đang chờ (seed rating 2): đăng ngay, đóng mục cũ", "200; ratingId 2, status Published, rating 4; SQL: mục 30 Status Closed, ClosedReason RatingPublishedOnEdit; creator_demo nhận StoryRatingPublished {\"storyId\":21,\"ratingId\":2,\"rating\":4}; GET truyện 21: summary averageRating 4.5, ratingCount 2", `Đăng nhập ${P2}. PUT /api/v1/StoryRating/story/21/me với { "rating": 4, "comment": "Bé thích lắm" }`]
     ] },
   { m: "DELETE", p: "/api/v1/StoryRating/story/{storyId}/me", role: "User (phụ huynh)",
-    what: "Xóa mềm đánh giá của chính mình. Mục kiểm duyệt đang mở của đánh giá chuyển Closed (ClosedReason RatingDeleted). Đánh giá lại sau đó tạo dòng mới.",
+    what: "Xóa mềm đánh giá của chính mình. Mục kiểm duyệt cũ đang mở của đánh giá (nếu có) chuyển Closed (ClosedReason RatingDeleted). Đánh giá lại sau đó tạo dòng mới.",
     tests: [
-      ["ok", "Xóa đánh giá đang chờ", "200 \"Đã xóa đánh giá.\", data true; SQL: rating 3 IsDeleted = true, mục 34 Status Closed, ClosedReason RatingDeleted; GET truyện 16 (parent_demo1): myRating null, canRate true, summary ratingCount 0, averageRating null", `Đăng nhập ${P1}. DELETE /api/v1/StoryRating/story/16/me`],
+      ["ok", "Xóa đánh giá của mình", "200 \"Đã xóa đánh giá.\", data true; SQL: rating 3 IsDeleted = true; không có mục kiểm duyệt nào bị đổi; GET truyện 16 (parent_demo1): myRating null, canRate true, summary ratingCount 0, averageRating null", `Đăng nhập ${P1}. DELETE /api/v1/StoryRating/story/16/me`],
       ["neg", "Xóa lần hai", "404 \"Không tìm thấy Đánh giá của bạn cho truyện với mã định danh [16].\"", `Đăng nhập ${P1}. DELETE /api/v1/StoryRating/story/16/me`],
       ["ok", "Đánh giá lại sau khi xóa", "200; ratingId mới (7 trên DB mới seed), status Published; creator_demo nhận thông báo StoryRatingPublished payload {\"storyId\":16,\"ratingId\":7,\"rating\":4}", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/16/me với { "rating": 4, "comment": "Đọc lại vẫn thấy hay" }`],
       ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
@@ -305,39 +306,14 @@ const STEPS = [
   ]
 },
 {
-  id: "t4", title: "Task 4 — Báo cáo đánh giá và API Creator",
-  desc: "Phụ huynh và Creator báo cáo một nhận xét đang hiện (mỗi người một lần). Báo cáo đầu tiên đưa đánh giá vào hàng đợi; báo cáo sau gộp vào mục đang mở; đánh giá vẫn hiện tới khi Moderator quyết định. Creator có API riêng xem đánh giá đang hiện của truyện mình.",
+  id: "t4", title: "Task 4 — API Creator xem đánh giá",
+  desc: "Creator có API riêng xem đánh giá đang hiện của truyện mình. API báo cáo đánh giá (POST /api/v1/StoryRating/{ratingId}/reports) đã bỏ từ 2026-12-11: Moderator tự xem và xóa đánh giá không phù hợp (Task 5).",
   flow: [
-    "Bắt đầu từ DB vừa seed (rating 1 đã có 1 báo cáo của parent_demo2, mục 31 đang mở).",
-    "Phụ huynh / Creator gọi POST reports → data.status = Received.",
-    "Kiểm SQL story_rating_reports và hàng đợi.",
-    "Creator gọi GET /api/v1/creator/stories/{storyId}/ratings."
+    "Bắt đầu từ DB vừa seed.",
+    "Creator gọi GET /api/v1/creator/stories/{storyId}/ratings.",
+    "Gọi thử API báo cáo đã bỏ: phải nhận 404."
   ],
   apis: [
-  { m: "POST", p: "/api/v1/StoryRating/{ratingId}/reports", role: "User, ContentCreator",
-    what: "Báo cáo một đánh giá đang hiện. Danh tính người báo cáo không trả cho người viết hay Creator.",
-    detail: [
-      ["Hệ thống kiểm lần lượt", ["Token User / ContentCreator đang Active → nếu không: 403.", "reason hợp lệ → nếu không: 400 \"Lý do báo cáo không hợp lệ.\" (chữ lạ: 400 \"Dữ liệu đầu vào không hợp lệ.\").", "note ≤ 500 ký tự → nếu không: 400 \"Ghi chú báo cáo tối đa 500 ký tự.\"", "Đánh giá tồn tại, chưa xóa → nếu không: 404.", "Creator chỉ báo cáo đánh giá truyện của mình → 403.", "Không tự báo cáo → 400 \"Không thể báo cáo đánh giá của chính mình.\"", "Đánh giá đang Published → nếu không: 400 \"Chỉ báo cáo được đánh giá đang hiển thị.\"", "Chưa báo cáo đánh giá này → nếu rồi: 409 \"Bạn đã báo cáo đánh giá này.\""]],
-      ["Xử lý", ["Gộp vào mục StoryRating đang mở của đánh giá; chưa có thì tạo mục (Flags source Report, CreatedByUserId = người viết đánh giá).", "Lưu báo cáo Open, note đã che số điện thoại / email; audit StoryRatingReported."]],
-      ["Body", ["reason: Offensive / Spam / PersonalInfo / Irrelevant / Other (chuỗi).", "note: tùy chọn, ≤ 500 ký tự."]]
-    ],
-    body: J({ reason: "Offensive", note: "Nhận xét không phù hợp" }),
-    resp: J({ success: true, message: "Đã gửi báo cáo đánh giá.", data: { ratingId: 1, status: "Received" }, errors: null }),
-    tests: [
-      ["neg", "Báo cáo lần hai cùng người", "409 \"Bạn đã báo cáo đánh giá này.\" (seed đã có báo cáo của parent_demo2)", `Đăng nhập ${P2}. POST /api/v1/StoryRating/1/reports với { "reason": "Spam" }`],
-      ["ok", "Người khác báo cáo: gộp vào mục đang mở", "200 {\"ratingId\":1,\"status\":\"Received\"}; SQL: rating 1 có 2 báo cáo Open, cùng ModerationItemId 31, note mới chứa [số điện thoại]; vẫn chỉ 1 mục mở cho rating 1; rating 1 vẫn Published", `Đăng nhập ${P3}. POST /api/v1/StoryRating/1/reports với { "reason": "Offensive", "note": "Nhận xét không phù hợp, liên hệ 0912345678" }`],
-      ["ok", "Creator báo cáo đánh giá truyện của mình: tạo mục mới", "200 {\"ratingId\":3,\"status\":\"Received\"}; hàng đợi có mục StoryRating mới Pending, storyId 16, Flags source Report (id 34 trên DB mới seed; mục 33 của báo cáo cũ đã Approved nên không gộp)", `Đăng nhập ${CR}. POST /api/v1/StoryRating/3/reports với { "reason": "Irrelevant" }`],
-      ["neg", "Tự báo cáo đánh giá của mình", "400 \"Không thể báo cáo đánh giá của chính mình.\"", `Đăng nhập ${P1}. POST /api/v1/StoryRating/1/reports với { "reason": "Spam" }`],
-      ["neg", "Đánh giá đang chờ duyệt", "400 \"Chỉ báo cáo được đánh giá đang hiển thị.\"", `Đăng nhập ${P1}. POST /api/v1/StoryRating/2/reports với { "reason": "Spam" }`],
-      ["neg", "Đánh giá đã bị ẩn", "400 \"Chỉ báo cáo được đánh giá đang hiển thị.\"", `Đăng nhập ${P1}. POST /api/v1/StoryRating/4/reports với { "reason": "Spam" }`],
-      ["neg", "Đánh giá không tồn tại", "404 \"Không tìm thấy Đánh giá với mã định danh [99999].\"", `Đăng nhập ${P1}. POST /api/v1/StoryRating/99999/reports với { "reason": "Spam" }`],
-      ["neg", "reason là số không có trong enum", "400 \"Lý do báo cáo không hợp lệ.\"", `Đăng nhập ${P2}. POST /api/v1/StoryRating/3/reports với { "reason": 99 }`],
-      ["neg", "reason là chữ lạ", "400 \"Dữ liệu đầu vào không hợp lệ.\"", `Đăng nhập ${P2}. POST /api/v1/StoryRating/3/reports với { "reason": "Abc" }`],
-      ["neg", "note 501 ký tự", "400 \"Ghi chú báo cáo tối đa 500 ký tự.\"", `Đăng nhập ${P2}. POST /api/v1/StoryRating/3/reports`, J({ reason: "Other", note: A(501) })],
-      ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
-      ["neg", "Gọi bằng token Administrator", "403 (body rỗng)"],
-      ["neg", "Creator báo cáo đánh giá truyện của Creator khác", "403 \"Creator chỉ báo cáo được đánh giá của truyện mình.\"", `Cần một tài khoản ContentCreator khác (seed chỉ có creator_demo; đã có unit test). Tài khoản đó gọi POST /api/v1/StoryRating/1/reports với { "reason": "Spam" }`]
-    ] },
   { m: "GET", p: "/api/v1/creator/stories/{storyId}/ratings?orderBy=&pageIndex=1&pageSize=10", role: "ContentCreator",
     what: "Creator xem đánh giá đang hiện của truyện mình (kể cả khi truyện đã thôi công khai). Không thấy đánh giá đang chờ / bị ẩn, không có myRating, canRate luôn false.",
     resp: J({ success: true, message: "Lấy đánh giá truyện thành công.", data: { storyId: 21, summary: { averageRating: 5, ratingCount: 1, distribution: { "1": 0, "2": 0, "3": 0, "4": 0, "5": 1 } }, myRating: null, canRate: false, ratings: { items: [{ ratingId: 1, reviewerName: "Phụ huynh H***", rating: 5, comment: "Bé nhà mình rất thích cá heo, đọc xong còn kể lại cho cả nhà.", createdAt: "2026-11-11T13:00:00Z", updatedAt: null }], pageIndex: 1, pageSize: 10, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false } }, errors: null }),
@@ -348,17 +324,23 @@ const STEPS = [
       ["neg", "Truyện không phải của mình", "404 \"Không tìm thấy Truyện với mã định danh [1].\"", `Đăng nhập ${CR}. GET /api/v1/creator/stories/1/ratings`],
       ["neg", "Gọi bằng token User", "403 (body rỗng)"],
       ["neg", "Không gửi token", "401"]
+    ] },
+  { m: "POST", p: "/api/v1/StoryRating/{ratingId}/reports", role: "User",
+    what: "Đã bỏ từ 2026-12-11: phụ huynh không báo cáo đánh giá nữa, Moderator tự xem và xóa.",
+    tests: [
+      ["neg", "Gọi API báo cáo đã bỏ", "404 (route không còn)", `Đăng nhập ${P2}. POST /api/v1/StoryRating/1/reports với { "reason": "Spam" }`]
     ] }
   ]
 },
 {
   id: "t5", title: "Task 5 — Moderator kiểm duyệt đánh giá",
-  desc: "Mục StoryRating vào hàng đợi chung. Moderator claim (giữ 2 giờ), xem chi tiết rồi duyệt hoặc ẩn. Chỉ role Moderator; Administrator không claim được loại mục này. Hàng đợi không lộ phụ huynh (createdByName luôn null).",
+  desc: "Đánh giá đăng ngay nên Moderator tự xem danh sách đánh giá đang hiện và xóa đánh giá không phù hợp kèm lý do (2 API cuối). Mục StoryRating cũ trong hàng đợi (tạo trước 2026-12-11) vẫn xử lý bằng claim → xem chi tiết → duyệt hoặc ẩn. Chỉ role Moderator; Administrator không xử lý loại này. Không lộ phụ huynh (createdByName luôn null, tên dạng \"Phụ huynh H***\").",
   flow: [
     "Bắt đầu từ DB vừa seed: mục 30 (rating 2 bị lọc giữ), mục 31 (rating 1 bị báo cáo).",
     "GET /api/v1/ModerationQueue?itemType=StoryRating → chọn mục.",
     "POST /api/v1/ModerationQueue/{itemId}/claim bằng chính tài khoản sẽ xử lý.",
-    "GET /api/v1/StoryRatingModeration/{itemId} → approve hoặc hide (kèm lý do)."
+    "GET /api/v1/StoryRatingModeration/{itemId} → approve hoặc hide (kèm lý do).",
+    "Xem đánh giá đang hiện: GET /api/v1/moderation/story-ratings; xóa: DELETE /api/v1/moderation/story-ratings/{ratingId} với { reason }."
   ],
   apis: [
   { m: "GET", p: "/api/v1/ModerationQueue?itemType=StoryRating&pageIndex=1&pageSize=20", role: "Moderator, Administrator",
@@ -394,7 +376,7 @@ const STEPS = [
     tests: [
       ["ok", "Duyệt đánh giá đang chờ (mục 30)", "200; decision Approved, ratingStatus Published; parent_demo2 GET truyện 21: myRating Published, summary averageRating 3.5, ratingCount 2; parent_demo2 có thông báo StoryRatingModerated {\"storyId\":21,\"ratingId\":2,\"decision\":\"Approved\",\"reason\":null}; creator_demo có StoryRatingPublished {\"storyId\":21,\"ratingId\":2,\"rating\":2}", `Đăng nhập ${MOD1}. POST /api/v1/StoryRatingModeration/30/approve (đã claim mục 30)`],
       ["neg", "Duyệt lại mục đã xử lý", "403 \"Bạn chỉ được xử lý mục đang do chính mình nhận.\"", `Đăng nhập ${MOD1}. POST /api/v1/StoryRatingModeration/30/approve`],
-      ["ok", "Duyệt đánh giá đang hiện bị báo cáo: giữ nguyên", "200; decision Approved, ratingStatus Published; báo cáo của creator_demo → Approved (ResolvedAt có giá trị); không ai nhận thông báo mới", `Đăng nhập ${MOD1}. POST /api/v1/StoryRatingModeration/<NEW_ITEM_ID>/approve. Trước đó: creator_demo báo cáo rating 3 (reason Irrelevant) tạo mục <NEW_ITEM_ID>, rồi moderator_demo1 claim mục này`]
+      ["ok", "Duyệt đánh giá đang hiện bị báo cáo (mục cũ 31): giữ nguyên", "200; decision Approved, ratingStatus Published; báo cáo 1 của parent_demo2 → Approved (ResolvedAt có giá trị); không ai nhận thông báo mới", `Đăng nhập ${MOD1}. POST /api/v1/StoryRatingModeration/31/approve (DB vừa seed, chạy thay cho test ẩn mục 31; claim trước: POST /api/v1/ModerationQueue/31/claim)`]
     ] },
   { m: "POST", p: "/api/v1/StoryRatingModeration/{itemId}/hide", role: "Moderator",
     what: "Ẩn đánh giá kèm lý do (bắt buộc, ≤ 1000 ký tự, người viết đọc được). Báo cáo Open → Hidden. Mục → Rejected. Người viết nhận StoryRatingModerated; Creator không nhận.",
@@ -407,9 +389,45 @@ const STEPS = [
       ["ok", "Ẩn đánh giá đang hiện (mục 31)", "200; decision Hidden, ratingStatus Hidden; parent_demo1 GET truyện 21: myRating Hidden, hiddenReason như body; summary chỉ còn đánh giá Published khác; SQL: báo cáo của rating 1 → Hidden, mục 31 → Rejected, DecisionReason = lý do; parent_demo1 có thông báo StoryRatingModerated (decision Hidden, reason)", `Đăng nhập ${MOD1}. POST /api/v1/StoryRatingModeration/31/hide với { "reason": "Nhận xét không liên quan đến nội dung truyện" }`]
     ] },
   { m: "PUT", p: "/api/v1/StoryRating/story/{storyId}/me", role: "User (phụ huynh)",
-    what: "Sau khi bị ẩn, phụ huynh sửa đánh giá: luôn quay về chờ Moderator, không tự hiện lại.",
+    what: "Sau khi bị ẩn, phụ huynh sửa đánh giá: đăng ngay (rules-v2), Creator được báo, không tạo mục kiểm duyệt.",
     tests: [
-      ["edge", "Sửa đánh giá đã bị ẩn bằng nội dung sạch", "200; status PendingModeration, hiddenReason null; hàng đợi có mục mới, chi tiết holdSource Screening, screeningReasonCode CLEAN", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/21/me với { "rating": 5, "comment": "Xin lỗi tác giả, truyện rất hay" } (sau test ẩn mục 31)`]
+      ["ok", "Sửa đánh giá đã bị ẩn bằng nội dung sạch", "200; status Published, hiddenReason null; hàng đợi không có mục mới; creator_demo nhận StoryRatingPublished {\"storyId\":21,\"ratingId\":1,\"rating\":5}", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/21/me với { "rating": 5, "comment": "Xin lỗi tác giả, truyện rất hay" } (sau test ẩn mục 31)`]
+    ] },
+  { m: "GET", p: "/api/v1/moderation/story-ratings?storyId=&rating=&pageIndex=1&pageSize=20", role: "Moderator",
+    what: "Danh sách đánh giá đang hiện (Published, chưa xóa), mới nhất trước, lọc theo truyện / số sao, kèm số báo cáo đang mở. Không cần claim.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["Moderator đang hoạt động (quyền moderation.rating.moderate) → nếu không: 403.", "rating (nếu có) 1–5 → nếu không: 400 \"Số sao phải từ 1 đến 5.\""]],
+      ["Kết quả", ["pageIndex < 1 → 1; pageSize giới hạn 1–50.", "Mỗi dòng: ratingId, storyId, storyTitle, reviewerName (\"Phụ huynh H***\"), rating, comment, createdAt, updatedAt, openReportCount.", "Xếp theo updatedAt (không có thì createdAt) giảm dần, rồi ratingId giảm dần."]]
+    ],
+    resp: J({ success: true, message: "Lấy danh sách đánh giá thành công.", data: { items: [{ ratingId: 1, storyId: 21, storyTitle: "Cá heo tốt bụng", reviewerName: "Phụ huynh H***", rating: 5, comment: "Bé nhà mình rất thích cá heo, đọc xong còn kể lại cho cả nhà.", createdAt: "2026-11-11T13:00:00Z", updatedAt: null, openReportCount: 1 }], pageIndex: 1, pageSize: 20, totalCount: 1, totalPages: 1, hasPreviousPage: false, hasNextPage: false }, errors: null }),
+    tests: [
+      ["ok", "Đánh giá đang hiện của truyện 21", "200 \"Lấy danh sách đánh giá thành công.\"; totalCount 1: rating 1 (Phụ huynh H***, 5 sao, openReportCount 1); không có rating 2 (PendingModeration)", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings?storyId=21`],
+      ["ok", "Mọi truyện", "200; totalCount 4: rating 1, 3, 5, 6 (không có rating 2 đang chờ, rating 4 bị ẩn); rating 3 openReportCount 0 (báo cáo cũ đã Approved)", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings`],
+      ["ok", "Lọc 5 sao", "200; totalCount 2: rating 1 và 5", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings?rating=5`],
+      ["edge", "pageSize=100", "200; pageSize 50", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings?pageSize=100`],
+      ["neg", "rating=0", "400 \"Số sao phải từ 1 đến 5.\"", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings?rating=0`],
+      ["neg", "rating=6", "400 \"Số sao phải từ 1 đến 5.\"", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings?rating=6`],
+      ["neg", "Gọi bằng token Administrator", "403 (body rỗng)"],
+      ["neg", "Gọi bằng token User", "403 (body rỗng)"],
+      ["neg", "Không gửi token", "401"]
+    ] },
+  { m: "DELETE", p: "/api/v1/moderation/story-ratings/{ratingId}", role: "Moderator",
+    what: "Xóa (mềm) một đánh giá kèm lý do. Báo cáo đang mở → Hidden; mục kiểm duyệt đang mở → Rejected (ClosedReason RemovedByModerator). Người viết nhận StoryRatingModerated decision Removed; Creator không nhận. Người viết có thể đánh giá lại. Lưu ý: nút Copy request của trang không kèm body cho DELETE; khi gọi (Postman / Swagger) tự thêm body JSON { \"reason\": \"...\" } như ghi trong từng test.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["Moderator đang hoạt động → nếu không: 403.", "reason không rỗng → nếu không: 400 \"Lý do xóa đánh giá là bắt buộc.\"", "reason ≤ 1000 ký tự → nếu không: 400 \"Lý do xóa đánh giá tối đa 1000 ký tự.\"", "Đánh giá tồn tại, chưa xóa → nếu không: 404."]],
+      ["Xử lý", ["IsDeleted = true, HiddenReason = lý do, ModeratedByUserId / ModeratedAt.", "Audit StoryRatingRemovedByModerator."]]
+    ],
+    body: J({ reason: "Nhận xét không liên quan đến nội dung truyện" }),
+    resp: J({ success: true, message: "Đã xóa đánh giá.", data: { ratingId: 1, removedAt: "2026-12-11T09:00:00Z", closedReportCount: 1 }, errors: null }),
+    tests: [
+      ["neg", "Lý do rỗng", "400 \"Lý do xóa đánh giá là bắt buộc.\"", `Đăng nhập ${MOD1}. DELETE /api/v1/moderation/story-ratings/1 với { "reason": "" }`],
+      ["neg", "Lý do toàn khoảng trắng", "400 \"Lý do xóa đánh giá là bắt buộc.\"", `Đăng nhập ${MOD1}. DELETE /api/v1/moderation/story-ratings/1 với { "reason": "   " }`],
+      ["neg", "Lý do 1001 ký tự", "400 \"Lý do xóa đánh giá tối đa 1000 ký tự.\"", `Đăng nhập ${MOD1}. DELETE /api/v1/moderation/story-ratings/1`, J({ reason: A(1001) })],
+      ["neg", "Gọi bằng token Administrator", "403 (body rỗng)", `Đăng nhập admin_demo. DELETE /api/v1/moderation/story-ratings/1 với { "reason": "Spam" }`],
+      ["ok", "Xóa đánh giá đang hiện bị báo cáo (rating 1)", "200 \"Đã xóa đánh giá.\"; data ratingId 1, closedReportCount 1; SQL: rating 1 IsDeleted = true, HiddenReason = lý do; báo cáo 1 → Hidden; mục 31 → Rejected, ClosedReason RemovedByModerator; parent_demo1 có thông báo StoryRatingModerated {\"storyId\":21,\"ratingId\":1,\"decision\":\"Removed\",\"reason\":\"Nhận xét không liên quan đến nội dung truyện\"}; GET truyện 21: ratingCount 0", `Đăng nhập ${MOD1}. DELETE /api/v1/moderation/story-ratings/1 với { "reason": "Nhận xét không liên quan đến nội dung truyện" } (DB vừa seed, mục 31 chưa ai claim)`],
+      ["neg", "Xóa lần hai", "404 \"Không tìm thấy Đánh giá với mã định danh [1].\"", `Đăng nhập ${MOD1}. DELETE /api/v1/moderation/story-ratings/1 với { "reason": "Spam" }`],
+      ["neg", "Đánh giá không tồn tại", "404 \"Không tìm thấy Đánh giá với mã định danh [99999].\"", `Đăng nhập ${MOD1}. DELETE /api/v1/moderation/story-ratings/99999 với { "reason": "Spam" }`],
+      ["ok", "Người bị xóa đánh giá lại", "200; ratingId mới (7 trên DB mới seed), status Published", `Đăng nhập ${P1}. PUT /api/v1/StoryRating/story/21/me với { "rating": 4, "comment": "Bé vẫn thích cá heo" }`]
     ] }
   ]
 },
@@ -442,7 +460,7 @@ const STEPS = [
 },
 {
   id: "t7", title: "Task 7 — Kịch bản toàn luồng, thông báo và seed",
-  desc: "Chạy nối các API như người dùng thật: phụ huynh sửa → Moderator duyệt → phụ huynh khác báo cáo → Moderator khác ẩn → thư viện và Creator chỉ còn thấy đánh giá đang hiện. Kiểm thông báo nhóm stories và test tự động.",
+  desc: "Chạy nối các API như người dùng thật: phụ huynh sửa đánh giá cũ đang chờ (đăng ngay) → Moderator xem danh sách → Moderator khác xóa → thư viện và Creator chỉ còn thấy đánh giá đang hiện. Kiểm thông báo nhóm stories và test tự động.",
   flow: [
     "Bắt đầu từ DB vừa seed.",
     "Làm lần lượt các API dưới đây (mỗi API là một bước).",
@@ -450,28 +468,25 @@ const STEPS = [
   ],
   apis: [
   { m: "PUT", p: "/api/v1/StoryRating/story/21/me", role: "User (parent_demo2)",
-    what: "Bước 1: parent_demo2 sửa đánh giá đang chờ.",
-    tests: [["ok", "Sửa đánh giá đang chờ", "200; rating 2 vẫn PendingModeration, rating = 4", `Đăng nhập ${P2}. PUT /api/v1/StoryRating/story/21/me với { "rating": 4, "comment": "Bé thích lắm" }`]] },
-  { m: "POST", p: "/api/v1/StoryRatingModeration/30/approve", role: "Moderator (moderator_demo1)",
-    what: "Bước 2: claim mục 30 rồi duyệt.",
-    tests: [["ok", "Duyệt đánh giá đã sửa", "200; rating 2 Published, 4 sao; truyện 21 averageRating 4.5, ratingCount 2", `Đăng nhập ${MOD1}. POST /api/v1/StoryRatingModeration/30/approve (claim trước: POST /api/v1/ModerationQueue/30/claim)`]] },
-  { m: "POST", p: "/api/v1/StoryRating/2/reports", role: "User (parent_demo3)",
-    what: "Bước 3: phụ huynh khác báo cáo đánh giá vừa hiện.",
-    tests: [["ok", "Báo cáo đánh giá vừa hiện", "200 {\"ratingId\":2,\"status\":\"Received\"}; hàng đợi có mục mới source Report (<NEW_ITEM_ID>, 34 trên DB mới seed)", `Đăng nhập ${P3}. POST /api/v1/StoryRating/2/reports với { "reason": "Spam" }`]] },
-  { m: "POST", p: "/api/v1/StoryRatingModeration/{itemId}/hide", role: "Moderator (moderator_demo2)",
-    what: "Bước 4: Moderator khác claim mục mới rồi ẩn.",
-    tests: [["ok", "Ẩn đánh giá bị báo cáo", "200; rating 2 Hidden; parent_demo2 nhận StoryRatingModerated (Hidden, reason Spam)", `Đăng nhập ${MOD2}. POST /api/v1/StoryRatingModeration/<NEW_ITEM_ID>/hide với { "reason": "Spam" } (claim trước: POST /api/v1/ModerationQueue/<NEW_ITEM_ID>/claim)`]] },
+    what: "Bước 1: parent_demo2 sửa đánh giá cũ đang chờ.",
+    tests: [["ok", "Sửa đánh giá đang chờ: đăng ngay", "200; rating 2 Published, 4 sao; mục 30 Closed (RatingPublishedOnEdit); truyện 21 averageRating 4.5, ratingCount 2", `Đăng nhập ${P2}. PUT /api/v1/StoryRating/story/21/me với { "rating": 4, "comment": "Bé thích lắm" }`]] },
+  { m: "GET", p: "/api/v1/moderation/story-ratings?storyId=21", role: "Moderator (moderator_demo1)",
+    what: "Bước 2: Moderator xem đánh giá đang hiện của truyện 21.",
+    tests: [["ok", "Danh sách sau bước 1", "200; totalCount 2: rating 2 (Phụ huynh B***, 4 sao, mới sửa nên đứng đầu, openReportCount 0) và rating 1 (openReportCount 1)", `Đăng nhập ${MOD1}. GET /api/v1/moderation/story-ratings?storyId=21`]] },
+  { m: "DELETE", p: "/api/v1/moderation/story-ratings/2", role: "Moderator (moderator_demo2)",
+    what: "Bước 3: Moderator khác xóa đánh giá vừa hiện.",
+    tests: [["ok", "Xóa đánh giá", "200; data ratingId 2, closedReportCount 0; parent_demo2 nhận StoryRatingModerated (Removed, reason Spam)", `Đăng nhập ${MOD2}. DELETE /api/v1/moderation/story-ratings/2 với { "reason": "Spam" }`]] },
   { m: "GET", p: "/api/v1/Story/community?authorUserId=13&orderBy=rating&isDescending=true", role: "User",
-    what: "Bước 5: thư viện chỉ tính đánh giá đang hiện.",
-    tests: [["ok", "Thư viện sau khi ẩn", "200; truyện 21 averageRating 5, ratingCount 1 (chỉ còn rating 1)", `Đăng nhập ${P1}. GET /api/v1/Story/community?authorUserId=13&orderBy=rating&isDescending=true`]] },
+    what: "Bước 4: thư viện chỉ tính đánh giá đang hiện.",
+    tests: [["ok", "Thư viện sau khi xóa", "200; truyện 21 averageRating 5, ratingCount 1 (chỉ còn rating 1)", `Đăng nhập ${P1}. GET /api/v1/Story/community?authorUserId=13&orderBy=rating&isDescending=true`]] },
   { m: "GET", p: "/api/v1/creator/stories/21/ratings", role: "ContentCreator",
-    what: "Bước 6: Creator chỉ thấy đánh giá đang hiện.",
+    what: "Bước 5: Creator chỉ thấy đánh giá đang hiện.",
     tests: [["ok", "Creator xem lại", "200; ratings.items chỉ có rating 1", `Đăng nhập ${CR}. GET /api/v1/creator/stories/21/ratings`]] },
   { m: "GET", p: "/api/v1/Notification?group=stories", role: "Mọi người dùng",
     what: "Thông báo đánh giá thuộc nhóm stories.",
     tests: [
-      ["ok", "Creator thấy thông báo đánh giá mới", "200; có StoryRatingPublished (seed sẵn id 29, 31, 32 chưa đọc, 33 đã đọc + thông báo của bước 2)", `Đăng nhập ${CR}. GET /api/v1/Notification?group=stories`],
-      ["ok", "Phụ huynh thấy kết quả kiểm duyệt", "200; parent_demo2 có StoryRatingModerated Approved (bước 2) và Hidden (bước 4)", `Đăng nhập ${P2}. GET /api/v1/Notification?group=stories`],
+      ["ok", "Creator thấy thông báo đánh giá mới", "200; có StoryRatingPublished (seed sẵn id 29, 31, 32 chưa đọc, 33 đã đọc + thông báo của bước 1)", `Đăng nhập ${CR}. GET /api/v1/Notification?group=stories`],
+      ["ok", "Phụ huynh thấy kết quả kiểm duyệt", "200; parent_demo2 có StoryRatingModerated Removed (bước 3)", `Đăng nhập ${P2}. GET /api/v1/Notification?group=stories`],
       ["edge", "Không lẫn vào nhóm moderation", "200; không có StoryRatingPublished / StoryRatingModerated", `Đăng nhập ${CR}. GET /api/v1/Notification?group=moderation`]
     ] },
   { m: "SQL", p: "(seed) Database/Seed-Database.ps1", role: "Người test",
@@ -490,8 +505,7 @@ const STEPS = [
   { m: "SQL", p: "(tài liệu) Swagger và API_FRONTEND_ACTOR_FLOWS.md", role: "Người test",
     what: "Kiểm bằng mắt, không gọi API.",
     tests: [
-      ["ok", "Swagger có 2 nhóm mới", "Nhóm StoryRating (5 route: GET story/{storyId}, PUT story/{storyId}/me, DELETE story/{storyId}/me, POST {ratingId}/reports, GET /api/v1/creator/stories/{storyId}/ratings) và StoryRatingModeration (3 route)", "Mở {host}/swagger"],
-      ["ok", "Schema report dùng chuỗi enum", "ReportStoryRatingRequestDto.reason là chuỗi Offensive / Spam / PersonalInfo / Irrelevant / Other", "Mở {host}/swagger, xem schema ReportStoryRatingRequestDto"],
+      ["ok", "Swagger có 2 nhóm", "Nhóm StoryRating (4 route: GET story/{storyId}, PUT story/{storyId}/me, DELETE story/{storyId}/me, GET /api/v1/creator/stories/{storyId}/ratings; không còn POST {ratingId}/reports) và StoryRatingModeration (5 route: GET {itemId}, POST {itemId}/approve, POST {itemId}/hide, GET /api/v1/moderation/story-ratings, DELETE /api/v1/moderation/story-ratings/{ratingId})", "Mở {host}/swagger"],
       ["ok", "Tài liệu frontend", "Có luồng P7, CR6, MO11; tổng route 312; 8 thẻ endpoint mới; schema StoryRatingListDto, CommunityStoryDto…; bảng ModerationItemType có StoryRating = 7", "Mở docs/API_FRONTEND_ACTOR_FLOWS.md"]
     ] }
   ]
@@ -506,7 +520,7 @@ const SEEDAPI = [
   ["GET /api/v1/StoryRating/story/", { as: P1, url: "GET /api/v1/StoryRating/story/21", note: "Truyện 21 Cá heo tốt bụng: rating 1 (parent_demo1, 5 sao, Published, bị báo cáo), rating 2 (parent_demo2, 2 sao, PendingModeration). Truyện 16: rating 3 (parent_demo1, 4 sao, Published, báo cáo đã được giữ), rating 4 (parent_demo3, 1 sao, Hidden). Truyện 14: rating 5 (parent_demo4, 5 sao), rating 6 (parent_demo2, 3 sao), cả hai Published." }],
   ["PUT /api/v1/StoryRating/story/{storyId}/me", { as: P1, url: "PUT /api/v1/StoryRating/story/16/me", body: J({ rating: 5, comment: "Bé rất thích Mèo Mun" }), note: "Bé 1 của parent_demo1 đã đọc truyện 16 và 21 (reading_sessions 13, 11). Bé 3 của parent_demo2 đã đọc truyện 21 và 14, bé 11 đã đọc truyện 16 (parent_demo2 chưa đánh giá truyện 16). Bé 6 của parent_demo3 đã đọc truyện 16. parent_demo4 (bé 7) chỉ đọc truyện 14." }],
   ["DELETE /api/v1/StoryRating/story/{storyId}/me", { as: P1, url: "DELETE /api/v1/StoryRating/story/16/me", note: "Xóa rating 3 của parent_demo1 trên truyện 16." }],
-  ["/reports", { as: P3, url: "POST /api/v1/StoryRating/1/reports", body: J({ reason: "Offensive", note: "Nhận xét không phù hợp" }), note: "Rating 1 đã có báo cáo của parent_demo2 (mục 31 đang mở). parent_demo3 chưa báo cáo." }],
+  ["moderation/story-ratings", { as: MOD1, url: "GET /api/v1/moderation/story-ratings?storyId=21", note: "Đánh giá đang hiện trên seed: 1 (truyện 21, có 1 báo cáo mở), 3 (truyện 16), 5, 6 (truyện 14). Rating 2 đang chờ và 4 bị ẩn không hiện." }],
   ["/ratings", { as: CR, url: "GET /api/v1/creator/stories/21/ratings", note: "creator_demo (id 13) là tác giả truyện 13, 14, 16, 18, 20, 21." }],
   ["ModerationQueue?itemType=StoryRating", { as: MOD1, url: "GET /api/v1/ModerationQueue?itemType=StoryRating&pageIndex=1&pageSize=20", note: "Mục 30 (rating 2, Screening) và 31 (rating 1, Report) đang Pending; mục 32 đã Rejected." }],
   ["ModerationQueue/{itemId}/claim", { as: MOD1, url: "POST /api/v1/ModerationQueue/30/claim", note: "Mục 30 = rating 2 bị lọc giữ (LOW_RATING_WITH_TEXT)." }],

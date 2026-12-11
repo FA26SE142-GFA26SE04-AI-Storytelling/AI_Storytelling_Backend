@@ -1,5 +1,7 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Features.Badges.Services;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -10,11 +12,13 @@ public class ChildRewardService : IChildRewardService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _clock;
+    private readonly IMediaStorage? _mediaStorage;
 
-    public ChildRewardService(IUnitOfWork unitOfWork, TimeProvider clock)
+    public ChildRewardService(IUnitOfWork unitOfWork, TimeProvider clock, IMediaStorage? mediaStorage = null)
     {
         _unitOfWork = unitOfWork;
         _clock = clock;
+        _mediaStorage = mediaStorage;
     }
 
     public async Task<RewardOutcome> OnStoryCompletedAsync(
@@ -28,23 +32,11 @@ public class ChildRewardService : IChildRewardService
         ApplyStreak(achievement);
 
         var completedStories = await CountCompletedStoriesAsync(childId, session.StoryId, ct);
-        var wanted = new List<string> { BadgeCatalog.FirstStory };
-        if (completedStories >= RewardPolicy.BookwormStoryCount)
+        var newBadges = await AwardEligibleAsync(childId, new Dictionary<BadgeCriteriaType, int>
         {
-            wanted.Add(BadgeCatalog.Bookworm);
-        }
-
-        if (achievement.StreakDays >= RewardPolicy.ShortStreakDays)
-        {
-            wanted.Add(BadgeCatalog.Streak3);
-        }
-
-        if (achievement.StreakDays >= RewardPolicy.LongStreakDays)
-        {
-            wanted.Add(BadgeCatalog.Streak7);
-        }
-
-        var newBadges = await AwardBadgesAsync(childId, wanted, ct);
+            [BadgeCriteriaType.StoriesCompleted] = completedStories,
+            [BadgeCriteriaType.StreakDays] = achievement.StreakDays
+        }, ct);
         await SaveAchievementAsync(achievement, isNew, ct);
         await LogAsync(session.Id, exp, "StoryCompleted", newBadges, ct);
         return new RewardOutcome(exp, newBadges);
@@ -64,7 +56,7 @@ public class ChildRewardService : IChildRewardService
         achievement.ExpTotal += exp;
 
         var newBadges = perfectRunJustCompleted
-            ? await AwardBadgesAsync(childId, new[] { BadgeCatalog.QuizChampion }, ct)
+            ? await AwardEligibleAsync(childId, new Dictionary<BadgeCriteriaType, int> { [BadgeCriteriaType.QuizPerfectRun] = 1 }, ct)
             : new List<string>();
         await SaveAchievementAsync(achievement, isNew, ct);
         await LogAsync(session.Id, exp, "QuizAnswer", newBadges, ct);
@@ -78,9 +70,8 @@ public class ChildRewardService : IChildRewardService
         var (achievement, isNew) = await GetOrCreateAsync(childId, ct);
         achievement.ExpTotal += RewardPolicy.WordCollectedExp;
 
-        var newBadges = wordsInNotebook >= RewardPolicy.WordCollectorCount
-            ? await AwardBadgesAsync(childId, new[] { BadgeCatalog.WordCollector50 }, ct)
-            : new List<string>();
+        var newBadges = await AwardEligibleAsync(childId,
+            new Dictionary<BadgeCriteriaType, int> { [BadgeCriteriaType.WordsCollected] = wordsInNotebook }, ct);
         await SaveAchievementAsync(achievement, isNew, ct);
         await LogAsync(session.Id, RewardPolicy.WordCollectedExp, "WordCollected", newBadges, ct);
         return new RewardOutcome(RewardPolicy.WordCollectedExp, newBadges);
@@ -88,7 +79,8 @@ public class ChildRewardService : IChildRewardService
 
     public async Task<RewardOutcome> OnRoadmapFinishedAsync(ReadingSession session, CancellationToken ct = default)
     {
-        var newBadges = await AwardBadgesAsync(session.ChildProfileId, new[] { BadgeCatalog.RoadmapFinisher }, ct);
+        var newBadges = await AwardEligibleAsync(session.ChildProfileId,
+            new Dictionary<BadgeCriteriaType, int> { [BadgeCriteriaType.RoadmapFinished] = 1 }, ct);
         await LogAsync(session.Id, 0, "RoadmapFinished", newBadges, ct);
         return new RewardOutcome(0, newBadges);
     }
@@ -102,6 +94,28 @@ public class ChildRewardService : IChildRewardService
             .GroupBy(badge => badge.BadgeCode)
             .ToDictionary(group => group.Key, group => group.Min(badge => badge.EarnedAt));
 
+        var definitions = (await _unitOfWork.Repository<BadgeDefinition>().FindAsync(
+                d => !d.IsDeleted && (d.Status == BadgeDefinitionStatus.Active || d.Status == BadgeDefinitionStatus.Retired),
+                cancellationToken: ct))
+            .Where(d => d.Status == BadgeDefinitionStatus.Active || earned.ContainsKey(d.Code))
+            .OrderBy(d => d.DisplayOrder).ThenBy(d => d.Id).ToList();
+
+        var badges = new List<ChildBadgeDto>();
+        foreach (var d in definitions)
+        {
+            badges.Add(new ChildBadgeDto
+            {
+                Code = d.Code,
+                Name = d.Name,
+                Description = d.Description,
+                HowToEarn = d.HowToEarn,
+                // Chỉ ảnh trong kho media (đã qua Admin duyệt cùng huy hiệu); link ngoài không bao giờ tới trẻ.
+                IconUrl = await BadgeIcons.SignAsync(_mediaStorage, d.IconUrl, ct),
+                Earned = earned.ContainsKey(d.Code),
+                EarnedAt = earned.TryGetValue(d.Code, out var at) ? at : null
+            });
+        }
+
         var today = RewardPolicy.LocalToday(_clock);
         var tree = await FindTreeAsync(childProfileId, ct) ?? new KnowledgeTree { ChildProfileId = childProfileId };
 
@@ -110,14 +124,7 @@ public class ChildRewardService : IChildRewardService
             ExpTotal = achievement?.ExpTotal ?? 0,
             StreakDays = RewardPolicy.LiveStreakDays(achievement, today),
             KnowledgeTree = ToTreeDto(tree, achievement?.ExpTotal ?? 0),
-            Badges = BadgeCatalog.All.Select(info => new ChildBadgeDto
-            {
-                Code = info.Code,
-                Name = info.Name,
-                Description = info.Description,
-                Earned = earned.ContainsKey(info.Code),
-                EarnedAt = earned.TryGetValue(info.Code, out var at) ? at : null
-            }).ToList()
+            Badges = badges
         };
     }
 
@@ -235,6 +242,19 @@ public class ChildRewardService : IChildRewardService
                        && !session.IsDeleted,
             cancellationToken: ct);
         return sessions.Select(session => session.StoryId).Append(currentStoryId).Distinct().Count();
+    }
+
+    private async Task<List<string>> AwardEligibleAsync(
+        int childId, IReadOnlyDictionary<BadgeCriteriaType, int> progress, CancellationToken ct)
+    {
+        var types = progress.Keys.ToList();
+        var eligible = (await _unitOfWork.Repository<BadgeDefinition>().FindAsync(
+                d => d.Status == BadgeDefinitionStatus.Active && !d.IsDeleted && types.Contains(d.CriteriaType),
+                cancellationToken: ct))
+            .Where(d => progress[d.CriteriaType] >= d.Threshold)
+            .OrderBy(d => d.CriteriaType).ThenBy(d => d.Threshold).ThenBy(d => d.Id)
+            .Select(d => d.Code).ToList();
+        return eligible.Count == 0 ? new List<string>() : await AwardBadgesAsync(childId, eligible, ct);
     }
 
     private async Task<List<string>> AwardBadgesAsync(int childId, IEnumerable<string> wanted, CancellationToken ct)

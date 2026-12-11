@@ -146,6 +146,55 @@ public sealed class CreatorManualLearningServiceTests
     }
 
     [Fact]
+    public async Task GenerateQuiz_NormalizesLooseAiAnswersAndDropsShortAnswerForYoungAge()
+    {
+        var (uow, service, ai) = Setup();
+        var story = uow.Items<Story>().Single();
+        await service.GenerateVocabularyAsync(story.AuthorUserId, story.Id);
+        ai.Setup(x => x.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GenerateQuizResponse
+            {
+                Items =
+                [
+                    new() { Type = "multiple_choice", Question = "Ai giúp Thỏ tìm đường về?", CorrectAnswer = "B", CorrectOptionIndex = 1, Options = ["Sóc", "Bác Gấu", "Cáo"] },
+                    new() { Type = "true_false", Question = "Thỏ đi lạc vào rừng khi trời tối.", CorrectAnswer = "Đúng", Options = ["Đúng", "Sai"] },
+                    new() { Type = "true_false", Question = "Thỏ gặp Cáo ở bụi cây.", CorrectAnswer = "Sai", CorrectOptionIndex = 1, Options = ["Đúng", "Sai"] },
+                    new() { Type = "short_answer", Question = "Vì sao Thỏ sợ?", CorrectAnswer = "Vì trời tối", Options = [] },
+                    new() { Type = "multiple_choice", Question = "Thỏ gặp bác Gấu ở đâu?", CorrectAnswer = "gần bụi cây", CorrectOptionIndex = 2, Options = ["Bên bờ suối", "Trên núi", "Gần bụi cây"] },
+                    new() { Type = "multiple_choice", Question = "Câu hỏi hỏng", CorrectAnswer = "Z", CorrectOptionIndex = 9, Options = ["A1", "A2"] }
+                ]
+            });
+
+        var pkg = await service.GenerateQuizAsync(story.AuthorUserId, story.Id);
+
+        Assert.True(pkg.Quiz.Valid, pkg.Quiz.Issue);
+        Assert.Equal(4, pkg.Quiz.Items.Count);
+        Assert.DoesNotContain(pkg.Quiz.Items, x => x.Type == nameof(QuizType.ShortAnswer));
+        Assert.Equal("Bác Gấu", pkg.Quiz.Items[0].CorrectAnswer);
+        Assert.Equal("true", pkg.Quiz.Items[1].CorrectAnswer);
+        Assert.Equal("false", pkg.Quiz.Items[2].CorrectAnswer);
+        Assert.Equal("Gần bụi cây", pkg.Quiz.Items[3].CorrectAnswer);
+    }
+
+    [Fact]
+    public async Task GenerateQuiz_NoUsableItemAfterNormalizing_ThrowsAndReleasesCredit()
+    {
+        var quota = new Mock<ITokenQuotaService>();
+        quota.Setup(x => x.HoldStoryCreditOnceAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var (uow, service, ai) = Setup(quota.Object);
+        var story = uow.Items<Story>().Single();
+        ai.Setup(x => x.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GenerateQuizResponse
+            {
+                Items = [new() { Type = "short_answer", Question = "Vì sao Thỏ sợ?", CorrectAnswer = "Vì trời tối" }]
+            });
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GenerateQuizAsync(story.AuthorUserId, story.Id));
+        Assert.Empty(uow.Items<QuizItem>());
+        quota.Verify(x => x.ReleaseStoryCreditAsync(story.Id, CancellationToken.None), Times.Once);
+    }
+
+    [Fact]
     public async Task UpdateVocabularyAndQuiz_ValidatesAndPersistsCreatorEdits()
     {
         var (uow, service, _) = Setup();

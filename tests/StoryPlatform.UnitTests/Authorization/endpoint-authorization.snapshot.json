@@ -23,6 +23,18 @@
   "AdminAuditLogController.Search#GET ": [
     "Administrator"
   ],
+  "AdminBadgesController.Decide#POST {id:int}/decision": [
+    "Administrator"
+  ],
+  "AdminBadgesController.Get#GET {id:int}": [
+    "Administrator"
+  ],
+  "AdminBadgesController.List#GET ": [
+    "Administrator"
+  ],
+  "AdminBadgesController.Retire#POST {id:int}/retire": [
+    "Administrator"
+  ],
   "AdminPermissionsController.GetRolePermissions#GET roles/{code}/permissions": [
     "Administrator"
   ],
@@ -542,6 +554,9 @@
     "User"
   ],
   "ContentReportController.Create#POST ": [
+    "User"
+  ],
+  "ContentReportController.GetMine#GET mine": [
     "User"
   ],
   "ContentReportReviewController.Archive#POST {itemId:int}/archive": [
@@ -1137,8 +1152,35 @@
     "ContentCreator",
     "User"
   ],
+  "ModerationBadgesController.Create#POST ": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.CriteriaTypes#GET criteria-types": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Delete#DELETE {id:int}": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Get#GET {id:int}": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.List#GET ": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Submit#POST {id:int}/submit-approval": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Update#PUT {id:int}": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.UploadIcon#POST {id:int}/icon": [
+    "Moderator"
+  ],
   "ModerationQueueController.Claim#POST {itemId:int}/claim": [
     "Administrator",
+    "Moderator"
+  ],
+  "ModerationQueueController.GetLearningStatistics#GET statistics/learning": [
     "Moderator"
   ],
   "ModerationQueueController.GetStatistics#GET statistics": [
@@ -1998,10 +2040,6 @@
   "StoryRatingController.GetForStory#GET story/{storyId:int}": [
     "User"
   ],
-  "StoryRatingController.Report#POST {ratingId:int}/reports": [
-    "ContentCreator",
-    "User"
-  ],
   "StoryRatingController.UpsertMine#PUT story/{storyId:int}/me": [
     "User"
   ],
@@ -2012,6 +2050,12 @@
     "Moderator"
   ],
   "StoryRatingModerationController.Hide#POST {itemId:int}/hide": [
+    "Moderator"
+  ],
+  "StoryRatingModerationController.ListPublished#GET /api/v1/moderation/story-ratings": [
+    "Moderator"
+  ],
+  "StoryRatingModerationController.Remove#DELETE /api/v1/moderation/story-ratings/{ratingId:int}": [
     "Moderator"
   ],
   "TokenQuotaController.Adjust#POST admin/adjustments": [

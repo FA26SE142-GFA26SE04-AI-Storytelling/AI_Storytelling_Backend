@@ -821,6 +821,9 @@
   "CreatorPublicationController.GetStatus#GET /api/v1/creator/stories/{storyId:int}/publication": [
     "ContentCreator"
   ],
+  "CreatorPublicationController.ListContentReports#GET /api/v1/creator/content-reports": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.RequestRemoval#POST /api/v1/creator/stories/{storyId:int}/removal-requests": [
     "ContentCreator"
   ],

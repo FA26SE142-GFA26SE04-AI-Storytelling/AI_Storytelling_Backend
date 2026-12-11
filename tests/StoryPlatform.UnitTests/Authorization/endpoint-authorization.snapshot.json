@@ -1141,6 +1141,9 @@
     "Administrator",
     "Moderator"
   ],
+  "ModerationQueueController.GetLearningStatistics#GET statistics/learning": [
+    "Moderator"
+  ],
   "ModerationQueueController.GetStatistics#GET statistics": [
     "Moderator"
   ],

@@ -164,6 +164,10 @@ public sealed class GeminiMediaAlignmentEvaluator : IMediaAlignmentEvaluator
         sb.AppendLine("Evaluate whether the illustration depicts the specified visual beat and does not contradict the full scene.");
         sb.AppendLine(IllustrationTextPolicy.Instruction);
         sb.AppendLine("Inspect the actual image for visible writing, including tiny text or garbled letter-like story captions. Return containsVisibleText=true when any is present, even if the scene otherwise aligns well. Return false only when the image is text-free. Do not infer text presence from the reference story alone.");
+        sb.AppendLine("Also inspect every character and object for visual defects. Return hasVisualDefect=true when any character has wrong anatomy " +
+                      "(extra, missing, merged or floating arms, hands, legs or fingers, or two left hands / two right hands), " +
+                      "when a character or object is duplicated, or when the same object appears in two states at once (for example one umbrella open and another closed). " +
+                      "Otherwise return hasVisualDefect=false.");
         if (!string.IsNullOrWhiteSpace(spec.BeatText))
         {
             sb.AppendLine("BEAT TEXT:");
@@ -188,7 +192,7 @@ public sealed class GeminiMediaAlignmentEvaluator : IMediaAlignmentEvaluator
         foreach (var m in spec.MustNotContradict) sb.AppendLine($"- {m}");
         sb.AppendLine();
         sb.AppendLine("Respond ONLY with valid JSON:");
-        sb.AppendLine(@"{ ""alignmentScore"": 0.9, ""containsVisibleText"": false, ""reason"": ""brief explanation"" }");
+        sb.AppendLine(@"{ ""alignmentScore"": 0.9, ""containsVisibleText"": false, ""hasVisualDefect"": false, ""reason"": ""brief explanation"" }");
         sb.AppendLine("Scoring guide: 0.7-1.0 = aligns well with key scene elements; below 0.7 = contradicts key elements.");
         return sb.ToString();
     }
@@ -227,6 +231,9 @@ public sealed class GeminiMediaAlignmentEvaluator : IMediaAlignmentEvaluator
                 return new MediaEvaluationResult(MediaEvaluationDecision.Fail, "ILLUSTRATION_TEXT_CHECK_MISSING");
             if (visibleText.GetBoolean())
                 return new MediaEvaluationResult(MediaEvaluationDecision.Fail, "ILLUSTRATION_CONTAINS_TEXT");
+            // Thiếu trường này (phản hồi cũ) thì không đánh trượt; chỉ trượt khi AI chấm khẳng định có lỗi tay chân / vẽ trùng.
+            if (root.TryGetProperty("hasVisualDefect", out var defect) && defect.ValueKind == JsonValueKind.True)
+                return new MediaEvaluationResult(MediaEvaluationDecision.Fail, "ILLUSTRATION_VISUAL_DEFECT");
 
             JsonElement scoreElem = default;
             bool hasScore = root.TryGetProperty("alignmentScore", out scoreElem) ||

@@ -11,4 +11,6 @@ public static class RealtimeTopics
     public const string ChildRoadmap = "child_roadmap";
     public const string Events = "events";
     public const string AdminTodo = "admin_todo";
+    /// <summary>Số dư / danh sách chi của Creator thay đổi (vừa chốt kỳ). Gửi tới Creator được cộng tiền và vai trò Administrator.</summary>
+    public const string CreatorPayouts = "creator_payouts";
 }

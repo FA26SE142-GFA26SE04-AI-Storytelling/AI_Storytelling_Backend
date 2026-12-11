@@ -70,5 +70,9 @@ public enum NotificationType
     /// <summary>Truyện của Creator vừa bị báo cáo và đang chờ Moderator xem xét.</summary>
     CreatorContentReported = 50,
     BadgeApprovalRequested = 51,
-    BadgeApprovalDecided = 52
+    BadgeApprovalDecided = 52,
+    /// <summary>Kỳ thu nhập vừa chốt đã cộng vào số dư của Creator (Luồng 5, 5h).</summary>
+    CreatorPeriodEarningCredited = 53,
+    /// <summary>Một kỳ thu nhập Creator vừa được chốt (bấm tay hoặc tự động); gửi Admin để chi trả (Luồng 5, 5h).</summary>
+    CreatorEarningPeriodClosed = 54
 }

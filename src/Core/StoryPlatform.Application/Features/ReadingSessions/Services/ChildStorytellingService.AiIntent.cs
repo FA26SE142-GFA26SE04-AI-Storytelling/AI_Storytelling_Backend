@@ -21,6 +21,8 @@ public sealed partial class ChildStorytellingService
         public IReadOnlyList<string>? SelectedFactIds { get; set; }
         public IReadOnlyList<string>? CitedFactIds { get; set; }
         public bool AiReserved { get; set; }
+        /// <summary>Loại câu hỏi chưa có lời đáp; chỉ là nhãn, không có lời bé.</summary>
+        public string? UnansweredKind { get; set; }
         public string? SanitizedUtteranceForMemory { get; set; }
     }
 

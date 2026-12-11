@@ -36,12 +36,17 @@ public static partial class StorytellingAudioCatalog
     public const string Fallback = "st:fallback";
     public const string FallbackNoAnswer = "st:fallback-no-answer";
     public const string FallbackFuture = "st:fallback-future";
-    /// <summary>Hỏi–đáp do AI soạn: st:qa1..st:qa3.</summary>
+    /// <summary>Người kể đáp khi bé chỉ gọi "Tale ơi" (rảnh tay); một mục cho cả truyện, nằm ở cảnh đầu.</summary>
+    public const string Wake = "st:wake";
+    public const string WakeText = "Tale nghe đây, em hỏi đi!";
+    /// <summary>Hỏi–đáp do AI soạn hoặc người tạo tự viết: st:qa1, st:qa2…</summary>
     public const string QuestionPrefix = "st:qa";
     /// <summary>Giới thiệu nhân vật do AI soạn: st:char1..st:char3.</summary>
     public const string CharacterPrefix = "st:char";
     public const string OriginAi = "ai";
     public const string OriginTemplate = "template";
+    /// <summary>Câu hỏi–đáp người tạo tự viết.</summary>
+    public const string OriginManual = "manual";
 
     public const string KindInvitation = "Invitation";
     public const string KindResponse = "Response";
@@ -230,6 +235,8 @@ public static partial class StorytellingAudioCatalog
             }
         }
 
+        if (scene.SceneIndex == 0)
+            list.Add(new StorytellingAudioSpec(Wake, KindResponse, StorytellingIntents.Listen, null, WakeText, null, null));
         list.Add(new StorytellingAudioSpec(FallbackNoAnswer, KindResponse, StorytellingIntents.Unknown,
             null, FallbackText(FallbackNoAnswer), null, null));
         list.Add(new StorytellingAudioSpec(FallbackFuture, KindResponse, StorytellingIntents.FutureSpoiler,

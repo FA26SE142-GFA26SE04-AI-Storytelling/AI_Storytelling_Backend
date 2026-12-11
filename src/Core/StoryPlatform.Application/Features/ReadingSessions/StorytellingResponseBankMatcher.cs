@@ -25,8 +25,12 @@ public static class StorytellingResponseBankMatcher
 
     public const double MinQuestionScore = 0.65;
     public const int MinSharedTokens = 2;
+    /// <summary>Trùng từ ngang nhau thì ưu tiên câu cùng loại câu hỏi.</summary>
+    private const double OtherKindFactor = 0.95;
     private const double ExplicitCharacterScore = 1.0;
     private const double ImplicitCharacterScore = 0.6;
+    private const double MisheardCharacterScore = 0.5;
+    private const string Consonants = "bcdđghklmnpqrstvx";
 
     private static readonly string[] CausalQuestionMarkers =
     [
@@ -107,6 +111,10 @@ public static class StorytellingResponseBankMatcher
         // hay ngược lại chỉ vì trùng tên nhân vật nhiều từ.
         if (IsCausalQuestion(normalizedQuery) != IsCausalQuestion(normalizedPhrase))
             return 0;
+        // "Nhím Nâu gặp ai?" và "Nhím Nâu gặp ở đâu?" trùng hết từ nội dung nhưng hỏi hai điều khác nhau.
+        var queryKind = StorytellingQuestionKinds.Of(normalizedQuery);
+        var phraseKind = StorytellingQuestionKinds.Of(normalizedPhrase);
+        if (StorytellingQuestionKinds.Conflict(queryKind, phraseKind)) return 0;
         if (IsLessonQuestion(normalizedQuery)
             && !IsLessonQuestion(normalizedPhrase)
             && !StorytellingIntentResolver.ContainsPhrase(normalizedPhrase, "hiểu")
@@ -117,9 +125,19 @@ public static class StorytellingResponseBankMatcher
         var phraseCoverage = (double)shared / phraseTokens.Count;
         var queryCoverage = (double)shared / queryTokens.Count;
         return shared >= MinSharedTokens && phraseCoverage >= MinQuestionScore && queryCoverage >= MinQuestionScore
-            ? (phraseCoverage + queryCoverage) / 2.0
+            ? (phraseCoverage + queryCoverage) / 2.0 * (queryKind == phraseKind ? 1 : OtherKindFactor)
             : 0;
     }
+
+    /// <summary>Cách hỏi đủ từ nội dung để có ngày khớp được; "Vì sao?" thì không bao giờ khớp.</summary>
+    public static bool CanMatch(string phrase) =>
+        ContentTokens(StorytellingIntentResolver.NormalizeText(phrase)).Count >= MinSharedTokens;
+
+    /// <summary>Hai cách hỏi cùng một điều: cùng từ nội dung và không khác loại câu hỏi.</summary>
+    public static bool AsksTheSame(string left, string right) =>
+        ContentTokens(StorytellingIntentResolver.NormalizeText(left)).ToHashSet(StringComparer.Ordinal)
+            .SetEquals(ContentTokens(StorytellingIntentResolver.NormalizeText(right)))
+        && !StorytellingQuestionKinds.Conflict(StorytellingQuestionKinds.Of(left), StorytellingQuestionKinds.Of(right));
 
     private static bool IsCausalQuestion(string normalized) =>
         normalized.StartsWith("sao ", StringComparison.Ordinal)
@@ -131,11 +149,33 @@ public static class StorytellingResponseBankMatcher
     private static double CharacterScore(
         string normalizedQuery, IReadOnlySet<string> queryTokens, string normalizedLabel, string intent)
     {
-        if (normalizedLabel.Length == 0 || !StorytellingIntentResolver.ContainsPhrase(normalizedQuery, normalizedLabel))
-            return 0;
+        if (normalizedLabel.Length == 0) return 0;
+        if (!StorytellingIntentResolver.ContainsPhrase(normalizedQuery, normalizedLabel))
+            return intent == StorytellingIntents.CharacterInfo && ContainsMisheardName(normalizedQuery, normalizedLabel)
+                ? MisheardCharacterScore : 0;
         if (intent == StorytellingIntents.CharacterInfo) return ExplicitCharacterScore;
         var labelTokens = ContentTokens(normalizedLabel);
         return queryTokens.Count > 0 && queryTokens.All(labelTokens.Contains) ? ImplicitCharacterScore : 0;
+    }
+
+    /// <summary>
+    /// Tên nhiều chữ bị nghe sai đúng một phụ âm đầu ("Nhím Nâu" → "nhím đâu"); vần và dấu phải giữ nguyên để không nhầm sang
+    /// nhân vật khác ("Bác Cú" với "Bác Cò").
+    /// </summary>
+    private static bool ContainsMisheardName(string normalizedQuery, string normalizedLabel)
+    {
+        var name = normalizedLabel.Split(' ');
+        var words = normalizedQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (name.Length < 2) return false;
+        for (var start = 0; start + name.Length <= words.Length; start++)
+        {
+            var wrong = Enumerable.Range(0, name.Length).Where(i => words[start + i] != name[i]).ToArray();
+            if (wrong.Length == 1 && words[start + wrong[0]].TrimStart(Consonants.ToCharArray()) is { Length: > 1 } rhyme
+                && rhyme == name[wrong[0]].TrimStart(Consonants.ToCharArray()))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>Các từ nội dung (≥ 2 ký tự, không phải stopword) của một chuỗi đã chuẩn hoá.</summary>

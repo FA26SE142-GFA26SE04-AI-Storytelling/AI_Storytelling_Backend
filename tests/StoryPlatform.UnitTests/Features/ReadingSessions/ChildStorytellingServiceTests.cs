@@ -353,6 +353,8 @@ public class ChildStorytellingServiceTests
         Assert.Equal(!approved, result.IsFallback);
         if (scenario == "vocabulary") Assert.Equal("https://signed.test/vocab/dom-dom.wav", result.ResponseAudioUrl);
         else if (approved) Assert.Equal("https://signed.test/storytelling/st:qa1.wav", result.ResponseAudioUrl);
+        // Bé nói tên, địa chỉ: nhắc bé giữ chuyện riêng, vẫn không gửi AI.
+        else if (scenario.StartsWith("self-", StringComparison.Ordinal)) Assert.Equal("private", result.ReplyKey);
         else Assert.Equal("https://signed.test/storytelling/st:fallback-no-answer.wav", result.ResponseAudioUrl);
         classifier.Verify(x => x.ClassifyAsync(It.IsAny<IntentClassificationRequest>(), It.IsAny<CancellationToken>()),
             Times.Exactly(calls));
@@ -473,7 +475,7 @@ public class ChildStorytellingServiceTests
         ApprovePackage(session, scene, segment);
         var result = await AskByVoiceAsync(session, scene, segment, "Đoạn này kể những gì?", "turn-voice-recap");
 
-        Assert.Equal(StorytellingIntents.Recap, result.ResolvedIntent);
+        Assert.Equal(StorytellingIntents.SectionContent, result.ResolvedIntent);
         Assert.Equal(StorytellingActions.PlayApprovedResponse, result.Action);
         Assert.Equal(StorytellingAudioCatalog.Recap, result.ApprovedItemId);
         Assert.Contains("\"intentSource\":\"keyword\"", _h.Telemetry.Last().EventPayload);
@@ -681,9 +683,14 @@ public class ChildStorytellingServiceTests
             Assert.Equal(StorytellingActions.Fallback, res.Action);
             Assert.Equal(StorytellingIntents.Unknown, res.ResolvedIntent);
             Assert.True(res.IsFallback);
+        });
+        Assert.All([lowConf, failed], res =>
+        {
             Assert.Equal("s0-fallback", res.ApprovedItemId);
             Assert.Equal("https://signed.test/storytelling/st:fallback.wav", res.ResponseAudioUrl);
         });
+        // Nghe hai lần liền vẫn chưa rõ: gợi ý bé nói câu mẫu.
+        Assert.Equal("not-heard-again", nullConf.ReplyKey);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -51,7 +52,7 @@ public sealed class StorytellingHeardContext
 /// Cảnh đang nghe dở: chữ đã nghe và chữ chưa nghe của cảnh (đã chuẩn hoá), để mở từng câu đáp/dữ kiện
 /// mà phần đã nghe đủ làm căn cứ, trước khi bé nghe hết cảnh.
 /// </summary>
-public sealed class StorytellingPartialScene
+public sealed partial class StorytellingPartialScene
 {
     private const double MinHeardCoverage = 0.6;
     /// <summary>Từ quen từ cảnh trước nhưng cảnh này mới nhắc ở phần chưa kể: quá tỉ lệ này thì sự việc chưa xảy ra.</summary>
@@ -78,12 +79,17 @@ public sealed class StorytellingPartialScene
     /// <summary>Nội dung chủ yếu nằm trong phần đã nghe và không có từ nào chỉ xuất hiện ở phần cảnh chưa kể.</summary>
     public bool Covers(string text)
     {
-        var tokens = StorytellingGroundedAnswerVerifier.SubstantiveTokens(StorytellingIntentResolver.NormalizeText(text));
+        var tokens = StorytellingGroundedAnswerVerifier.SubstantiveTokens(
+            SmallPersonRegex().Replace(StorytellingIntentResolver.NormalizeText(text), "$1"));
         return tokens.Count > 0
                && !tokens.Overlaps(_unheardOnlyTokens)
                && tokens.Count(_pendingSceneTokens.Contains) <= tokens.Count * MaxPendingInScene
                && tokens.Count(_heardTokens.Contains) >= tokens.Count * MinHeardCoverage;
     }
+
+    /// <summary>"Bạn nhỏ", "cô bé nhỏ" chỉ là cách gọi một em bé: chữ "nhỏ" đó không tiết lộ "chim nhỏ" ở phần chưa kể.</summary>
+    [GeneratedRegex(@"\b(bạn|bé|em|cậu) nhỏ\b", RegexOptions.CultureInvariant)]
+    private static partial Regex SmallPersonRegex();
 
     /// <summary>Tách đoạn thành các câu đã nghe trọn vẹn và phần còn lại, theo tỉ lệ chữ bé đã nghe liền mạch.</summary>
     public static (string Heard, string Unheard) Split(string segmentText, double? heardTextRatio)

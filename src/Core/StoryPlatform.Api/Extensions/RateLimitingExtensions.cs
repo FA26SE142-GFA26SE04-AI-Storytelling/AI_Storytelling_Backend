@@ -13,17 +13,22 @@ public static class RateLimitPolicies
 
     /// <summary>Endpoint kích hoạt gọi AI: giới hạn theo tài khoản (chưa xác thực thì theo IP).</summary>
     public const string Ai = "ai";
+
+    /// <summary>Nghe tên gọi khi rảnh tay: màn đọc hỏi từng đoạn một nên bình thường không chạm; chặn gọi dồn vì mỗi lần đều tốn phí nhận giọng.</summary>
+    public const string WakeCheck = "wake-check";
 }
 
 public static class RateLimitingExtensions
 {
     public const string RejectedMessage = "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít phút.";
 
-    /// <summary>Rate limiter của ASP.NET Core cho DF06; hạn mức đọc từ "RateLimiting:Auth|Ai:PermitLimit|WindowSeconds".</summary>
+    /// <summary>Rate limiter của ASP.NET Core cho DF06; hạn mức đọc từ "RateLimiting:Auth|Ai|WakeCheck:PermitLimit|WindowSeconds".</summary>
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
         var auth = ReadWindow(configuration, "RateLimiting:Auth", defaultPermitLimit: 10, defaultWindowSeconds: 60);
         var ai = ReadWindow(configuration, "RateLimiting:Ai", defaultPermitLimit: 20, defaultWindowSeconds: 60);
+
+        var wakeCheck = ReadWindow(configuration, "RateLimiting:WakeCheck", defaultPermitLimit: 30, defaultWindowSeconds: 60);
 
         services.AddRateLimiter(options =>
         {
@@ -41,16 +46,16 @@ public static class RateLimitingExtensions
             };
             options.AddPolicy(RateLimitPolicies.Auth, http => RateLimitPartition.GetFixedWindowLimiter(
                 $"{ClientIp(http)}|{http.Request.Path.Value?.ToLowerInvariant()}", _ => auth));
-            options.AddPolicy(RateLimitPolicies.Ai, http =>
-            {
-                var userId = http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-                return RateLimitPartition.GetFixedWindowLimiter(
-                    userId is null ? $"ip:{ClientIp(http)}" : $"user:{userId}", _ => ai);
-            });
+            options.AddPolicy(RateLimitPolicies.Ai, http => RateLimitPartition.GetFixedWindowLimiter(AccountOrIp(http), _ => ai));
+            options.AddPolicy(RateLimitPolicies.WakeCheck, http =>
+                RateLimitPartition.GetFixedWindowLimiter(AccountOrIp(http), _ => wakeCheck));
         });
 
         return services;
     }
+
+    private static string AccountOrIp(HttpContext http) =>
+        http.User.FindFirst(ClaimTypes.NameIdentifier)?.Value is { } userId ? $"user:{userId}" : $"ip:{ClientIp(http)}";
 
     private static string ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 

@@ -23,6 +23,52 @@ public class StorytellingResponseBankTests
         new(phrasings.Length == 0 ? ["Ý tưởng của Pin Vuông là gì?"] : phrasings,
             "Pin Vuông muốn tự tay làm một chiếc đồng hồ nhạc để tặng bà.");
 
+    [Theory]
+    [InlineData("Nhím Nâu gặp ai?", "WHO")]
+    [InlineData("Nhím Nâu gặp bác ấy ở đâu?", "WHERE")]
+    [InlineData("Vì sao Nhím Nâu dừng lại?", "WHY")]
+    [InlineData("do đâu mà đèn tắt", "WHY")]
+    [InlineData("cặp của bạn ấy màu gì", "COLOR")]
+    [InlineData("có mấy bạn đi cùng", "HOW_MANY")]
+    [InlineData("Nhím Nâu đi lúc nào", "WHEN")]
+    [InlineData("Nhím Nâu làm gì", "WHAT")]
+    [InlineData("Nhím Nâu thấy thế nào", "HOW")]
+    [InlineData("can đảm nghĩa là gì", "MEANING")]
+    [InlineData("kể về bạn ấy", "OTHER")]
+    public void QuestionKind_IsReadFromTheQuestionWords(string phrase, string kind) =>
+        Assert.Equal(kind, StorytellingQuestionKinds.Of(phrase));
+
+    [Fact]
+    public void Match_TellsQuestionsApartByWhatTheyAsk()
+    {
+        StorytellingPackageItemState Qa(int n, string phrase, string text) => new(
+            $"s0-qa{n}", 1, 0, 1, $"st:qa{n}", "Response", StorytellingIntents.Explain, null, text, null, null, "h", "Ready", "a.wav", "audio/wav",
+            null, [phrase]);
+        StorytellingPackageItemState[] items =
+        [
+            Qa(1, "Nhím Nâu gặp bác Thỏ ở đâu?", "Ở vạch qua đường."), Qa(2, "Nhím Nâu gặp bác Thỏ khi nào?", "Vào buổi sáng."),
+            Qa(3, "Nhím Nâu đeo cặp màu gì?", "Màu đỏ.")
+        ];
+        var context = new BankContext(0, new HashSet<int> { 0 }, "nhím nâu gặp bác thỏ");
+        string? Ask(string q) => StorytellingResponseBankMatcher.Match(items, q, StorytellingIntents.Unknown, context)?.ItemId;
+
+        Assert.Equal("s0-qa1", Ask("Nhím Nâu gặp bác Thỏ ở chỗ nào"));
+        Assert.Equal("s0-qa2", Ask("Nhím Nâu gặp bác Thỏ lúc nào"));
+        Assert.Equal("s0-qa3", Ask("cặp của Nhím Nâu màu gì"));
+        Assert.Null(Ask("ai gặp bác Thỏ với Nhím Nâu"));
+    }
+
+    [Fact]
+    public void Sanitize_KeepsEnoughQuestionsForOneScene_AndDropsPhrasingsThatCanNeverMatch()
+    {
+        var questions = Enumerable.Range(1, 12).Select(i => IdeaQuestion($"Pin Vuông làm việc số {i + 10} thế nào?", "Vì sao?")).ToArray();
+
+        var result = StorytellingResponseValidator.Sanitize(Authored(questions: questions), PinScene, PinScene);
+
+        Assert.Equal(8, result.Questions.Count);
+        Assert.All(result.Questions, question => Assert.Single(question.Phrasings));
+    }
+
     [Fact]
     public void Sanitize_DropsCharacterNotInScene()
     {
@@ -110,8 +156,8 @@ public class StorytellingResponseBankTests
     [Fact]
     public void Sanitize_CapsCounts()
     {
-        var questions = Enumerable.Range(0, 5)
-            .Select(_ => IdeaQuestion("a1 Pin Vuông?", "a2 Pin Vuông?", "a3 Pin Vuông?", "a4 Pin Vuông?", "a5 Pin Vuông?", "a6 Pin Vuông?"))
+        var questions = Enumerable.Range(0, 10)
+            .Select(_ => IdeaQuestion(Enumerable.Range(1, 8).Select(i => $"a{i} Pin Vuông?").ToArray()))
             .ToArray();
         var characters = Enumerable.Range(0, 5)
             .Select(i => new AuthoredCharacter("Pin Vuông", [], $"Pin Vuông số {i}."))
@@ -119,8 +165,8 @@ public class StorytellingResponseBankTests
 
         var result = StorytellingResponseValidator.Sanitize(Authored(questions: questions, characters: characters), PinScene, PinScene);
 
-        Assert.Equal(3, result.Questions.Count);
-        Assert.All(result.Questions, q => Assert.Equal(4, q.Phrasings.Count));
+        Assert.Equal(8, result.Questions.Count);
+        Assert.All(result.Questions, q => Assert.Equal(6, q.Phrasings.Count));
         Assert.Equal(3, result.NewCharacters.Count);
     }
 
@@ -235,6 +281,32 @@ public class StorytellingResponseBankTests
             StorytellingIntents.Unknown, Ctx(1, 0));
 
         Assert.Equal("s0-qa1", match?.ItemId);
+    }
+
+    [Theory]
+    // Bộ nhận giọng nghe "Nhím Nâu" thành "Nhím đâu": chỉ sai phụ âm đầu của một chữ.
+    [InlineData("nhím đâu là ai", StorytellingIntents.CharacterInfo, true)]
+    [InlineData("nhím nào là ai", StorytellingIntents.CharacterInfo, false)]
+    [InlineData("nhím trắng là ai", StorytellingIntents.CharacterInfo, false)]
+    [InlineData("thỏ nâu là ai", StorytellingIntents.CharacterInfo, false)]
+    [InlineData("nhím đâu rồi", StorytellingIntents.Unknown, false)]
+    public void Matcher_AcceptsANameWithOneMisheardInitial(string utterance, string intent, bool found)
+    {
+        var hedgehog = BankItem("st:char1", 0, "Nhím Nâu là bạn nhỏ tròn bảy tuổi.", ["Nhím Nâu", "Bé"]);
+        var context = new BankContext(1, new HashSet<int> { 0 }, "nhím nâu tròn bảy tuổi");
+
+        Assert.Equal(found, StorytellingResponseBankMatcher.Match([hedgehog], utterance, intent, context) is not null);
+    }
+
+    [Fact]
+    public void Matcher_ExactNameBeatsAMisheardOne()
+    {
+        var brown = BankItem("st:char1", 0, "Nhím Nâu là bạn nhỏ.", ["Nhím Nâu"]);
+        var other = BankItem("st:char2", 0, "Nhím Câu là bác hàng xóm.", ["Nhím Câu"]);
+        var context = new BankContext(1, new HashSet<int> { 0 }, "nhím nâu gặp nhím câu");
+
+        Assert.Equal(other, StorytellingResponseBankMatcher.Match(
+            [brown, other], "nhím câu là ai", StorytellingIntents.CharacterInfo, context));
     }
 
     [Fact]
@@ -381,5 +453,17 @@ public class StorytellingResponseBankTests
 
         Assert.True(partial.Covers("Tẩy Trắng mỉm cười tha thứ cho Bút Chì."));
         Assert.False(partial.Covers("Tẩy Trắng tha thứ và cẩn thận xóa vết chì lem luốc, trang giấy trắng tinh như ban đầu."));
+    }
+
+    [Fact]
+    public void PartialScene_CoversAnIntroduction_EvenWhenNhoDescribesSomethingElseLater()
+    {
+        const string told = "nhím nâu tròn bảy tuổi bé mang một chiếc cặp màu đỏ hôm nay bé tự đi bộ đến trường";
+        const string untold = "chim nhỏ hót líu lo trên cành cao nhím nâu mỉm cười chào bác chim sâu";
+        var partial = new StorytellingPartialScene(0, 1, told, told, untold);
+
+        Assert.True(partial.Covers("Nhím Nâu là bạn nhỏ tròn bảy tuổi mang chiếc cặp màu đỏ tự đi bộ đến trường."));
+        Assert.False(partial.Covers("Nhím Nâu tròn bảy tuổi gặp chim nhỏ."));
+        Assert.False(partial.Covers("Nhím Nâu là bạn nhỏ tròn bảy tuổi chào bác chim sâu."));
     }
 }

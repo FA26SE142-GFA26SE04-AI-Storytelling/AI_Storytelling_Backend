@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using StoryPlatform.Api.Extensions;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
@@ -265,21 +266,25 @@ public sealed class ChildReadingController : ControllerBase
         return Ok(ApiResponse<StorytellingInteractResponseDto>.Ok(result));
     }
 
+    /// <summary>Chế độ rảnh tay: nghe xem bé có gọi "Tale ơi" không. Không lưu âm thanh, không trả chữ nghe được.</summary>
+    [HttpPost("sessions/{sessionId:int}/storytelling/wake-check")]
+    [EnableRateLimiting(RateLimitPolicies.WakeCheck)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(ReadAloudPolicy.MaxAudioBytes + 100_000)]
+    [RequestFormLimits(MemoryBufferThreshold = ReadAloudPolicy.MaxAudioBytes + 100_000,
+        MultipartBodyLengthLimit = ReadAloudPolicy.MaxAudioBytes + 100_000)]
+    [RequireChildFeature(ChildFeatures.Voice)]
+    public async Task<ActionResult<ApiResponse<StorytellingWakeCheckDto>>> CheckStorytellingWakeWord(
+        int sessionId, [FromForm] StorytellingWakeCheckForm form, CancellationToken ct)
+    {
+        var result = await _storytelling.CheckWakeWordAsync(ChildId, sessionId, await ReadAudioBytesAsync(form.Audio, ct), ct);
+        return Ok(ApiResponse<StorytellingWakeCheckDto>.Ok(result));
+    }
+
     private static async Task<StorytellingVoiceInteractRequest> ReadStorytellingVoiceAsync(
         StorytellingVoiceInteractForm form, long startedAtTimestamp, CancellationToken ct)
     {
-        if (form.Audio is { Length: > ReadAloudPolicy.MaxAudioBytes })
-        {
-            throw new BadRequestException(ReadAloudPolicy.AudioTooLargeMessage);
-        }
-
-        byte[] audio = [];
-        if (form.Audio is { Length: > 0 })
-        {
-            using var buffer = new MemoryStream();
-            await form.Audio.CopyToAsync(buffer, ct);
-            audio = buffer.ToArray();
-        }
+        var audio = await ReadAudioBytesAsync(form.Audio, ct);
 
         return new StorytellingVoiceInteractRequest
         {
@@ -294,26 +299,31 @@ public sealed class ChildReadingController : ControllerBase
             PlaybackTimeMs = form.PlaybackTimeMs,
             HeardTextRatio = form.HeardTextRatio,
             CurrentPlaybackRate = form.CurrentPlaybackRate,
+            CalledByName = form.CalledByName,
+            PagesPerScene = form.PagesPerScene,
+            CurrentPage = form.CurrentPage,
             Audio = audio,
             ContentType = form.Audio?.ContentType
         };
     }
 
-    // Chặn file quá lớn trước khi đọc vào bộ nhớ để chấm và lưu bản ghi.
-    private static async Task<ReadAloudRequest> ReadAudioAsync(ReadAloudForm form, CancellationToken ct)
+    // Chặn file quá lớn trước khi đọc vào bộ nhớ.
+    private static async Task<byte[]> ReadAudioBytesAsync(IFormFile? file, CancellationToken ct)
     {
-        if (form.Audio is { Length: > ReadAloudPolicy.MaxAudioBytes })
+        if (file is { Length: > ReadAloudPolicy.MaxAudioBytes })
         {
             throw new BadRequestException(ReadAloudPolicy.AudioTooLargeMessage);
         }
 
-        byte[] audio = [];
-        if (form.Audio is { Length: > 0 })
-        {
-            using var buffer = new MemoryStream();
-            await form.Audio.CopyToAsync(buffer, ct);
-            audio = buffer.ToArray();
-        }
+        if (file is not { Length: > 0 }) return [];
+        using var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer, ct);
+        return buffer.ToArray();
+    }
+
+    private static async Task<ReadAloudRequest> ReadAudioAsync(ReadAloudForm form, CancellationToken ct)
+    {
+        var audio = await ReadAudioBytesAsync(form.Audio, ct);
 
         return new ReadAloudRequest { Audio = audio, ContentType = form.Audio?.ContentType, LineId = form.LineId };
     }
@@ -325,6 +335,11 @@ public sealed class ReadAloudForm
     public IFormFile? Audio { get; set; }
     /// <summary>Đọc luân phiên: id lượt thoại bé đang đọc (lời của nhân vật bé đã chọn).</summary>
     public int? LineId { get; set; }
+}
+
+public sealed class StorytellingWakeCheckForm
+{
+    public IFormFile? Audio { get; set; }
 }
 
 public sealed class StorytellingVoiceInteractForm
@@ -340,4 +355,10 @@ public sealed class StorytellingVoiceInteractForm
     public int PlaybackTimeMs { get; set; }
     public double? HeardTextRatio { get; set; }
     public double? CurrentPlaybackRate { get; set; }
+    /// <summary>Lượt rảnh tay sau khi wake-check xác nhận bé gọi "Tale ơi".</summary>
+    public bool CalledByName { get; set; }
+    /// <summary>Số trang bé thấy của từng cảnh, theo thứ tự cảnh.</summary>
+    public List<int>? PagesPerScene { get; set; }
+    /// <summary>Số trang đang hiện trên màn.</summary>
+    public int? CurrentPage { get; set; }
 }

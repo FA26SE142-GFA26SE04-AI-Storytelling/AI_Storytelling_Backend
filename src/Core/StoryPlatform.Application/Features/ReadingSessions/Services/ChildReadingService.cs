@@ -42,6 +42,7 @@ public class ChildReadingService : IChildReadingService
     private readonly TimeProvider _clock;
     private readonly ISubscriptionService? _subscriptions;
     private readonly bool _storytellingConversationEnabled;
+    private readonly string _storytellingWakePhrase;
     private readonly IStorytellingPackageService? _storytellingPackages;
     private readonly IParentManualReadingAuthority? _manualReading;
     private readonly StorytellingSessionMemory? _sessionMemory;
@@ -69,6 +70,7 @@ public class ChildReadingService : IChildReadingService
         _sessionMemory = sessionMemory;
         _manualReading = manualReading;
         _storytellingConversationEnabled = storytellingConversation?.Enabled == true;
+        _storytellingWakePhrase = storytellingConversation?.WakePhrase ?? StorytellingWakeWord.NamePhrase;
         _storytellingPackages = storytellingPackages;
         _clock = clock ?? TimeProvider.System;
         _subscriptions = subscriptions;
@@ -531,6 +533,7 @@ public class ChildReadingService : IChildReadingService
             ListenOnly = listenOnly,
             StorytellingConversationEnabled = conversationOn,
             StorytellingVoiceInputMode = storytellingSettings.VoiceInputMode.ToString(),
+            StorytellingWakePhrase = _storytellingWakePhrase,
             StorytellingBedtimeMode = storytellingSettings.BedtimeMode,
             StorytellingPlaybackRate = storytellingPreferences.EffectiveRate(storytellingSettings.BedtimeMode),
             StorytellingConversationMuted = storytellingPreferences.ConversationMuted,

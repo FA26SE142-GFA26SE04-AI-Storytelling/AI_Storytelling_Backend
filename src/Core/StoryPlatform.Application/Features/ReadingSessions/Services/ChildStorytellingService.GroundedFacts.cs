@@ -34,8 +34,11 @@ public sealed partial class ChildStorytellingService
         StorytellingInteractResponseDto fallback,
         IntentTrace trace,
         long startedAt,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool sentencesOnly = false)
     {
+        // Hỏi một đoạn kể gì: chỉ dựa vào câu của đoạn đó, không lẫn dữ kiện và lượt hỏi của đoạn khác.
+        if (sentencesOnly) package = package with { Facts = [] };
         var heardSegmentIds = heardSegments.Select(s => s.Id).ToHashSet();
 
         // 1. Lọc dữ kiện đã duyệt theo phần bé thực sự nghe (kiểm tra chống tiết lộ bài học/dữ kiện chưa nghe trước).
@@ -80,7 +83,7 @@ public sealed partial class ChildStorytellingService
             }
 
             trace.SanitizedUtteranceForMemory = utterance;
-            var recentTurns = _sessionMemory.GetRecentTurns(
+            var recentTurns = sentencesOnly ? [] : _sessionMemory.GetRecentTurns(
                 session.Id, session.ChildProfileId, session.StoryVersionId ?? package.StoryVersionId, package.PackageRevision);
 
             var selection = StorytellingFactSelector.Select(

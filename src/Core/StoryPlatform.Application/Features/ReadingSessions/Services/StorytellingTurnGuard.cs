@@ -13,6 +13,7 @@ public sealed class StorytellingTurnGuard
 
     private readonly ConcurrentDictionary<(int SessionId, string ClientEventId), (StorytellingInteractResponseDto Response, DateTime ExpiresAtUtc)> _clientEvents = new();
     private readonly ConcurrentDictionary<(int SessionId, string TurnId), DateTime> _resolvedTurns = new();
+    private readonly ConcurrentDictionary<int, (int Count, DateTime ExpiresAtUtc)> _unheard = new();
     private readonly TimeProvider _clock;
 
     public StorytellingTurnGuard(TimeProvider? clock = null)
@@ -72,8 +73,19 @@ public sealed class StorytellingTurnGuard
         _clientEvents.TryAdd((sessionId, clientEventId), (response, expiresAt));
     }
 
+    /// <summary>Số lượt liền nhau không nghe rõ lời bé trong phiên, tính cả lượt này.</summary>
+    public int CountUnheard(int sessionId)
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        return _unheard.AddOrUpdate(sessionId, (1, now.Add(EntryTtl)),
+            (_, current) => (current.ExpiresAtUtc > now ? current.Count + 1 : 1, now.Add(EntryTtl))).Count;
+    }
+
+    public void ClearUnheard(int sessionId) => _unheard.TryRemove(sessionId, out _);
+
     private void PruneExpiredIfNeeded()
     {
+        if (_unheard.Count > MaxEntries) _unheard.Clear();
         if (_clientEvents.Count <= MaxEntries && _resolvedTurns.Count <= MaxEntries)
             return;
 

@@ -68,6 +68,8 @@ public class ReadingContentDto
     public bool StorytellingConversationEnabled { get; set; }
     /// <summary>Phụ huynh cho micro ở lượt nào: Off / WindowOnly / PushToTalk / WindowAndPushToTalk (EP-07).</summary>
     public string StorytellingVoiceInputMode { get; set; } = nameof(ReadingSessions.StorytellingVoiceInputMode.WindowAndPushToTalk);
+    /// <summary>Tiếng gọi người kể ở chế độ rảnh tay để màn đọc chỉ cho bé ("Tale ơi" hoặc "Kể chuyện ơi").</summary>
+    public string StorytellingWakePhrase { get; set; } = StorytellingWakeWord.NamePhrase;
     /// <summary>Bedtime: không lời mời, coi như Chỉ nghe, tốc độ mặc định chậm hơn.</summary>
     public bool StorytellingBedtimeMode { get; set; }
     /// <summary>Tốc độ kể khởi đầu theo sở thích của bé (và Bedtime).</summary>

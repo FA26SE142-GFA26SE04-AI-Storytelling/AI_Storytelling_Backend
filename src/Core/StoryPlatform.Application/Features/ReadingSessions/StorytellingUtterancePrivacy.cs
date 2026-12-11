@@ -10,7 +10,7 @@ internal static partial class StorytellingUtterancePrivacy
 
     // Chạy trên chuỗi đã bỏ dấu, chữ thường, các từ cách nhau một khoảng trắng. P = đại từ trẻ hay dùng để tự xưng.
     // Chặn: tự khai tên ("tớ tên là…", "con là…"), nơi ở/học ("nhà con ở…", "cháu sống ở…"), số điện thoại,
-    // số nhà/ngõ. Câu hỏi về nhân vật (… là gì/ai, … ở đâu/nào) không bị chặn.
+    // số nhà/ngõ ("đoạn số 2" là đoạn truyện, không phải địa chỉ). Câu hỏi về nhân vật (… là gì/ai, … ở đâu/nào) không bị chặn.
     private const string P = "(?:con|em|minh|toi|to|chau|be|tui|tao)";
     private const string NotQuestion = @"(?!\s+(?:gi|ai|dau|nao|sao)\b)";
 
@@ -19,7 +19,7 @@ internal static partial class StorytellingUtterancePrivacy
         + @"|\b" + P + @"\s+so\s+dien\s+thoai\b"
         + @"|\b(?:ten|nha|dia\s+chi|truong|so\s+dien\s+thoai)\s+(?:cua\s+)?" + P + @"\s+(?:la|o|tai)\b" + NotQuestion
         + @"|^" + P + @"\s+la\b" + NotQuestion
-        + @"|\bso\s+(?:nha\s+)?\d+|\d+\s+(?:duong|pho|ngo|hem)\b|\b(?:ngo|hem|kiet)\s+\d+",
+        + @"|\b(?<!\b(?:doan|trang|canh|phan)\s)so\s+(?:nha\s+)?\d+|\d+\s+(?:duong|pho|ngo|hem)\b|\b(?:ngo|hem|kiet)\s+\d+",
         RegexOptions.CultureInvariant)]
     private static partial Regex SelfDisclosure();
 

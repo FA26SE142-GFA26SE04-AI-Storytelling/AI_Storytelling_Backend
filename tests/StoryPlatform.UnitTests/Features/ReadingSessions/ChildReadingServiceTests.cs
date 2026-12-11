@@ -396,11 +396,12 @@ public class ChildReadingServiceTests
             .ReturnsAsync(new StoryPlatform.Application.Features.MediaGeneration.Models.StorytellingPackageState(
                 1, session.StoryId, ReadingHarness.Version, 4, true, null, null, []));
         var service = new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object,
-            storytellingConversation: new StorytellingConversationOptions { Enabled = true },
+            storytellingConversation: new StorytellingConversationOptions { Enabled = true, WakePhrase = "Kể chuyện ơi" },
             storytellingPackages: packages.Object);
 
         var content = await service.GetContentAsync(ReadingHarness.Child, session.Id);
 
+        Assert.Equal("Kể chuyện ơi", content.StorytellingWakePhrase);
         Assert.True(content.StorytellingConversationEnabled);
         Assert.Equal(4, content.StorytellingPackageRevision);
     }

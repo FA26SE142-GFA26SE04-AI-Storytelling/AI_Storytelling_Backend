@@ -393,6 +393,9 @@
   "ChildQuizController.Transcribe#POST sessions/{sessionId:int}/transcribe": [
     "child"
   ],
+  "ChildReadingController.CheckStorytellingWakeWord#POST sessions/{sessionId:int}/storytelling/wake-check": [
+    "child"
+  ],
   "ChildReadingController.Complete#POST sessions/{sessionId:int}/complete": [
     "child"
   ],
@@ -403,6 +406,12 @@
     "child"
   ],
   "ChildReadingController.GetSignal#GET sessions/{sessionId:int}/signal": [
+    "child"
+  ],
+  "ChildReadingController.InteractStorytelling#POST sessions/{sessionId:int}/storytelling/interact": [
+    "child"
+  ],
+  "ChildReadingController.InteractStorytellingVoice#POST sessions/{sessionId:int}/storytelling/interact-voice": [
     "child"
   ],
   "ChildReadingController.LogEvent#POST sessions/{sessionId:int}/events": [
@@ -445,6 +454,9 @@
     "child"
   ],
   "ChildReadingController.SubmitListeningAttempt#POST sessions/{sessionId:int}/interactions/{interactionId:int}/attempts": [
+    "child"
+  ],
+  "ChildReadingController.UpdateStorytellingPreferences#PATCH sessions/{sessionId:int}/storytelling/preferences": [
     "child"
   ],
   "ChildRewardsController.Get#GET ": [

@@ -161,6 +161,13 @@ public static class DependencyInjection
         {
             storytellingConversationOptions.GroundedTurnTimeoutMs = intentGroundedTimeout;
         }
+        // Không có bộ nghe nhận gợi ý từ (chirp) thì "Tale" gần như không bao giờ được nghe đúng: chỉ bé gọi bằng chữ Việt thường gặp.
+        var liveGenerativeAiEnabled = configuration.GetValue<bool>(
+            $"{StorytellingIntentOptions.SectionName}:{nameof(StorytellingIntentOptions.LiveGenerativeAiEnabled)}");
+        var wakeModel = configuration.GetSection(SpeechToTextOptions.SectionName).Get<SpeechToTextOptions>()?.WakeModel
+                        ?? new SpeechToTextOptions().WakeModel;
+        if (!liveGenerativeAiEnabled || !wakeModel.StartsWith("chirp", StringComparison.OrdinalIgnoreCase))
+            storytellingConversationOptions.WakePhrase = StoryPlatform.Application.Features.ReadingSessions.StorytellingWakeWord.PlainPhrase;
         services.AddSingleton(storytellingConversationOptions);
 
         // Gemini / Vertex AI options
@@ -286,8 +293,28 @@ public static class DependencyInjection
             return ResolveRawTtsProvider(sp);
         }
 
+        // Giọng Gemini và Chirp là AI tạo sinh; giọng Google Cloud thường (Standard, WaveNet, Neural2) thì không.
+        static bool IsPlainCloudVoice(string voiceName) =>
+            new[] { "Standard", "Wavenet", "Neural2" }.Any(kind => voiceName.Contains($"-{kind}-", StringComparison.OrdinalIgnoreCase));
+
+        ITtsProvider ResolveLiveReplyVoice(IServiceProvider sp)
+        {
+            var opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TtsServiceOptions>>().Value;
+            if (sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorytellingIntentOptions>>().Value.LiveGenerativeAiEnabled)
+                return ResolveStorytellingReplyTtsProvider(sp);
+            if (opts.Provider.Trim().ToUpperInvariant() is "GOOGLECLOUD" or "GOOGLECLOUDTTS" && IsPlainCloudVoice(opts.VoiceName))
+                return sp.GetRequiredService<GoogleCloudTtsProvider>();
+            if (!IsPlainCloudVoice(opts.StorytellingPlainVoiceName))
+                throw new PermanentMediaGenerationException("LIVE_GENERATIVE_AI_DISABLED");
+            return new GoogleCloudTtsProvider(
+                sp.GetRequiredService<Google.Cloud.TextToSpeech.V1Beta1.TextToSpeechClient>(),
+                Microsoft.Extensions.Options.Options.Create(opts.WithVoice(opts.StorytellingPlainVoiceName)),
+                sp.GetRequiredService<ILogger<GoogleCloudTtsProvider>>(),
+                sp.GetService<IMediaOutboundPrivacyGuard>());
+        }
+
         services.AddSingleton<IStorytellingSpeechSynthesizer>(sp =>
-            new DirectStorytellingSpeechSynthesizer(ResolveStorytellingReplyTtsProvider(sp)));
+            new DirectStorytellingSpeechSynthesizer(() => ResolveLiveReplyVoice(sp)));
         services.AddSingleton<ITtsProvider>(sp =>
         {
             var inner = ResolveRawTtsProvider(sp);
@@ -304,11 +331,19 @@ public static class DependencyInjection
             .PostConfigure<Microsoft.Extensions.Options.IOptions<VertexOptions>>((stt, vertex) =>
             {
                 if (string.IsNullOrWhiteSpace(stt.ProjectId)) stt.ProjectId = vertex.Value.ProjectId;
+            })
+            .PostConfigure<Microsoft.Extensions.Options.IOptions<StorytellingIntentOptions>>((stt, live) =>
+            {
+                // Google xếp các model chirp vào loại tạo sinh: chưa được phép thì nghe tên bằng model nhận giọng thường.
+                if (live.Value.LiveGenerativeAiEnabled || !stt.WakeModel.StartsWith("chirp", StringComparison.OrdinalIgnoreCase)) return;
+                stt.WakeModel = stt.Model;
+                stt.WakeLocation = stt.Location;
             });
         services.AddTransient<SpeechToTextAuthHandler>();
         services.AddHttpClient<GoogleSpeechToTextRecognizer>(client => client.Timeout = TimeSpan.FromSeconds(60))
             .AddHttpMessageHandler<SpeechToTextAuthHandler>();
         services.AddScoped<ISpeechRecognizer>(sp => sp.GetRequiredService<GoogleSpeechToTextRecognizer>());
+        services.AddScoped<IWakePhraseRecognizer>(sp => sp.GetRequiredService<GoogleSpeechToTextRecognizer>());
         services.AddHttpClient<GoogleSpeechWordAligner>(client => client.Timeout = TimeSpan.FromSeconds(60))
             .AddHttpMessageHandler<SpeechToTextAuthHandler>();
         // Chỉ đăng ký khi bật căn mốc: không có thì không căn mốc lúc tạo audio và worker không bù mốc.
@@ -387,11 +422,14 @@ public static class DependencyInjection
         return services;
     }
 
-    private sealed class DirectStorytellingSpeechSynthesizer(ITtsProvider rawProvider) : IStorytellingSpeechSynthesizer
+    /// <summary>Chỉ dựng giọng khi cần đọc: máy thiếu quyền Google Cloud vẫn dùng được các câu đáp đã thu sẵn.</summary>
+    private sealed class DirectStorytellingSpeechSynthesizer(Func<ITtsProvider> resolveProvider) : IStorytellingSpeechSynthesizer
     {
-        public Task<StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia> SynthesizeAsync(
+        private ITtsProvider? _provider;
+
+        public async Task<StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia> SynthesizeAsync(
             string text, CancellationToken ct = default) =>
-            rawProvider.GenerateAsync(text, ct);
+            await (_provider ??= resolveProvider()).GenerateAsync(text, ct);
     }
 
     private static void ConfigureMediaHttpClient(

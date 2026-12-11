@@ -13,8 +13,8 @@ namespace StoryPlatform.Application.Features.ReadingSessions;
 public static partial class StorytellingResponseValidator
 {
     public const int MaxTextLength = 300;
-    public const int MaxQuestions = 3;
-    public const int MaxPhrasings = 4;
+    public const int MaxQuestions = 8;
+    public const int MaxPhrasings = 6;
     public const int MaxCharacters = 3;
     /// <summary>Cách gọi khác cần ít nhất 2 từ nội dung; "Bé", "Mẹ" quá chung nên bị bỏ.</summary>
     public const int MinAliasContentTokens = 2;
@@ -42,6 +42,7 @@ public static partial class StorytellingResponseValidator
             var phrasings = (question!.Phrasings ?? [])
                 .Select(CleanText)
                 .OfType<string>()
+                .Where(StorytellingResponseBankMatcher.CanMatch)
                 .Distinct(StringComparer.Ordinal)
                 .Take(MaxPhrasings)
                 .ToArray();
@@ -84,7 +85,7 @@ public static partial class StorytellingResponseValidator
     }
 
     /// <summary>Chuẩn hoá một câu; null nếu rỗng, quá dài hoặc bị guardrail chặn.</summary>
-    private static string? CleanText(string? value)
+    public static string? CleanText(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
         var builder = new StringBuilder(value.Length);

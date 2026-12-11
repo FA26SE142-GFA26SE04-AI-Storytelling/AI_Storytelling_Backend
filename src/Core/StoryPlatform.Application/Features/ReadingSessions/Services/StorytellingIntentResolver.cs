@@ -16,7 +16,8 @@ public static partial class StorytellingIntentResolver
     private static readonly string[] FutureSpoilerPatterns =
     [
         "chuyện gì sẽ xảy ra", "tiếp theo là gì", "sau đó chuyện gì",
-        "kết thúc", "cuối truyện", "đoạn sau", "cảnh sau", "về sau", "sắp xảy ra"
+        "kết thúc", "cuối truyện", "đoạn sau", "cảnh sau", "về sau", "sắp xảy ra",
+        "rồi sao nữa", "sau đó thì sao"
     ];
 
     private static readonly string[] RepeatPatterns =
@@ -83,14 +84,14 @@ public static partial class StorytellingIntentResolver
 
     private static readonly string[] WordMeaningMarkers =
     [
-        "có nghĩa là gì", "nghĩa là gì", "có nghĩa là", "là gì", "nghĩa là"
+        "có nghĩa là gì", "nghĩa là gì", "có nghĩa là", "là gì", "nghĩa là", "là cái gì", "là con gì", "là sao"
     ];
 
     private static readonly string[] RecapPatterns =
     [
         "vừa xảy ra", "tóm tắt", "vừa rồi có gì", "vừa nãy có gì", "chuyện gì vừa",
         "đoạn này kể những gì", "đoạn này kể gì", "đoạn này kể về gì",
-        "đoạn vừa rồi kể những gì", "đoạn vừa rồi kể gì"
+        "đoạn vừa rồi kể những gì", "đoạn vừa rồi kể gì", "nãy giờ kể gì", "nãy giờ kể những gì", "nãy giờ có gì"
     ];
 
     private static readonly string[] CharacterInfoMarkers =
@@ -100,7 +101,7 @@ public static partial class StorytellingIntentResolver
 
     private static readonly string[] ExplainMarkers =
     [
-        "vì sao", "tại sao", "chưa hiểu", "giải thích", "sao lại"
+        "vì sao", "tại sao", "chưa hiểu", "không hiểu", "giải thích", "sao lại"
     ];
 
     /// <summary>Dấu hiệu bé đang hỏi về truyện: khi có, các từ giống lệnh trong câu chỉ là nội dung câu hỏi.</summary>
@@ -169,11 +170,19 @@ public static partial class StorytellingIntentResolver
         }
         transcript = text;
 
+        if (StorytellingTopicMatcher.MatchSafety(normalized) is { } safety)
+            return (StorytellingIntents.FixedReply, safety.Key);
+
         if (ContainsAnyPhrase(normalized, FutureSpoilerPatterns))
             return (StorytellingIntents.FutureSpoiler, normalized);
 
-        if (!IsStoryQuestion(normalized) && ResolveCommand(normalized) is { } command)
-            return command;
+        var command = IsStoryQuestion(normalized) ? null : ResolveCommand(normalized);
+        if (command is { } playback && PlaybackIntents.Contains(playback.Intent))
+            return playback;
+        if (ResolveTopic(normalized) is { } topic)
+            return topic;
+        if (command is { } answer)
+            return answer;
 
         return ResolveContentQuestion(normalized, heardVocabTerms);
     }
@@ -208,6 +217,74 @@ public static partial class StorytellingIntentResolver
     private static readonly string[] PlaybackCommands =
         [.. RepeatPatterns, .. SlowDownPatterns, .. SpeedUpPatterns, .. PausePatterns, .. ResumePatterns, .. StopPatterns];
 
+    /// <summary>Động từ đứng ngay trước "đoạn/trang…" khi bé xin nghe một đoạn cụ thể.</summary>
+    private static readonly string[] PageCommandPhrases =
+        [.. new[] { "nghe", "kể", "đọc", "mở", "về", "lại", "sang", "tiếp", "từ" }
+            .SelectMany(verb => StorytellingPageRequest.Nouns.Select(noun => $"{verb} {noun}"))];
+
+    private static readonly IReadOnlySet<string> PlaybackIntents = new HashSet<string>(StringComparer.Ordinal)
+    {
+        StorytellingIntents.Repeat, StorytellingIntents.SlowDown, StorytellingIntents.SpeedUp,
+        StorytellingIntents.Pause, StorytellingIntents.Resume, StorytellingIntents.Stop
+    };
+
+    /// <summary>
+    /// Chỉ nhận lệnh phát (nghe lại, chậm, nhanh, dừng, kể tiếp) và câu có lời đáp định sẵn từ chữ không có độ tin cậy: nghe nhầm
+    /// thì vô hại. Câu hỏi về truyện phải được nghe chắc, nên trả null.
+    /// </summary>
+    internal static (string Intent, string? TargetText)? ResolvePlaybackCommand(string? text)
+    {
+        var normalized = NormalizeText(text);
+        if (normalized.Length == 0) return null;
+        if (StorytellingTopicMatcher.MatchSafety(normalized) is { } safety)
+            return (StorytellingIntents.FixedReply, safety.Key);
+        if (ContainsAnyPhrase(normalized, FutureSpoilerPatterns)) return null;
+        if (!IsStoryQuestion(normalized) && ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent))
+            return command;
+        return StorytellingTopicMatcher.Match(normalized) is { } reply ? (StorytellingIntents.FixedReply, reply.Key) : null;
+    }
+
+    /// <summary>Câu chỉ có nghĩa khi nói với người kể: lệnh phát, hỏi đoạn, tên truyện, số trang, nhân vật.</summary>
+    internal static bool IsStorytellerRequest(string normalized) =>
+        normalized.Length > 0
+        && (ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent)
+            || StorytellingTopicMatcher.AsksSectionContent(normalized) || StorytellingTopicMatcher.AsksTitle(normalized)
+            || StorytellingTopicMatcher.AsksProgress(normalized) || StorytellingTopicMatcher.AsksCharacters(normalized));
+
+    private static (string Intent, string? TargetText)? ResolveTopic(string normalized)
+    {
+        if (StorytellingTopicMatcher.AsksSectionContent(normalized)) return (StorytellingIntents.SectionContent, normalized);
+        if (StorytellingTopicMatcher.AsksTitle(normalized)) return (StorytellingIntents.StoryTitle, null);
+        if (StorytellingTopicMatcher.AsksProgress(normalized)) return (StorytellingIntents.StoryProgress, null);
+        if (StorytellingTopicMatcher.Match(normalized) is { } reply) return (StorytellingIntents.FixedReply, reply.Key);
+        return StorytellingTopicMatcher.AsksCharacters(normalized) ? (StorytellingIntents.StoryCharacters, null) : null;
+    }
+
+    /// <summary>"Con muốn" một mình hoặc muốn nghe/mở là đồng ý với lời mời; "con muốn đi chơi" thì không.</summary>
+    private static bool IsAgreement(string normalized)
+    {
+        if (!ContainsAffirmedPhrase(normalized, AgreePatterns)) return false;
+        if (ContainsAffirmedPhrase(normalized, [.. AgreePatterns.Except(WantPhrases)])) return true;
+        var words = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var after = Array.LastIndexOf(words, "muốn") + 1;
+        return after >= words.Length || words[after] is "ạ" or "nghe" or "mở" or "xem" or "thử" or "có" or "chứ" or "lắm" or "nữa" or "biết";
+    }
+
+    private static readonly string[] WantPhrases = ["con muốn", "em muốn"];
+
+    /// <summary>Hỏi nghĩa một từ ("san hô là cái gì"), không phải hỏi nội dung ("món quà của rùa là gì").</summary>
+    internal static bool AsksForAWord(string? text)
+    {
+        var normalized = NormalizeText(text);
+        if (ContainsPhrase(normalized, "nghĩa là")) return true;
+        var target = ExtractBeforeMarker(normalized, WordMeaningMarkers);
+        return !string.IsNullOrWhiteSpace(target) && target.Split(' ').Length <= 3 && !ContainsPhrase(target, "của");
+    }
+
+    /// <summary>Chữ nghe được rõ ràng là câu hỏi về truyện.</summary>
+    internal static bool IsStoryQuestionText(string? text) =>
+        NormalizeText(text) is { Length: > 0 } normalized && IsStoryQuestion(normalized);
+
     private static (string Intent, string? TargetText)? ResolveCommand(string normalized)
     {
         // Lệnh dừng chứa sẵn phủ định ("không muốn nghe tiếp") nên xét trước các lệnh phát.
@@ -215,14 +292,19 @@ public static partial class StorytellingIntentResolver
             return (StorytellingIntents.Stop, null);
 
         // Các lệnh dưới chỉ tính khi không bị phủ định: "con không muốn nghe tiếp" không phải RESUME.
+        var pageTarget = StorytellingPageRequest.Parse(normalized).Count > 0 ? normalized : null;
         if (ContainsAffirmedPhrase(normalized, RepeatPatterns))
-            return (StorytellingIntents.Repeat, null);
+            return (StorytellingIntents.Repeat, pageTarget);
 
         if (ContainsAffirmedPhrase(normalized, SlowDownPatterns))
             return (StorytellingIntents.SlowDown, null);
 
         if (ContainsAffirmedPhrase(normalized, SpeedUpPatterns))
             return (StorytellingIntents.SpeedUp, null);
+
+        // "Cho con nghe đoạn 2", "quay về trang 1": xin nghe đúng đoạn đó dù không có chữ "lại".
+        if (pageTarget is not null && ContainsAffirmedPhrase(normalized, PageCommandPhrases))
+            return (StorytellingIntents.Repeat, pageTarget);
 
         if (ContainsAffirmedPhrase(normalized, PausePatterns))
             return (StorytellingIntents.Pause, null);
@@ -239,7 +321,7 @@ public static partial class StorytellingIntentResolver
         if (ContainsAnyPhrase(normalized, SkipPatterns))
             return (StorytellingIntents.Skip, null);
 
-        if (ContainsAffirmedPhrase(normalized, AgreePatterns))
+        if (IsAgreement(normalized))
             return (StorytellingIntents.Agree, null);
 
         if (ContainsAffirmedPhrase(normalized, ParticipatePatterns))

@@ -11,6 +11,9 @@ public sealed class StorytellingConversationOptions
 
     public bool Enabled { get; set; }
 
+    /// <summary>Tiếng gọi màn đọc bảo bé nói ở chế độ rảnh tay; máy chủ chọn theo bộ nghe đang dùng.</summary>
+    public string WakePhrase { get; set; } = StorytellingWakeWord.NamePhrase;
+
     /// <summary>Tổng ngân sách thời gian (ms) cho một lượt hỏi đáp căn cứ dữ kiện (STT + Gemini + kiểm tra + TTS).</summary>
     public int GroundedTurnTimeoutMs { get; set; } = 17500;
 
@@ -59,6 +62,15 @@ public static class StorytellingIntents
 
     public const string FutureSpoiler = "FUTURE_SPOILER";
     public const string Unknown = "UNKNOWN";
+    /// <summary>Người kể đã nghe bé gọi tên và đang chờ câu hỏi; không phải ý định bé chọn được.</summary>
+    public const string Listen = "LISTEN";
+    /// <summary>Câu đáp định sẵn (<see cref="StorytellingFixedReplies"/>): an toàn, nhu cầu, cảm xúc, chào hỏi, ngoài truyện.</summary>
+    public const string FixedReply = "FIXED_REPLY";
+    /// <summary>Hỏi một đoạn kể gì: "nội dung đoạn 3 là gì".</summary>
+    public const string SectionContent = "SECTION_CONTENT";
+    public const string StoryTitle = "STORY_TITLE";
+    public const string StoryProgress = "STORY_PROGRESS";
+    public const string StoryCharacters = "STORY_CHARACTERS";
 
     private static readonly IReadOnlyDictionary<string, string> ClientSelectable =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -148,12 +160,25 @@ public sealed class StorytellingVoiceInteractRequest
     /// <summary>Phần chữ của đoạn đang kể (0–1) bé đã nghe liền mạch từ đầu đoạn; kéo thanh phát không tính. Null = chưa rõ.</summary>
     public double? HeardTextRatio { get; set; }
     public double? CurrentPlaybackRate { get; set; }
+    /// <summary>Lượt rảnh tay đã được xác nhận là gọi "Tale ơi": bỏ phần gọi tên trước khi hiểu câu hỏi.</summary>
+    public bool CalledByName { get; set; }
+    /// <summary>Số trang bé thấy của từng cảnh (cảnh nhiều tranh có nhiều trang), để hiểu "đoạn 3" đúng số trên màn. Null = mỗi cảnh một trang.</summary>
+    public IReadOnlyList<int>? PagesPerScene { get; set; }
+    /// <summary>Số trang đang hiện trên màn ("Trang 3/7"), để trả lời bé hỏi còn mấy trang.</summary>
+    public int? CurrentPage { get; set; }
     public byte[] Audio { get; init; } = [];
     public string? ContentType { get; init; }
 }
 
+/// <summary>
+/// Kết quả nghe tên gọi. <paramref name="HasQuestion"/>: bé hỏi luôn trong cùng câu, màn đọc gửi tiếp đoạn đó thành lượt hỏi.
+/// Câu nhắc chỉ có khi gói hội thoại đã duyệt có mục này.
+/// </summary>
+public sealed record StorytellingWakeCheckDto(bool Addressed, bool HasQuestion, string? PromptText, string? PromptAudioUrl);
+
 public sealed record StorytellingResumePointDto(int SceneId, int SegmentId, int PlaybackTimeMs);
 
+/// <param name="ListenAgain">Nói xong lời đáp thì nghe bé thêm một lần, chưa kể tiếp.</param>
 public sealed record StorytellingInteractResponseDto(
     string TurnId,
     string ResolvedIntent,
@@ -167,4 +192,7 @@ public sealed record StorytellingInteractResponseDto(
     string? ApprovedItemId = null,
     bool IsApprovedResponse = false,
     string? AnswerSource = null,
-    IReadOnlyList<string>? CitedFactIds = null);
+    IReadOnlyList<string>? CitedFactIds = null,
+    IReadOnlyList<int>? ReplayPages = null,
+    string? ReplyKey = null,
+    bool ListenAgain = false);

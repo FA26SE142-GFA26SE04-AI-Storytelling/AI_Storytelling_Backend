@@ -16,6 +16,17 @@ public sealed class TtsServiceOptions
     public string? StorytellingReplyModel { get; set; }
     public string VoiceName { get; set; } = "Kore";
 
+    /// <summary>Giọng Google Cloud không tạo sinh đọc câu ngắn (số trang, tên truyện) khi AI tạo sinh trực tiếp bị tắt.</summary>
+    public string StorytellingPlainVoiceName { get; set; } = "vi-VN-Neural2-A";
+
+    internal TtsServiceOptions WithVoice(string voiceName)
+    {
+        var copy = (TtsServiceOptions)MemberwiseClone();
+        copy.VoiceName = voiceName;
+        copy.EnableWordTimings = false;
+        return copy;
+    }
+
     internal TtsServiceOptions WithModel(string model)
     {
         var copy = (TtsServiceOptions)MemberwiseClone();

@@ -959,9 +959,9 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             throw new BadRequestException("Character mode 'specified' yêu cầu ít nhất một mô tả nhân vật.");
         }
 
-        if (input.Characters.Count > 10 || input.Characters.Any(item => item.Length > 100))
+        if (input.Characters.Count > 10 || input.Characters.Any(item => item.Length > 500))
         {
-            throw new BadRequestException("Danh sách nhân vật tối đa 10 mục và mỗi mục tối đa 100 ký tự.");
+            throw new BadRequestException("Tối đa 10 nhân vật, mỗi nhân vật tối đa 500 ký tự.");
         }
 
         if (input.SettingMode == "specified" && string.IsNullOrWhiteSpace(input.Setting))

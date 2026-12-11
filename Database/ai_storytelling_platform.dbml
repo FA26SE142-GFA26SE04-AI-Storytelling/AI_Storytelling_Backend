@@ -398,6 +398,8 @@ Enum NotificationType {
   ChildAgedUp
   ChildAgeRangeExceeded
   PublicStoryReviewRequested
+  CreatorPeriodEarningCredited
+  CreatorEarningPeriodClosed
 }
 
 Enum PaymentStatus {

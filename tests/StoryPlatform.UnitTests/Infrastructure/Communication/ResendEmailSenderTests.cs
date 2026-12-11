@@ -40,7 +40,10 @@ public class ResendEmailSenderTests
         }
     }
 
-    private static ResendEmailSender CreateSender(FakeHttpMessageHandler handler, string apiKey = "test-api-key")
+    private static ResendEmailSender CreateSender(
+        FakeHttpMessageHandler handler,
+        string apiKey = "test-api-key",
+        string passwordResetUrl = "https://app.example.com/?auth=reset")
     {
         var httpClient = new HttpClient(handler);
         var options = Options.Create(new ResendOptions
@@ -48,7 +51,8 @@ public class ResendEmailSenderTests
             ApiKey = apiKey,
             FromEmail = "onboarding@resend.dev",
             FromName = "Test Sender",
-            StaffActivationUrl = "https://app.example.com/staff-activation"
+            StaffActivationUrl = "https://app.example.com/staff-activation",
+            PasswordResetUrl = passwordResetUrl
         });
 
         return new ResendEmailSender(httpClient, options, NullLogger<ResendEmailSender>.Instance);
@@ -69,6 +73,37 @@ public class ResendEmailSenderTests
         Assert.Equal("test-api-key", handler.LastRequest.Headers.Authorization.Parameter);
         Assert.Contains("raw-reset-token-123", handler.LastRequestBody);
         Assert.Contains("user@example.com", handler.LastRequestBody);
+    }
+
+    [Fact]
+    public async Task SendPasswordResetEmailAsync_WithResetUrl_PostsResetLinkInFragmentAndCode()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var sender = CreateSender(handler);
+
+        await sender.SendPasswordResetEmailAsync("user@example.com", "Nguyen Van A", "Ab+c/d=");
+
+        using var payload = JsonDocument.Parse(handler.LastRequestBody!);
+        var html = payload.RootElement.GetProperty("html").GetString();
+        Assert.Contains("href=\"https://app.example.com/?auth=reset#email=user%40example.com&amp;token=Ab%2Bc%2Fd%3D\"", html);
+        Assert.Contains(">Ab+c/d=<", html);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("http://app.example.com/?auth=reset")]
+    [InlineData("https://app.example.com/?auth=reset#x")]
+    public async Task SendPasswordResetEmailAsync_MissingOrUnsafeResetUrl_SendsCodeWithoutLink(string resetUrl)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var sender = CreateSender(handler, passwordResetUrl: resetUrl);
+
+        await sender.SendPasswordResetEmailAsync("user@example.com", "Nguyen Van A", "raw-reset-token-123");
+
+        using var payload = JsonDocument.Parse(handler.LastRequestBody!);
+        var html = payload.RootElement.GetProperty("html").GetString();
+        Assert.Contains(">raw-reset-token-123<", html);
+        Assert.DoesNotContain("href=", html);
     }
 
     [Fact]

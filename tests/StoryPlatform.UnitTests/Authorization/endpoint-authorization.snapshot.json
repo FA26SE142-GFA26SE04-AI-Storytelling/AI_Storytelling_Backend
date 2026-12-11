@@ -556,6 +556,9 @@
   "ContentReportController.Create#POST ": [
     "User"
   ],
+  "ContentReportController.GetMine#GET mine": [
+    "User"
+  ],
   "ContentReportReviewController.Archive#POST {itemId:int}/archive": [
     "Moderator"
   ],
@@ -1175,6 +1178,9 @@
   ],
   "ModerationQueueController.Claim#POST {itemId:int}/claim": [
     "Administrator",
+    "Moderator"
+  ],
+  "ModerationQueueController.GetLearningStatistics#GET statistics/learning": [
     "Moderator"
   ],
   "ModerationQueueController.GetStatistics#GET statistics": [

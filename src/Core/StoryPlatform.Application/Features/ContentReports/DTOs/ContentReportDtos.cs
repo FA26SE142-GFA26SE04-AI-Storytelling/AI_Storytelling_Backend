@@ -27,6 +27,13 @@ public class ContentReportResultDto
     public DateTime CreatedAt { get; set; }
 }
 
+/// <summary>Một báo cáo phụ huynh đã gửi, kèm tên truyện và mô tả để phụ huynh xem lại.</summary>
+public class MyContentReportDto : ContentReportResultDto
+{
+    public string StoryTitle { get; set; } = string.Empty;
+    public string? Description { get; set; }
+}
+
 /// <summary>
 /// Chi tiết một mục report cho Moderator. Cố ý không có danh tính phụ huynh báo cáo, hồ sơ trẻ hay dữ liệu học tập;
 /// mọi văn bản đã che số điện thoại, email và biệt danh bé.

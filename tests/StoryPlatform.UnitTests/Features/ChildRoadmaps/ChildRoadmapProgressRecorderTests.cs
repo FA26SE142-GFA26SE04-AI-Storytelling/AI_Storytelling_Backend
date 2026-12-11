@@ -167,6 +167,7 @@ public class ChildRoadmapProgressRecorderTests
             It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         _rewards.Verify(r => r.OnRoadmapFinishedAsync(
             It.Is<ReadingSession>(s => s.ChildProfileId == Child), It.IsAny<CancellationToken>()), Times.Once);
+        _rewards.Verify(r => r.PublishBadgeNoticesAsync(It.IsAny<CancellationToken>()), Times.Once);
         Assert.Equal(new[] { BadgeCatalog.RoadmapFinisher }, result!.NewBadgeCodes);
     }
 

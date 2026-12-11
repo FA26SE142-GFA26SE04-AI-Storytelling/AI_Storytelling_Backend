@@ -18,6 +18,15 @@ public interface IChildRewardService
 
     Task<ChildRewardsDto> GetSummaryAsync(int childProfileId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Đẩy realtime các thông báo "bé vừa nhận huy hiệu" đã lưu trong thao tác này.
+    /// Người gọi gọi SAU khi giao dịch đã commit; gọi lại không gửi trùng.
+    /// </summary>
+    Task PublishBadgeNoticesAsync(CancellationToken ct = default);
+
+    /// <summary>Huy hiệu của bé cho phụ huynh xem (đã nhận và chưa nhận), cùng danh sách bé thấy. Chỉ chủ hồ sơ.</summary>
+    Task<IReadOnlyList<ChildBadgeDto>> GetBadgesForOwnerAsync(int ownerUserId, int childProfileId, CancellationToken ct = default);
+
     /// <summary>Đổ toàn bộ EXP chưa tưới vào Cây tri thức, tối đa tới mốc ra hoa. Tự lưu.</summary>
     Task<WaterKnowledgeTreeResultDto> WaterKnowledgeTreeAsync(int childProfileId, CancellationToken ct = default);
 }

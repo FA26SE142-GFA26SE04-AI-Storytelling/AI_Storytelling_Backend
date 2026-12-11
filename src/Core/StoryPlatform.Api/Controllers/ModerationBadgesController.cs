@@ -46,14 +46,14 @@ public sealed class ModerationBadgesController(IBadgeDefinitionService service) 
         return HandleResult<object?>(null, "Xóa huy hiệu nháp thành công.");
     }
 
-    /// <summary>Tải ảnh huy hiệu nháp lên (JPG, PNG hoặc WebP, tối đa 2 MB); thay ảnh cũ.</summary>
+    /// <summary>Tải ảnh huy hiệu nháp lên (JPG, PNG hoặc WebP, tối đa 10 MB); thay ảnh cũ.</summary>
     [HttpPost("{id:int}/icon")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(BadgeIcons.MaxBytes + 65536)]
     public async Task<ActionResult<ApiResponse<BadgeDefinitionDto>>> UploadIcon(int id, IFormFile file, CancellationToken ct)
     {
         if (file is null || file.Length <= 0 || file.Length > BadgeIcons.MaxBytes)
-            throw new BadRequestException("Ảnh huy hiệu phải nhỏ hơn 2 MB.");
+            throw new BadRequestException("Ảnh huy hiệu phải nhỏ hơn 10 MB.");
 
         using var buffer = new MemoryStream();
         await file.CopyToAsync(buffer, ct);

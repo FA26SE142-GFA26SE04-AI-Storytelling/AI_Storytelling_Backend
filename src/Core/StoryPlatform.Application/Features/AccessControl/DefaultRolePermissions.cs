@@ -32,7 +32,6 @@ public static class DefaultRolePermissions
                 Permissions.Parent.StoryRatingWrite,
                 Permissions.Parent.QuotaView,
                 Permissions.Shared.MediaGenerate,
-                Permissions.Shared.StoryRatingReport,
                 Permissions.Shared.StoryReviewApprove,
                 Permissions.Shared.StoryPackageConfirm,
                 Permissions.Shared.CommunityView,
@@ -40,7 +39,6 @@ public static class DefaultRolePermissions
                 Permissions.Parent.EventParticipate),
             [RoleCodes.ContentCreator] = Set(
                 Permissions.Shared.MediaGenerate,
-                Permissions.Shared.StoryRatingReport,
                 Permissions.Shared.StoryPackageConfirm,
                 Permissions.Shared.CommunityView,
                 Permissions.Shared.EventParticipate,

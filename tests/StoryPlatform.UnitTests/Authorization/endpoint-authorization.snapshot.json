@@ -2034,10 +2034,6 @@
   "StoryRatingController.GetForStory#GET story/{storyId:int}": [
     "User"
   ],
-  "StoryRatingController.Report#POST {ratingId:int}/reports": [
-    "ContentCreator",
-    "User"
-  ],
   "StoryRatingController.UpsertMine#PUT story/{storyId:int}/me": [
     "User"
   ],

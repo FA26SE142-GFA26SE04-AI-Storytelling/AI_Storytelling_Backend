@@ -37,7 +37,6 @@ public static class PermissionCatalog
         P(Permissions.Parent.EventParticipate, ParentGroup, "Nộp bài dự thi và ghi nhận nhiệm vụ sự kiện của phụ huynh"),
 
         P(Permissions.Shared.MediaGenerate, SharedGroup, "Sinh tranh, âm thanh và ảnh bìa cho truyện"),
-        P(Permissions.Shared.StoryRatingReport, SharedGroup, "Báo cáo một nhận xét truyện"),
         P(Permissions.Shared.StoryReviewApprove, SharedGroup, "Duyệt hoặc từ chối nội dung truyện AI trước khi đến trẻ"),
         P(Permissions.Shared.StoryPackageConfirm, SharedGroup, "Xác nhận gói truyện"),
         P(Permissions.Shared.CommunityView, SharedGroup, "Đọc thư viện truyện cộng đồng"),

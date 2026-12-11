@@ -213,4 +213,18 @@ public sealed class StoryRatingServiceTests
         Assert.Equal(2, _h.Ratings.Count);
         Assert.Equal(3, _h.Ratings.Single(rating => !rating.IsDeleted).Rating);
     }
+
+    [Fact]
+    public void RatingReports_AreNoLongerOffered()
+    {
+        Assert.Null(typeof(StoryPlatform.Application.Features.StoryRatings.Interfaces.IStoryRatingService).GetMethod("ReportAsync"));
+        Assert.Null(typeof(StoryPlatform.Api.Controllers.StoryRatingController).GetMethod("Report"));
+    }
+
+    [Fact]
+    public void RatingReportPermission_IsRemovedFromCatalog()
+    {
+        Assert.Null(StoryPlatform.Application.Features.AccessControl.PermissionCatalog.Find("story.rating.report"));
+        Assert.Null(typeof(StoryPlatform.Application.Features.AccessControl.Permissions.Shared).GetField("StoryRatingReport"));
+    }
 }

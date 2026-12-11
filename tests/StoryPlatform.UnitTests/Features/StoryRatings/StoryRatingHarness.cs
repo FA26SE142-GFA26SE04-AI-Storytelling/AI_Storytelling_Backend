@@ -3,7 +3,6 @@ using System.Text.Json;
 using Moq;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
-using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.StoryRatings.Services;
 using StoryPlatform.Domain.Entities;
@@ -92,8 +91,7 @@ public sealed class StoryRatingHarness
         Sessions.Add(new ReadingSession { Id = 2, ChildProfileId = OtherChildId, StoryId = PublicStoryId, Status = SessionStatus.Started });
     }
 
-    public StoryRatingService Service() => new(
-        UnitOfWork.Object, new ModerationQueueService(UnitOfWork.Object, Audit.Object), Notifications.Object, Audit.Object);
+    public StoryRatingService Service() => new(UnitOfWork.Object, Notifications.Object, Audit.Object);
 
     public StoryRatingModerationService ModerationService() => new(
         UnitOfWork.Object, Notifications.Object, Audit.Object);

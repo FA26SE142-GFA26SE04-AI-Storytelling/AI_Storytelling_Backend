@@ -7,11 +7,11 @@ using Xunit;
 
 namespace StoryPlatform.IntegrationTests.Api;
 
-/// <summary>Đánh giá truyện Creator qua HTTP thật: phụ huynh → báo cáo → Moderator → thư viện.</summary>
+/// <summary>Đánh giá truyện Creator qua HTTP thật: phụ huynh đăng ngay → Moderator xem và xóa → thư viện.</summary>
 public sealed class StoryRatingApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     [Fact]
-    public async Task ParentRates_ModeratorDecides_LibraryCountsOnlyPublishedRatings()
+    public async Task ParentRatesPublishedAtOnce_ModeratorRemoves_LibraryCountsRemaining()
     {
         var creator = await factory.AddUserAsync(UserRole.ContentCreator);
         var parent = await factory.AddUserAsync(UserRole.User);
@@ -27,72 +27,50 @@ public sealed class StoryRatingApiTests(ApiFactory factory) : IClassFixture<ApiF
         Assert.Equal("Published", mine.GetProperty("status").GetString());
         Assert.DoesNotContain("0912345678", mine.GetProperty("comment").GetString());
 
-        // 1 sao kèm chữ: chờ Moderator, chưa được tính điểm.
+        // 1 sao kèm chữ: cũng hiện ngay, được tính điểm.
         var other = await PutDataAsync(otherClient, $"{url}/me", new { rating = 1, comment = "Kết truyện hơi vội" });
-        Assert.Equal("PendingModeration", other.GetProperty("status").GetString());
+        Assert.Equal("Published", other.GetProperty("status").GetString());
 
-        var list = await AdminApi.GetDataAsync(otherClient, url);
-        Assert.Equal(1, list.GetProperty("summary").GetProperty("ratingCount").GetInt32());
-        Assert.Equal(5.0, list.GetProperty("summary").GetProperty("averageRating").GetDouble());
-        Assert.Equal("PendingModeration", list.GetProperty("myRating").GetProperty("status").GetString());
-        Assert.True(list.GetProperty("canRate").GetBoolean());
-        var shown = Assert.Single(list.GetProperty("ratings").GetProperty("items").EnumerateArray().ToArray());
-        Assert.StartsWith("Phụ huynh ", shown.GetProperty("reviewerName").GetString());
+        // Nhận xét có link: bị từ chối, không lưu.
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await otherClient.PutAsJsonAsync($"{url}/me", new { rating = 3, comment = "Xem www.abc.vn" })).StatusCode);
+
+        var list = await AdminApi.GetDataAsync(parentClient, url);
+        Assert.Equal(2, list.GetProperty("summary").GetProperty("ratingCount").GetInt32());
+        Assert.Equal(3.0, list.GetProperty("summary").GetProperty("averageRating").GetDouble());
         var raw = list.GetRawText();
         Assert.DoesNotContain(parent.Email, raw);
         Assert.DoesNotContain(parent.Username, raw);
 
-        // Báo cáo: tự báo cáo → 400; báo cáo lần hai → 409.
-        var ratingId = shown.GetProperty("ratingId").GetInt32();
-        var reportUrl = $"/api/v1/StoryRating/{ratingId}/reports";
-        Assert.Equal(HttpStatusCode.BadRequest,
-            (await parentClient.PostAsJsonAsync(reportUrl, new { reason = "Spam" })).StatusCode);
-        await AdminApi.PostDataAsync(otherClient, reportUrl, new { reason = "Offensive", note = "Công kích" }, HttpStatusCode.OK);
-        Assert.Equal(HttpStatusCode.Conflict,
-            (await otherClient.PostAsJsonAsync(reportUrl, new { reason = "Spam" })).StatusCode);
+        // API báo cáo đã bỏ.
+        var otherRatingId = other.GetProperty("ratingId").GetInt32();
+        Assert.Equal(HttpStatusCode.NotFound,
+            (await parentClient.PostAsJsonAsync($"/api/v1/StoryRating/{otherRatingId}/reports", new { reason = "Spam" })).StatusCode);
 
-        // Moderator: hai mục StoryRating của truyện; không lộ người gửi.
+        // Moderator xem đánh giá đang hiện của truyện rồi xóa đánh giá 1 sao.
         var moderatorClient = factory.ClientFor(moderator);
-        var queue = await AdminApi.GetDataAsync(moderatorClient, "/api/v1/ModerationQueue?itemType=StoryRating&pageSize=100");
-        var items = queue.GetProperty("items").EnumerateArray()
-            .Where(item => item.GetProperty("storyId").GetInt32() == storyId)
-            .ToArray();
-        Assert.Equal(2, items.Length);
-        Assert.All(items, item => Assert.Equal(JsonValueKind.Null, item.GetProperty("createdByName").ValueKind));
+        var page = await AdminApi.GetDataAsync(moderatorClient, $"/api/v1/moderation/story-ratings?storyId={storyId}");
+        Assert.Equal(2, page.GetProperty("totalCount").GetInt32());
+        Assert.DoesNotContain(otherParent.Username, page.GetRawText());
 
-        foreach (var itemId in items.Select(item => item.GetProperty("id").GetInt32()))
+        var remove = new HttpRequestMessage(HttpMethod.Delete, $"/api/v1/moderation/story-ratings/{otherRatingId}")
         {
-            await AdminApi.PostDataAsync(moderatorClient, $"/api/v1/ModerationQueue/{itemId}/claim", new { }, HttpStatusCode.OK);
-            var detail = await AdminApi.GetDataAsync(moderatorClient, $"/api/v1/StoryRatingModeration/{itemId}");
-            Assert.DoesNotContain(otherParent.Username, detail.GetRawText());
-            if (detail.GetProperty("holdSource").GetString() == "Screening")
-            {
-                await AdminApi.PostDataAsync(moderatorClient, $"/api/v1/StoryRatingModeration/{itemId}/approve",
-                    new { }, HttpStatusCode.OK);
-            }
-            else
-            {
-                var report = Assert.Single(detail.GetProperty("reports").EnumerateArray().ToArray());
-                Assert.Equal("Offensive", report.GetProperty("reason").GetString());
-                await AdminApi.PostDataAsync(moderatorClient, $"/api/v1/StoryRatingModeration/{itemId}/hide",
-                    new { reason = "Nhận xét không phù hợp" }, HttpStatusCode.OK);
-            }
-        }
+            Content = JsonContent.Create(new { reason = "Nhận xét không phù hợp" })
+        };
+        Assert.Equal(HttpStatusCode.OK, (await moderatorClient.SendAsync(remove)).StatusCode);
 
-        // Kết quả: đánh giá 1 sao đã hiện, đánh giá 5 sao bị ẩn kèm lý do.
-        var after = await AdminApi.GetDataAsync(parentClient, url);
-        Assert.Equal(1.0, after.GetProperty("summary").GetProperty("averageRating").GetDouble());
+        // Kết quả: chỉ còn đánh giá 5 sao; người bị xóa có thể viết đánh giá mới.
+        var after = await AdminApi.GetDataAsync(otherClient, url);
         Assert.Equal(1, after.GetProperty("summary").GetProperty("ratingCount").GetInt32());
-        Assert.Equal("Hidden", after.GetProperty("myRating").GetProperty("status").GetString());
-        Assert.Equal("Nhận xét không phù hợp", after.GetProperty("myRating").GetProperty("hiddenReason").GetString());
+        Assert.Equal(5.0, after.GetProperty("summary").GetProperty("averageRating").GetDouble());
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("myRating").ValueKind);
 
         var library = await AdminApi.GetDataAsync(parentClient, $"/api/v1/Story/community?authorUserId={creator.Id}");
         var row = Assert.Single(library.GetProperty("items").EnumerateArray().ToArray());
-        Assert.Equal((1.0, 1), (row.GetProperty("averageRating").GetDouble(), row.GetProperty("ratingCount").GetInt32()));
+        Assert.Equal((5.0, 1), (row.GetProperty("averageRating").GetDouble(), row.GetProperty("ratingCount").GetInt32()));
 
         var creatorView = await AdminApi.GetDataAsync(factory.ClientFor(creator), $"/api/v1/creator/stories/{storyId}/ratings");
         Assert.Equal(1, creatorView.GetProperty("ratings").GetProperty("totalCount").GetInt32());
-        Assert.Equal(JsonValueKind.Null, creatorView.GetProperty("myRating").ValueKind);
     }
 
     [Fact]
@@ -119,6 +97,12 @@ public sealed class StoryRatingApiTests(ApiFactory factory) : IClassFixture<ApiF
         {
             var client = await factory.ClientForNewUserAsync(role);
             Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/StoryRatingModeration/1")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/v1/moderation/story-ratings")).StatusCode);
+            var remove = new HttpRequestMessage(HttpMethod.Delete, "/api/v1/moderation/story-ratings/1")
+            {
+                Content = JsonContent.Create(new { reason = "x" })
+            };
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.SendAsync(remove)).StatusCode);
         }
     }
 

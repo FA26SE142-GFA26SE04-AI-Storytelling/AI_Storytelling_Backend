@@ -4,8 +4,6 @@ using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
-using StoryPlatform.Application.Features.Moderation.DTOs;
-using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.StoryRatings.DTOs;
 using StoryPlatform.Application.Features.StoryRatings.Interfaces;
@@ -27,7 +25,6 @@ public partial class StoryRatingService : IStoryRatingService
     private const string CommentBlocked = "Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.";
 
     private readonly IUnitOfWork _unitOfWork;
-    private readonly IModerationQueueService _queue;
     private readonly INotificationService _notifications;
     private readonly IAuditLogWriter _audit;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
@@ -35,13 +32,11 @@ public partial class StoryRatingService : IStoryRatingService
 
     public StoryRatingService(
         IUnitOfWork unitOfWork,
-        IModerationQueueService queue,
         INotificationService notifications,
         IAuditLogWriter audit,
         IRealtimeActivityPublisher? activityPublisher = null)
     {
         _unitOfWork = unitOfWork;
-        _queue = queue;
         _notifications = notifications;
         _audit = audit;
         _activityPublisher = activityPublisher;
@@ -273,29 +268,6 @@ public partial class StoryRatingService : IStoryRatingService
         return childIds.Count > 0 && await _unitOfWork.Repository<ReadingSession>().ExistsAsync(
             session => session.StoryId == storyId && childIds.Contains(session.ChildProfileId) && !session.IsDeleted,
             cancellationToken);
-    }
-
-    /// <summary>Mỗi đánh giá tối đa một mục mở; báo cáo / lần lọc sau gộp vào mục đó.</summary>
-    private async Task<ModerationItem> EnsureOpenItemAsync(
-        StoryRating rating, string source, string? reasonCode, CancellationToken cancellationToken)
-    {
-        var open = await FindOpenItemAsync(rating.Id, cancellationToken);
-        if (open != null)
-        {
-            return open;
-        }
-
-        var item = await _queue.EnqueueAsync(new EnqueueModerationItemCommand
-        {
-            ItemType = ModerationItemType.StoryRating,
-            StoryId = rating.StoryId,
-            StoryRatingId = rating.Id,
-            CreatedByUserId = rating.ReviewerUserId
-        }, cancellationToken);
-        item.Flags = JsonSerializer.Serialize(new { source, reasonCode });
-        _unitOfWork.Repository<ModerationItem>().Update(item);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        return item;
     }
 
     private Task NotifyCreatorAsync(int creatorUserId, StoryRating rating, CancellationToken cancellationToken) =>

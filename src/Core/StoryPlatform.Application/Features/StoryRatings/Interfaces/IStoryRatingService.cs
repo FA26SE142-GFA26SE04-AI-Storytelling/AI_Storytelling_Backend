@@ -14,7 +14,4 @@ public interface IStoryRatingService
 
     Task<StoryRatingListDto> GetForCreatorAsync(
         int creatorUserId, int storyId, StoryRatingQueryDto query, CancellationToken cancellationToken = default);
-
-    Task<StoryRatingReportResultDto> ReportAsync(
-        int userId, int ratingId, ReportStoryRatingRequestDto request, CancellationToken cancellationToken = default);
 }

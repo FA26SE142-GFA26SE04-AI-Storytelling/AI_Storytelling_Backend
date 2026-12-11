@@ -21,7 +21,6 @@ public static class Permissions
     public static class Shared
     {
         public const string MediaGenerate = "media.generate";
-        public const string StoryRatingReport = "story.rating.report";
         public const string StoryReviewApprove = "story.review.approve";
         public const string StoryPackageConfirm = "story.package.confirm";
         public const string CommunityView = "community.view";

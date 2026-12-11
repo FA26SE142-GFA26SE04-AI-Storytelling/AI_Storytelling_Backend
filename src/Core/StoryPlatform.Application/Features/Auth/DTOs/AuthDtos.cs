@@ -59,6 +59,8 @@ public class UserProfileDto
     public string? AvatarUrl { get; set; }
     public string Role { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
+    /// <summary>Nhà sáng tạo đối tác (theo cấp hiện tại); luôn false với phụ huynh và staff.</summary>
+    public bool IsPartner { get; set; }
 }
 
 public class AuthResponseDto

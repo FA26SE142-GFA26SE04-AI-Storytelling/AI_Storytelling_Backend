@@ -23,6 +23,18 @@
   "AdminAuditLogController.Search#GET ": [
     "Administrator"
   ],
+  "AdminBadgesController.Decide#POST {id:int}/decision": [
+    "Administrator"
+  ],
+  "AdminBadgesController.Get#GET {id:int}": [
+    "Administrator"
+  ],
+  "AdminBadgesController.List#GET ": [
+    "Administrator"
+  ],
+  "AdminBadgesController.Retire#POST {id:int}/retire": [
+    "Administrator"
+  ],
   "AdminPermissionsController.GetRolePermissions#GET roles/{code}/permissions": [
     "Administrator"
   ],
@@ -1136,6 +1148,30 @@
   "MediaGenerationController.Retry#POST retry": [
     "ContentCreator",
     "User"
+  ],
+  "ModerationBadgesController.Create#POST ": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.CriteriaTypes#GET criteria-types": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Delete#DELETE {id:int}": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Get#GET {id:int}": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.List#GET ": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Submit#POST {id:int}/submit-approval": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.Update#PUT {id:int}": [
+    "Moderator"
+  ],
+  "ModerationBadgesController.UploadIcon#POST {id:int}/icon": [
+    "Moderator"
   ],
   "ModerationQueueController.Claim#POST {itemId:int}/claim": [
     "Administrator",

@@ -68,5 +68,7 @@ public enum NotificationType
     /// <summary>Creator vừa gửi truyện công khai vào hàng chờ duyệt của Moderator.</summary>
     PublicStoryReviewRequested = 49,
     /// <summary>Truyện của Creator vừa bị báo cáo và đang chờ Moderator xem xét.</summary>
-    CreatorContentReported = 50
+    CreatorContentReported = 50,
+    BadgeApprovalRequested = 51,
+    BadgeApprovalDecided = 52
 }

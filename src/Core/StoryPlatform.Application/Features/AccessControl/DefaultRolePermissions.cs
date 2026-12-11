@@ -62,6 +62,7 @@ public static class DefaultRolePermissions
                 Permissions.Moderation.RatingModerate,
                 Permissions.Moderation.CategoryManage,
                 Permissions.Moderation.EventManage,
+                Permissions.Moderation.BadgeManage,
                 Permissions.Review.RoadmapTemplateAuthor]),
             [RoleCodes.Administrator] = Set([
                 .. ModeratorAndAdmin,
@@ -80,6 +81,7 @@ public static class DefaultRolePermissions
                 Permissions.Admin.AuditView,
                 Permissions.Admin.PermissionManage,
                 Permissions.Admin.EventApprove,
+                Permissions.Admin.BadgeApprove,
                 // Luồng 5: soạn bộ truyện mẫu khi không còn kiểm duyệt viên (điều kiện NoActiveModerator).
                 Permissions.Review.RoadmapTemplateAuthor]),
         };

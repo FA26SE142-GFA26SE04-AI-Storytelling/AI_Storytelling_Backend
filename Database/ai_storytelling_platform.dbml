@@ -756,8 +756,40 @@ Table badges {
   CreatedAt timestamptz [not null]
   EarnedAt timestamptz [not null]
   Id int [pk, not null, increment]
+  Note: 'Huy hiệu bé đã nhận; định nghĩa nằm ở badge_definitions (nối qua BadgeCode = Code)'
   IsDeleted boolean [not null]
   UpdatedAt timestamptz
+Table badge_definitions {
+  Id int [pk, not null, increment]
+  Code varchar(100) [not null]
+  Name varchar(100) [not null]
+  Description varchar(300) [not null]
+  HowToEarn varchar(300) [not null]
+  IconUrl varchar(500) [note: 'Storage path trong kho media (badge-icons/...), ký link khi đọc; không nhận link ngoài']
+  CriteriaType varchar(30) [not null]
+  Threshold int [not null]
+  DisplayOrder int [not null]
+  Status varchar(30) [not null]
+  CreatedByUserId int
+  UpdatedByUserId int
+  SubmittedByUserId int
+  SubmittedAt timestamptz
+  ReviewedByUserId int
+  ReviewedAt timestamptz
+  RejectionReason varchar(500)
+  RetiredAt timestamptz
+  CreatedAt timestamptz [not null]
+  UpdatedAt timestamptz
+  IsDeleted boolean [not null]
+  Indexes {
+    Code [unique, note: '"IsDeleted" = false']
+    (Status, CriteriaType)
+  }
+}
+
+// Logical link only; no database foreign key is created.
+Ref: badges.BadgeCode > badge_definitions.Code
+
   Indexes {
     (ChildProfileId, BadgeCode) [unique]
   }

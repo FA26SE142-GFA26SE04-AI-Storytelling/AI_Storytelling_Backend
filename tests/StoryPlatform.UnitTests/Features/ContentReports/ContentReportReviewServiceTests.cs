@@ -1034,6 +1034,43 @@ public class ContentReportReviewServiceTests
         _consequences.Verify(c => c.ApplyAsync(It.IsAny<StoryArchiveContext>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("severe_violence", ArchivedReason.SafetyConcern)]
+    [InlineData("misinformation", ArchivedReason.Inappropriate)]
+    public async Task DecideStoryAsync_RemoveAndLock_WithRejectionReasons_DerivesArchiveReasonWithoutParts(
+        string code, ArchivedReason expected)
+    {
+        var item = _h.AddReportItem(ContentReportReason.Other);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+
+        await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RemoveAndLock,
+            RejectionReasons = [code, "education_message"],
+            Reason = "Gỡ theo danh sách lý do"
+        });
+
+        Assert.Equal(expected, story.ArchivedReason);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
+        using var feedback = JsonDocument.Parse(item.Feedback!);
+        Assert.Equal(new[] { code, "education_message" },
+            feedback.RootElement.GetProperty("rejectionReasons").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RemoveAndLock_UnknownRejectionReason_IsBadRequest()
+    {
+        var item = _h.AddReportItem();
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RemoveAndLock,
+            RejectionReasons = ["not_a_reason"],
+            Reason = "x"
+        }));
+    }
+
     [Fact]
     public async Task DecideStoryAsync_ReadingMediaOnly_RequiresVerificationBeforeRemoval()
     {

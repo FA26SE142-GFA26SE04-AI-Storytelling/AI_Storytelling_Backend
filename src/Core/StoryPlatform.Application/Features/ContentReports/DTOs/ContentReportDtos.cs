@@ -173,9 +173,18 @@ public class ContentReportStoryDecisionDto
 
     public int? TargetVersionId { get; set; }
 
-    /// <summary>Bắt buộc khi Outcome = RemoveAndLock: SafetyConcern, Copyright hoặc Inappropriate.</summary>
+    /// <summary>
+    /// Khi Outcome = RemoveAndLock và không gửi RejectionReasons: bắt buộc SafetyConcern, Copyright hoặc Inappropriate.
+    /// Có RejectionReasons thì có thể bỏ trống: hệ thống tự suy ra từ lý do gỡ.
+    /// </summary>
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ArchivedReason? ArchiveReason { get; set; }
+
+    /// <summary>
+    /// Mã lý do gỡ &amp; khóa (giống Từ chối &amp; khóa ở Duyệt truyện, xem <c>StoryRejectionReasons</c>).
+    /// Có giá trị thì Phần vi phạm không bắt buộc.
+    /// </summary>
+    public List<string>? RejectionReasons { get; set; }
 
     /// <summary>Lý do chi tiết (bắt buộc, 1..1000 ký tự).</summary>
     public string Reason { get; set; } = string.Empty;

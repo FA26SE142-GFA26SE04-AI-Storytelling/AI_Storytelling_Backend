@@ -162,6 +162,17 @@ public static class StoryRejectionReasons
         ["privacy_child_exploitation"] = "Xâm phạm quyền riêng tư và lợi dụng trẻ em"
     };
 
+    /// <summary>Lý do gây hại trực tiếp cho trẻ: gỡ theo SafetyConcern (đóng phiên đọc, gỡ khỏi lộ trình).</summary>
+    private static readonly HashSet<string> SafetyCodes =
+    [
+        "severe_violence", "sexual_content", "dangerous_behavior", "self_harm",
+        "discrimination_hate", "bullying_abuse", "privacy_child_exploitation"
+    ];
+
+    /// <summary>Phân loại gỡ suy từ các lý do đã chọn: có lý do an toàn thì SafetyConcern, còn lại Inappropriate.</summary>
+    public static ArchivedReason ArchiveReasonFor(IEnumerable<string> reasons) =>
+        reasons.Any(SafetyCodes.Contains) ? ArchivedReason.SafetyConcern : ArchivedReason.Inappropriate;
+
     public static List<string> NormalizeAndValidate(IEnumerable<string>? reasons)
     {
         var result = new List<string>();

@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Moq;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -38,6 +39,7 @@ public sealed class ReadingHarness
     public readonly List<QuizAttempt> Attempts = new();
     public readonly List<Achievement> Achievements = new();
     public readonly List<Badge> Badges = new();
+    public readonly List<BadgeDefinition> BadgeDefinitions = new();
     public readonly List<KnowledgeTree> KnowledgeTrees = new();
     public readonly List<SafetyPolicy> Policies = new();
     public readonly List<SafetyPolicyCategory> PolicyCategories = new();
@@ -70,11 +72,21 @@ public sealed class ReadingHarness
         Back(LearningProfiles);
         Back(Children); Back(ChildSessions); Back(Stories); Back(Versions); Back(Scenes); Back(Segments);
         Back(Assets); Back(Beats); Back(Sessions); Back(Progress); Back(Vocabulary); Back(Notebook); Back(Telemetry);
-        Back(ModerationItems); Back(Quizzes); Back(Attempts); Back(Achievements); Back(Badges); Back(KnowledgeTrees);
+        Back(ModerationItems); Back(Quizzes); Back(Attempts); Back(Achievements); Back(Badges); Back(BadgeDefinitions); Back(KnowledgeTrees);
         Back(Policies); Back(PolicyCategories); Back(StoryCategories); Back(RoadmapItems);
         Back(Categories);
         Back(Reflections); Back(ReadAloudRecordings); Back(Users); Back(Summaries); Back(SummaryFlags);
         Back(ListeningInteractions); Back(ListeningOptions); Back(ListeningAttempts);
+
+        foreach (var (item, index) in BadgeCatalog.Defaults.Select((d, i) => (d, i)))
+        {
+            BadgeDefinitions.Add(new BadgeDefinition
+            {
+                Id = index + 1, Code = item.Code, Name = item.Name, Description = item.Description,
+                HowToEarn = item.HowToEarn, CriteriaType = item.CriteriaType, Threshold = item.Threshold,
+                DisplayOrder = item.DisplayOrder, Status = BadgeDefinitionStatus.Active
+            });
+        }
 
         Children.Add(new ChildProfile
         {

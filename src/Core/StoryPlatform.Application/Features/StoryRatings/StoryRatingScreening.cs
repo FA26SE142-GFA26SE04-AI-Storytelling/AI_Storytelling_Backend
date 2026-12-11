@@ -4,21 +4,19 @@ using StoryPlatform.Application.Features.ContentReports;
 
 namespace StoryPlatform.Application.Features.StoryRatings;
 
-/// <summary>Kết quả lọc một nhận xét: nội dung đã che và có cần Moderator xem trước khi hiện không.</summary>
-public sealed record StoryRatingScreeningResult(string? Comment, bool NeedsModeration, string ReasonCode);
+/// <summary>Kết quả lọc nhận xét: chữ đã che thông tin cá nhân; IsBlocked = có link hoặc từ cấm (trả 400, không lưu).</summary>
+public sealed record StoryRatingScreeningResult(string? Comment, bool IsBlocked, string ReasonCode);
 
 /// <summary>
 /// Lọc tự động nhận xét đánh giá truyện (spec §4.4), chỉ dùng quy tắc chữ, không gọi AI:
-/// che số điện thoại / email, rồi giữ lại cho Moderator khi có link, từ cấm hoặc ≤ 2 sao kèm chữ.
+/// che số điện thoại / email, rồi chặn khi có link hoặc từ cấm. Từ rules-v2 không còn giữ 1–2 sao kèm chữ chờ duyệt.
 /// </summary>
 public static partial class StoryRatingScreening
 {
-    public const string Version = "story-rating-rules-v1";
+    public const string Version = "story-rating-rules-v2";
     public const string Clean = "CLEAN";
     public const string Link = "LINK";
     public const string BlockedTerm = "BLOCKED_TERM";
-    public const string LowRatingWithText = "LOW_RATING_WITH_TEXT";
-    public const int LowRatingThreshold = 2;
 
     // Danh sách cố định của Version hiện tại; đổi danh sách thì tăng Version.
     private static readonly string[] BlockedTerms =
@@ -35,7 +33,7 @@ public static partial class StoryRatingScreening
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled))
         .ToArray();
 
-    public static StoryRatingScreeningResult Screen(int rating, string? comment)
+    public static StoryRatingScreeningResult Screen(string? comment)
     {
         var trimmed = comment?.Trim();
         if (string.IsNullOrEmpty(trimmed))
@@ -49,13 +47,8 @@ public static partial class StoryRatingScreening
             return new StoryRatingScreeningResult(masked, true, Link);
         }
 
-        if (BlockedPatterns.Any(pattern => pattern.IsMatch(masked)))
-        {
-            return new StoryRatingScreeningResult(masked, true, BlockedTerm);
-        }
-
-        return rating <= LowRatingThreshold
-            ? new StoryRatingScreeningResult(masked, true, LowRatingWithText)
+        return BlockedPatterns.Any(pattern => pattern.IsMatch(masked))
+            ? new StoryRatingScreeningResult(masked, true, BlockedTerm)
             : new StoryRatingScreeningResult(masked, false, Clean);
     }
 

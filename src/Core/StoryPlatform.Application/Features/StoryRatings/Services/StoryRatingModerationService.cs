@@ -2,6 +2,7 @@ using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
@@ -20,6 +21,8 @@ public class StoryRatingModerationService : IStoryRatingModerationService
 {
     public const string DecisionApproved = "Approved";
     public const string DecisionHidden = "Hidden";
+    public const string DecisionRemoved = "Removed";
+    public const string RemovedClosedReason = "RemovedByModerator";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly INotificationService _notifications;
@@ -102,6 +105,165 @@ public class StoryRatingModerationService : IStoryRatingModerationService
 
         return DecideAsync(actorUserId, itemId, hide: true, reason, cancellationToken);
     }
+
+    public async Task<PagedResult<ModeratorStoryRatingDto>> ListPublishedAsync(
+        int actorUserId, ModeratorStoryRatingQueryDto query, CancellationToken cancellationToken = default)
+    {
+        await RequireModeratorAsync(actorUserId, cancellationToken);
+        var stars = query.Rating;
+        if (stars is < StoryRatingRules.MinRating or > StoryRatingRules.MaxRating)
+        {
+            throw new BadRequestException("Số sao phải từ 1 đến 5.");
+        }
+
+        var storyId = query.StoryId;
+        var pageIndex = Math.Max(query.PageIndex, 1);
+        var pageSize = Math.Clamp(query.PageSize, 1, 50);
+        var (rows, total) = await _unitOfWork.Repository<StoryRating>().GetPagedAsync(
+            pageIndex, pageSize,
+            rating => rating.Status == StoryRatingStatus.Published && !rating.IsDeleted
+                      && (storyId == null || rating.StoryId == storyId)
+                      && (stars == null || rating.Rating == stars),
+            source => source.OrderByDescending(rating => rating.UpdatedAt ?? rating.CreatedAt).ThenByDescending(rating => rating.Id),
+            cancellationToken: cancellationToken);
+
+        var storyIds = rows.Select(rating => rating.StoryId).Distinct().ToList();
+        var reviewerIds = rows.Select(rating => rating.ReviewerUserId).Distinct().ToList();
+        var ratingIds = rows.Select(rating => rating.Id).ToList();
+        var stories = (await _unitOfWork.Repository<Story>().FindAsync(
+            story => storyIds.Contains(story.Id), cancellationToken: cancellationToken)).ToDictionary(story => story.Id);
+        var reviewers = (await _unitOfWork.Repository<UserAccount>().FindAsync(
+            user => reviewerIds.Contains(user.Id), cancellationToken: cancellationToken)).ToDictionary(user => user.Id);
+        var openReports = await _unitOfWork.Repository<StoryRatingReport>().FindAsync(
+            report => ratingIds.Contains(report.StoryRatingId) && report.Status == StoryRatingReportStatus.Open && !report.IsDeleted,
+            cancellationToken: cancellationToken);
+
+        var items = rows.Select(rating => new ModeratorStoryRatingDto
+        {
+            RatingId = rating.Id,
+            StoryId = rating.StoryId,
+            StoryTitle = stories.GetValueOrDefault(rating.StoryId)?.Title,
+            ReviewerName = StoryRatingRules.FormatReviewerName(reviewers.GetValueOrDefault(rating.ReviewerUserId)),
+            Rating = rating.Rating,
+            Comment = rating.Comment,
+            CreatedAt = rating.CreatedAt,
+            UpdatedAt = rating.UpdatedAt,
+            OpenReportCount = openReports.Count(report => report.StoryRatingId == rating.Id)
+        }).ToList();
+        return new PagedResult<ModeratorStoryRatingDto>(items, total, pageIndex, pageSize);
+    }
+
+    public async Task<StoryRatingRemovalResultDto> RemoveAsync(
+        int actorUserId, int ratingId, RemoveStoryRatingRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var actor = await RequireModeratorAsync(actorUserId, cancellationToken);
+        var reason = request?.Reason?.Trim();
+        if (string.IsNullOrEmpty(reason))
+        {
+            throw new BadRequestException("Lý do xóa đánh giá là bắt buộc.");
+        }
+
+        if (reason.Length > StoryRatingRules.MaxHiddenReasonLength)
+        {
+            throw new BadRequestException("Lý do xóa đánh giá tối đa 1000 ký tự.");
+        }
+
+        var rating = await _unitOfWork.Repository<StoryRating>().GetByIdAsync(ratingId, cancellationToken);
+        if (rating == null || rating.IsDeleted)
+        {
+            throw new NotFoundException("Đánh giá", ratingId);
+        }
+
+        var now = DateTime.UtcNow;
+        var before = rating.Status;
+        ModerationItem? item = null;
+        IReadOnlyList<StoryRatingReport> openReports = Array.Empty<StoryRatingReport>();
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            rating.IsDeleted = true;
+            rating.HiddenReason = reason;
+            rating.ModeratedByUserId = actor.Id;
+            rating.ModeratedAt = now;
+            _unitOfWork.Repository<StoryRating>().Update(rating);
+
+            var reports = _unitOfWork.Repository<StoryRatingReport>();
+            openReports = await reports.FindAsync(
+                report => report.StoryRatingId == rating.Id && report.Status == StoryRatingReportStatus.Open && !report.IsDeleted,
+                cancellationToken: cancellationToken);
+            foreach (var report in openReports)
+            {
+                report.Status = StoryRatingReportStatus.Hidden;
+                report.ResolvedAt = now;
+                reports.Update(report);
+            }
+
+            // FirstOrDefaultAsync đọc không theo dõi; lấy lại bằng GetByIdAsync để RowVersion so đúng giá trị gốc.
+            var items = _unitOfWork.Repository<ModerationItem>();
+            var open = await items.FirstOrDefaultAsync(
+                candidate => candidate.ItemType == ModerationItemType.StoryRating
+                             && candidate.StoryRatingId == rating.Id
+                             && !candidate.IsDeleted
+                             && (candidate.Status == ModerationItemStatus.Pending || candidate.Status == ModerationItemStatus.Claimed),
+                cancellationToken: cancellationToken);
+            item = open == null ? null : await items.GetByIdAsync(open.Id, cancellationToken);
+            if (item != null)
+            {
+                item.Status = ModerationItemStatus.Rejected;
+                item.DecidedByUserId = actor.Id;
+                item.DecidedAt = now;
+                item.DecisionReason = reason;
+                item.ClosedReason = RemovedClosedReason;
+                item.RowVersion += 1;
+                items.Update(item);
+            }
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await _notifications.CreateAsync(
+                rating.ReviewerUserId,
+                NotificationType.StoryRatingModerated,
+                JsonSerializer.Serialize(new { storyId = rating.StoryId, ratingId = rating.Id, decision = DecisionRemoved, reason }),
+                cancellationToken);
+            await _audit.LogAsync(
+                actor.Id, "StoryRatingRemovedByModerator", nameof(StoryRating), rating.Id,
+                beforeState: new { status = before.ToString() },
+                afterState: new { deleted = true, reason, closedItemId = item?.Id, reports = openReports.Count },
+                cancellationToken: cancellationToken);
+            await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+
+        if (_activityPublisher != null)
+        {
+            if (item != null)
+            {
+                await _activityPublisher.PublishToRolesAsync(
+                    StaffRoles,
+                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "closed", item.Id, rating.StoryId,
+                        nameof(ModerationItemType.StoryRating), actor.Id),
+                    cancellationToken);
+            }
+
+            if (before == StoryRatingStatus.Published)
+            {
+                await _activityPublisher.PublishToAuthenticatedAsync(
+                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "rating_deleted", rating.Id, rating.StoryId, null, actor.Id),
+                    cancellationToken);
+            }
+        }
+
+        return new StoryRatingRemovalResultDto { RatingId = rating.Id, RemovedAt = now, ClosedReportCount = openReports.Count };
+    }
+
+    private Task<UserAccount> RequireModeratorAsync(int actorUserId, CancellationToken cancellationToken) =>
+        _accessPolicy.EnsureAsync(
+            actorUserId, Permissions.Moderation.RatingModerate, mode: AccessMode.Read,
+            deniedMessage: "Chỉ kiểm duyệt viên đang hoạt động mới kiểm duyệt được đánh giá.",
+            cancellationToken: cancellationToken);
 
     private async Task<StoryRatingDecisionResultDto> DecideAsync(
         int actorUserId, int itemId, bool hide, string? reason, CancellationToken cancellationToken)
@@ -214,10 +376,7 @@ public class StoryRatingModerationService : IStoryRatingModerationService
     /// <summary>Cổng chung: Moderator đang hoạt động, mục StoryRating đang do chính mình giữ và còn hạn.</summary>
     private async Task<Context> LoadClaimedAsync(int actorUserId, int itemId, CancellationToken cancellationToken)
     {
-        var actor = await _accessPolicy.EnsureAsync(
-            actorUserId, Permissions.Moderation.RatingModerate, mode: AccessMode.Read,
-            deniedMessage: "Chỉ kiểm duyệt viên đang hoạt động mới kiểm duyệt được đánh giá.",
-            cancellationToken: cancellationToken);
+        var actor = await RequireModeratorAsync(actorUserId, cancellationToken);
 
         var item = await _unitOfWork.Repository<ModerationItem>().GetByIdAsync(itemId, cancellationToken);
         if (item == null || item.IsDeleted)

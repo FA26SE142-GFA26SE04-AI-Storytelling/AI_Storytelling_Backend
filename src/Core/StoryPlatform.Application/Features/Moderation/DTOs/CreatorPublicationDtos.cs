@@ -98,4 +98,8 @@ public sealed record CreatorContentReportDto(
     string? DecisionReason,
     List<string> ViolatedParts,
     string? ArchivedReason,
-    bool StoryLocked);
+    bool StoryLocked)
+{
+    /// <summary>Mã lý do gỡ &amp; khóa Moderator đã chọn (xem StoryRejectionReasons).</summary>
+    public List<string> RejectionReasons { get; init; } = new();
+}

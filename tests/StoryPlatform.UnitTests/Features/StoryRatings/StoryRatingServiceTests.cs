@@ -33,37 +33,56 @@ public sealed class StoryRatingServiceTests
     }
 
     [Fact]
-    public async Task Upsert_LowRatingWithText_WaitsForModerator_WithOneScreeningItem()
+    public async Task Upsert_LowRatingWithText_IsPublishedImmediately_WithoutModerationItem()
     {
         var created = await Upsert(ParentId, 2, "Kết truyện hơi vội");
 
-        Assert.Equal("PendingModeration", created.Status);
-        var item = Assert.Single(_h.Items);
-        Assert.Equal(ModerationItemType.StoryRating, item.ItemType);
-        Assert.Equal(ModerationPriority.Low, item.Priority);
-        Assert.Equal(_h.Ratings[0].Id, item.StoryRatingId);
-        Assert.Equal(ParentId, item.CreatedByUserId);
-        Assert.Equal(PublicStoryId, item.StoryId);
-        Assert.Contains("\"source\":\"Screening\"", item.Flags);
-        Assert.Contains("LOW_RATING_WITH_TEXT", item.Flags);
-        Assert.Empty(_h.Sent);
-
-        // Sửa thành 5 sao sạch khi đang chờ: vẫn chờ, không tạo mục thứ hai.
-        var edited = await Upsert(ParentId, 5, "Đọc lại thấy hay");
-        Assert.Equal("PendingModeration", edited.Status);
-        Assert.Single(_h.Items);
+        Assert.Equal("Published", created.Status);
+        Assert.Equal(StoryRatingStatus.Published, Assert.Single(_h.Ratings).Status);
+        Assert.Empty(_h.Items);
+        var sent = Assert.Single(_h.Sent);
+        Assert.Equal((CreatorId, NotificationType.StoryRatingPublished), (sent.Recipient, sent.Type));
     }
 
     [Fact]
-    public async Task Upsert_EditingHiddenRating_GoesBackToModeration_EvenWhenClean()
+    public async Task Upsert_EditingHiddenRating_IsPublishedAgain_AndNotifiesCreator()
     {
         _h.AddRating(1, ParentId, 1, StoryRatingStatus.Hidden, "cũ", hiddenReason: "Công kích");
 
         var edited = await Upsert(ParentId, 5, "Xin lỗi tác giả, truyện hay");
 
-        Assert.Equal("PendingModeration", edited.Status);
+        Assert.Equal("Published", edited.Status);
         Assert.Null(edited.HiddenReason);
-        Assert.Single(_h.Items);
+        Assert.Empty(_h.Items);
+        var sent = Assert.Single(_h.Sent);
+        Assert.Equal((CreatorId, NotificationType.StoryRatingPublished), (sent.Recipient, sent.Type));
+    }
+
+    [Fact]
+    public async Task Upsert_EditingOldPendingRating_IsPublished_AndClosesItsOpenItem()
+    {
+        _h.AddRating(1, ParentId, 2, StoryRatingStatus.PendingModeration, "Kết hơi vội");
+        var item = _h.AddOpenItem(50, 1, ParentId, "Screening", "LOW_RATING_WITH_TEXT", claimedBy: ModeratorId);
+
+        var edited = await Upsert(ParentId, 3, "Kết hơi vội nhưng bé vẫn thích");
+
+        Assert.Equal("Published", edited.Status);
+        Assert.Equal((ModerationItemStatus.Closed, "RatingPublishedOnEdit", 1),
+            (item.Status, item.ClosedReason, item.RowVersion));
+        var sent = Assert.Single(_h.Sent);
+        Assert.Equal((CreatorId, NotificationType.StoryRatingPublished), (sent.Recipient, sent.Type));
+    }
+
+    [Theory]
+    [InlineData("Xem thêm tại www.abc.vn nhé")]
+    [InlineData("Truyện như shit")]
+    public async Task Upsert_CommentWithLinkOrBlockedTerm_IsBadRequest_AndSavesNothing(string comment)
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => Upsert(ParentId, 5, comment));
+
+        Assert.Equal("Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.", error.Message);
+        Assert.Empty(_h.Ratings);
+        Assert.Empty(_h.Items);
         Assert.Empty(_h.Sent);
     }
 
@@ -193,5 +212,19 @@ public sealed class StoryRatingServiceTests
 
         Assert.Equal(2, _h.Ratings.Count);
         Assert.Equal(3, _h.Ratings.Single(rating => !rating.IsDeleted).Rating);
+    }
+
+    [Fact]
+    public void RatingReports_AreNoLongerOffered()
+    {
+        Assert.Null(typeof(StoryPlatform.Application.Features.StoryRatings.Interfaces.IStoryRatingService).GetMethod("ReportAsync"));
+        Assert.Null(typeof(StoryPlatform.Api.Controllers.StoryRatingController).GetMethod("Report"));
+    }
+
+    [Fact]
+    public void RatingReportPermission_IsRemovedFromCatalog()
+    {
+        Assert.Null(StoryPlatform.Application.Features.AccessControl.PermissionCatalog.Find("story.rating.report"));
+        Assert.Null(typeof(StoryPlatform.Application.Features.AccessControl.Permissions.Shared).GetField("StoryRatingReport"));
     }
 }

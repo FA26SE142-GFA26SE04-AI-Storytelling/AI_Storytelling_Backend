@@ -64,15 +64,23 @@ public partial class ContentReportReviewService
             throw new BadRequestException("MODERATION_DECISION_INVALID");
         }
 
+        // Gỡ & khóa theo danh sách lý do (giống Từ chối & khóa ở Duyệt truyện): phân loại tự suy ra nếu không gửi.
+        var useRejectionReasons = request.Outcome == StoryModerationOutcome.RemoveAndLock
+            && request.RejectionReasons is { Count: > 0 };
+        var rejectionReasons = useRejectionReasons
+            ? StoryRejectionReasons.NormalizeAndValidate(request.RejectionReasons)
+            : new List<string>();
+        var archiveReason = request.ArchiveReason
+            ?? (useRejectionReasons ? StoryRejectionReasons.ArchiveReasonFor(rejectionReasons) : (ArchivedReason?)null);
         if (request.Outcome == StoryModerationOutcome.RemoveAndLock
-            && request.ArchiveReason is not (ArchivedReason.SafetyConcern or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
+            && archiveReason is not (ArchivedReason.SafetyConcern or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
         {
             throw new BadRequestException("Lý do gỡ phải là SafetyConcern, Copyright hoặc Inappropriate.");
         }
 
         var reason = RequireReason(request.Reason);
         StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified);
-        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
+        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: !useRejectionReasons);
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
 
         if (request.Outcome == StoryModerationOutcome.RequestEditAndResubmit)
@@ -90,7 +98,8 @@ public partial class ContentReportReviewService
             reason,
             violatedParts,
             targetVersion,
-            request.ArchiveReason!.Value,
+            archiveReason!.Value,
+            rejectionReasons,
             cancellationToken);
     }
 
@@ -375,6 +384,7 @@ public partial class ContentReportReviewService
         List<string> violatedParts,
         StoryVersion? targetVersion,
         ArchivedReason archiveReason,
+        List<string> rejectionReasons,
         CancellationToken cancellationToken)
     {
         var item = context.Item;
@@ -396,6 +406,17 @@ public partial class ContentReportReviewService
             item.DecisionOutcome = StoryModerationOutcome.RemoveAndLock.ToString();
             item.ViolatedPartsJson = serializedParts;
             item.TargetVersionId = targetVersion?.Id;
+            if (rejectionReasons.Count > 0)
+            {
+                item.Feedback = JsonSerializer.Serialize(new
+                {
+                    generalNote = reason,
+                    outcome = StoryModerationOutcome.RemoveAndLock.ToString(),
+                    rejectionReasons,
+                    violatedParts,
+                    archiveReason = archiveReason.ToString()
+                });
+            }
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
 
@@ -459,6 +480,7 @@ public partial class ContentReportReviewService
                     storyId = story.Id,
                     reason,
                     archiveReason = archiveReason.ToString(),
+                    rejectionReasons,
                     storyArchivedNow = archiveNow,
                     readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(story)
                 },

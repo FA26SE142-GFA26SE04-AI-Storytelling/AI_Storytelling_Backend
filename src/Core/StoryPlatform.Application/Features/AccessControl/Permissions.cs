@@ -21,7 +21,6 @@ public static class Permissions
     public static class Shared
     {
         public const string MediaGenerate = "media.generate";
-        public const string StoryRatingReport = "story.rating.report";
         public const string StoryReviewApprove = "story.review.approve";
         public const string StoryPackageConfirm = "story.package.confirm";
         public const string CommunityView = "community.view";
@@ -49,6 +48,7 @@ public static class Permissions
         public const string RatingModerate = "moderation.rating.moderate";
         public const string CategoryManage = "category.manage";
         public const string EventManage = "event.manage";
+        public const string BadgeManage = "badge.manage";
         public const string EventOperate = "event.operate";
     }
 
@@ -78,5 +78,6 @@ public static class Permissions
         public const string AuditView = "audit.view";
         public const string PermissionManage = "permission.manage";
         public const string EventApprove = "event.approve";
+        public const string BadgeApprove = "badge.approve";
     }
 }

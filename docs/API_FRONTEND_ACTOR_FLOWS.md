@@ -214,7 +214,7 @@ Giao từng truyện khác tuổi dùng bản ghi lộ trình Source=Manual làm
 <a id="pipeline"></a>
 ### P7. Đánh giá truyện Creator trong thư viện
 
-GET /StoryRating/story/{storyId} → `summary` (điểm trung bình, số lượt, phân bố 1–5 sao), `ratings` (chỉ đánh giá đang hiện, tên người viết dạng "Phụ huynh H***"), `myRating` (mọi trạng thái, kèm `hiddenReason` khi bị ẩn) và `canRate` → PUT /StoryRating/story/{storyId}/me `{ rating, comment? }` → `status` là `Published` hoặc `PendingModeration` → DELETE …/me để xóa. Chỉ phụ huynh có bé đang hoạt động đã mở đọc truyện mới được đánh giá (403 `RATING_REQUIRES_READING`). Nhận xét có link, từ cấm hoặc ≤ 2 sao kèm chữ chờ Moderator; số điện thoại / email bị che; sửa đánh giá đang chờ hoặc bị ẩn luôn quay về chờ. Báo cáo đánh giá của người khác: POST /StoryRating/{ratingId}/reports `{ reason, note? }` (409 đã báo cáo, 400 tự báo cáo hoặc đánh giá không hiện). Thông báo `StoryRatingModerated` khi Moderator duyệt / ẩn. `GET /Story/community` trả `averageRating`, `ratingCount`, sắp `orderBy=rating`. Trẻ em không gọi được nhóm API này.
+GET /StoryRating/story/{storyId} → `summary` (điểm trung bình, số lượt, phân bố 1–5 sao), `ratings` (chỉ đánh giá đang hiện, tên người viết dạng "Phụ huynh H***"), `myRating` (mọi trạng thái, kèm `hiddenReason` khi bị ẩn) và `canRate` → PUT /StoryRating/story/{storyId}/me `{ rating, comment? }` → `status` luôn `Published` → DELETE …/me để xóa. Chỉ phụ huynh có bé đang hoạt động đã mở đọc truyện mới được đánh giá (403 `RATING_REQUIRES_READING`). Từ 2026-12-11 (story-rating-rules-v2) đánh giá được đăng ngay, kể cả 1–2 sao kèm chữ, không tạo mục kiểm duyệt; nhận xét có link hoặc từ cấm bị từ chối 400 "Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé."; số điện thoại / email bị che; sửa đánh giá đang chờ hoặc bị ẩn cũng đăng ngay (Creator nhận `StoryRatingPublished`; mục kiểm duyệt cũ đang mở của đánh giá chờ được đóng với `closedReason = RatingPublishedOnEdit`). Báo cáo đánh giá của người khác: POST /StoryRating/{ratingId}/reports `{ reason, note? }` (409 đã báo cáo, 400 tự báo cáo hoặc đánh giá không hiện). Thông báo `StoryRatingModerated` khi Moderator duyệt / ẩn / xóa (`decision` = `Approved` / `Hidden` / `Removed`). `GET /Story/community` trả `averageRating`, `ratingCount`, sắp `orderBy=rating`. Trẻ em không gọi được nhóm API này.
 
 Nguồn: [StoryRatingService](../src/Core/StoryPlatform.Application/Features/StoryRatings/Services/StoryRatingService.cs).
 
@@ -520,7 +520,7 @@ Tiền tố `/api/v1/moderation/authoring-guides`. Luồng: GET `/` (bộ đang 
 <a id="admin"></a>
 ### MO11. Kiểm duyệt đánh giá truyện
 
-Queue `itemType=StoryRating` (`createdByName` luôn null để không lộ phụ huynh) → claim → GET /StoryRatingModeration/{itemId} (`holdSource` Screening / Report, `screeningReasonCode`, `reports` chỉ gồm lý do và ghi chú, không có người báo cáo) → POST approve (đánh giá đang chờ được hiện, đánh giá đang hiện được giữ; báo cáo thành `Approved`) hoặc POST hide `{ reason }` (đánh giá `Hidden`, báo cáo `Hidden`, người viết nhận `StoryRatingModerated` kèm lý do). Chỉ Moderator giữ claim còn hạn; Administrator không claim được loại mục này.
+Queue `itemType=StoryRating` (`createdByName` luôn null để không lộ phụ huynh) → claim → GET /StoryRatingModeration/{itemId} (`holdSource` Screening / Report, `screeningReasonCode`, `reports` chỉ gồm lý do và ghi chú, không có người báo cáo) → POST approve (đánh giá đang chờ được hiện, đánh giá đang hiện được giữ; báo cáo thành `Approved`) hoặc POST hide `{ reason }` (đánh giá `Hidden`, báo cáo `Hidden`, người viết nhận `StoryRatingModerated` kèm lý do). Chỉ Moderator giữ claim còn hạn; Administrator không claim được loại mục này. Mục `Screening` chỉ còn ở đánh giá cũ tạo trước rules-v2. Ngoài hàng đợi, Moderator xem đánh giá đang hiện qua GET /moderation/story-ratings (lọc `storyId`, `rating`, kèm `openReportCount`) và tự xóa đánh giá không phù hợp bằng DELETE /moderation/story-ratings/{ratingId} `{ reason }` (xóa mềm, báo cáo đang mở → `Hidden`, mục đang mở → `Rejected`, người viết nhận `StoryRatingModerated` `decision = Removed`).
 
 Nguồn: [StoryRatingModerationService](../src/Core/StoryPlatform.Application/Features/StoryRatings/Services/StoryRatingModerationService.cs).
 
@@ -3121,7 +3121,11 @@ Guard/nghiệp vụ: [StoryRatingService.cs](../src/Core/StoryPlatform.Applicati
 - Action/chức năng: **UpsertMine** — Tạo hoặc sửa đánh giá của mình. [StoryRatingController](../src/Core/StoryPlatform.Api/Controllers/StoryRatingController.cs).
 - Quyền: (User); bé đang hoạt động phải đã mở đọc truyện (403 `RATING_REQUIRES_READING`).
 - Request: **path** storyId: `int`; bắt buộc<br>**body** request: [UpsertStoryRatingRequestDto](#dto-upsertstoryratingrequestdto).
-- Response: ApiResponse.data: [MyStoryRatingDto](#dto-mystoryratingdto); `status` = `Published` hoặc `PendingModeration`. HTTP nhánh controller: 200; 400 sao ngoài 1–5 hoặc nhận xét quá 1000 ký tự; 404 truyện không hợp lệ.
+- Response: ApiResponse.data: [MyStoryRatingDto](#dto-mystoryratingdto); `status` = `Published`.
+
+> **Từ 2026-12-11 (story-rating-rules-v2):** đánh giá gửi lên luôn ở trạng thái `Published` (kể cả 1–2 sao có nhận xét), không tạo mục kiểm duyệt. Nhận xét có link hoặc từ cấm bị từ chối: `400` — "Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.". Số điện thoại / email vẫn bị che. `LOW_RATING_WITH_TEXT` chỉ còn xuất hiện ở các mục kiểm duyệt cũ.
+
+- HTTP nhánh controller: 200; 400 sao ngoài 1–5, nhận xét quá 1000 ký tự, hoặc có link / từ cấm; 404 truyện không hợp lệ.
 - Frontend: **CHƯA_RÀ_FRONTEND** — contract mới 12/11/2026.
 
 <a id="ep-storyrating-deletemine-delete"></a>
@@ -3152,7 +3156,7 @@ Guard/nghiệp vụ: [StoryRatingService.cs](../src/Core/StoryPlatform.Applicati
 - Frontend: **CHƯA_RÀ_FRONTEND** — contract mới 12/11/2026.
 
 <a id="controller-storyratingmoderation"></a>
-### StoryRatingModeration — 3 route
+### StoryRatingModeration — 5 route
 
 MO11. Chỉ Moderator đang giữ claim còn hạn của mục `StoryRating`; Administrator nhận 403.
 
@@ -3163,6 +3167,8 @@ Guard/nghiệp vụ: [StoryRatingModerationService.cs](../src/Core/StoryPlatform
 | [GET /api/v1/StoryRatingModeration/{itemId}](#ep-storyratingmoderation-getdetail-get) | CHƯA_RÀ_FRONTEND |
 | [POST /api/v1/StoryRatingModeration/{itemId}/approve](#ep-storyratingmoderation-approve-post) | CHƯA_RÀ_FRONTEND |
 | [POST /api/v1/StoryRatingModeration/{itemId}/hide](#ep-storyratingmoderation-hide-post) | CHƯA_RÀ_FRONTEND |
+| [GET /api/v1/moderation/story-ratings](#ep-storyratingmoderation-listpublished-get) | CHƯA_RÀ_FRONTEND |
+| [DELETE /api/v1/moderation/story-ratings/{ratingId}](#ep-storyratingmoderation-remove-delete) | CHƯA_RÀ_FRONTEND |
 
 <a id="ep-storyratingmoderation-getdetail-get"></a>
 #### GET /api/v1/StoryRatingModeration/{itemId}
@@ -3190,6 +3196,20 @@ Guard/nghiệp vụ: [StoryRatingModerationService.cs](../src/Core/StoryPlatform
 - Request: **path** itemId: `int`; bắt buộc<br>**body** request: [HideStoryRatingRequestDto](#dto-hidestoryratingrequestdto).
 - Response: ApiResponse.data: [StoryRatingDecisionResultDto](#dto-storyratingdecisionresultdto). HTTP nhánh controller: 200; 400 thiếu lý do hoặc quá 1000 ký tự.
 - Frontend: **CHƯA_RÀ_FRONTEND** — contract mới 12/11/2026.
+
+<a id="ep-storyratingmoderation-listpublished-get"></a>
+#### Moderator xem đánh giá đang hiện
+`GET /api/v1/moderation/story-ratings?storyId&rating&pageIndex=1&pageSize=20` — quyền `moderation.rating.moderate` (Moderator).
+- `200`: `PagedResult<ModeratorStoryRatingDto>` — `ratingId, storyId, storyTitle, reviewerName ("Phụ huynh H***"), rating, comment, createdAt, updatedAt, openReportCount`; chỉ đánh giá `Published` chưa xóa, mới nhất trước; `pageSize` tối đa 50.
+- `400` "Số sao phải từ 1 đến 5." khi `rating` ngoài 1–5. `403` khi không phải Moderator đang hoạt động.
+- Frontend: **CHƯA_RÀ_FRONTEND** — contract mới 11/12/2026.
+
+<a id="ep-storyratingmoderation-remove-delete"></a>
+#### Moderator xóa đánh giá
+`DELETE /api/v1/moderation/story-ratings/{ratingId}` body `{ "reason": "..." }` — quyền `moderation.rating.moderate`.
+- `200`: `{ ratingId, removedAt, closedReportCount }`. Đánh giá bị xóa mềm, báo cáo đang mở → `Hidden`, mục kiểm duyệt đang mở → `Rejected` (`closedReason = RemovedByModerator`); người viết nhận thông báo `StoryRatingModerated` với `decision = "Removed"` và `reason`.
+- `400` "Lý do xóa đánh giá là bắt buộc." / "Lý do xóa đánh giá tối đa 1000 ký tự.". `404` không tìm thấy hoặc đã xóa. `403` không phải Moderator đang hoạt động.
+- Frontend: **CHƯA_RÀ_FRONTEND** — contract mới 11/12/2026.
 
 <a id="controller-childroadmap"></a>
 ### ChildRoadmap — 5 route
@@ -7893,7 +7913,7 @@ Nguồn: [StoryRatingModerationDtos.cs](../src/Core/StoryPlatform.Application/Fe
 | `comment` | `string?` | Có | Đã che số điện thoại / email. |
 | `ratingStatus` | `string` | Không | `Published` (bị báo cáo) hoặc `PendingModeration`. |
 | `holdSource` | `string` | Không | `Screening` hoặc `Report`. |
-| `screeningReasonCode` | `string?` | Có | `LINK`, `BLOCKED_TERM`, `LOW_RATING_WITH_TEXT` khi `holdSource = Screening`. |
+| `screeningReasonCode` | `string?` | Có | `LINK`, `BLOCKED_TERM` (và `LOW_RATING_WITH_TEXT` ở mục cũ trước rules-v2) khi `holdSource = Screening`. |
 | `reports` | [List&lt;StoryRatingReportItemDto&gt;](#dto-storyratingreportitemdto) | Không | Không có người báo cáo. |
 | `createdAt` | `DateTime` | Không | — |
 | `updatedAt` | `DateTime?` | Có | — |

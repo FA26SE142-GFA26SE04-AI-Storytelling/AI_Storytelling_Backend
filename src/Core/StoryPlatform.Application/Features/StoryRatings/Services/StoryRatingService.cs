@@ -21,8 +21,10 @@ public partial class StoryRatingService : IStoryRatingService
     public const string SourceScreening = "Screening";
     public const string SourceReport = "Report";
     public const string DeletedClosedReason = "RatingDeleted";
+    public const string PublishedOnEditClosedReason = "RatingPublishedOnEdit";
 
     private const string CommentTooLong = "Nhận xét tối đa 1000 ký tự.";
+    private const string CommentBlocked = "Nhận xét có đường link hoặc từ ngữ không phù hợp. Bạn sửa lại giúp nhé.";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IModerationQueueService _queue;
@@ -78,7 +80,12 @@ public partial class StoryRatingService : IStoryRatingService
             throw new ForbiddenException(ReadingRequired);
         }
 
-        var screening = StoryRatingScreening.Screen(request.Rating, request.Comment);
+        var screening = StoryRatingScreening.Screen(request.Comment);
+        if (screening.IsBlocked)
+        {
+            throw new BadRequestException(CommentBlocked);
+        }
+
         if (screening.Comment?.Length > StoryRatingRules.MaxCommentLength)
         {
             // Nhãn che số điện thoại dài hơn số gốc.
@@ -87,6 +94,7 @@ public partial class StoryRatingService : IStoryRatingService
 
         var repository = _unitOfWork.Repository<StoryRating>();
         StoryRating rating;
+        ModerationItem? closedItem = null;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -96,11 +104,8 @@ public partial class StoryRatingService : IStoryRatingService
             rating.Rating = request.Rating;
             rating.Comment = screening.Comment;
             rating.HiddenReason = null;
-
-            // Đang chờ hoặc bị ẩn thì sửa xong vẫn phải chờ Moderator, kể cả khi lọc thấy sạch.
-            var mustWait = screening.NeedsModeration
-                           || before is StoryRatingStatus.PendingModeration or StoryRatingStatus.Hidden;
-            rating.Status = mustWait ? StoryRatingStatus.PendingModeration : StoryRatingStatus.Published;
+            // Đăng ngay, kể cả 1–2 sao có chữ; Moderator xem sau và tự xóa nếu cần.
+            rating.Status = StoryRatingStatus.Published;
 
             if (existing == null)
             {
@@ -111,13 +116,15 @@ public partial class StoryRatingService : IStoryRatingService
                 repository.Update(rating);
             }
 
+            if (before == StoryRatingStatus.PendingModeration)
+            {
+                // Đánh giá cũ đang chờ (trước rules-v2) giờ đã đăng: đóng mục kiểm duyệt để Moderator không xử lý nhầm bản đã sửa.
+                closedItem = await CloseOpenItemAsync(rating.Id, PublishedOnEditClosedReason, cancellationToken);
+            }
+
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-            if (mustWait)
-            {
-                await EnsureOpenItemAsync(rating, SourceScreening, screening.ReasonCode, cancellationToken);
-            }
-            else if (before != StoryRatingStatus.Published)
+            if (before != StoryRatingStatus.Published)
             {
                 await NotifyCreatorAsync(story.AuthorUserId, rating, cancellationToken);
             }
@@ -133,7 +140,8 @@ public partial class StoryRatingService : IStoryRatingService
                     status = rating.Status.ToString(),
                     rating = rating.Rating,
                     screening = screening.ReasonCode,
-                    screeningVersion = StoryRatingScreening.Version
+                    screeningVersion = StoryRatingScreening.Version,
+                    closedItemId = closedItem?.Id
                 },
                 cancellationToken: cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -146,19 +154,17 @@ public partial class StoryRatingService : IStoryRatingService
 
         if (_activityPublisher != null)
         {
-            if (rating.Status == StoryRatingStatus.PendingModeration)
+            if (closedItem != null)
             {
                 await _activityPublisher.PublishToRolesAsync(
                     StaffRoles,
-                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "flagged", null, storyId, nameof(ModerationItemType.StoryRating), parentUserId),
+                    new RealtimeActivityEvent(RealtimeTopics.ModerationQueue, "closed", closedItem.Id, storyId, nameof(ModerationItemType.StoryRating), parentUserId),
                     cancellationToken);
             }
-            else
-            {
-                await _activityPublisher.PublishToAuthenticatedAsync(
-                    new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "rating_updated", rating.Id, storyId, null, parentUserId),
-                    cancellationToken);
-            }
+
+            await _activityPublisher.PublishToAuthenticatedAsync(
+                new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "rating_updated", rating.Id, storyId, null, parentUserId),
+                cancellationToken);
         }
 
         return MapMine(rating, parent);
@@ -173,18 +179,7 @@ public partial class StoryRatingService : IStoryRatingService
         rating.IsDeleted = true;
         _unitOfWork.Repository<StoryRating>().Update(rating);
 
-        // FirstOrDefaultAsync đọc không theo dõi; lấy lại bằng GetByIdAsync để RowVersion so đúng giá trị gốc.
-        var open = await FindOpenItemAsync(rating.Id, cancellationToken);
-        var item = open == null
-            ? null
-            : await _unitOfWork.Repository<ModerationItem>().GetByIdAsync(open.Id, cancellationToken);
-        if (item != null)
-        {
-            item.Status = ModerationItemStatus.Closed;
-            item.ClosedReason = DeletedClosedReason;
-            item.RowVersion += 1;
-            _unitOfWork.Repository<ModerationItem>().Update(item);
-        }
+        var item = await CloseOpenItemAsync(rating.Id, DeletedClosedReason, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _audit.LogAsync(
@@ -239,6 +234,25 @@ public partial class StoryRatingService : IStoryRatingService
         _unitOfWork.Repository<StoryRating>().FirstOrDefaultAsync(
             rating => rating.StoryId == storyId && rating.ReviewerUserId == parentId && !rating.IsDeleted,
             cancellationToken: cancellationToken);
+
+    /// <summary>Đóng mục kiểm duyệt đang mở (Pending / Claimed) của đánh giá, nếu có; chưa lưu.</summary>
+    private async Task<ModerationItem?> CloseOpenItemAsync(int ratingId, string closedReason, CancellationToken cancellationToken)
+    {
+        // FirstOrDefaultAsync đọc không theo dõi; lấy lại bằng GetByIdAsync để RowVersion so đúng giá trị gốc.
+        var open = await FindOpenItemAsync(ratingId, cancellationToken);
+        var item = open == null
+            ? null
+            : await _unitOfWork.Repository<ModerationItem>().GetByIdAsync(open.Id, cancellationToken);
+        if (item != null)
+        {
+            item.Status = ModerationItemStatus.Closed;
+            item.ClosedReason = closedReason;
+            item.RowVersion += 1;
+            _unitOfWork.Repository<ModerationItem>().Update(item);
+        }
+
+        return item;
+    }
 
     private Task<ModerationItem?> FindOpenItemAsync(int ratingId, CancellationToken cancellationToken) =>
         _unitOfWork.Repository<ModerationItem>().FirstOrDefaultAsync(

@@ -2050,6 +2050,12 @@
   "StoryRatingModerationController.Hide#POST {itemId:int}/hide": [
     "Moderator"
   ],
+  "StoryRatingModerationController.ListPublished#GET /api/v1/moderation/story-ratings": [
+    "Moderator"
+  ],
+  "StoryRatingModerationController.Remove#DELETE /api/v1/moderation/story-ratings/{ratingId:int}": [
+    "Moderator"
+  ],
   "TokenQuotaController.Adjust#POST admin/adjustments": [
     "Administrator"
   ],

@@ -250,6 +250,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             .Union(visibleReads
                 .Where(read => ownById.ContainsKey(read.StoryId) && (storyId == null || read.StoryId == storyId))
                 .Select(read => read.StoryId))
+            .Union(creatorEarning.ForfeitedReadsByStory.Keys
+                .Where(id => storyId == null || id == storyId))
             .OrderBy(id => id);
 
         var rows = listedIds
@@ -270,7 +272,13 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                     StoryId = id,
                     Title = ownById[id].Title ?? string.Empty,
                     ValidReads = reads,
-                    EstimatedEarningsVnd = closedByStory + unclosedByStory
+                    EstimatedEarningsVnd = closedByStory + unclosedByStory,
+                    ForfeitedValidReads = creatorEarning.ForfeitedReadsByStory.GetValueOrDefault(id),
+                    ForfeitedEarningsVnd = creatorEarning.ForfeitedEarningsByStory.GetValueOrDefault(id),
+                    RemovedForViolationAt = ownById[id].ArchivedReason != ArchivedReason.SupervisorPreference
+                        ? ownById[id].ArchivedAt : null,
+                    ArchivedReason = ownById[id].ArchivedReason != ArchivedReason.SupervisorPreference
+                        ? ownById[id].ArchivedReason : null
                 };
             })
             .ToList();
@@ -304,6 +312,12 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                       ? Share(unclosedReads.Count(read => ownStoryIds.Contains(read.StoryId) && read.StoryId == storyId.Value), fund, unclosedReads.Count)
                       : 0L)
                 : closedEarnings + unclosedEstimated),
+            ForfeitedValidReads = storyId.HasValue
+                ? creatorEarning.ForfeitedReadsByStory.GetValueOrDefault(storyId.Value)
+                : creatorEarning.ForfeitedReadsByStory.Values.Sum(),
+            ForfeitedEarningsVnd = storyId.HasValue
+                ? creatorEarning.ForfeitedEarningsByStory.GetValueOrDefault(storyId.Value)
+                : creatorEarning.ForfeitedEarningsByStory.Values.Sum(),
             Stories = rows
         };
     }
@@ -336,6 +350,13 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         var validReads = readStart < readEndExclusive
             ? await GetValidReadsAsync(creatorStories, readStart, readEndExclusive, cancellationToken, settings)
             : [];
+        var violationStories = creatorStories.Where(story => creatorIds.Contains(story.AuthorUserId)
+                && story.ArchivedAt != null && story.ArchivedReason != ArchivedReason.SupervisorPreference)
+            .ToList();
+        var hypotheticalReads = violationStories.Count == 0 || readStart >= readEndExclusive
+            ? validReads
+            : await GetValidReadsAsync(creatorStories, readStart, readEndExclusive, cancellationToken, settings,
+                ignoreViolationRemoval: true);
         var unclosedStart = periods.Count == 0 ? from : Max(from, periods.Max(period => period.PeriodEnd).AddDays(1));
         var hasUnclosed = unclosedStart <= cappedEnd;
         var unclosedReads = hasUnclosed
@@ -369,8 +390,45 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             }
 
             var creatorUnclosedReads = unclosedReads.Where(read => ownStoryIds.Contains(read.StoryId)).ToList();
+            var forfeitedReadsByStory = new Dictionary<int, int>();
+            var forfeitedEarningsByStory = new Dictionary<int, long>();
+            foreach (var story in violationStories.Where(story => story.AuthorUserId == creatorId))
+            {
+                var forfeitedReads = 0;
+                long forfeitedEarnings = 0;
+                foreach (var period in periods)
+                {
+                    var overlapStart = Max(from, period.PeriodStart);
+                    var overlapEnd = Min(lastDay, period.PeriodEnd);
+                    if (overlapStart > overlapEnd) continue;
+                    var hypotheticalCount = hypotheticalReads.Count(read => read.StoryId == story.Id
+                        && read.Day >= overlapStart && read.Day <= overlapEnd);
+                    var actualCount = validReads.Count(read => read.StoryId == story.Id
+                        && read.Day >= overlapStart && read.Day <= overlapEnd);
+                    var periodForfeited = Math.Max(0, hypotheticalCount - actualCount);
+                    forfeitedReads += periodForfeited;
+                    forfeitedEarnings += Share(periodForfeited, period.CreatorFundVnd, period.TotalValidReads);
+                }
+
+                if (hasUnclosed)
+                {
+                    var hypotheticalUnclosed = hypotheticalReads.Count(read => read.StoryId == story.Id
+                        && read.Day >= unclosedStart && read.Day <= cappedEnd);
+                    var actualUnclosed = unclosedReads.Count(read => read.StoryId == story.Id);
+                    var unclosedForfeited = Math.Max(0, hypotheticalUnclosed - actualUnclosed);
+                    forfeitedReads += unclosedForfeited;
+                    forfeitedEarnings += Share(unclosedForfeited, unclosedFund, unclosedReads.Count);
+                }
+
+                if (forfeitedReads > 0)
+                {
+                    forfeitedReadsByStory[story.Id] = forfeitedReads;
+                    forfeitedEarningsByStory[story.Id] = forfeitedEarnings;
+                }
+            }
             result[creatorId] = new CreatorEarningBreakdown(
-                ownStoryIds, closedShares, closedShares.Sum(share => share.Amount),
+                ownStoryIds, closedShares, forfeitedReadsByStory, forfeitedEarningsByStory,
+                closedShares.Sum(share => share.Amount),
                 Share(creatorUnclosedReads.Count, unclosedFund, unclosedReads.Count));
         }
 
@@ -557,10 +615,12 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     /// Truyện bị gỡ vì vi phạm trong kỳ mất hết lượt của kỳ. Giữ lượt sớm nhất theo thứ tự áp giới hạn cấu hình:
     /// mỗi truyện của mỗi trẻ mỗi ngày, mỗi trẻ mỗi ngày, rồi mỗi gia đình mỗi tháng. Ngày và tháng tính theo giờ
     /// Việt Nam, kể cả khi chốt giữa tháng.
+    /// Truyện tạm ẩn chờ chỉnh sửa giữ lượt có CompletedAt trước UnpublishedAt; ignoreViolationRemoval chỉ bỏ luật
+    /// loại do gỡ vi phạm để ước tính lượt bị loại.
     /// </summary>
     private async Task<List<ValidRead>> GetValidReadsAsync(
         IReadOnlyList<Story> creatorStories, DateTime from, DateTime toExclusive, CancellationToken cancellationToken,
-        PlanSettings? settings = null)
+        PlanSettings? settings = null, bool ignoreViolationRemoval = false)
     {
         var budgetStart = VietnamTime.StartOfMonthUtc(from);
         var storyById = creatorStories.ToDictionary(story => story.Id);
@@ -582,7 +642,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             var readSeconds = Math.Min(session.TimeSpentSeconds, elapsedSeconds);
             if (readSeconds < settings.MinimumReadSeconds
                 || !storyById.TryGetValue(session.StoryId, out var story)
-                || !WasPublishedAt(story, completedAt, budgetStart, toExclusive)
+                || !WasPublishedAt(story, completedAt, budgetStart, toExclusive, ignoreViolationRemoval)
                 || !ownerByChild.TryGetValue(session.ChildProfileId, out var ownerUserId)
                 || ownerUserId == story.AuthorUserId
                 || !plansByUser[ownerUserId].Any(plan => plan.StartAt <= completedAt && completedAt < plan.EndAt)
@@ -674,29 +734,33 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         story.IsPublished && story.ArchivedAt == null && story.Status != StoryStatus.Rejected;
 
     /// <summary>
-    /// Truyện có đang Published lúc đọc không. Truyện bị gỡ vì vi phạm trong kỳ mất toàn bộ lượt của kỳ;
-    /// truyện bị gỡ sau kỳ vẫn giữ lượt của kỳ này.
+    /// Không tính nếu chưa có PublishedAt, lượt hoàn thành trước PublishedAt, hoặc truyện Rejected chưa có ArchivedAt.
+    /// Truyện Rejected có ArchivedAt tiếp tục áp dụng luật gỡ: vi phạm trong kỳ loại mọi lượt kỳ đó, còn lượt trước
+    /// ArchivedAt được giữ nếu gỡ ngoài kỳ. ignoreViolationRemoval chỉ bỏ bước loại do vi phạm trong kỳ và vẫn yêu cầu
+    /// CompletedAt trước ArchivedAt. Khi chưa Archived, truyện đang xuất bản hoặc lượt trước UnpublishedAt được tính.
     /// </summary>
-    private static bool WasPublishedAt(Story story, DateTime readAt, DateTime from, DateTime toExclusive)
+    private static bool WasPublishedAt(Story story, DateTime readAt, DateTime from, DateTime toExclusive,
+        bool ignoreViolationRemoval = false)
     {
-        if (story.Status == StoryStatus.Rejected || story.PublishedAt == null || readAt < story.PublishedAt)
+        if (story.PublishedAt == null || readAt < story.PublishedAt
+            || story.Status == StoryStatus.Rejected && story.ArchivedAt == null)
         {
             return false;
         }
 
-        if (story.ArchivedAt == null)
+        if (story.ArchivedAt != null)
         {
-            return story.IsPublished;
+            var removedInPeriod = story.ArchivedAt >= from && story.ArchivedAt < toExclusive;
+            var removedForViolation = story.ArchivedReason != ArchivedReason.SupervisorPreference;
+            if (!ignoreViolationRemoval && removedInPeriod && removedForViolation)
+            {
+                return false;
+            }
+
+            return readAt < story.ArchivedAt;
         }
 
-        var removedInPeriod = story.ArchivedAt >= from && story.ArchivedAt < toExclusive;
-        var removedForViolation = story.ArchivedReason != ArchivedReason.SupervisorPreference;
-        if (removedInPeriod && removedForViolation)
-        {
-            return false;
-        }
-
-        return readAt < story.ArchivedAt;
+        return story.IsPublished || story.UnpublishedAt != null && readAt < story.UnpublishedAt;
     }
 
     private static decimal Rate(int completed, int views) =>
@@ -712,6 +776,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     private sealed record CreatorEarningBreakdown(
         HashSet<int> OwnStoryIds,
         List<(CreatorEarningPeriod Period, long Amount, List<ValidRead> Reads)> ClosedShares,
+        Dictionary<int, int> ForfeitedReadsByStory,
+        Dictionary<int, long> ForfeitedEarningsByStory,
         long ClosedEarningsVnd,
         long UnclosedEstimatedEarningsVnd);
 

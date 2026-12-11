@@ -986,7 +986,8 @@ public class AuthService : IAuthService
             PhoneNumber = user.PhoneNumber,
             AvatarUrl = avatar,
             Role = user.Role.ToString(),
-            Status = user.Status.ToString()
+            Status = user.Status.ToString(),
+            IsPartner = user.CreatorTier == CreatorTier.Partner
         };
     }
 }

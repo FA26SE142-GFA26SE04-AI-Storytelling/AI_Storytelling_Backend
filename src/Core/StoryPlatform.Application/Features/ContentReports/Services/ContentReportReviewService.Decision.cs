@@ -64,15 +64,23 @@ public partial class ContentReportReviewService
             throw new BadRequestException("MODERATION_DECISION_INVALID");
         }
 
+        // Gỡ & khóa theo danh sách lý do (giống Từ chối & khóa ở Duyệt truyện): phân loại tự suy ra nếu không gửi.
+        var useRejectionReasons = request.Outcome == StoryModerationOutcome.RemoveAndLock
+            && request.RejectionReasons is { Count: > 0 };
+        var rejectionReasons = useRejectionReasons
+            ? StoryRejectionReasons.NormalizeAndValidate(request.RejectionReasons)
+            : new List<string>();
+        var archiveReason = request.ArchiveReason
+            ?? (useRejectionReasons ? StoryRejectionReasons.ArchiveReasonFor(rejectionReasons) : (ArchivedReason?)null);
         if (request.Outcome == StoryModerationOutcome.RemoveAndLock
-            && request.ArchiveReason is not (ArchivedReason.SafetyConcern or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
+            && archiveReason is not (ArchivedReason.SafetyConcern or ArchivedReason.Copyright or ArchivedReason.Inappropriate))
         {
             throw new BadRequestException("Lý do gỡ phải là SafetyConcern, Copyright hoặc Inappropriate.");
         }
 
         var reason = RequireReason(request.Reason);
         StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified);
-        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true);
+        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: !useRejectionReasons);
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
 
         if (request.Outcome == StoryModerationOutcome.RequestEditAndResubmit)
@@ -90,7 +98,8 @@ public partial class ContentReportReviewService
             reason,
             violatedParts,
             targetVersion,
-            request.ArchiveReason!.Value,
+            archiveReason!.Value,
+            rejectionReasons,
             cancellationToken);
     }
 
@@ -187,6 +196,7 @@ public partial class ContentReportReviewService
                 cancellationToken: cancellationToken);
 
             await NotifyReporterAsync(context, ContentReportStatus.ReviewedDismissed, cancellationToken);
+            await NotifyStoryCreatorDismissedAsync(context, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -254,6 +264,7 @@ public partial class ContentReportReviewService
             if (unpublishedNow)
             {
                 story.IsPublished = false;
+                story.UnpublishedAt = now;
                 story.ChildVisibleAt = null;
                 story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
             }
@@ -373,6 +384,7 @@ public partial class ContentReportReviewService
         List<string> violatedParts,
         StoryVersion? targetVersion,
         ArchivedReason archiveReason,
+        List<string> rejectionReasons,
         CancellationToken cancellationToken)
     {
         var item = context.Item;
@@ -394,6 +406,17 @@ public partial class ContentReportReviewService
             item.DecisionOutcome = StoryModerationOutcome.RemoveAndLock.ToString();
             item.ViolatedPartsJson = serializedParts;
             item.TargetVersionId = targetVersion?.Id;
+            if (rejectionReasons.Count > 0)
+            {
+                item.Feedback = JsonSerializer.Serialize(new
+                {
+                    generalNote = reason,
+                    outcome = StoryModerationOutcome.RemoveAndLock.ToString(),
+                    rejectionReasons,
+                    violatedParts,
+                    archiveReason = archiveReason.ToString()
+                });
+            }
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
 
@@ -457,6 +480,7 @@ public partial class ContentReportReviewService
                     storyId = story.Id,
                     reason,
                     archiveReason = archiveReason.ToString(),
+                    rejectionReasons,
                     storyArchivedNow = archiveNow,
                     readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(story)
                 },
@@ -566,12 +590,44 @@ public partial class ContentReportReviewService
             : NotificationType.StoryArchivedByModeration;
         var payload = JsonSerializer.Serialize(new
         {
+            contentReportId = context.Report.Id,
             storyId = context.Story.Id,
             storyTitle = context.Story.Title,
             reason = archiveReason.ToString(),
             detailReason = string.IsNullOrWhiteSpace(decisionReason) ? null : decisionReason.Trim()
         });
         await _notificationService.CreateAsync(creator.Id, type, payload, cancellationToken);
+    }
+
+    /// <summary>Báo Creator rằng báo cáo đã được xem xét và truyện không vi phạm (không cần thao tác).</summary>
+    private async Task NotifyStoryCreatorDismissedAsync(ReportContext context, CancellationToken cancellationToken)
+    {
+        if (context.Story.Scope != StoryScope.Creator)
+        {
+            return;
+        }
+
+        var creator = await _unitOfWork.Repository<UserAccount>()
+            .GetByIdAsync(context.Story.AuthorUserId, cancellationToken);
+        if (creator == null
+            || creator.IsDeleted
+            || creator.Status != AccountStatus.Active
+            || creator.Id == context.Report.ReporterUserId)
+        {
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            itemId = context.Item.Id,
+            itemType = ModerationItemType.ContentReport.ToString(),
+            contentReportId = context.Report.Id,
+            storyId = context.Story.Id,
+            storyTitle = context.Story.Title,
+            decision = "dismissed"
+        });
+        await _notificationService.CreateAsync(
+            creator.Id, NotificationType.ContentModerationResult, payload, cancellationToken);
     }
 
     private async Task NotifyStoryCreatorChangesRequestedAsync(
@@ -600,6 +656,7 @@ public partial class ContentReportReviewService
         {
             itemId = context.Item.Id,
             itemType = ModerationItemType.ContentReport.ToString(),
+            contentReportId = context.Report.Id,
             storyId = context.Story.Id,
             storyVersionId = targetVersionId,
             targetVersionId,

@@ -137,9 +137,15 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
         Assert.True(revenue.TryGetProperty("closedEarningsVnd", out _));
         Assert.True(revenue.TryGetProperty("unclosedEstimatedEarningsVnd", out _));
         Assert.True(revenue.TryGetProperty("closedThrough", out _));
+        Assert.True(revenue.TryGetProperty("forfeitedValidReads", out _));
+        Assert.True(revenue.TryGetProperty("forfeitedEarningsVnd", out _));
         Assert.False(revenue.TryGetProperty("creatorFundVnd", out _));
         Assert.False(revenue.TryGetProperty("totalValidReadsAllCreators", out _));
         Assert.Equal([storyId], revenue.GetProperty("stories").EnumerateArray().Select(item => item.GetProperty("storyId").GetInt32()));
+        var revenueStory = Assert.Single(revenue.GetProperty("stories").EnumerateArray());
+        Assert.True(revenueStory.TryGetProperty("forfeitedValidReads", out _));
+        Assert.True(revenueStory.TryGetProperty("removedForViolationAt", out _));
+        Assert.True(revenueStory.TryGetProperty("archivedReason", out _));
 
         // Truyện của Creator khác → 403 ở cả hai endpoint.
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync($"/api/v1/CreatorStatistics/reading?{period}&storyId={otherStoryId}")).StatusCode);

@@ -87,6 +87,7 @@ public sealed class CreatorPublicationServiceTests
     public async Task RemovalRequest_DoesNotUnlockUntilClaimedModeratorApproves_ThenClonesVersion()
     {
         var old = h.Versions[0];
+        h.Stories[0].UnpublishedAt = DateTime.UtcNow.AddDays(-2);
         h.Vocabulary.Add(new() { Id = 1, StoryVersionId = old.Id, Term = "rÃ¹a", Definition = "con váº­t" });
         var result = await Request();
         Assert.True(h.Stories[0].IsPublished);
@@ -98,6 +99,7 @@ public sealed class CreatorPublicationServiceTests
         var claim = await queue.ClaimAsync(Moderator, result.ItemId!.Value);
         await service.DecideRemovalAsync(Moderator, result.ItemId.Value, new() { Approve = true, Reason = "Cho phÃ©p gá»¡ Ä‘á»ƒ chá»‰nh sá»­a", RowVersion = claim.RowVersion });
         Assert.False(h.Stories[0].IsPublished);
+        Assert.Equal(h.Items.Single(item => item.Id == result.ItemId).RemovedAt, h.Stories[0].UnpublishedAt);
         // Approval removes the public story, but never unlocks the historical version itself.
         await Assert.ThrowsAsync<ConflictException>(() => CreatorPublicationGuard.EnsureWritableAsync(h.UnitOfWork.Object, StoryId, VersionId, default));
         var revision = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId });
@@ -552,5 +554,71 @@ public sealed class CreatorPublicationServiceTests
         Assert.True(afterRevision.AllowedActions.CanEditContent);
         Assert.True(afterRevision.AllowedActions.CanEditMedia);
         Assert.True(afterRevision.AllowedActions.CanResumeAi);
+    }
+
+    private void AddContentReport(int reportId, int itemId, ModerationItemStatus status, string? decisionReason = null)
+    {
+        h.Reports.Add(new ContentReport { Id = reportId, StoryId = StoryId, StoryVersionId = VersionId, ReporterUserId = 9001,
+            Reason = ContentReportReason.SafetyConcern, Description = "mô tả riêng của phụ huynh", AttachmentUrl = "https://example.test/a",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-reportId) });
+        h.Items.Add(new ModerationItem { Id = itemId, StoryId = StoryId, StoryVersionId = VersionId, ContentReportId = reportId,
+            ItemType = ModerationItemType.ContentReport, Status = status, DecisionReason = decisionReason,
+            DecidedAt = status is ModerationItemStatus.Pending or ModerationItemStatus.Claimed ? null : DateTime.UtcNow,
+            ViolatedPartsJson = status == ModerationItemStatus.ChangesRequested ? "[\"content\"]" : null });
+    }
+
+    [Fact]
+    public async Task OpenContentReport_BlocksRemovalRequestAndRevision_AndShowsInStatus()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.Claimed);
+
+        var removal = await Assert.ThrowsAsync<ConflictException>(Request);
+        Assert.Equal("CONTENT_REPORT_UNDER_REVIEW", removal.Message);
+        var status = await service.GetStatusAsync(Creator, StoryId);
+        Assert.True(status.HasOpenContentReport);
+        Assert.False(status.AllowedActions.CanCreateRevision);
+    }
+
+    [Fact]
+    public async Task DecidedContentReport_DoesNotBlockRemovalRequest()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.Dismissed, "Không vi phạm");
+
+        await Request();
+
+        Assert.False((await service.GetStatusAsync(Creator, StoryId)).HasOpenContentReport);
+    }
+
+    [Fact]
+    public async Task ListContentReports_MapsStatesAndHidesDecisionWhileUnderReview()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.Pending);
+        AddContentReport(2, 202, ModerationItemStatus.ChangesRequested, "Sửa cảnh 2");
+        AddContentReport(3, 203, ModerationItemStatus.Dismissed, "Không vi phạm");
+
+        var list = await service.ListContentReportsAsync(Creator);
+
+        Assert.Equal(new[] { 1, 2, 3 }, list.Select(x => x.ReportId));
+        Assert.Equal(new[] { "UnderReview", "ChangesRequested", "Dismissed" }, list.Select(x => x.State));
+        Assert.Null(list[0].DecisionReason);
+        Assert.Null(list[0].DecidedAt);
+        Assert.Equal("Sửa cảnh 2", list[1].DecisionReason);
+        Assert.Equal(new[] { "content" }, list[1].ViolatedParts);
+        Assert.Equal("SafetyConcern", list[2].Reason);
+        Assert.Equal(h.Versions[0].VersionNo, list[2].VersionNo);
+        var json = JsonSerializer.Serialize(list);
+        Assert.DoesNotContain("mô tả riêng", json);
+        Assert.DoesNotContain("example.test", json);
+        Assert.DoesNotContain("9001", json);
+    }
+
+    [Fact]
+    public async Task ListContentReports_OnlyReturnsOwnStories_AndRejectsNonCreator()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.Pending);
+        h.Stories[0].AuthorUserId = Creator + 999;
+
+        Assert.Empty(await service.ListContentReportsAsync(Creator));
+        await Assert.ThrowsAsync<ForbiddenException>(() => service.ListContentReportsAsync(Moderator));
     }
 }

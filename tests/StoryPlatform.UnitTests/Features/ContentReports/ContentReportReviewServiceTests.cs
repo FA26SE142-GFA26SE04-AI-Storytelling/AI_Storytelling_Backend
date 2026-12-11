@@ -433,7 +433,7 @@ public class ContentReportReviewServiceTests
     }
 
     [Fact]
-    public async Task DismissAsync_NotifiesOnlyReporterWithoutPrivateDecisionData()
+    public async Task DismissAsync_NotifiesReporterAndCreatorWithoutPrivateDecisionData()
     {
         var item = _h.AddReportItem();
         var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
@@ -441,7 +441,16 @@ public class ContentReportReviewServiceTests
 
         await DismissAsync(item.Id, "Lý do riêng tư của kiểm duyệt viên");
 
-        var notification = Assert.Single(sent);
+        Assert.Equal(2, sent.Count);
+        var creator = Assert.Single(sent, n => n.Recipient == ContentReportHarness.CreatorId);
+        Assert.Equal(NotificationType.ContentModerationResult, creator.Type);
+        using (var creatorJson = JsonDocument.Parse(creator.Payload!))
+        {
+            Assert.Equal("dismissed", creatorJson.RootElement.GetProperty("decision").GetString());
+            Assert.Equal("ContentReport", creatorJson.RootElement.GetProperty("itemType").GetString());
+        }
+        Assert.DoesNotContain("Lý do riêng tư", creator.Payload);
+        var notification = Assert.Single(sent, n => n.Recipient == ContentReportHarness.ReporterId);
         Assert.Equal(ContentReportHarness.ReporterId, notification.Recipient);
         Assert.Equal(NotificationType.ContentReportResolved, notification.Type);
         using var json = JsonDocument.Parse(notification.Payload!);
@@ -525,7 +534,7 @@ public class ContentReportReviewServiceTests
 
         Assert.Equal(ModerationItemStatus.Dismissed, item.Status);
         _h.Notifications.Verify(notification => notification.CreateAsync(
-            It.IsAny<int>(),
+            ContentReportHarness.ReporterId,
             It.IsAny<NotificationType>(),
             It.IsAny<string?>(),
             It.IsAny<CancellationToken>()), Times.Never);
@@ -577,7 +586,8 @@ public class ContentReportReviewServiceTests
 
         await DismissAsync(item.Id);
 
-        Assert.Equal(ContentReportHarness.OtherModeratorId, Assert.Single(sent).Recipient);
+        Assert.Equal(ContentReportHarness.OtherModeratorId,
+            Assert.Single(sent, n => n.Type == NotificationType.ContentReportResolved).Recipient);
     }
 
     [Fact]
@@ -694,6 +704,25 @@ public class ContentReportReviewServiceTests
         Assert.False(story.IsPublished);
         Assert.Null(story.ChildVisibleAt);
         Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEditAndResubmit_AlreadyUnpublishedStoryKeepsPreviousTimestamp()
+    {
+        var item = _h.AddReportItem(ContentReportReason.SafetyConcern);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = false;
+        story.UnpublishedAt = new DateTime(2026, 11, 10, 2, 0, 0, DateTimeKind.Utc);
+
+        await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            ViolatedParts = ["content"],
+            TargetVersionId = 50,
+            Reason = "Cần chỉnh sửa nội dung."
+        });
+
+        Assert.Equal(new DateTime(2026, 11, 10, 2, 0, 0, DateTimeKind.Utc), story.UnpublishedAt);
     }
 
     [Theory]
@@ -937,6 +966,7 @@ public class ContentReportReviewServiceTests
         Assert.False(result.StoryArchived);
         Assert.False(result.StoryPublished);
         Assert.False(story.IsPublished);
+        Assert.Equal(item.DecidedAt, story.UnpublishedAt);
         Assert.Null(story.ChildVisibleAt);
         Assert.Null(story.ArchivedAt);
         Assert.Equal(StoryStatus.Ready, story.Status);
@@ -975,6 +1005,8 @@ public class ContentReportReviewServiceTests
     {
         var item = _h.AddReportItem(ContentReportReason.Copyright);
         var story = _h.Stories.Single(x => x.Id == PublicStory);
+        var unpublishedAt = DateTime.UtcNow.AddDays(-10);
+        story.UnpublishedAt = unpublishedAt;
         story.IsPublished = true;
         story.ChildVisibleAt = DateTime.UtcNow.AddDays(-2);
 
@@ -992,6 +1024,7 @@ public class ContentReportReviewServiceTests
         Assert.True(result.StoryArchived);
         Assert.False(result.StoryPublished);
         Assert.False(story.IsPublished);
+        Assert.Equal(unpublishedAt, story.UnpublishedAt);
         Assert.Null(story.ChildVisibleAt);
         Assert.Equal(StoryStatus.Rejected, story.Status);
         Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
@@ -999,6 +1032,43 @@ public class ContentReportReviewServiceTests
         Assert.Equal(50, story.ModerationTargetVersionId);
         Assert.Equal(ContentReportStatus.ReviewedArchived, _h.Reports.Single().Status);
         _consequences.Verify(c => c.ApplyAsync(It.IsAny<StoryArchiveContext>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("severe_violence", ArchivedReason.SafetyConcern)]
+    [InlineData("misinformation", ArchivedReason.Inappropriate)]
+    public async Task DecideStoryAsync_RemoveAndLock_WithRejectionReasons_DerivesArchiveReasonWithoutParts(
+        string code, ArchivedReason expected)
+    {
+        var item = _h.AddReportItem(ContentReportReason.Other);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+
+        await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RemoveAndLock,
+            RejectionReasons = [code, "education_message"],
+            Reason = "Gỡ theo danh sách lý do"
+        });
+
+        Assert.Equal(expected, story.ArchivedReason);
+        Assert.Equal(StoryModerationOutcome.RemoveAndLock, story.ModerationOutcome);
+        using var feedback = JsonDocument.Parse(item.Feedback!);
+        Assert.Equal(new[] { code, "education_message" },
+            feedback.RootElement.GetProperty("rejectionReasons").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RemoveAndLock_UnknownRejectionReason_IsBadRequest()
+    {
+        var item = _h.AddReportItem();
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RemoveAndLock,
+            RejectionReasons = ["not_a_reason"],
+            Reason = "x"
+        }));
     }
 
     [Fact]

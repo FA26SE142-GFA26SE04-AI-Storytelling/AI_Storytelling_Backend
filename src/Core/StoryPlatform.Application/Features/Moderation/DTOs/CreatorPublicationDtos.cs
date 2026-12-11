@@ -36,6 +36,8 @@ public sealed record CreatorPublicationStatus(int StoryId, int VersionId, bool I
     public int? TargetVersionId { get; init; }
     public int? TargetVersionNo { get; init; }
     public bool IsLocked { get; init; }
+    /// <summary>Truyện đang có báo cáo nội dung chờ Moderator xử lý: chưa được gửi yêu cầu gỡ hay tạo bản sửa.</summary>
+    public bool HasOpenContentReport { get; init; }
     public bool IsTrashed { get; init; }
     public DateTime? TrashedAt { get; init; }
     public DateTime? RestoreDeadlineAt { get; init; }
@@ -77,3 +79,27 @@ public sealed record CreatorModerationDecisionHistoryDto(
     int? TargetVersionNo,
     DateTime? DecidedAt,
     string? DecidedByName);
+
+/// <summary>
+/// Một báo cáo nội dung về truyện của Creator. Không chứa người báo cáo, mô tả hay minh chứng của họ.
+/// State: UnderReview, Dismissed, ChangesRequested, RemovedAndLocked, Closed.
+/// </summary>
+public sealed record CreatorContentReportDto(
+    int ReportId,
+    int StoryId,
+    string? StoryTitle,
+    int? VersionId,
+    int? VersionNo,
+    string Reason,
+    bool IsInternalReview,
+    string State,
+    DateTime ReportedAt,
+    DateTime? DecidedAt,
+    string? DecisionReason,
+    List<string> ViolatedParts,
+    string? ArchivedReason,
+    bool StoryLocked)
+{
+    /// <summary>Mã lý do gỡ &amp; khóa Moderator đã chọn (xem StoryRejectionReasons).</summary>
+    public List<string> RejectionReasons { get; init; } = new();
+}

@@ -35,7 +35,10 @@ public static class NotificationGroups
             or NotificationType.ModerationSlaWarning
             or NotificationType.RoadmapTemplateReviewRequested
             or NotificationType.PublicStoryReviewRequested
-            or NotificationType.ContentModerationResult => Moderation,
+            or NotificationType.ContentModerationResult
+            or NotificationType.CreatorContentReported
+            or NotificationType.BadgeApprovalRequested
+            or NotificationType.BadgeApprovalDecided => Moderation,
 
         NotificationType.ContentReportResolved
             or NotificationType.StoryRatingPublished

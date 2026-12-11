@@ -151,6 +151,66 @@ public class RevenueStatsTabTests
         Assert.Equal(0m, addOn.Summary["creatorFund"].Value);
     }
 
+    [Fact]
+    public async Task Revenue_Summary_PlatformProfitIsRevenueMinusCreatorFund()
+    {
+        SeedCyclePayment(2, new DateTime(2026, 11, 25), new DateTime(2026, 12, 25), 1);
+        SeedCyclePayment(4, new DateTime(2026, 12, 5), new DateTime(2027, 1, 5), 2);
+
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery
+        {
+            From = new DateTime(2026, 12, 1), To = new DateTime(2026, 12, 31), Compare = true
+        });
+
+        Assert.Equal(result.Summary["revenue"].Value - result.Summary["creatorFund"].Value,
+            result.Summary["platformProfit"].Value);
+        Assert.Equal(result.Summary["revenue"].Previous - result.Summary["creatorFund"].Previous,
+            result.Summary["platformProfit"].Previous);
+    }
+
+    [Fact]
+    public async Task Revenue_PlanFilter_AddOnOnly_ProfitEqualsRevenue()
+    {
+        Transaction(2, MidPeriod);
+        Transaction(4, MidPeriod, payer: 2);
+
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery
+        {
+            From = From, To = To, PlanTypes = [PlanType.AddOn]
+        });
+
+        Assert.Equal(result.Summary["revenue"].Value, result.Summary["platformProfit"].Value);
+    }
+
+    [Fact]
+    public async Task Revenue_NoSalesButActiveCycles_ProfitIsNegative()
+    {
+        SeedCyclePayment(2, new DateTime(2026, 10, 25), new DateTime(2026, 11, 25), 1);
+
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery { From = From, To = To });
+
+        Assert.Equal(0m, result.Summary["revenue"].Value);
+        Assert.True(result.Summary["creatorFund"].Value > 0);
+        Assert.Equal(-result.Summary["creatorFund"].Value, result.Summary["platformProfit"].Value);
+    }
+
+    [Fact]
+    public async Task Revenue_Series_EachPointHasCreatorFundAndProfit()
+    {
+        SeedCyclePayment(2, new DateTime(2026, 10, 25), new DateTime(2026, 12, 25), 1);
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery
+        {
+            From = new DateTime(2026, 11, 1), To = new DateTime(2026, 11, 30), Compare = true
+        });
+
+        Assert.All(result.Series.Concat(result.PreviousSeries!), point =>
+        {
+            Assert.Contains("creatorFund", point.Values.Keys);
+            Assert.Contains("undistributedFund", point.Values.Keys);
+            Assert.Equal(point.Values["revenue"] - point.Values["creatorFund"] + point.Values["undistributedFund"], point.Values["platformProfit"]);
+        });
+    }
+
     private void SeedCyclePayment(int planId, DateTime startAt, DateTime endAt, int payer)
     {
         var payment = Transaction(planId, startAt, payer);
@@ -186,7 +246,7 @@ public class RevenueStatsTabTests
         Assert.Equal(new[]
         {
             "averageOrderValue", "buyingParents", "creatorFund", "paidTransactions",
-            "repeatBuyingParents", "repeatRate", "revenue"
+            "platformProfit", "repeatBuyingParents", "repeatRate", "revenue", "undistributedFund"
         }, result.Summary.Keys.Order(StringComparer.Ordinal));
     }
 
@@ -220,8 +280,214 @@ public class RevenueStatsTabTests
     }
 
     private static void AssertSeriesKeys(StatSeriesPointDto point) =>
-        Assert.Equal(new[] { "averageOrderValue", "buyingParents", "paidTransactions", "repeatRate", "revenue" },
+        Assert.Equal(new[] { "averageOrderValue", "buyingParents", "creatorFund", "paidTransactions", "platformProfit", "repeatRate", "revenue", "undistributedFund" },
             point.Values.Keys.Order(StringComparer.Ordinal));
+
+    [Fact]
+    public async Task Revenue_ClosedPeriodRetainedFund_IsProratedAndAddedToProfit()
+    {
+        ClosedPeriod(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), 300000, 240000);
+        Transaction(2, MidPeriod);
+        var result = await _sut.GetRevenueAsync(Query());
+        Assert.Equal(60000m, result.Summary["undistributedFund"].Value);
+        Assert.Equal(result.Summary["revenue"].Value - result.Summary["creatorFund"].Value + 60000m,
+            result.Summary["platformProfit"].Value);
+    }
+
+    [Fact]
+    public async Task Revenue_ClosedPeriodSubrange_UsesOnlyOverlappingDays()
+    {
+        ClosedPeriod(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), 300000, 240000);
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery { From = new DateTime(2026, 11, 16), To = To });
+        Assert.Equal(30000m, result.Summary["undistributedFund"].Value);
+    }
+
+    [Fact]
+    public async Task Revenue_ClosedPeriodWithNoDistributedEarnings_RetainsWholeFund()
+    {
+        ClosedPeriod(From, To, 300000, 0);
+        var result = await _sut.GetRevenueAsync(Query());
+        Assert.Equal(300000m, result.Summary["undistributedFund"].Value);
+    }
+
+    [Fact]
+    public async Task Revenue_PlanFilterDisablesRetainedFundInSummaryAndSeries()
+    {
+        ClosedPeriod(From, To, 300000, 240000);
+        var query = Query(); query.GroupBy = StatGroupBy.Week; query.PlanIds = [2];
+        var result = await _sut.GetRevenueAsync(query);
+        Assert.Equal(0m, result.Summary["undistributedFund"].Value);
+        Assert.All(result.Series, point => Assert.Equal(0m, point.Values["undistributedFund"]));
+    }
+
+    [Fact]
+    public async Task Revenue_DeletedClosedPeriodIsIgnored()
+    {
+        var period = ClosedPeriod(From, To, 300000, 240000); period.IsDeleted = true;
+        var result = await _sut.GetRevenueAsync(Query());
+        Assert.Equal(0m, result.Summary["undistributedFund"].Value);
+    }
+
+    [Fact]
+    public async Task Revenue_NoClosedPeriodsHasZeroRetainedAndAddsKeyToComparedSummaryAndPreviousSeries()
+    {
+        var query = Query(); query.Compare = true; query.GroupBy = StatGroupBy.Week;
+        var result = await _sut.GetRevenueAsync(query);
+        Assert.Equal(0m, result.Summary["undistributedFund"].Value);
+        Assert.NotNull(result.Summary["undistributedFund"].Previous);
+        Assert.All(result.PreviousSeries!, point => Assert.Contains("undistributedFund", point.Values.Keys));
+    }
+
+    [Fact]
+    public async Task Revenue_PayoutsIgnorePlanFilterAndExcludeCancelledAndOutOfRangePayouts()
+    {
+        var october = ClosedPeriod(new DateTime(2026, 10, 1), new DateTime(2026, 10, 31), 300000, 240000, closedAt: From.AddDays(7));
+        Entry(20, CreatorBalanceEntryType.PeriodEarning, 100000, From.AddDays(7), period: october);
+        Entry(21, CreatorBalanceEntryType.PeriodEarning, 20000, From.AddDays(7), period: october);
+        Entry(20, CreatorBalanceEntryType.Payout, -60000, MidPeriod);
+        var cancelled = Entry(21, CreatorBalanceEntryType.Payout, -20000, MidPeriod);
+        cancelled.CancelledAt = MidPeriod.AddDays(1);
+        Entry(21, CreatorBalanceEntryType.PayoutReversal, 20000, MidPeriod.AddDays(1));
+        Entry(22, CreatorBalanceEntryType.PeriodEarning, 10000, From.AddDays(-30));
+        Entry(22, CreatorBalanceEntryType.Payout, -10000, To.AddDays(2));
+        var query = Query(); query.PlanIds = [4];
+
+        var filteredResult = await _sut.GetRevenueAsync(query);
+        var result = await _sut.GetRevenueAsync(Query());
+
+        Assert.Equal((60000, 1, 1), (result.CreatorPayouts.PaidOutVnd, result.CreatorPayouts.PayoutCount, result.CreatorPayouts.CreatorsPaid));
+        // 20: 100.000 − 60.000; 21: 20.000 − 20.000 + 20.000 (lần chi bị hủy); 22: lần chi sau cuối kỳ chưa tính.
+        Assert.Equal(40000 + 20000 + 10000, result.CreatorPayouts.OutstandingBalanceVnd);
+        Assert.Equal(3, result.CreatorPayouts.CreatorsWithBalance);
+        Assert.Equivalent(result.CreatorPayouts, filteredResult.CreatorPayouts);
+    }
+
+    [Fact]
+    public async Task Revenue_OutstandingBalance_FollowsLedgerUntilWindowEnd()
+    {
+        Entry(20, CreatorBalanceEntryType.PeriodEarning, 100000, From.AddDays(-20));
+        var payout = Entry(20, CreatorBalanceEntryType.Payout, -60000, MidPeriod);
+
+        Assert.Equal(40000, (await _sut.GetRevenueAsync(Query())).CreatorPayouts.OutstandingBalanceVnd);
+
+        payout.CancelledAt = MidPeriod.AddDays(1);
+        Entry(20, CreatorBalanceEntryType.PayoutReversal, 60000, MidPeriod.AddDays(1));
+        Entry(20, CreatorBalanceEntryType.PeriodEarning, 50000, To.AddDays(5));
+
+        var result = await _sut.GetRevenueAsync(Query());
+        Assert.Equal(100000, result.CreatorPayouts.OutstandingBalanceVnd);
+        Assert.Equal(0, result.CreatorPayouts.PaidOutVnd);
+    }
+
+    [Fact]
+    public async Task Revenue_PlanWithOnlyActiveCycleFundIsListedWithNegativeProfitAndNullMargin()
+    {
+        var payment = Transaction(2, new DateTime(2026, 10, 25));
+        _store.Seed(new UserSubscription { UserId = payment.PayerUserId, PlanId = payment.PlanId, PaymentId = payment.Id,
+            StartAt = new DateTime(2026, 10, 25), EndAt = new DateTime(2026, 12, 25), Status = SubscriptionStatus.Active });
+        var result = await _sut.GetRevenueAsync(Query());
+        var row = Assert.Single(result.PlanDetails);
+        Assert.Equal(0, row.RevenueVnd);
+        Assert.Null(row.MarginPercent);
+        Assert.True(row.ProfitVnd < 0);
+    }
+
+    [Fact]
+    public async Task Revenue_TransactionHealthRateIsNullWhenNoTransactionsWereCreatedInWindow()
+    {
+        var result = await _sut.GetRevenueAsync(Query());
+        Assert.Null(result.TransactionHealth.PaymentSuccessRate);
+    }
+
+    [Fact]
+    public async Task Revenue_ClosedEarnings_CountPeriodsClosedInWindow()
+    {
+        ClosedPeriod(new DateTime(2026, 10, 1), new DateTime(2026, 10, 31), 300000, 240000, closedAt: From.AddDays(7));
+        ClosedPeriod(From, To, 500000, 500000);
+
+        var result = await _sut.GetRevenueAsync(Query());
+
+        Assert.Equal(240000, result.CreatorPayouts.ClosedEarningsVnd);
+        Assert.Equal(300000, result.CreatorPayouts.ClosedFundVnd);
+        Assert.Equal(60000, result.CreatorPayouts.RetainedFundVnd);
+    }
+
+    [Fact]
+    public async Task Revenue_PlanDetails_ProfitMarginOrderAndFilter()
+    {
+        SeedCyclePayment(2, From, To.AddDays(1), 1);
+        Transaction(3, MidPeriod, payer: 2);
+        Transaction(4, MidPeriod, payer: 3);
+        Transaction(4, MidPeriod.AddDays(1), payer: 3);
+
+        var result = await _sut.GetRevenueAsync(Query());
+
+        Assert.Equal(new[] { 3, 4, 2 }, result.PlanDetails.Select(row => row.PlanId));
+        var addOn = result.PlanDetails.Single(row => row.PlanId == 4);
+        Assert.Equal((2, 58000L, 0L, 58000L, 100m), (addOn.PaidTransactions, addOn.RevenueVnd, addOn.CreatorFundVnd, addOn.ProfitVnd, addOn.MarginPercent));
+        var reading = result.PlanDetails.Single(row => row.PlanId == 2);
+        Assert.Equal("Reading", reading.PlanType);
+        Assert.True(reading.CreatorFundVnd > 0);
+        Assert.Equal(reading.RevenueVnd - reading.CreatorFundVnd, reading.ProfitVnd);
+        Assert.Equal(Math.Round(reading.ProfitVnd * 100m / reading.RevenueVnd, 1), reading.MarginPercent);
+
+        var query = Query(); query.PlanIds = [2];
+        var filtered = await _sut.GetRevenueAsync(query);
+        Assert.Equal(2, Assert.Single(filtered.PlanDetails).PlanId);
+    }
+
+    [Fact]
+    public async Task CreatorFund_ByPlan_SumsToTotalWithinRounding()
+    {
+        SeedCyclePayment(2, new DateTime(2026, 11, 25), new DateTime(2026, 12, 25), 1);
+        SeedCyclePayment(3, new DateTime(2026, 11, 10), new DateTime(2026, 12, 10), 2);
+        SeedCyclePayment(2, new DateTime(2026, 12, 5), new DateTime(2027, 1, 5), 3);
+        var plans = _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id);
+        var window = (From: new DateTime(2026, 12, 1), ToExclusive: new DateTime(2027, 1, 1));
+
+        var total = await CreatorFundCalculator.CalculateAsync(_store, new PlanSettings(), plans, window.From, window.ToExclusive);
+        var byPlan = await CreatorFundCalculator.CalculateByPlanAsync(_store, new PlanSettings(), plans, window);
+
+        Assert.Equal(new[] { 2, 3 }, byPlan.Keys.Order());
+        Assert.InRange(total - byPlan.Values.Sum(), 0, byPlan.Count - 1);
+    }
+
+    [Fact]
+    public async Task Revenue_TransactionHealth_MatchesRevenueStatisticsService()
+    {
+        var paid = Transaction(2, MidPeriod);
+        Transaction(3, MidPeriod, payer: 2);
+        _store.Seed(new AuditLog { Action = "PaymentMarkedPaidManually", EntityType = nameof(PaymentTransaction), EntityId = paid.Id });
+        Transaction(3, MidPeriod, status: PaymentStatus.Pending);
+        Transaction(3, MidPeriod, status: PaymentStatus.Expired);
+        Transaction(4, MidPeriod, status: PaymentStatus.MismatchAmount);
+        Transaction(4, To.AddDays(3), status: PaymentStatus.Pending);
+
+        var legacy = await new RevenueStatisticsService(_store).GetAsync(From, To);
+        var health = (await _sut.GetRevenueAsync(Query())).TransactionHealth;
+
+        Assert.Equal((legacy.TransactionsByStatus.Paid, legacy.TransactionsByStatus.Pending, legacy.TransactionsByStatus.Expired,
+                legacy.TransactionsByStatus.MismatchAmount, legacy.ManuallyMarkedPaidCount, legacy.ManuallyMarkedPaidRevenueVnd),
+            (health.Paid, health.Pending, health.Expired, health.MismatchAmount, health.ManuallyMarkedPaid, health.ManuallyMarkedPaidVnd));
+        Assert.Equal(29000, health.MismatchAmountVnd);
+        Assert.Equal(40m, health.PaymentSuccessRate);
+
+        var query = Query(); query.PlanTypes = [PlanType.AddOn];
+        var filtered = (await _sut.GetRevenueAsync(query)).TransactionHealth;
+        Assert.Equal((0, 0, 0, 1), (filtered.Paid, filtered.Pending, filtered.Expired, filtered.MismatchAmount));
+    }
+
+    private CreatorEarningPeriod ClosedPeriod(DateTime from, DateTime to, long fund, long distributed, DateTime? closedAt = null) =>
+        _store.Seed(new CreatorEarningPeriod { Id = _nextId++, PeriodStart = from, PeriodEnd = to, CreatorFundVnd = fund,
+            DistributedVnd = distributed, ClosedAt = closedAt ?? to.AddDays(8), TotalValidReads = distributed == 0 ? 0 : 1 });
+
+    private CreatorBalanceEntry Entry(int creatorId, CreatorBalanceEntryType type, long amount, DateTime at,
+        CreatorEarningPeriod? period = null) =>
+        _store.Seed(new CreatorBalanceEntry
+        {
+            Id = _nextId++, CreatorUserId = creatorId, Type = type, AmountVnd = amount, CreatedAt = at,
+            EarningPeriodId = period?.Id, TransferredOn = type == CreatorBalanceEntryType.Payout ? at : null
+        });
 
     [Fact]
     public async Task Series_WeekBuckets_SumEqualsSummary()

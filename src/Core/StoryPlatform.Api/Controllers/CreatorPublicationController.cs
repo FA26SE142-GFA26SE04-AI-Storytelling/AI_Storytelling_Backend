@@ -13,6 +13,11 @@ public sealed class CreatorPublicationController(ICreatorPublicationService serv
     [HttpGet("/api/v1/creator/stories/{storyId:int}/publication")]
     public async Task<ActionResult<ApiResponse<CreatorPublicationStatus>>> GetStatus(int storyId, CancellationToken ct) =>
         HandleResult(await service.GetStatusAsync(GetCurrentUserId(), storyId, ct));
+    /// <summary>Báo cáo nội dung về truyện của Creator (ẩn danh người báo cáo) và quyết định của Moderator.</summary>
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("/api/v1/creator/content-reports")]
+    public async Task<ActionResult<ApiResponse<List<CreatorContentReportDto>>>> ListContentReports(CancellationToken ct) =>
+        HandleResult(await service.ListContentReportsAsync(GetCurrentUserId(), ct));
     [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("/api/v1/creator/stories/{storyId:int}/removal-requests")]
     public async Task<ActionResult<ApiResponse<CreatorPublicationResult>>> RequestRemoval(int storyId, [FromBody] CreatorRemovalRequest input, CancellationToken ct) =>

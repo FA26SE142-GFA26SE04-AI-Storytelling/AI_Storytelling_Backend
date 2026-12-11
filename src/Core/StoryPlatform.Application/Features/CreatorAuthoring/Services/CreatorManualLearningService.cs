@@ -142,7 +142,7 @@ public sealed class CreatorManualLearningService(
         try
         {
             var response = await aiClient.GenerateQuizAsync(request, ct);
-            var items = (response.Items ?? []).ToList();
+            var items = NormalizeGeneratedQuiz(response.Items ?? [], story.AgeBand, version.Id);
             if (items.Count == 0)
                 throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
 
@@ -151,17 +151,7 @@ public sealed class CreatorManualLearningService(
                 var repo = uow.Repository<QuizItem>();
                 var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
                 foreach (var old in existing) repo.Delete(old);
-                foreach (var item in items)
-                {
-                    await repo.AddAsync(new QuizItem
-                    {
-                        StoryVersionId = version.Id,
-                        Type = ParseQuizType(item.Type),
-                        Question = item.Question.Trim(),
-                        CorrectAnswer = item.CorrectAnswer.Trim(),
-                        Choices = item.Options != null ? JsonSerializer.Serialize(item.Options) : null
-                    }, ct);
-                }
+                foreach (var item in items) await repo.AddAsync(item, ct);
             });
         }
         catch
@@ -531,6 +521,57 @@ public sealed class CreatorManualLearningService(
         "true_false" or "truefalse" => QuizType.TrueFalse,
         "short_answer" or "shortanswer" => QuizType.ShortAnswer,
         _ => QuizType.MultipleChoice
+    };
+
+    /// <summary>
+    /// Đưa câu hỏi AI về đúng định dạng Core kiểm: trắc nghiệm lấy đáp án theo option (hoặc correctOptionIndex),
+    /// đúng/sai quy về "true"/"false", nhóm 6–8 bỏ câu trả lời ngắn; câu vẫn không hợp lệ thì bỏ.
+    /// </summary>
+    private static List<QuizItem> NormalizeGeneratedQuiz(
+        IEnumerable<StoryPlatform.Contracts.AI.Models.QuizItemDto> generated, string? ageBand, int versionId)
+    {
+        var result = new List<QuizItem>();
+        foreach (var item in generated)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.Question)) continue;
+            var type = ParseQuizType(item.Type);
+            if (type == QuizType.ShortAnswer && ageBand == "6-8") continue;
+
+            var options = (item.Options ?? [])
+                .Where(o => !string.IsNullOrWhiteSpace(o))
+                .Select(o => o.Trim())
+                .ToList();
+            var answer = item.CorrectAnswer?.Trim();
+            var indexed = item.CorrectOptionIndex >= 0 && item.CorrectOptionIndex < options.Count
+                ? options[item.CorrectOptionIndex]
+                : null;
+
+            answer = type switch
+            {
+                QuizType.MultipleChoice =>
+                    options.FirstOrDefault(o => string.Equals(o, answer, StringComparison.OrdinalIgnoreCase)) ?? indexed,
+                QuizType.TrueFalse => NormalizeTrueFalse(answer) ?? NormalizeTrueFalse(indexed),
+                _ => answer
+            };
+
+            var entity = new QuizItem
+            {
+                StoryVersionId = versionId,
+                Type = type,
+                Question = item.Question.Trim(),
+                CorrectAnswer = answer,
+                Choices = options.Count > 0 ? JsonSerializer.Serialize(options) : null
+            };
+            if (IsValidQuizEntity(entity)) result.Add(entity);
+        }
+        return result;
+    }
+
+    private static string? NormalizeTrueFalse(string? raw) => raw?.Trim().Normalize().ToLowerInvariant() switch
+    {
+        "true" or "đúng" or "dung" or "yes" or "có" => "true",
+        "false" or "sai" or "no" or "không" => "false",
+        _ => null
     };
 
     private static bool TryParseQuizType(string? raw, out QuizType type)

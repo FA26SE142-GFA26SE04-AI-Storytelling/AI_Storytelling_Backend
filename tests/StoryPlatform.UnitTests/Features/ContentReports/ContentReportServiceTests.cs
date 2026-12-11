@@ -82,6 +82,26 @@ public class ContentReportServiceTests
     }
 
     [Fact]
+    public async Task GetMineAsync_ReturnsOnlyCallersReportsWithTitle()
+    {
+        var request = Request();
+        request.Description = "Có cảnh đáng sợ";
+        await CreateAsync(request);
+        await CreateReviewAsync(ReviewRequest());
+        var mine = _h.Reports.Single(r => r.ReporterUserId == Reporter);
+        mine.StoryVersion = _h.Versions.Single(v => v.Id == mine.StoryVersionId);
+
+        var result = await _sut.GetMineAsync(Reporter);
+
+        var item = Assert.Single(result);
+        Assert.Equal(mine.Id, item.ReportId);
+        Assert.Equal(mine.StoryVersion.Title, item.StoryTitle);
+        Assert.Equal("Có cảnh đáng sợ", item.Description);
+        Assert.Equal("Pending", item.Status);
+        Assert.Empty(await _sut.GetMineAsync(ContentReportHarness.OtherParentId));
+    }
+
+    [Fact]
     public async Task CreateAsync_PrivateStory_UsesCurrentVersion()
     {
         await CreateAsync(Request(storyId: ContentReportHarness.PrivateStoryId));
@@ -285,11 +305,11 @@ public class ContentReportServiceTests
 
         await CreateAsync(Request(ContentReportReason.Copyright));
 
+        var staff = sent.Where(notification => notification.Type == NotificationType.ContentReported).ToList();
         Assert.Equal(new[] { ContentReportHarness.ModeratorId, ContentReportHarness.OtherModeratorId },
-            sent.Select(notification => notification.Recipient).OrderBy(id => id));
-        Assert.All(sent, notification => Assert.Equal(NotificationType.ContentReported, notification.Type));
+            staff.Select(notification => notification.Recipient).OrderBy(id => id));
 
-        using var payload = JsonDocument.Parse(sent[0].Payload!);
+        using var payload = JsonDocument.Parse(staff[0].Payload!);
         Assert.Equal(Assert.Single(_h.Reports).Id, payload.RootElement.GetProperty("contentReportId").GetInt32());
         Assert.Equal(Assert.Single(_h.Items).Id, payload.RootElement.GetProperty("moderationItemId").GetInt32());
         Assert.Equal(PublicStory, payload.RootElement.GetProperty("storyId").GetInt32());
@@ -313,7 +333,7 @@ public class ContentReportServiceTests
         // Báo cáo nội dung chỉ do Moderator xử lý: không còn chuyển thông báo sang Administrator.
         Assert.Single(_h.Reports);
         Assert.Single(_h.Items);
-        Assert.Empty(sent);
+        Assert.DoesNotContain(sent, notification => notification.Type == NotificationType.ContentReported);
     }
 
     [Fact]
@@ -330,7 +350,7 @@ public class ContentReportServiceTests
         Assert.Single(_h.Reports);
         Assert.Single(_h.Items);
         _h.Notifications.Verify(notification => notification.CreateAsync(
-            It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            It.IsAny<int>(), NotificationType.ContentReported, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -382,7 +402,7 @@ public class ContentReportServiceTests
 
         await CreateReviewAsync(ReviewRequest(ContentReportReason.Copyright));
 
-        var notification = Assert.Single(sent);
+        var notification = Assert.Single(sent, n => n.Type == NotificationType.ContentReported);
         Assert.Equal(ContentReportHarness.OtherModeratorId, notification.Recipient);
         Assert.Equal(NotificationType.ContentReported, notification.Type);
     }
@@ -397,7 +417,7 @@ public class ContentReportServiceTests
         await CreateReviewAsync(ReviewRequest());
 
         Assert.Single(_h.Items);
-        Assert.Empty(sent);
+        Assert.DoesNotContain(sent, n => n.Type == NotificationType.ContentReported);
     }
 
     [Fact]
@@ -433,7 +453,7 @@ public class ContentReportServiceTests
     }
 
     [Fact]
-    public void Controller_IsRestrictedToParentAndExposesCreate()
+    public void Controller_IsRestrictedToParentAndExposesCreateAndMine()
     {
         var authorize = typeof(ContentReportController).GetCustomAttribute<AuthorizeAttribute>();
         var methods = typeof(ContentReportController)
@@ -442,7 +462,38 @@ public class ContentReportServiceTests
 
         Assert.NotNull(authorize);
         Assert.Equal("User", authorize!.GrantedRoles());
-        Assert.Equal(new[] { "Create" }, methods);
+        Assert.Equal(new[] { "Create", "GetMine" }, methods);
+    }
+
+    [Fact]
+    public async Task CreateAsync_NotifiesStoryCreatorAnonymously()
+    {
+        var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
+        CaptureNotifications(sent);
+        var request = Request(ContentReportReason.SafetyConcern);
+        request.Description = "Chi tiết riêng của phụ huynh";
+
+        await CreateAsync(request);
+
+        var notification = Assert.Single(sent, n => n.Type == NotificationType.CreatorContentReported);
+        Assert.Equal(ContentReportHarness.CreatorId, notification.Recipient);
+        using var payload = JsonDocument.Parse(notification.Payload!);
+        Assert.Equal(Assert.Single(_h.Reports).Id, payload.RootElement.GetProperty("contentReportId").GetInt32());
+        Assert.Equal("SafetyConcern", payload.RootElement.GetProperty("reason").GetString());
+        Assert.DoesNotContain("Chi tiết riêng", notification.Payload);
+        Assert.False(payload.RootElement.TryGetProperty("reporterUserId", out _));
+    }
+
+    [Fact]
+    public async Task CreateReviewItemAsync_NotifiesStoryCreator()
+    {
+        var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
+        CaptureNotifications(sent);
+
+        await CreateReviewAsync(ReviewRequest());
+
+        Assert.Equal(ContentReportHarness.CreatorId,
+            Assert.Single(sent, n => n.Type == NotificationType.CreatorContentReported).Recipient);
     }
 
     private void CaptureNotifications(List<(int Recipient, NotificationType Type, string? Payload)> sent) =>

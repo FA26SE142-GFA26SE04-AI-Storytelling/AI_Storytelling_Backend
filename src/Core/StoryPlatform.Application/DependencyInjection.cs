@@ -48,6 +48,8 @@ using StoryPlatform.Application.Features.ChildProfiles.ReadingTime.Services;
 using StoryPlatform.Application.Features.ChildProfiles.Sessions.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Sessions.Services;
 using StoryPlatform.Application.Features.ContentCategories.Interfaces;
+using StoryPlatform.Application.Features.Badges.Interfaces;
+using StoryPlatform.Application.Features.Badges.Services;
 using StoryPlatform.Application.Features.ContentCategories.Services;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Services;
@@ -124,6 +126,7 @@ public static class DependencyInjection
         services.AddScoped<IChildSessionRevoker, ChildSessionRevoker>();
         services.AddScoped<IParentalGateService, ParentalGateService>();
         services.AddScoped<IContentCategoryService, ContentCategoryService>();
+        services.AddScoped<IBadgeDefinitionService, BadgeDefinitionService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<INotificationRetentionService, NotificationRetentionService>();
         services.AddScoped<IAuditLogQueryService, AuditLogQueryService>();

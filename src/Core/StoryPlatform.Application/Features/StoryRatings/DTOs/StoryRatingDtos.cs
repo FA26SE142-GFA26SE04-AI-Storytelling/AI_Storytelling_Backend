@@ -1,4 +1,3 @@
-using System.Text.Json.Serialization;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Domain.Enums;
 
@@ -82,22 +81,4 @@ public class StoryRatingListDto
     public bool CanRate { get; set; }
 
     public PagedResult<StoryRatingDto> Ratings { get; set; } = new();
-}
-
-public class ReportStoryRatingRequestDto
-{
-    /// <summary>Offensive, Spam, PersonalInfo, Irrelevant hoặc Other.</summary>
-    [JsonConverter(typeof(JsonStringEnumConverter))]
-    public StoryRatingReportReason Reason { get; set; }
-
-    /// <summary>Tùy chọn, tối đa 500 ký tự; số điện thoại / email bị che.</summary>
-    public string? Note { get; set; }
-}
-
-public class StoryRatingReportResultDto
-{
-    public int RatingId { get; set; }
-
-    /// <summary>Luôn "Received": đánh giá vẫn hiện cho đến khi Moderator quyết định.</summary>
-    public string Status { get; set; } = "Received";
 }

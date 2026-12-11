@@ -527,7 +527,7 @@ public class SubscriptionServiceTests
     [Fact]
     public async Task Advance_ScheduledDue_ActivatesAndGrantsCycleCredits()
     {
-        // The quota service uses the system clock to decide which credits are usable.
+        // Dùng giờ thật vì TokenQuotaService.GetMyQuotaAsync đọc DateTime.UtcNow.
         var now = DateTime.UtcNow;
         var boundary = now.AddHours(-1);
         var old = SeedSubscription(CreativePlanId, SubscriptionStatus.Active, boundary.AddMonths(-1), boundary);

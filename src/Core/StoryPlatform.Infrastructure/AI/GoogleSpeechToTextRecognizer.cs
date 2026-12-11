@@ -13,12 +13,13 @@ namespace StoryPlatform.Infrastructure.AI;
 /// </summary>
 public sealed class GoogleSpeechToTextRecognizer(
     HttpClient http, IOptions<SpeechToTextOptions> options, ILogger<GoogleSpeechToTextRecognizer> logger)
-    : ISpeechRecognizer
+    : ISpeechRecognizer, IWakePhraseRecognizer
 {
     private readonly SpeechToTextOptions _options = options.Value;
 
-    public async Task<IReadOnlyList<RecognizedWord>> RecognizeAsync(
-        byte[] audio, CancellationToken cancellationToken = default)
+    public bool SharesQuestionModel => string.Equals(_options.WakeModel, _options.Model, StringComparison.OrdinalIgnoreCase);
+
+    public Task<IReadOnlyList<RecognizedWord>> RecognizeAsync(byte[] audio, CancellationToken cancellationToken = default)
     {
         var body = new
         {
@@ -31,12 +32,40 @@ public sealed class GoogleSpeechToTextRecognizer(
             },
             content = Convert.ToBase64String(audio)
         };
+        return SendAsync(RecognizeUri(_options), body, _options.TimeoutSeconds, ParseWords, cancellationToken);
+    }
 
+    public Task<string> TranscribeAsync(
+        byte[] audio, IReadOnlyList<string> phraseHints, CancellationToken cancellationToken = default)
+    {
+        var config = new Dictionary<string, object>
+        {
+            ["autoDecodingConfig"] = new { },
+            ["languageCodes"] = new[] { _options.LanguageCode },
+            ["model"] = _options.WakeModel
+        };
+        // Chỉ chirp nhận gợi ý từ cho vi-VN.
+        if (_options.WakeModel.StartsWith("chirp", StringComparison.OrdinalIgnoreCase))
+            config["adaptation"] = new
+            {
+                phraseSets = new[]
+                {
+                    new { inlinePhraseSet = new { phrases = phraseHints.Select(value => new { value }).ToArray() } }
+                }
+            };
+        var body = new { config, content = Convert.ToBase64String(audio) };
+        return SendAsync(RecognizeUri(_options.ProjectId, _options.WakeLocation), body, _options.WakeTimeoutSeconds,
+            json => string.Join(' ', ParseWords(json).Select(word => word.Text)), cancellationToken);
+    }
+
+    private async Task<T> SendAsync<T>(
+        Uri uri, object body, int timeoutSeconds, Func<string, T> parse, CancellationToken cancellationToken)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 1, 120)));
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 1, 120)));
         try
         {
-            using var response = await http.PostAsJsonAsync(RecognizeUri(_options), body, timeout.Token);
+            using var response = await http.PostAsJsonAsync(uri, body, timeout.Token);
             if (!response.IsSuccessStatusCode)
             {
                 // Thân lỗi của Google chỉ có mã/lý do/mô tả cấu hình (vd. API chưa bật, thiếu quyền IAM), không chứa âm thanh hay lời trẻ.
@@ -47,7 +76,7 @@ public sealed class GoogleSpeechToTextRecognizer(
                 throw new SpeechRecognitionUnavailableException();
             }
 
-            return ParseWords(await response.Content.ReadAsStringAsync(timeout.Token));
+            return parse(await response.Content.ReadAsStringAsync(timeout.Token));
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException
             || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
@@ -100,13 +129,15 @@ public sealed class GoogleSpeechToTextRecognizer(
         }
     }
 
-    internal static Uri RecognizeUri(SpeechToTextOptions options)
+    internal static Uri RecognizeUri(SpeechToTextOptions options) => RecognizeUri(options.ProjectId, options.Location);
+
+    private static Uri RecognizeUri(string projectId, string location)
     {
-        var host = string.Equals(options.Location, "global", StringComparison.OrdinalIgnoreCase)
+        var host = string.Equals(location, "global", StringComparison.OrdinalIgnoreCase)
             ? "speech.googleapis.com"
-            : $"{options.Location}-speech.googleapis.com";
+            : $"{location}-speech.googleapis.com";
         return new Uri(
-            $"https://{host}/v2/projects/{options.ProjectId}/locations/{options.Location}/recognizers/_:recognize");
+            $"https://{host}/v2/projects/{projectId}/locations/{location}/recognizers/_:recognize");
     }
 
     internal static IReadOnlyList<RecognizedWord> ParseWords(string json)

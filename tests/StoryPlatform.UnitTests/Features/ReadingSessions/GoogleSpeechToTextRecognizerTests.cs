@@ -27,8 +27,8 @@ public sealed class GoogleSpeechToTextRecognizerTests
         ProjectId = "demo-project", Location = location, Model = "long", LanguageCode = "vi-VN", TimeoutSeconds = 30
     };
 
-    private static GoogleSpeechToTextRecognizer Create(Transport transport) =>
-        new(new HttpClient(transport), Microsoft.Extensions.Options.Options.Create(Options()),
+    private static GoogleSpeechToTextRecognizer Create(Transport transport, SpeechToTextOptions? options = null) =>
+        new(new HttpClient(transport), Microsoft.Extensions.Options.Options.Create(options ?? Options()),
             NullLogger<GoogleSpeechToTextRecognizer>.Instance);
 
     private static HttpResponseMessage Json(string json, HttpStatusCode status = HttpStatusCode.OK) =>
@@ -173,5 +173,47 @@ public sealed class GoogleSpeechToTextRecognizerTests
         var transport = new Transport(_ => Task.FromResult(Json("{invalid")));
 
         await Assert.ThrowsAsync<SpeechRecognitionUnavailableException>(() => Create(transport).RecognizeAsync([1]));
+    }
+
+    [Fact]
+    public async Task Transcribe_UsesTheWakeModelWithPhraseHints()
+    {
+        var transport = new Transport(_ => Task.FromResult(Json(
+            """{"results":[{"alternatives":[{"transcript":"Tale ơi,"}]},{"alternatives":[{"transcript":" kể lại đi."}]}]}""")));
+
+        var text = await Create(transport).TranscribeAsync([1, 2, 3], ["Tale ơi"]);
+
+        Assert.Equal("Tale ơi, kể lại đi.", text);
+        var (request, body) = Assert.Single(transport.Calls);
+        Assert.Equal("https://us-speech.googleapis.com/v2/projects/demo-project/locations/us/recognizers/_:recognize",
+            request.RequestUri!.ToString());
+        using var json = JsonDocument.Parse(body);
+        var config = json.RootElement.GetProperty("config");
+        Assert.Equal("chirp_3", config.GetProperty("model").GetString());
+        Assert.Equal("Tale ơi", config.GetProperty("adaptation").GetProperty("phraseSets")[0]
+            .GetProperty("inlinePhraseSet").GetProperty("phrases")[0].GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public async Task Transcribe_WithANonChirpModel_SendsNoPhraseHints()
+    {
+        var transport = new Transport(_ => Task.FromResult(Json("""{"results":[]}""")));
+        var options = Options();
+        options.WakeModel = "long";
+
+        Assert.Equal((false, true), (Create(transport).SharesQuestionModel, Create(transport, options).SharesQuestionModel));
+        await Create(transport, options).TranscribeAsync([1], ["Tale ơi"]);
+
+        using var json = JsonDocument.Parse(Assert.Single(transport.Calls).Body);
+        var config = json.RootElement.GetProperty("config");
+        Assert.Equal("long", config.GetProperty("model").GetString());
+        Assert.False(config.TryGetProperty("adaptation", out _));
+    }
+
+    [Fact]
+    public async Task Transcribe_ProviderError_IsUnavailable()
+    {
+        var transport = new Transport(_ => Task.FromResult(Json(PermissionDeniedBody, HttpStatusCode.Forbidden)));
+        await Assert.ThrowsAsync<SpeechRecognitionUnavailableException>(() => Create(transport).TranscribeAsync([1], ["Tale ơi"]));
     }
 }

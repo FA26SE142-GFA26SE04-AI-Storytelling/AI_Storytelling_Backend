@@ -433,7 +433,7 @@ public class ContentReportReviewServiceTests
     }
 
     [Fact]
-    public async Task DismissAsync_NotifiesOnlyReporterWithoutPrivateDecisionData()
+    public async Task DismissAsync_NotifiesReporterAndCreatorWithoutPrivateDecisionData()
     {
         var item = _h.AddReportItem();
         var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
@@ -441,7 +441,16 @@ public class ContentReportReviewServiceTests
 
         await DismissAsync(item.Id, "Lý do riêng tư của kiểm duyệt viên");
 
-        var notification = Assert.Single(sent);
+        Assert.Equal(2, sent.Count);
+        var creator = Assert.Single(sent, n => n.Recipient == ContentReportHarness.CreatorId);
+        Assert.Equal(NotificationType.ContentModerationResult, creator.Type);
+        using (var creatorJson = JsonDocument.Parse(creator.Payload!))
+        {
+            Assert.Equal("dismissed", creatorJson.RootElement.GetProperty("decision").GetString());
+            Assert.Equal("ContentReport", creatorJson.RootElement.GetProperty("itemType").GetString());
+        }
+        Assert.DoesNotContain("Lý do riêng tư", creator.Payload);
+        var notification = Assert.Single(sent, n => n.Recipient == ContentReportHarness.ReporterId);
         Assert.Equal(ContentReportHarness.ReporterId, notification.Recipient);
         Assert.Equal(NotificationType.ContentReportResolved, notification.Type);
         using var json = JsonDocument.Parse(notification.Payload!);
@@ -525,7 +534,7 @@ public class ContentReportReviewServiceTests
 
         Assert.Equal(ModerationItemStatus.Dismissed, item.Status);
         _h.Notifications.Verify(notification => notification.CreateAsync(
-            It.IsAny<int>(),
+            ContentReportHarness.ReporterId,
             It.IsAny<NotificationType>(),
             It.IsAny<string?>(),
             It.IsAny<CancellationToken>()), Times.Never);
@@ -577,7 +586,8 @@ public class ContentReportReviewServiceTests
 
         await DismissAsync(item.Id);
 
-        Assert.Equal(ContentReportHarness.OtherModeratorId, Assert.Single(sent).Recipient);
+        Assert.Equal(ContentReportHarness.OtherModeratorId,
+            Assert.Single(sent, n => n.Type == NotificationType.ContentReportResolved).Recipient);
     }
 
     [Fact]

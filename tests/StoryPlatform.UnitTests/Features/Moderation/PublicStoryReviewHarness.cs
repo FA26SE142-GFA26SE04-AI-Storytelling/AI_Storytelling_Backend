@@ -41,6 +41,7 @@ public sealed class PublicStoryReviewHarness
     public readonly List<ContentCategory> ContentCategories = new();
     public readonly List<CreditLot> CreditLots = new();
     public readonly List<CreditUsage> CreditUsages = new();
+    public readonly List<ContentReport> Reports = new();
 
     public PublicStoryReviewService Sut { get; }
 
@@ -67,6 +68,7 @@ public sealed class PublicStoryReviewHarness
     public PublicStoryReviewHarness()
     {
         Back(Users);
+        Back(Reports);
         Back(Items); Back(ParentOperations);
         Back(Jobs);
         Back(Stories);

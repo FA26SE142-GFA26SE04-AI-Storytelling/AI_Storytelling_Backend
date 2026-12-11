@@ -66,5 +66,7 @@ public enum NotificationType
     /// <summary>Bé đã quá 10 tuổi: hồ sơ vẫn dùng bộ nội dung của tuổi 10, phụ huynh cần biết (gửi một lần).</summary>
     ChildAgeRangeExceeded = 48,
     /// <summary>Creator vừa gửi truyện công khai vào hàng chờ duyệt của Moderator.</summary>
-    PublicStoryReviewRequested = 49
+    PublicStoryReviewRequested = 49,
+    /// <summary>Truyện của Creator vừa bị báo cáo và đang chờ Moderator xem xét.</summary>
+    CreatorContentReported = 50
 }

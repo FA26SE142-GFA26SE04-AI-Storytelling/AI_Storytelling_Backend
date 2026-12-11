@@ -654,8 +654,32 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 decided ? ExtractDecisionReason(item) : null,
                 decided && item != null ? ResolveItemViolatedParts(item) : [],
                 state == "RemovedAndLocked" ? story.ArchivedReason?.ToString() : null,
-                StoryModerationPolicy.IsRemovedAndLocked(story));
+                StoryModerationPolicy.IsRemovedAndLocked(story))
+            {
+                RejectionReasons = decided && item != null ? ResolveRejectionReasons(item) : []
+            };
         }).ToList();
+    }
+
+    private static List<string> ResolveRejectionReasons(ModerationItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Feedback)) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(item.Feedback);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("rejectionReasons", out var el)
+                && el.ValueKind == JsonValueKind.Array)
+            {
+                return el.EnumerateArray()
+                    .Where(x => x.ValueKind == JsonValueKind.String)
+                    .Select(x => x.GetString()!)
+                    .Where(StoryRejectionReasons.Labels.ContainsKey)
+                    .ToList();
+            }
+        }
+        catch (JsonException) { }
+        return [];
     }
 
     private static string ResolveReportState(ContentReport report, ModerationItem? item)

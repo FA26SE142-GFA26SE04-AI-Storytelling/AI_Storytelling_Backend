@@ -32,4 +32,12 @@ public class ContentReportController : BaseApiController
         var result = await _reportService.CreateAsync(GetCurrentUserId(), request, cancellationToken);
         return HandleResult(result, "Đã gửi báo cáo. Cảm ơn bạn đã giúp giữ an toàn cho trẻ.");
     }
+
+    /// <summary>Các báo cáo người gọi đã gửi, mới nhất trước; dùng để hiện trạng thái "Đã báo cáo" và danh sách đã báo cáo.</summary>
+    [HttpGet("mine")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<MyContentReportDto>>>> GetMine(CancellationToken cancellationToken)
+    {
+        var result = await _reportService.GetMineAsync(GetCurrentUserId(), cancellationToken);
+        return HandleResult(result);
+    }
 }

@@ -53,6 +53,8 @@ public class ChildBadgeDto
     public string Code { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
+    public string HowToEarn { get; set; } = string.Empty;
+    public string? IconUrl { get; set; }
     public bool Earned { get; set; }
     public DateTime? EarnedAt { get; set; }
 }

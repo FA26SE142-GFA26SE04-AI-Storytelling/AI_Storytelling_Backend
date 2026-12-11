@@ -51,7 +51,7 @@ public class ResendEmailSender : IEmailSender
             <p>Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản AI Storytelling Platform.</p>
             {resetButton}
             <p style="font-size:22px;font-weight:bold;letter-spacing:2px;">{System.Net.WebUtility.HtmlEncode(rawResetToken)}</p>
-            <p>Mã này có hiệu lực trong 1 giờ. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>
+            <p>Mã này có hiệu lực trong 10 phút. Nếu bạn không yêu cầu đặt lại mật khẩu, vui lòng bỏ qua email này.</p>
             """;
 
         return SendAsync(toEmail, subject, html, cancellationToken);

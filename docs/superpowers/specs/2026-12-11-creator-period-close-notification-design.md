@@ -23,7 +23,7 @@ Hạ tầng đã có sẵn: bảng `Notification`, `INotificationService` (`Crea
 **Không làm**
 - Không gửi email hay push mobile.
 - Không đổi cách tính tiền, cách chọn khoảng ngày hay API chốt kỳ.
-- Không sửa thông báo `CreatorPayoutPaid` / `CreatorPayoutCancelled` (xem mục 9).
+- Không đổi nội dung thông báo `CreatorPayoutPaid` / `CreatorPayoutCancelled` (mục 9 chỉ đổi thời điểm đẩy và thêm tín hiệu tải lại).
 
 **Phản mục tiêu** (có chạy được vẫn coi là hỏng)
 - Thông báo được đẩy real-time cho một lần chốt mà sau đó bị rollback (thông báo "ma").
@@ -204,9 +204,21 @@ Khi `null` (test cũ, môi trường không có SignalR) thì bỏ qua bước �
 
 Lệnh kiểm chứng: `dotnet build`, `dotnet test tests/StoryPlatform.UnitTests --filter CreatorPayout`, `dotnet test tests/StoryPlatform.IntegrationTests --filter CreatorPayout`, frontend `npm test -- notifications` và `npm run build`.
 
-## 9. Ngoài phạm vi, nên sửa sau
+## 9. Bổ sung (2026-12-11, người dùng duyệt): Đã chi / Huỷ chi cùng mẫu
 
-`MarkPaidAsync` và `CancelPayoutAsync` gọi `_notificationService.CreateAsync` (lưu **và đẩy ngay**) **bên trong** transaction. Nếu bước sau đó lỗi và rollback, Creator có thể đã nhận real-time một thông báo không còn trong DB. Nên chuyển sang cùng mẫu `CreateStoredAsync` + đẩy sau commit ở một task riêng.
+**Vấn đề:** `MarkPaidAsync` và `CancelPayoutAsync` gọi `_notificationService.CreateAsync` (lưu **và đẩy ngay**) **bên trong** transaction. Nếu bước sau đó lỗi và rollback, Creator có thể đã nhận real-time một thông báo không còn trong DB. Ngoài ra tab Nhận tiền của Creator và tab Chi trả của Admin không tự tải lại sau khi chi / huỷ chi.
+
+**Quy tắc:**
+- Đổi sang `CreateStoredAsync` trong transaction (payload `CreatorPayoutPaid` / `CreatorPayoutCancelled` **giữ nguyên**). Sau `CommitTransactionAsync` mới đẩy, bằng cùng hàm đẩy sau commit với chốt kỳ (mục 4.4), lỗi chỉ ghi log:
+  - `INotificationRealtimePublisher.PublishAsync(creatorId, notice)`.
+  - `PublishToUserAsync(creatorId, RealtimeActivityEvent(CreatorPayouts, action, payoutId, …, adminUserId))`.
+  - `PublishToRolesAsync([Administrator], …CreatorPayouts, action…)` (tab Chi trả của Admin khác) và `PublishToRolesAsync([Administrator], …AdminTodo, action…)` (số đếm chờ chi đổi).
+  - `action`: `"payout_paid"` khi Đã chi, `"payout_cancelled"` khi Huỷ chi.
+- Lỗi nghiệp vụ (409, 400) hoặc rollback → không đẩy gì.
+
+**Test:**
+- Đổi hai `Verify(CreateAsync…)` trong `MarkPaid_RecordsPayoutZeroesBalanceNotifiesAndAudits` và `CancelPayout_RestoresBalanceOnce_AndShowsCancelledInHistory` thành `Verify(CreateStoredAsync…)`, giữ nguyên người nhận, loại và điều kiện payload. Đây là đổi hàm theo thiết kế mới, không nới kỳ vọng. *(Quyết định của Claude.)*
+- Mới: Đã chi và Huỷ chi chỉ đẩy sau commit, phát đủ ba tín hiệu với đúng `action`; publisher ném lỗi thì lần chi / huỷ vẫn thành công; Đã chi bị 409 (sai số tiền) thì không lưu và không đẩy gì.
 
 ## 10. Tài liệu cần cập nhật
 

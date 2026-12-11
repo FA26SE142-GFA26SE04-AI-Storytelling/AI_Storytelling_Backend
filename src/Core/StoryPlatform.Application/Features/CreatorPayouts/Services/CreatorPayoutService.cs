@@ -361,7 +361,7 @@ public class CreatorPayoutService : ICreatorPayoutService
                     accountNumber = Mask(account.AccountNumber)
                 },
                 cancellationToken);
-            await _notificationService.CreateAsync(
+            var notice = await _notificationService.CreateStoredAsync(
                 creator.Id, NotificationType.CreatorPayoutPaid,
                 JsonSerializer.Serialize(new
                 {
@@ -369,6 +369,8 @@ public class CreatorPayoutService : ICreatorPayoutService
                 }),
                 cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
+            await PublishPayoutsChangedAsync(
+                [(creator.Id, notice)], [creator.Id], "payout_paid", "payout_paid", payout.Id, adminUserId, cancellationToken);
             return ToDto(payout, null);
         }
         catch
@@ -435,11 +437,14 @@ public class CreatorPayoutService : ICreatorPayoutService
                     balanceVnd = balanceBefore + reversal.AmountVnd, reversalEntryId = reversal.Id
                 },
                 cancellationToken);
-            await _notificationService.CreateAsync(
+            var notice = await _notificationService.CreateStoredAsync(
                 payout.CreatorUserId, NotificationType.CreatorPayoutCancelled,
                 JsonSerializer.Serialize(new { payoutId = payout.Id, amountVnd = reversal.AmountVnd, reason }),
                 cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
+            await PublishPayoutsChangedAsync(
+                [(payout.CreatorUserId, notice)], [payout.CreatorUserId], "payout_cancelled", "payout_cancelled", payout.Id,
+                adminUserId, cancellationToken);
             return ToDto(payout, reversal);
         }
         catch
@@ -568,8 +573,9 @@ public class CreatorPayoutService : ICreatorPayoutService
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
-            await PublishPeriodClosedAsync(
-                period.Id, credited.Select(row => row.CreatorUserId).ToList(), notices, adminUserId, cancellationToken);
+            await PublishPayoutsChangedAsync(
+                notices, credited.Select(row => row.CreatorUserId).ToList(), "period_closed", "creator_period_closed", period.Id,
+                adminUserId, cancellationToken);
             return (period, credited.Count);
         }
         catch
@@ -658,10 +664,13 @@ public class CreatorPayoutService : ICreatorPayoutService
         return notices;
     }
 
-    /// <summary>Đẩy thông báo đã lưu và tín hiệu tải lại sau khi chốt kỳ đã commit. Lỗi chỉ ghi log, không làm hỏng lần chốt.</summary>
-    private async Task PublishPeriodClosedAsync(
-        int periodId, IReadOnlyList<int> creditedCreatorIds, List<(int RecipientId, NotificationDto Notice)> notices,
-        int? adminUserId, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sau khi chốt kỳ / Đã chi / Huỷ chi đã commit: đẩy thông báo đã lưu, báo Creator liên quan và vai trò Administrator
+    /// tải lại (chủ đề creator_payouts) và cập nhật số đếm việc cần làm (admin_todo). Lỗi chỉ ghi log, không làm hỏng thao tác.
+    /// </summary>
+    private async Task PublishPayoutsChangedAsync(
+        IReadOnlyList<(int RecipientId, NotificationDto Notice)> notices, IReadOnlyList<int> creatorIds,
+        string action, string adminTodoAction, int entityId, int? adminUserId, CancellationToken cancellationToken)
     {
         if (_notificationPublisher != null)
         {
@@ -677,15 +686,15 @@ public class CreatorPayoutService : ICreatorPayoutService
         }
 
         string[] adminRoles = [RoleCodes.Administrator];
-        var payoutsChanged = new RealtimeActivityEvent(RealtimeTopics.CreatorPayouts, "period_closed", periodId, null, null, adminUserId);
-        foreach (var creatorId in creditedCreatorIds)
+        var payoutsChanged = new RealtimeActivityEvent(RealtimeTopics.CreatorPayouts, action, entityId, null, null, adminUserId);
+        foreach (var creatorId in creatorIds)
         {
             await TryPublishAsync(() => _activityPublisher.PublishToUserAsync(creatorId, payoutsChanged, cancellationToken), "creator_payouts");
         }
 
         await TryPublishAsync(() => _activityPublisher.PublishToRolesAsync(adminRoles, payoutsChanged, cancellationToken), "creator_payouts");
         await TryPublishAsync(() => _activityPublisher.PublishToRolesAsync(adminRoles,
-            new RealtimeActivityEvent(RealtimeTopics.AdminTodo, "creator_period_closed", periodId, null, null, adminUserId),
+            new RealtimeActivityEvent(RealtimeTopics.AdminTodo, adminTodoAction, entityId, null, null, adminUserId),
             cancellationToken), "admin_todo");
     }
 
@@ -697,7 +706,7 @@ public class CreatorPayoutService : ICreatorPayoutService
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "Không đẩy được {Channel} real-time sau khi chốt kỳ thu nhập Creator.", channel);
+            _logger?.LogWarning(ex, "Không đẩy được {Channel} real-time sau khi thay đổi số dư Creator.", channel);
         }
     }
 

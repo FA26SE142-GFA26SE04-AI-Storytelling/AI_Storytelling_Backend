@@ -365,7 +365,7 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal("FT26321123456", payout.BankTransactionCode);
         Assert.Equal("001100000002", payout.AccountNumber);
         Assert.Contains($"lock:{CreatorA}", _store.Calls);
-        _notifications.Verify(n => n.CreateAsync(CreatorA, NotificationType.CreatorPayoutPaid,
+        _notifications.Verify(n => n.CreateStoredAsync(CreatorA, NotificationType.CreatorPayoutPaid,
             It.Is<string>(json => json.Contains("655000")), It.IsAny<CancellationToken>()), Times.Once);
         _audit.Verify(a => a.LogAsync(AdminId, "CreatorPayoutMarkedPaid", nameof(CreatorBalanceEntry), payout.PayoutId,
             It.IsAny<object>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -550,7 +550,7 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal("Ngân hàng trả lại tiền do sai tên chủ tài khoản", history.CancelReason);
         _audit.Verify(a => a.LogAsync(AdminId, "CreatorPayoutCancelled", nameof(CreatorBalanceEntry), payout.PayoutId,
             It.IsAny<object>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
-        _notifications.Verify(n => n.CreateAsync(CreatorA, NotificationType.CreatorPayoutCancelled,
+        _notifications.Verify(n => n.CreateStoredAsync(CreatorA, NotificationType.CreatorPayoutCancelled,
             It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
 
         // Số dư được cộng lại nên Admin chi lại được.
@@ -1046,6 +1046,96 @@ public sealed class CreatorPayoutServiceTests
 
         _notifications.Verify(n => n.CreateStoredAsync(CreatorA, NotificationType.CreatorPeriodEarningCredited,
             It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ---- Đã chi / Huỷ chi: lưu trong transaction, đẩy sau commit (spec mục 9) ----
+
+    private void TrackPublishOrder(List<bool> committedAtPublish)
+    {
+        _realtime.Setup(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .Callback(() => committedAtPublish.Add(_store.Calls.Contains("commit")))
+            .Returns(Task.CompletedTask);
+        _activity.Setup(a => a.PublishToUserAsync(It.IsAny<int>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .Callback(() => committedAtPublish.Add(_store.Calls.Contains("commit")))
+            .Returns(Task.CompletedTask);
+    }
+
+    private void VerifyPayoutSignals(string action, int payoutId)
+    {
+        _activity.Verify(a => a.PublishToUserAsync(CreatorA,
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == action && e.EntityId == payoutId),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == action),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "admin_todo" && e.Action == action),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkPaid_PublishesNoticeAndSignalsOnlyAfterCommit()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var committedAtPublish = new List<bool>();
+        TrackPublishOrder(committedAtPublish);
+
+        var payout = await WithPublishers().MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        Assert.NotEmpty(committedAtPublish);
+        Assert.All(committedAtPublish, Assert.True);
+        Assert.Equal(655_000, StoredFor(CreatorA, NotificationType.CreatorPayoutPaid).GetProperty("amountVnd").GetInt64());
+        _realtime.Verify(r => r.PublishAsync(CreatorA, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+        VerifyPayoutSignals("payout_paid", payout.PayoutId);
+    }
+
+    [Fact]
+    public async Task CancelPayout_PublishesNoticeAndSignalsOnlyAfterCommit()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var service = WithPublishers();
+        var payout = await service.MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+        _store.Calls.Clear();
+        _realtime.Invocations.Clear();
+        _activity.Invocations.Clear();
+        var committedAtPublish = new List<bool>();
+        TrackPublishOrder(committedAtPublish);
+
+        await service.CancelPayoutAsync(AdminId, payout.PayoutId, new CancelCreatorPayoutRequestDto { Reason = "Sai tên" });
+
+        Assert.NotEmpty(committedAtPublish);
+        Assert.All(committedAtPublish, Assert.True);
+        StoredFor(CreatorA, NotificationType.CreatorPayoutCancelled);
+        _realtime.Verify(r => r.PublishAsync(CreatorA, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+        VerifyPayoutSignals("payout_cancelled", payout.PayoutId);
+    }
+
+    [Fact]
+    public async Task MarkPaid_PublisherThrows_PayoutStillRecorded()
+    {
+        SeedCreator(CreatorA, 655_000);
+        _realtime.Setup(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+        _activity.Setup(a => a.PublishToRolesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+
+        var payout = await WithPublishers().MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        Assert.Equal("Paid", payout.Status);
+        Assert.Equal(0, BalanceOf(CreatorA));
+        Assert.DoesNotContain("rollback", _store.Calls);
+    }
+
+    [Fact]
+    public async Task MarkPaid_WrongAmount_StoresAndPublishesNothing()
+    {
+        SeedCreator(CreatorA, 655_000);
+
+        await Assert.ThrowsAsync<ConflictException>(() => WithPublishers().MarkPaidAsync(AdminId, CreatorA, Paid(600_000)));
+
+        Assert.Empty(_stored);
+        _realtime.Verify(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(_activity.Invocations);
     }
 
     [Fact]

@@ -114,6 +114,7 @@ public class ContentReportService : IContentReportService
                 cancellationToken: cancellationToken);
 
             await NotifyStaffAsync(created, queued, null, cancellationToken);
+            await NotifyStoryCreatorAsync(created, reportable.Story, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -273,6 +274,7 @@ public class ContentReportService : IContentReportService
                 cancellationToken: cancellationToken);
 
             await NotifyStaffAsync(created, queued, moderator.Id, cancellationToken);
+            await NotifyStoryCreatorAsync(created, story, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -352,6 +354,34 @@ public class ContentReportService : IContentReportService
             await _notificationService.CreateAsync(
                 recipient.Id, NotificationType.ContentReported, payload, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Báo Creator rằng truyện của họ đang bị báo cáo và chờ Moderator xem xét.
+    /// Không gửi người báo cáo, mô tả hay minh chứng để giữ ẩn danh.
+    /// </summary>
+    private async Task NotifyStoryCreatorAsync(ContentReport report, Story story, CancellationToken cancellationToken)
+    {
+        if (story.Scope != StoryScope.Creator || story.AuthorUserId == report.ReporterUserId)
+        {
+            return;
+        }
+
+        var creator = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(story.AuthorUserId, cancellationToken);
+        if (creator == null || creator.IsDeleted || creator.Status != AccountStatus.Active)
+        {
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            contentReportId = report.Id,
+            storyId = story.Id,
+            storyTitle = story.Title,
+            reason = report.Reason.ToString()
+        });
+        await _notificationService.CreateAsync(
+            creator.Id, NotificationType.CreatorContentReported, payload, cancellationToken);
     }
 
     private static string? NormalizeDescription(string? description)

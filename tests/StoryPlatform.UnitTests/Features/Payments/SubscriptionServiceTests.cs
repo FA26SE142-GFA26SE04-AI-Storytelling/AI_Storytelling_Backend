@@ -527,13 +527,15 @@ public class SubscriptionServiceTests
     [Fact]
     public async Task Advance_ScheduledDue_ActivatesAndGrantsCycleCredits()
     {
-        var boundary = Now.AddHours(-1);
+        // Dùng giờ thật vì TokenQuotaService.GetMyQuotaAsync đọc DateTime.UtcNow.
+        var now = DateTime.UtcNow;
+        var boundary = now.AddHours(-1);
         var old = SeedSubscription(CreativePlanId, SubscriptionStatus.Active, boundary.AddMonths(-1), boundary);
         var oldCycle = SeedLot(CreditSource.Cycle, 1, boundary);
         var oldAddOn = SeedLot(CreditSource.AddOn, 1, boundary);
         var next = SeedSubscription(CreativePlanId, SubscriptionStatus.Scheduled, boundary, boundary.AddMonths(1));
 
-        await _sut.AdvanceCyclesAsync(UserId, Now);
+        await _sut.AdvanceCyclesAsync(UserId, now);
 
         Assert.Equal((SubscriptionStatus.Expired, SubscriptionStatus.Active), (old.Status, next.Status));
         var newLot = Lots.Single(lot => lot.PaymentId == next.PaymentId);

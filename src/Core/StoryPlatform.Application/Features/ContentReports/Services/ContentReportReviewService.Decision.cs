@@ -187,6 +187,7 @@ public partial class ContentReportReviewService
                 cancellationToken: cancellationToken);
 
             await NotifyReporterAsync(context, ContentReportStatus.ReviewedDismissed, cancellationToken);
+            await NotifyStoryCreatorDismissedAsync(context, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -566,12 +567,44 @@ public partial class ContentReportReviewService
             : NotificationType.StoryArchivedByModeration;
         var payload = JsonSerializer.Serialize(new
         {
+            contentReportId = context.Report.Id,
             storyId = context.Story.Id,
             storyTitle = context.Story.Title,
             reason = archiveReason.ToString(),
             detailReason = string.IsNullOrWhiteSpace(decisionReason) ? null : decisionReason.Trim()
         });
         await _notificationService.CreateAsync(creator.Id, type, payload, cancellationToken);
+    }
+
+    /// <summary>Báo Creator rằng báo cáo đã được xem xét và truyện không vi phạm (không cần thao tác).</summary>
+    private async Task NotifyStoryCreatorDismissedAsync(ReportContext context, CancellationToken cancellationToken)
+    {
+        if (context.Story.Scope != StoryScope.Creator)
+        {
+            return;
+        }
+
+        var creator = await _unitOfWork.Repository<UserAccount>()
+            .GetByIdAsync(context.Story.AuthorUserId, cancellationToken);
+        if (creator == null
+            || creator.IsDeleted
+            || creator.Status != AccountStatus.Active
+            || creator.Id == context.Report.ReporterUserId)
+        {
+            return;
+        }
+
+        var payload = JsonSerializer.Serialize(new
+        {
+            itemId = context.Item.Id,
+            itemType = ModerationItemType.ContentReport.ToString(),
+            contentReportId = context.Report.Id,
+            storyId = context.Story.Id,
+            storyTitle = context.Story.Title,
+            decision = "dismissed"
+        });
+        await _notificationService.CreateAsync(
+            creator.Id, NotificationType.ContentModerationResult, payload, cancellationToken);
     }
 
     private async Task NotifyStoryCreatorChangesRequestedAsync(
@@ -600,6 +633,7 @@ public partial class ContentReportReviewService
         {
             itemId = context.Item.Id,
             itemType = ModerationItemType.ContentReport.ToString(),
+            contentReportId = context.Report.Id,
             storyId = context.Story.Id,
             storyVersionId = targetVersionId,
             targetVersionId,

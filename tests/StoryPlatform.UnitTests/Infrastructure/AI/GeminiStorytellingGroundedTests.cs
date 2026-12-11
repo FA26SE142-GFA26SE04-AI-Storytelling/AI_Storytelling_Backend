@@ -16,7 +16,7 @@ public class GeminiStorytellingGroundedTests
         Options.Create(new StorytellingIntentOptions
         {
             Model = model,
-            ZeroDataRetentionConfirmed = zdr,
+            ZeroDataRetentionConfirmed = zdr, LiveGenerativeAiEnabled = true,
             ThinkingBudget = 0
         });
 
@@ -27,6 +27,19 @@ public class GeminiStorytellingGroundedTests
             ProjectId = "test-project",
             Location = "global"
         });
+
+    [Fact]
+    public void LiveGenerativeAiDisabled_NeitherComposesNorVerifies()
+    {
+        var closed = Options.Create(new StorytellingIntentOptions { Model = "gemini-2.5-flash", ZeroDataRetentionConfirmed = true });
+        var guard = new DeterministicMediaOutboundPrivacyGuard();
+        GroundedFactInput[] facts = [new("f1", "EVENT", "Cua", "Cua dọn bãi biển.")];
+
+        Assert.False(new GeminiStorytellingGroundedAnswerComposer(new HttpClient(), closed, VertexOpts(), guard)
+            .CanDispatch(new GroundedAnswerRequest("Cua làm gì?", facts)));
+        Assert.False(new GeminiStorytellingClaimVerifier(new HttpClient(), closed, VertexOpts(), guard)
+            .CanDispatch(new ClaimVerificationRequest([new GroundedAnswerClaim("Cua dọn bãi biển.", ["f1"])], facts)));
+    }
 
     private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {

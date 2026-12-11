@@ -41,7 +41,7 @@ public sealed class GeminiStorytellingIntentClassifier(
     {
         var current = options.Value;
         var vertex = vertexOptions.Value;
-        if (!current.ZeroDataRetentionConfirmed || string.IsNullOrWhiteSpace(current.Model)
+        if (!current.LiveGenerativeAiEnabled || !current.ZeroDataRetentionConfirmed || string.IsNullOrWhiteSpace(current.Model)
             || !vertex.UseVertex || string.IsNullOrWhiteSpace(vertex.ProjectId) || string.IsNullOrWhiteSpace(vertex.Location)
             || string.IsNullOrWhiteSpace(request.Utterance)
             || request.Candidates.Count is 0 or > StorytellingIntentCandidates.MaxCandidates)

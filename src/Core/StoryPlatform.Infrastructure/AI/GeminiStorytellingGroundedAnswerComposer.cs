@@ -44,6 +44,7 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
         "Every claim must be 1 short warm Vietnamese sentence (no questions back to the child), reuse wording and exact character/object spellings from the cited evidence closely (never copy misspellings from the child's speech), and MUST list ALL exact s# and/or f# IDs in factIds that directly support every detail in that claim. " +
         "NEVER invent or add any character, cause, effect, event, or moral lesson not explicitly stated in the cited evidence. " +
         "When the child asks about the story's lesson/moral and a Lesson fact or heard sentence stating the lesson is supplied, answer warmly using that evidence. " +
+        "When the child asks who a character is, introduce that character: combine who they are with what the heard sentences tell about them (age, belongings, what they are doing), reading the pronouns in the sentences that follow the character's name (such as 'bé', 'bạn ấy') as that character, and cite every sentence used; do not answer with a single bare attribute when more was heard. " +
         "Total answer across all claims must be at most 2 sentences and <= 40 Vietnamese words. " +
         "If the supplied heardSentences and facts do not clearly answer the question, return status INSUFFICIENT_EVIDENCE with empty claims. " +
         "If the question is outside the story, return status OUT_OF_STORY with empty claims.";
@@ -77,7 +78,7 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
         var current = options.Value;
         var vertex = vertexOptions.Value;
         var hasEvidence = request.Facts.Count > 0 || request.HeardSentences is { Count: > 0 };
-        if (!current.ZeroDataRetentionConfirmed || string.IsNullOrWhiteSpace(current.Model)
+        if (!current.LiveGenerativeAiEnabled || !current.ZeroDataRetentionConfirmed || string.IsNullOrWhiteSpace(current.Model)
             || !vertex.UseVertex || string.IsNullOrWhiteSpace(vertex.ProjectId) || string.IsNullOrWhiteSpace(vertex.Location)
             || string.IsNullOrWhiteSpace(request.Utterance)
             || !hasEvidence || request.Facts.Count > StorytellingFactSelector.MaxSelectedFacts

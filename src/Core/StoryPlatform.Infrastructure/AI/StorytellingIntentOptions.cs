@@ -1,6 +1,6 @@
 namespace StoryPlatform.Infrastructure.AI;
 
-/// <summary>Cấu hình bước AI đoán ý câu hỏi của bé (Gemini qua Vertex AI). Chỉ gửi khi đủ cả ba điều kiện.</summary>
+/// <summary>Cấu hình bước AI đoán ý câu hỏi của bé (Gemini qua Vertex AI). Chỉ gửi khi đủ mọi điều kiện.</summary>
 public sealed class StorytellingIntentOptions
 {
     public const string SectionName = "AI:StorytellingIntent";
@@ -13,6 +13,14 @@ public sealed class StorytellingIntentOptions
     /// (hoặc có hợp đồng loại trừ), và không bật request-response logging.
     /// </summary>
     public bool ZeroDataRetentionConfirmed { get; set; }
+
+    /// <summary>
+    /// Cho phép gọi AI tạo sinh ngay lúc trẻ đang dùng: đoán ý, soạn và kiểm câu trả lời, giọng đọc tạo tại chỗ, chirp_3.
+    /// Google Cloud Service Specific Terms (mục Generative AI Services, Age Restrictions) cấm dùng trong ứng dụng hướng tới
+    /// người dưới 18 tuổi. Chỉ đặt true trên máy phát triển do người lớn thử, hoặc khi đã có xác nhận bằng văn bản của
+    /// nhà cung cấp. Đồng ý của phụ huynh không thay thế điều kiện này.
+    /// </summary>
+    public bool LiveGenerativeAiEnabled { get; set; }
 
     /// <summary>Tuỳ chọn: thinkingLevel cho model hỗ trợ (ví dụ "minimal"); null thì không gửi.</summary>
     public string? ThinkingLevel { get; set; }

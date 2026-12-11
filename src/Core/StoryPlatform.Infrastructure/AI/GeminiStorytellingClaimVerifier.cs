@@ -56,7 +56,7 @@ public sealed class GeminiStorytellingClaimVerifier(
         var current = options.Value;
         var vertex = vertexOptions.Value;
         var hasEvidence = request.Facts.Count > 0 || request.HeardSentences is { Count: > 0 };
-        if (!current.ZeroDataRetentionConfirmed || string.IsNullOrWhiteSpace(current.Model)
+        if (!current.LiveGenerativeAiEnabled || !current.ZeroDataRetentionConfirmed || string.IsNullOrWhiteSpace(current.Model)
             || !vertex.UseVertex || string.IsNullOrWhiteSpace(vertex.ProjectId) || string.IsNullOrWhiteSpace(vertex.Location)
             || request.Claims.Count == 0 || !hasEvidence)
             return false;

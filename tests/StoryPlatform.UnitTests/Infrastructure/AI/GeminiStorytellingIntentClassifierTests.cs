@@ -19,7 +19,7 @@ public sealed class GeminiStorytellingIntentClassifierTests
     private static GeminiStorytellingIntentClassifier Create(HttpMessageHandler handler, StorytellingIntentOptions? intent = null,
         VertexOptions? vertex = null, ILogger<GeminiStorytellingIntentClassifier>? logger = null) =>
         new(new HttpClient(handler),
-            Options.Create(intent ?? new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true }),
+            Options.Create(intent ?? new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true }),
             Options.Create(vertex ?? new VertexOptions { UseVertex = true, ProjectId = "unit-project", Location = "global" }),
             new DeterministicMediaOutboundPrivacyGuard(), logger);
 
@@ -57,16 +57,19 @@ public sealed class GeminiStorytellingIntentClassifierTests
 
     public static TheoryData<string, StorytellingIntentOptions, VertexOptions> NotDispatchable => new()
     {
+        // Chưa có xác nhận được dùng AI tạo sinh cho trẻ dưới 18 tuổi.
+        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true },
+            new VertexOptions { UseVertex = true, ProjectId = "unit-project" } },
         { "Cáo đang kiếm ai?", new StorytellingIntentOptions { Model = "unit-model" },
             new VertexOptions { UseVertex = true, ProjectId = "unit-project" } },
-        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { ZeroDataRetentionConfirmed = true },
+        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true },
             new VertexOptions { UseVertex = true, ProjectId = "unit-project" } },
-        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true },
+        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true },
             new VertexOptions { UseVertex = false, ProjectId = "unit-project" } },
-        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true },
+        { "Cáo đang kiếm ai?", new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true },
             new VertexOptions { UseVertex = true, ProjectId = "" } },
         { "Cáo đang kiếm ai? Contact me at sample@example.test",
-            new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true },
+            new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true },
             new VertexOptions { UseVertex = true, ProjectId = "unit-project" } },
     };
 
@@ -87,7 +90,7 @@ public sealed class GeminiStorytellingIntentClassifierTests
     public async Task ConfiguredThinkingLevel_IsSent()
     {
         using var handler = new RecordingHandler();
-        await Create(handler, new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, ThinkingLevel = "minimal" })
+        await Create(handler, new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true, ThinkingLevel = "minimal" })
             .ClassifyAsync(new IntentClassificationRequest("Cáo đang kiếm ai?", Candidates));
 
         using var body = JsonDocument.Parse(Assert.IsType<string>(handler.Body));
@@ -99,7 +102,7 @@ public sealed class GeminiStorytellingIntentClassifierTests
     public async Task ConfiguredThinkingBudgetZero_IsSent()
     {
         using var handler = new RecordingHandler();
-        await Create(handler, new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, ThinkingBudget = 0 })
+        await Create(handler, new StorytellingIntentOptions { Model = "unit-model", ZeroDataRetentionConfirmed = true, LiveGenerativeAiEnabled = true, ThinkingBudget = 0 })
             .ClassifyAsync(new IntentClassificationRequest("Cáo đang kiếm ai?", Candidates));
 
         using var body = JsonDocument.Parse(Assert.IsType<string>(handler.Body));

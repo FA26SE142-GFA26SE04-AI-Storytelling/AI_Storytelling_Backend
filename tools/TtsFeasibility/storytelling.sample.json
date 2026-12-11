@@ -1,0 +1,13 @@
+[
+  {
+    "id": "synthetic-lantern",
+    "text": "Sóc Nâu dừng bên bờ suối. Chiếc đèn dưới gốc cây bỗng tắt. “Cậu có nghe tiếng gì không?” Sóc Nâu hỏi. Thỏ Trắng áp tai xuống chiếc cầu gỗ. “Chỉ là nước chảy thôi. Mình đi cùng nhau nhé!” Hai bạn bước chậm qua cầu. Bên kia suối, đom đóm sáng lên như những ngôi sao nhỏ.",
+    "approvedForProvider": false,
+    "beats": [
+      { "anchor": "Chiếc đèn dưới gốc cây bỗng tắt.", "delivery": "Hạ giọng và ngừng nhẹ ở cuối câu để tạo hồi hộp." },
+      { "anchor": "Cậu có nghe tiếng gì không?", "delivery": "Sóc Nâu nói nhỏ, ngập ngừng và hơi nâng giọng cuối câu." },
+      { "anchor": "Chỉ là nước chảy thôi.", "delivery": "Thỏ Trắng nói đều, nhẹ và trấn an bạn." },
+      { "anchor": "Bên kia suối", "delivery": "Lời người kể sáng dần lên khi các bạn thấy đom đóm." }
+    ]
+  }
+]

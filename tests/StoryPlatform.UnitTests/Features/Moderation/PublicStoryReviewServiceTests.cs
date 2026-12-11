@@ -1023,6 +1023,18 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
+    public async Task ApproveAsync_RepublishingAfterEdit_ClearsUnpublishedAt()
+    {
+        _h.MakeApprovable();
+        _h.Stories[0].IsPublished = false;
+        _h.Stories[0].UnpublishedAt = DateTime.UtcNow.AddDays(-1);
+
+        await ApproveDecisionAsync();
+
+        Assert.Null(_h.Stories[0].UnpublishedAt);
+    }
+
+    [Fact]
     public async Task ApproveAsync_IncompleteViews_IsBadRequestBeforeTransaction()
     {
         _h.MakeApprovable();
@@ -1253,6 +1265,8 @@ public class PublicStoryReviewServiceTests
     public async Task RejectAsync_WithReason_RemovesAndLocksStory()
     {
         _h.AddScene(1, 1);
+        var unpublishedAt = DateTime.UtcNow.AddDays(-10);
+        _h.Stories[0].UnpublishedAt = unpublishedAt;
         _h.Stories[0].IsPublished = true;
         _h.Stories[0].PublishedAt = DateTime.UtcNow.AddDays(-5);
         _h.Stories[0].ChildVisibleAt = DateTime.UtcNow.AddDays(-5);
@@ -1266,6 +1280,7 @@ public class PublicStoryReviewServiceTests
         Assert.False(_h.Stories[0].IsPublished);
         Assert.Null(_h.Stories[0].ChildVisibleAt);
         Assert.NotNull(_h.Stories[0].ArchivedAt);
+        Assert.Equal(unpublishedAt, _h.Stories[0].UnpublishedAt);
         Assert.Equal(ArchivedReason.Inappropriate, _h.Stories[0].ArchivedReason);
         Assert.Equal(StoryModerationOutcome.RemoveAndLock, _h.Stories[0].ModerationOutcome);
         Assert.Equal(PublicStoryReviewHarness.VersionId, _h.Stories[0].ModerationTargetVersionId);

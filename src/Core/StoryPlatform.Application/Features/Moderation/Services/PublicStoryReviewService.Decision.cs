@@ -468,6 +468,7 @@ public partial class PublicStoryReviewService
                     }, cancellationToken);
                 labelsAfter = wanted;
                 story.IsPublished = true;
+                story.UnpublishedAt = null;
                 story.PublishedAt ??= now;
                 story.ChildVisibleAt ??= now;
                 story.ModerationOutcome = StoryModerationOutcome.Approved;

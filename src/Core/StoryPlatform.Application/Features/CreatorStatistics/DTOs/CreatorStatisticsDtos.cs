@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 
@@ -62,6 +64,10 @@ public class CreatorRevenueStatisticsDto
     /// <summary>Ngày cuối của kỳ đã chốt gần nhất chạm khoảng xem.</summary>
     public DateTime? ClosedThrough { get; set; }
     public long EstimatedEarningsVnd { get; set; }
+    /// <summary>Tổng lượt đọc hợp lệ bị loại khỏi thu nhập do truyện bị gỡ vì vi phạm trong khoảng xem.</summary>
+    public int ForfeitedValidReads { get; set; }
+    /// <summary>Ước tính thu nhập từ các lượt bị loại; không bị trừ vào thu nhập đã tính.</summary>
+    public long ForfeitedEarningsVnd { get; set; }
     public List<CreatorStoryRevenueDto> Stories { get; set; } = [];
 }
 
@@ -71,6 +77,15 @@ public class CreatorStoryRevenueDto
     public string Title { get; set; } = string.Empty;
     public int ValidReads { get; set; }
     public long EstimatedEarningsVnd { get; set; }
+    /// <summary>Số lượt hợp lệ bị loại do truyện này bị gỡ vì vi phạm trong khoảng xem.</summary>
+    public int ForfeitedValidReads { get; set; }
+    /// <summary>Ước tính thu nhập từ lượt bị loại của truyện này.</summary>
+    public long ForfeitedEarningsVnd { get; set; }
+    /// <summary>Thời điểm truyện bị gỡ vì vi phạm; null với lý do gỡ khác.</summary>
+    public DateTime? RemovedForViolationAt { get; set; }
+    /// <summary>Lý do gỡ truyện vi phạm; null với lý do gỡ khác.</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public ArchivedReason? ArchivedReason { get; set; }
 }
 
 /// <summary>

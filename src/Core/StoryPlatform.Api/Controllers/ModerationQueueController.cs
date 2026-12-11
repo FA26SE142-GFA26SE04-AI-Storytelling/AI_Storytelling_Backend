@@ -5,6 +5,8 @@ using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Api.Authorization;
 using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Application.Features.AdminStatistics.DTOs;
+using StoryPlatform.Application.Features.AdminStatistics.Interfaces;
 
 namespace StoryPlatform.Api.Controllers;
 
@@ -40,6 +42,20 @@ public class ModerationQueueController : BaseApiController
     {
         var result = await _statisticsService.GetAsync(GetCurrentUserId(), periodStart, periodEnd, cancellationToken);
         return HandleResult(result, "Lấy thống kê hàng đợi kiểm duyệt thành công.");
+    }
+
+    /// <summary>
+    /// Thống kê bé đọc (tổng hợp, ẩn danh) cho Moderator: cùng số liệu với tab Học tập của Administrator,
+    /// không có danh tính bé hay phụ huynh.
+    /// </summary>
+    [HttpGet("statistics/learning")]
+    [HasPermission(Permissions.Moderation.StatisticsView)]
+    public async Task<ActionResult<ApiResponse<LearningStatsTabDto>>> GetLearningStatistics(
+        [FromQuery] LearningStatsQuery query, [FromServices] IAdminStatisticsService adminStatistics,
+        CancellationToken cancellationToken)
+    {
+        var result = await adminStatistics.GetLearningAsync(query, cancellationToken);
+        return HandleResult(result, "Lấy thống kê bé đọc thành công.");
     }
 
     /// <summary>"Xem để rà soát": cấp quyền đọc tạm 2 giờ cho nội dung đã công khai (ghi audit).</summary>

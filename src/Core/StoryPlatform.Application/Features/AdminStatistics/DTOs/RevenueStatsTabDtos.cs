@@ -21,4 +21,43 @@ public class RevenueStatsTabDto : AdminStatisticsBaseDto
     public List<StatBreakdownRowDto> ByPlan { get; set; } = [];
     public List<StatBreakdownRowDto> ByPlanType { get; set; } = [];
     public List<StatOptionDto> PlanOptions { get; set; } = [];
+    public RevenueCreatorPayoutsDto CreatorPayouts { get; set; } = new();
+    public List<RevenuePlanDetailDto> PlanDetails { get; set; } = [];
+    public RevenueTransactionHealthDto TransactionHealth { get; set; } = new();
+}
+
+public class RevenueCreatorPayoutsDto
+{
+    public long ClosedEarningsVnd { get; set; }
+    public long ClosedFundVnd { get; set; }
+    public long RetainedFundVnd { get; set; }
+    public long PaidOutVnd { get; set; }
+    public int PayoutCount { get; set; }
+    public int CreatorsPaid { get; set; }
+    public long OutstandingBalanceVnd { get; set; }
+    public int CreatorsWithBalance { get; set; }
+}
+
+public class RevenuePlanDetailDto
+{
+    public int PlanId { get; set; }
+    public string PlanName { get; set; } = "";
+    public string PlanType { get; set; } = "";
+    public int PaidTransactions { get; set; }
+    public long RevenueVnd { get; set; }
+    public long CreatorFundVnd { get; set; }
+    public long ProfitVnd { get; set; }
+    public decimal? MarginPercent { get; set; }
+}
+
+public class RevenueTransactionHealthDto
+{
+    public int Paid { get; set; }
+    public int Pending { get; set; }
+    public int Expired { get; set; }
+    public int MismatchAmount { get; set; }
+    public long MismatchAmountVnd { get; set; }
+    public int ManuallyMarkedPaid { get; set; }
+    public long ManuallyMarkedPaidVnd { get; set; }
+    public decimal? PaymentSuccessRate { get; set; }
 }

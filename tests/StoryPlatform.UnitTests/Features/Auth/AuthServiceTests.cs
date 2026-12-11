@@ -356,6 +356,20 @@ public class AuthServiceTests
             It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(CreatorTier.Partner, true)]
+    [InlineData(CreatorTier.Standard, false)]
+    public async Task GetCurrentUserProfileAsync_ReportsPartnerFromCreatorTier(CreatorTier tier, bool expected)
+    {
+        var user = CreateUser();
+        user.CreatorTier = tier;
+        _userRepoMock.Setup(r => r.GetByIdAsync(user.Id, It.IsAny<CancellationToken>())).ReturnsAsync(user);
+
+        var profile = await _sut.GetCurrentUserProfileAsync(user.Id);
+
+        Assert.Equal(expected, profile.IsPartner);
+    }
+
     [Fact]
     public async Task LogoutAsync_UnknownUserId_ThrowsNotFoundException()
     {

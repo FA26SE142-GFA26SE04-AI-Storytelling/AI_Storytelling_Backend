@@ -82,6 +82,26 @@ public class ContentReportServiceTests
     }
 
     [Fact]
+    public async Task GetMineAsync_ReturnsOnlyCallersReportsWithTitle()
+    {
+        var request = Request();
+        request.Description = "Có cảnh đáng sợ";
+        await CreateAsync(request);
+        await CreateReviewAsync(ReviewRequest());
+        var mine = _h.Reports.Single(r => r.ReporterUserId == Reporter);
+        mine.StoryVersion = _h.Versions.Single(v => v.Id == mine.StoryVersionId);
+
+        var result = await _sut.GetMineAsync(Reporter);
+
+        var item = Assert.Single(result);
+        Assert.Equal(mine.Id, item.ReportId);
+        Assert.Equal(mine.StoryVersion.Title, item.StoryTitle);
+        Assert.Equal("Có cảnh đáng sợ", item.Description);
+        Assert.Equal("Pending", item.Status);
+        Assert.Empty(await _sut.GetMineAsync(ContentReportHarness.OtherParentId));
+    }
+
+    [Fact]
     public async Task CreateAsync_PrivateStory_UsesCurrentVersion()
     {
         await CreateAsync(Request(storyId: ContentReportHarness.PrivateStoryId));
@@ -433,7 +453,7 @@ public class ContentReportServiceTests
     }
 
     [Fact]
-    public void Controller_IsRestrictedToParentAndExposesCreate()
+    public void Controller_IsRestrictedToParentAndExposesCreateAndMine()
     {
         var authorize = typeof(ContentReportController).GetCustomAttribute<AuthorizeAttribute>();
         var methods = typeof(ContentReportController)
@@ -442,7 +462,7 @@ public class ContentReportServiceTests
 
         Assert.NotNull(authorize);
         Assert.Equal("User", authorize!.GrantedRoles());
-        Assert.Equal(new[] { "Create" }, methods);
+        Assert.Equal(new[] { "Create", "GetMine" }, methods);
     }
 
     private void CaptureNotifications(List<(int Recipient, NotificationType Type, string? Payload)> sent) =>

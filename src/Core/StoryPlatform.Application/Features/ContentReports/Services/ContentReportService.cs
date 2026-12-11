@@ -142,6 +142,30 @@ public class ContentReportService : IContentReportService
         };
     }
 
+    public async Task<IReadOnlyList<MyContentReportDto>> GetMineAsync(
+        int reporterUserId, CancellationToken cancellationToken = default)
+    {
+        var reporter = await RequireParentAsync(reporterUserId, cancellationToken);
+        var reports = await _unitOfWork.Repository<ContentReport>().FindAsync(
+            report => report.ReporterUserId == reporter.Id && !report.IsReviewItem,
+            "Story,StoryVersion",
+            cancellationToken);
+
+        return reports
+            .OrderByDescending(report => report.CreatedAt)
+            .Select(report => new MyContentReportDto
+            {
+                ReportId = report.Id,
+                StoryId = report.StoryId,
+                StoryTitle = report.StoryVersion?.Title ?? report.Story?.Title ?? string.Empty,
+                Reason = report.Reason.ToString(),
+                Description = report.Description,
+                Status = report.Status.ToString(),
+                CreatedAt = report.CreatedAt
+            })
+            .ToList();
+    }
+
     public async Task<ContentReportResultDto> CreateReviewItemAsync(
         int moderatorUserId, CreateReviewItemRequestDto request,
         CancellationToken cancellationToken = default)

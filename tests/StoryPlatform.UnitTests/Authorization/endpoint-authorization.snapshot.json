@@ -544,6 +544,9 @@
   "ContentReportController.Create#POST ": [
     "User"
   ],
+  "ContentReportController.GetMine#GET mine": [
+    "User"
+  ],
   "ContentReportReviewController.Archive#POST {itemId:int}/archive": [
     "Moderator"
   ],

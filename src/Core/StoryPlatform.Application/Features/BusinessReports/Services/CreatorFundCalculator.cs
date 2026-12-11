@@ -11,6 +11,42 @@ public static class CreatorFundCalculator
         DateTime from, DateTime toExclusive, Func<SubscriptionPlan, bool>? includePlan = null,
         CancellationToken cancellationToken = default)
     {
+        var result = await CalculateManyAsync(unitOfWork, settings, plans, [(from, toExclusive)], includePlan,
+            cancellationToken);
+        return result[0];
+    }
+
+    /// <summary>Quỹ Creator của nhiều cửa sổ, tải dữ liệu một lần; mỗi cửa sổ làm tròn xuống một lần.</summary>
+    public static async Task<IReadOnlyList<long>> CalculateManyAsync(
+        IUnitOfWork unitOfWork, PlanSettings settings, IReadOnlyDictionary<int, SubscriptionPlan> plans,
+        IReadOnlyList<(DateTime From, DateTime ToExclusive)> windows, Func<SubscriptionPlan, bool>? includePlan = null,
+        CancellationToken cancellationToken = default)
+    {
+        var shares = await ShareByWindowAsync(unitOfWork, settings, plans, windows, includePlan, cancellationToken);
+        return shares.Select(window => (long)decimal.Floor(window.Total)).ToList();
+    }
+
+    /// <summary>Quỹ Creator của một cửa sổ, tách theo gói; làm tròn xuống theo từng gói nên tổng có thể nhỏ hơn
+    /// <see cref="CalculateAsync"/> vài đồng.</summary>
+    public static async Task<IReadOnlyDictionary<int, long>> CalculateByPlanAsync(
+        IUnitOfWork unitOfWork, PlanSettings settings, IReadOnlyDictionary<int, SubscriptionPlan> plans,
+        (DateTime From, DateTime ToExclusive) window, Func<SubscriptionPlan, bool>? includePlan = null,
+        CancellationToken cancellationToken = default)
+    {
+        var shares = await ShareByWindowAsync(unitOfWork, settings, plans, [window], includePlan, cancellationToken);
+        return shares[0].ByPlan.ToDictionary(pair => pair.Key, pair => (long)decimal.Floor(pair.Value));
+    }
+
+    private static async Task<List<(decimal Total, Dictionary<int, decimal> ByPlan)>> ShareByWindowAsync(
+        IUnitOfWork unitOfWork, PlanSettings settings, IReadOnlyDictionary<int, SubscriptionPlan> plans,
+        IReadOnlyList<(DateTime From, DateTime ToExclusive)> windows, Func<SubscriptionPlan, bool>? includePlan,
+        CancellationToken cancellationToken)
+    {
+        var results = new List<(decimal Total, Dictionary<int, decimal> ByPlan)>();
+        if (windows.Count == 0) return results;
+
+        var from = windows.Min(window => window.From);
+        var toExclusive = windows.Max(window => window.ToExclusive);
         var closedPeriods = await unitOfWork.Repository<CreatorEarningPeriod>().FindAsync(
             period => period.FundBasis == CreatorFundBasis.PaidAt, cancellationToken: cancellationToken);
         var paidAtRanges = closedPeriods
@@ -40,8 +76,31 @@ public static class CreatorFundCalculator
             .GroupBy(cycle => cycle.PaymentId)
             .ToDictionary(group => group.Key, group => group.OrderBy(cycle => cycle.Id).First());
 
-        decimal total = 0m;
-        foreach (var payment in payments.Values)
+        foreach (var window in windows)
+        {
+            // Cùng điều kiện tải dữ liệu như khi tính một cửa sổ riêng lẻ.
+            var overlappingCyclesForWindow = overlappingCycles
+                .Where(cycle => cycle.StartAt < window.ToExclusive && cycle.EndAt > window.From)
+                .Select(cycle => cycle.PaymentId).ToHashSet();
+            var fallbackFromForWindow = window.From.AddMonths(-1);
+            decimal total = 0m;
+            var byPlan = new Dictionary<int, decimal>();
+            foreach (var payment in payments.Values.Where(payment =>
+                         overlappingCyclesForWindow.Contains(payment.Id)
+                         || (payment.PaidAt >= fallbackFromForWindow && payment.PaidAt < window.ToExclusive)))
+            {
+                var share = Share(payment, window);
+                if (share == 0m) continue;
+                total += share;
+                byPlan[payment.PlanId] = byPlan.GetValueOrDefault(payment.PlanId) + share;
+            }
+
+            results.Add((total, byPlan));
+        }
+
+        return results;
+
+        decimal Share(PaymentTransaction payment, (DateTime From, DateTime ToExclusive) window)
         {
             var plan = plans[payment.PlanId];
             var percent = plan.PlanType == PlanType.Reading
@@ -51,10 +110,7 @@ public static class CreatorFundCalculator
             var paidAt = payment.PaidAt!.Value;
 
             if (paidAtRanges.Any(range => paidAt >= range.From && paidAt < range.To))
-            {
-                if (paidAt >= from && paidAt < toExclusive) total += share;
-                continue;
-            }
+                return paidAt >= window.From && paidAt < window.ToExclusive ? share : 0m;
 
             DateTime startAt;
             DateTime endAt;
@@ -69,13 +125,12 @@ public static class CreatorFundCalculator
                 endAt = paidAt.AddMonths(1);
             }
 
-            if (endAt <= startAt) continue;
-            var overlapStart = startAt > from ? startAt : from;
-            var overlapEnd = endAt < toExclusive ? endAt : toExclusive;
-            if (overlapEnd > overlapStart)
-                total += share * (overlapEnd - overlapStart).Ticks / (decimal)(endAt - startAt).Ticks;
+            if (endAt <= startAt) return 0m;
+            var overlapStart = startAt > window.From ? startAt : window.From;
+            var overlapEnd = endAt < window.ToExclusive ? endAt : window.ToExclusive;
+            return overlapEnd > overlapStart
+                ? share * (overlapEnd - overlapStart).Ticks / (decimal)(endAt - startAt).Ticks
+                : 0m;
         }
-
-        return (long)decimal.Floor(total);
     }
 }

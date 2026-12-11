@@ -405,6 +405,30 @@ public class RevenueStatisticsServiceTests
             _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id), from, toExclusive, includePlan: null);
 
     [Fact]
+    public async Task CreatorFund_CalculateMany_MatchesCalculateForEachWindow()
+    {
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25));
+        Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        ClosedPeriod(Utc(2026, 11, 1), Utc(2026, 11, 30), CreatorFundBasis.PaidAt);
+        var plans = _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id);
+        var windows = new[]
+        {
+            (Utc(2026, 11, 25), Utc(2026, 11, 26)),
+            (Utc(2026, 11, 23), Utc(2026, 11, 30)),
+            (Utc(2026, 11, 1), Utc(2026, 12, 1)),
+            (Utc(2026, 12, 1), Utc(2027, 1, 1))
+        };
+
+        var actual = await CreatorFundCalculator.CalculateManyAsync(
+            _store, new PlanSettings(), plans, windows);
+
+        var expected = new List<long>();
+        foreach (var (from, toExclusive) in windows)
+            expected.Add(await CreatorFundCalculator.CalculateAsync(_store, new PlanSettings(), plans, from, toExclusive));
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
     public async Task CreatorFund_ExcludesNonFundPlansAndUnpaid()
     {
         _store.Seed(new SubscriptionPlan { Id = 5, Name = "Creator", PlanType = PlanType.CreatorPack, PriceVnd = 99000 });

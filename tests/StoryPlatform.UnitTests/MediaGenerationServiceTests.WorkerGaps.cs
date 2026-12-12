@@ -241,6 +241,79 @@ public sealed partial class MediaGenerationServiceTests
     public async Task Gap_ProcessBranch_ParentJobMovedVersion_FailsAsStale() =>
         Assert.Equal("STALE_MEDIA_RESULT", (await ImageTaskAsync((s, t) => PackageJob(s).StoryVersionId = 11)).ErrorCode);
 
+    /// <summary>True when the current clock read comes from <paramref name="inner"/> called directly by <paramref name="outer"/>.</summary>
+    private static bool ClockReadFrom(string inner, string outer)
+    {
+        var methods = ServiceFrames();
+        var i = methods.IndexOf(inner);
+        return i >= 0 && i + 1 < methods.Count && methods[i + 1] == outer;
+    }
+
+    /// <summary>MediaGenerationService method names on the current call stack, innermost first.</summary>
+    private static List<string> ServiceFrames()
+    {
+        const string marker = "MediaGenerationService.";
+        var methods = new List<string>();
+        foreach (var line in Environment.StackTrace.Split('\n'))
+        {
+            var at = line.IndexOf(marker, StringComparison.Ordinal);
+            if (at < 0) continue;
+            var name = line[(at + marker.Length)..].Split('(')[0];
+            if (methods.Count == 0 || methods[^1] != name) methods.Add(name);
+        }
+        return methods;
+    }
+
+    /// <summary>Another worker removes the claimed image-task row right after this worker's freshness check (interleaving at the check's lease read).</summary>
+    [Fact]
+    public async Task Gap_ProcessBranch_ImageTaskRemovedAfterFreshnessCheck_StaysClaimableAsStaleJob()
+    {
+        var (store, service) = await PreparedAsync();
+        var task = store.Items<MediaAssetGenerationTask>().OrderBy(x => x.Id).First();
+        foreach (var other in store.Items<MediaAssetGenerationTask>().Where(x => x.Id != task.Id)) other.Status = GenerationJobStatus.Cancelled;
+        var removed = false;
+        MediaTestPump.ClockOf(service).OnRead = now =>
+        {
+            if (!removed && ClockReadFrom("AssertImageTaskClaimAsync", "AssertFreshAsync") && ServiceFrames().Contains("StartAssetAttemptAsync"))
+            {
+                removed = true;
+                store.Repository<MediaAssetGenerationTask>().Delete(task);
+            }
+            return now;
+        };
+
+        MediaJobProcessResult result;
+        try { result = await service.ProcessBranchNextAsync(MediaType.Illustration); }
+        catch (InvalidOperationException ex) { result = MediaJobProcessResult.Failed(false, ex.Message); }
+
+        Assert.True(removed);
+        Assert.False(result.Success);
+        // STALE_JOB_RESULT is reported publicly as STALE_MEDIA_RESULT; only that internal code leaves the branch claimed for another worker.
+        Assert.Equal("STALE_MEDIA_RESULT", result.ErrorCode);
+        Assert.Equal(GenerationJobStatus.Processing, Branch(store, GenerationJobOperation.GenerateIllustration).Status);
+    }
+
+    /// <summary>The branch lease runs out between the freshness check and the final claim check of CompleteBranchAsync (slow worker).</summary>
+    [Fact]
+    public async Task Gap_ProcessBranch_LeaseExpiresBeforeBranchCompletes_StaysClaimableAsStaleJob()
+    {
+        var (store, service) = await PreparedAsync();
+        var expired = false;
+        MediaTestPump.ClockOf(service).OnRead = now =>
+        {
+            if (ClockReadFrom("RequireClaimedJobAsync", "CompleteBranchAsync")) { expired = true; return now.AddHours(1); }
+            return now;
+        };
+
+        var result = await service.ProcessBranchNextAsync(MediaType.TtsAudio);
+
+        Assert.True(expired);
+        Assert.False(result.Success);
+        // STALE_JOB_RESULT is reported publicly as STALE_MEDIA_RESULT; an expired lease is not a failure, the branch stays claimable.
+        Assert.Equal("STALE_MEDIA_RESULT", result.ErrorCode);
+        Assert.Equal(GenerationJobStatus.Processing, Branch(store, GenerationJobOperation.GenerateTts).Status);
+    }
+
     [Fact]
     public async Task Gap_ProcessBranch_ImageAttemptsExhausted_FailsIllustration()
     {

@@ -550,6 +550,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("CreatorSnapshotJson")
                         .HasColumnType("text");
 
+                    b.Property<DateTime?>("FinalizedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 

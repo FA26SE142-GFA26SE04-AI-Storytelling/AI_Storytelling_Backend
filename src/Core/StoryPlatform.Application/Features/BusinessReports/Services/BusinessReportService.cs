@@ -69,39 +69,20 @@ public class BusinessReportService : IBusinessReportService
             throw new ConflictException("Kỳ báo cáo này trùng hoặc chồng lên một Business Report đã có.");
         }
 
-        var storiesInPeriod = await _unitOfWork.Repository<Story>().FindAsync(
-            item => item.Source == StorySource.Ai
-                    && item.CreatedAt >= from
-                    && item.CreatedAt < toExclusive,
-            cancellationToken: cancellationToken);
-
-        var completedSessions = await _unitOfWork.Repository<ReadingSession>().FindAsync(
-            item => item.Status == SessionStatus.Completed
-                    && item.CompletedAt != null
-                    && item.CompletedAt >= from
-                    && item.CompletedAt < toExclusive,
-            cancellationToken: cancellationToken);
-
-        // Chụp số liệu doanh thu và tài khoản tại thời điểm tạo: báo cáo đã có không đổi khi dữ liệu về sau thay đổi.
-        var revenue = await _revenueStatisticsService.GetAsync(from, lastDay, cancellationToken);
-        var accounts = await _userAccountStatisticsService.GetAsync(from, lastDay, cancellationToken);
-        var creators = _creatorStatisticsService == null
-            ? null
-            : await _creatorStatisticsService.GetAdminOverviewAsync(from, lastDay, cancellationToken);
+        // Kỳ đã kết thúc thì chốt ngay; kỳ còn chạy là tạm tính: số liệu lưu lúc này chỉ để tham khảo,
+        // mỗi lần đọc sẽ tính lại cho tới khi kỳ kết thúc và báo cáo được chốt.
+        var figures = await ComputeAsync(from, lastDay, cancellationToken);
+        var now = DateTime.UtcNow;
+        var finalized = now >= toExclusive;
 
         var report = new BusinessReport
         {
             PeriodStart = from,
             PeriodEnd = lastDay,
-            StoriesGenerated = storiesInPeriod.Count,
-            StoriesApproved = storiesInPeriod.Count(item => ApprovedOrPastStatuses.Contains(item.Status)),
-            StoriesRejected = storiesInPeriod.Count(item => item.Status == StoryStatus.Rejected),
-            ReadingSessionsCompleted = completedSessions.Count,
-            RevenueSnapshotJson = JsonSerializer.Serialize(revenue, SnapshotJsonOptions),
-            AccountSnapshotJson = JsonSerializer.Serialize(accounts, SnapshotJsonOptions),
-            CreatorSnapshotJson = creators == null ? null : JsonSerializer.Serialize(creators, SnapshotJsonOptions),
-            Status = ReportStatus.Compiling
+            Status = ReportStatus.Compiling,
+            FinalizedAt = finalized ? now : null
         };
+        Apply(report, figures);
 
         await _unitOfWork.Repository<BusinessReport>().AddAsync(report, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -109,10 +90,14 @@ public class BusinessReportService : IBusinessReportService
         await _auditLogWriter.LogAsync(
             adminUserId, "BusinessReportGenerated", nameof(BusinessReport), report.Id,
             null,
-            new { periodStart = from, periodEnd = lastDay, revenue.TotalRevenueVnd, revenue.PaidTransactionCount },
+            new
+            {
+                periodStart = from, periodEnd = lastDay,
+                figures.Revenue.TotalRevenueVnd, figures.Revenue.PaidTransactionCount, finalized
+            },
             cancellationToken);
 
-        return MapToAdminDto(report);
+        return ToAdminDto(report, figures, now);
     }
 
     public async Task<AdminBusinessReportDto> PublishAsync(
@@ -127,6 +112,18 @@ public class BusinessReportService : IBusinessReportService
             throw new ConflictException("Business Report đã được publish trước đó.");
         }
 
+        // Báo cáo công bố hiện cho phụ huynh nên phải là số liệu đủ kỳ.
+        if (!PeriodEnded(report, DateTime.UtcNow))
+        {
+            throw new ConflictException("Kỳ báo cáo chưa kết thúc, chưa công bố được. Báo cáo đang ở dạng tạm tính.");
+        }
+
+        ReportFigures? figures = null;
+        if (report.FinalizedAt == null)
+        {
+            figures = await FinalizeAsync(report, adminUserId, "publish", cancellationToken);
+        }
+
         var beforeState = new { status = report.Status.ToString() };
         report.Status = ReportStatus.Published;
         report.PublishedAt = DateTime.UtcNow;
@@ -138,7 +135,7 @@ public class BusinessReportService : IBusinessReportService
             beforeState, new { status = report.Status.ToString() }, cancellationToken);
         await _cache.RemoveIfConfiguredAsync(LatestPublishedCacheKey, cancellationToken);
 
-        return MapToAdminDto(report);
+        return ToAdminDto(report, figures, report.FinalizedAt!.Value);
     }
 
     public Task<BusinessReportDto> GetLatestPublishedAsync(CancellationToken cancellationToken = default) =>
@@ -164,8 +161,14 @@ public class BusinessReportService : IBusinessReportService
             orderBy: source => source.OrderByDescending(item => item.PeriodStart).ThenByDescending(item => item.Id),
             cancellationToken: cancellationToken);
 
-        return new PagedResult<AdminBusinessReportDto>(
-            items.Select(MapToAdminDto).ToList(), totalCount, pageIndex, pageSize);
+        // Tuần tự: các báo cáo tạm tính tính lại trên cùng IUnitOfWork, không chạy song song.
+        var dtos = new List<AdminBusinessReportDto>(items.Count);
+        foreach (var report in items)
+        {
+            dtos.Add(await ResolveAsync(report, cancellationToken));
+        }
+
+        return new PagedResult<AdminBusinessReportDto>(dtos, totalCount, pageIndex, pageSize);
     }
 
     public async Task<AdminBusinessReportDto> GetByIdAsync(int reportId, CancellationToken cancellationToken = default)
@@ -173,10 +176,137 @@ public class BusinessReportService : IBusinessReportService
         var report = await _unitOfWork.Repository<BusinessReport>().FirstOrDefaultAsync(
                          item => item.Id == reportId, cancellationToken: cancellationToken)
                      ?? throw new NotFoundException("Business Report", reportId);
-        return MapToAdminDto(report);
+        return await ResolveAsync(report, cancellationToken);
     }
 
-    private static AdminBusinessReportDto MapToAdminDto(BusinessReport report)
+    /// <summary>
+    /// Số liệu của một báo cáo khi đọc: đã chốt thì trả số đã lưu; chưa chốt mà kỳ đã kết thúc thì chốt rồi trả;
+    /// kỳ còn chạy thì tính trực tiếp, không ghi DB.
+    /// </summary>
+    private async Task<AdminBusinessReportDto> ResolveAsync(BusinessReport report, CancellationToken cancellationToken)
+    {
+        if (report.FinalizedAt is { } finalizedAt)
+        {
+            return ToAdminDto(report, null, finalizedAt);
+        }
+
+        if (PeriodEnded(report, DateTime.UtcNow))
+        {
+            var figures = await FinalizeAsync(report, null, "read", cancellationToken);
+            return ToAdminDto(report, figures, report.FinalizedAt!.Value);
+        }
+
+        var asOf = DateTime.UtcNow;
+        var (from, toExclusive) = ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd);
+        var live = await ComputeAsync(from, toExclusive.AddDays(-1), cancellationToken);
+        return ToAdminDto(report, live, asOf);
+    }
+
+    /// <summary>Tính lần cuối, lưu cố định và đánh dấu đã chốt. Báo cáo đang công bố thì xoá cache của phụ huynh.</summary>
+    private async Task<ReportFigures> FinalizeAsync(
+        BusinessReport report, int? actorUserId, string trigger, CancellationToken cancellationToken)
+    {
+        var (from, toExclusive) = ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd);
+        var figures = await ComputeAsync(from, toExclusive.AddDays(-1), cancellationToken);
+        Apply(report, figures);
+        report.FinalizedAt = DateTime.UtcNow;
+        _unitOfWork.Repository<BusinessReport>().Update(report);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await _auditLogWriter.LogAsync(
+            actorUserId, "BusinessReportFinalized", nameof(BusinessReport), report.Id,
+            null,
+            new
+            {
+                periodStart = report.PeriodStart, periodEnd = report.PeriodEnd,
+                figures.Revenue.TotalRevenueVnd, figures.Revenue.PaidTransactionCount, trigger
+            },
+            cancellationToken);
+
+        if (report.Status == ReportStatus.Published)
+        {
+            await _cache.RemoveIfConfiguredAsync(LatestPublishedCacheKey, cancellationToken);
+        }
+
+        return figures;
+    }
+
+    private static bool PeriodEnded(BusinessReport report, DateTime utcNow) =>
+        utcNow >= ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd).ToExclusive;
+
+    private sealed record ReportFigures(
+        int StoriesGenerated, int StoriesApproved, int StoriesRejected, int ReadingSessionsCompleted,
+        RevenueStatisticsDto Revenue, UserAccountStatisticsDto Accounts, AdminCreatorStatisticsDto? Creators);
+
+    /// <summary>Số liệu của kỳ [from, lastDay], tính từ dữ liệu hiện tại.</summary>
+    private async Task<ReportFigures> ComputeAsync(DateTime from, DateTime lastDay, CancellationToken cancellationToken)
+    {
+        var toExclusive = lastDay.AddDays(1);
+        var storiesInPeriod = await _unitOfWork.Repository<Story>().FindAsync(
+            item => item.Source == StorySource.Ai
+                    && item.CreatedAt >= from
+                    && item.CreatedAt < toExclusive,
+            cancellationToken: cancellationToken);
+
+        var completedSessions = await _unitOfWork.Repository<ReadingSession>().FindAsync(
+            item => item.Status == SessionStatus.Completed
+                    && item.CompletedAt != null
+                    && item.CompletedAt >= from
+                    && item.CompletedAt < toExclusive,
+            cancellationToken: cancellationToken);
+
+        var revenue = await _revenueStatisticsService.GetAsync(from, lastDay, cancellationToken);
+        var accounts = await _userAccountStatisticsService.GetAsync(from, lastDay, cancellationToken);
+        var creators = _creatorStatisticsService == null
+            ? null
+            : await _creatorStatisticsService.GetAdminOverviewAsync(from, lastDay, cancellationToken);
+
+        return new ReportFigures(
+            storiesInPeriod.Count,
+            storiesInPeriod.Count(item => ApprovedOrPastStatuses.Contains(item.Status)),
+            storiesInPeriod.Count(item => item.Status == StoryStatus.Rejected),
+            completedSessions.Count,
+            revenue, accounts, creators);
+    }
+
+    private static void Apply(BusinessReport report, ReportFigures figures)
+    {
+        report.StoriesGenerated = figures.StoriesGenerated;
+        report.StoriesApproved = figures.StoriesApproved;
+        report.StoriesRejected = figures.StoriesRejected;
+        report.ReadingSessionsCompleted = figures.ReadingSessionsCompleted;
+        report.RevenueSnapshotJson = JsonSerializer.Serialize(figures.Revenue, SnapshotJsonOptions);
+        report.AccountSnapshotJson = JsonSerializer.Serialize(figures.Accounts, SnapshotJsonOptions);
+        report.CreatorSnapshotJson = figures.Creators == null
+            ? null
+            : JsonSerializer.Serialize(figures.Creators, SnapshotJsonOptions);
+    }
+
+    /// <summary>
+    /// DTO admin. <paramref name="figures"/> khác null thì dùng số vừa tính (tạm tính, hoặc vừa chốt);
+    /// null thì đọc số đã lưu trên báo cáo.
+    /// </summary>
+    private static AdminBusinessReportDto ToAdminDto(BusinessReport report, ReportFigures? figures, DateTime dataAsOf)
+    {
+        var dto = figures == null ? MapStoredToAdminDto(report) : MapToDto(report, new AdminBusinessReportDto());
+        if (figures != null)
+        {
+            dto.StoriesGenerated = figures.StoriesGenerated;
+            dto.StoriesApproved = figures.StoriesApproved;
+            dto.StoriesRejected = figures.StoriesRejected;
+            dto.ReadingSessionsCompleted = figures.ReadingSessionsCompleted;
+            dto.Revenue = figures.Revenue;
+            dto.Accounts = figures.Accounts;
+            dto.Creators = figures.Creators;
+        }
+
+        dto.IsFinalized = report.FinalizedAt != null;
+        dto.FinalizedAt = report.FinalizedAt;
+        dto.DataAsOf = dataAsOf;
+        return dto;
+    }
+
+    private static AdminBusinessReportDto MapStoredToAdminDto(BusinessReport report)
     {
         var dto = MapToDto(report, new AdminBusinessReportDto());
         dto.Revenue = string.IsNullOrWhiteSpace(report.RevenueSnapshotJson)

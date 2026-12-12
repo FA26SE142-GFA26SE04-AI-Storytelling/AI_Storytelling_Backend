@@ -349,5 +349,52 @@ public class PaymentReconciliationServiceTests
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.ListAsync("Closed", pageIndex: 1, pageSize: 20));
     }
 
+    // ---------- Gói của giao dịch đã bị xoá ----------
+
+    private PaymentTransaction SeedTransactionForMissingPlan() =>
+        _store.Seed(new PaymentTransaction
+        {
+            Id = _nextPaymentId++, PlanId = 77, PayerUserId = ParentId, TransactionCode = "SEPAYRECONMISSING",
+            Amount = 99000, AiCredits = 4, Status = PaymentStatus.Paid, PaidAt = Now.AddHours(-1),
+            ExpiresAt = Now.AddMinutes(-45), CreatedAt = Now.AddHours(-1).AddMinutes(-2)
+        });
+
+    [Fact]
+    public async Task Detect_PaidTransactionWhosePlanNoLongerExists_IsFlagged()
+    {
+        var transaction = SeedTransactionForMissingPlan();
+
+        Assert.Equal(1, await _sut.DetectAsync(Now));
+
+        var only = Assert.Single(Exceptions);
+        Assert.Equal((transaction.Id, ReconciliationStatus.Open), (only.PaymentId, only.Status));
+    }
+
+    [Fact]
+    public async Task Resolve_PlanNoLongerExists_KeepsOpenAndThrowsConflict()
+    {
+        var exception = SeedException(SeedTransactionForMissingPlan());
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.ResolveAsync(AdminId, exception.Id));
+
+        Assert.Equal("Áp lại gói chưa thành công: SubscriptionPlanNotFound", error.Message);
+        Assert.Equal(ReconciliationStatus.Open, exception.Status);
+        Assert.Equal("ApplyPlanThrew: SubscriptionPlanNotFound", exception.Reason);
+        Assert.Empty(_store.Items<UserSubscription>());
+        _auditLogWriter.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Resolve_ExceptionWhosePaymentIsGone_ThrowsNotFound()
+    {
+        var exception = _store.Seed(new PaymentReconciliationException
+        {
+            PaymentId = 4242, Status = ReconciliationStatus.Open, Reason = "NotApplied", CreatedAt = Now
+        });
+
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.ResolveAsync(AdminId, exception.Id));
+        Assert.Equal(ReconciliationStatus.Open, exception.Status);
+    }
+
     private SubscriptionPlan Plan(int id) => _store.Items<SubscriptionPlan>().Single(plan => plan.Id == id);
 }

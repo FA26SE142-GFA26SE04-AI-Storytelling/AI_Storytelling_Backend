@@ -1138,6 +1138,85 @@ public sealed class CreatorPayoutServiceTests
         Assert.Empty(_activity.Invocations);
     }
 
+    // ---------- Nhánh biên / lỗi ----------
+
+    [Fact]
+    public async Task MarkPaid_TransactionCodeLongerThan100_IsBadRequest()
+    {
+        SeedCreator(CreatorA, 655_000);
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000, new string('F', 101))));
+
+        Assert.Equal("Mã giao dịch tối đa 100 ký tự.", error.Message);
+        Assert.Equal(655_000, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task MarkPaid_TransactionCodeOfExactly100_Records()
+    {
+        SeedCreator(CreatorA, 655_000);
+
+        await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000, new string('F', 100)));
+
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task CancelPayout_ReasonLongerThan500_IsBadRequest()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var payout = await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CancelPayoutAsync(AdminId, payout.PayoutId,
+            new CancelCreatorPayoutRequestDto { Reason = new string('x', 501) }));
+
+        Assert.Equal("Lý do huỷ tối đa 500 ký tự.", error.Message);
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task CloseNow_EarningsCalculationFails_RollsBackAndCreditsNothing()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedCreator(CreatorA, 0);
+        _statistics.Setup(s => s.GetPeriodEarningsAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("statistics down"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.CloseNowAsync(AdminId, new DateTime(2026, 11, 26, 3, 0, 0, DateTimeKind.Utc)));
+
+        Assert.Equal("rollback", _store.Calls[^1]);
+        Assert.DoesNotContain("commit", _store.Calls);
+        Assert.Single(_store.Items<CreatorEarningPeriod>());
+        Assert.Equal(0, BalanceOf(CreatorA));
+        _notifications.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task GetOverview_SeveralClosedPeriods_ListsEarningsNewestPeriodFirst()
+    {
+        SeedCreator(CreatorA, 0);
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedPeriod(2, Day(11, 1), Day(11, 26));
+        _store.Seed(new CreatorBalanceEntry
+        {
+            Id = 501, CreatorUserId = CreatorA, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 40_000,
+            ValidReads = 8, EarningPeriodId = 1
+        });
+        _store.Seed(new CreatorBalanceEntry
+        {
+            Id = 502, CreatorUserId = CreatorA, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 70_000,
+            ValidReads = 14, EarningPeriodId = 2
+        });
+
+        var overview = await _sut.GetOverviewAsync(CreatorA);
+
+        Assert.Equal(110_000, overview.BalanceVnd);
+        Assert.Equal([Day(11, 1), Day(10, 1)], overview.Earnings.Select(entry => entry.PeriodStart));
+        Assert.Equal([70_000L, 40_000L], overview.Earnings.Select(entry => entry.AmountVnd));
+    }
+
     [Fact]
     public void Mask_KeepsLastFourDigits()
     {

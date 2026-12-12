@@ -419,6 +419,15 @@ public class TokenQuotaServiceTests
         Assert.Equal(4, result.Remaining);
     }
 
+    [Fact]
+    public async Task GetStatusForChildAsync_SuspendedAdministrator_ThrowsForbidden()
+    {
+        SeedChild();
+        _store.Seed(new UserAccount { Id = 2, Role = UserRole.Administrator, Status = AccountStatus.Suspended });
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => _sut.GetStatusForChildAsync(2, ChildId));
+    }
+
     // ---------- Admin: AdjustAsync (UC-L2-08) ----------
 
     private const int AdminId = 90;
@@ -903,6 +912,24 @@ public class TokenQuotaServiceTests
         // Chạy lại không trả lần nữa.
         Assert.Equal(0, await sut.ReleaseStaleHoldsAsync(Later, MaxHoldAge));
         Assert.Equal(3, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Sweep_FailureWhileReleasingAStory_RollsBackAndRethrows()
+    {
+        SeedChild();
+        SeedLot(CreditSource.Cycle, remaining: 3, expiresAt: DateTime.UtcNow.AddDays(30));
+        var story = SeedStory();
+        await _sut.IncrementUsageAsync(ChildId, story);
+        var (sut, _, notifications) = SweepSut();
+        notifications
+            .Setup(n => n.CreateAsync(It.IsAny<int>(), NotificationType.StoryCreditReleased, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("notification down"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => sut.ReleaseStaleHoldsAsync(Later, MaxHoldAge));
+
+        Assert.Equal("rollback", _store.Calls[^1]);
+        Assert.DoesNotContain("commit", _store.Calls);
     }
 
     [Fact]

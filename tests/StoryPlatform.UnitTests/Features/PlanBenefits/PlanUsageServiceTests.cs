@@ -33,6 +33,18 @@ public sealed class PlanUsageServiceTests
         Assert.Equal(3, await _sut.CountWritingAssistsTodayAsync(OwnerId, Now));
     }
 
+    [Fact]
+    public async Task LibraryUsage_OwnerWithoutChildProfiles_IsZero()
+    {
+        Session(1, 10, Now);
+        const int ownerWithoutChildren = 98; // 99 đã có hồ sơ trẻ trong fixture
+
+        Assert.Equal(0, await _sut.CountLibraryOpensInPeriodAsync(ownerWithoutChildren, WeekStart, WeekStart.AddDays(7)));
+        Assert.Equal(0, await _sut.CountLibraryReadsInPeriodAsync(ownerWithoutChildren, WeekStart, WeekStart.AddDays(7)));
+        Assert.False(await _sut.HasCountedLibraryReadTodayAsync(ownerWithoutChildren, 10, Now));
+        Assert.False(await _sut.HasOpenedLibraryStoryAsync(ownerWithoutChildren, 10));
+    }
+
     [Theory]
     [InlineData(PlanBenefitsDto.OpensRule, 4)]
     [InlineData(PlanBenefitsDto.ReadsRule, 3)]

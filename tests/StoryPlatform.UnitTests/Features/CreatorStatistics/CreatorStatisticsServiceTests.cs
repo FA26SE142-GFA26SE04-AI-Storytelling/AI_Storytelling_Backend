@@ -268,6 +268,17 @@ public class CreatorStatisticsServiceTests
         Assert.Equal(0, await ValidReadsAsync());
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ValidRead_BlankPageViewedPayload_IsIgnored(string payload)
+    {
+        var session = Completed(StoryId, PaidChildId, Morning, viewedPages: [3]);
+        SeedPageViewed(session, payload);
+
+        Assert.Equal(0, await ValidReadsAsync());
+    }
+
     [Fact]
     public async Task Revenue_ExposesValidReadLimits()
     {
@@ -1109,6 +1120,20 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
+    public async Task GetRevenueAsync_TwoClosedPeriodsInRange_AddsBothCreditedAmounts()
+    {
+        var split = PeriodStart.AddDays(14);
+        ClosedPeriod(2, split.AddDays(1), PeriodEnd, 50_000); // seed ngược thứ tự thời gian
+        ClosedPeriod(1, PeriodStart, split, 30_000);
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc));
+
+        var result = await sut.GetRevenueAsync(CreatorId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal((80_000L, 0L, 80_000L), (result.ClosedEarningsVnd, result.UnclosedEstimatedEarningsVnd, result.EstimatedEarningsVnd));
+        Assert.Equal(PeriodEnd, result.ClosedThrough);
+    }
+
+    [Fact]
     public async Task GetRevenueAsync_PeriodPartlyInRange_SplitsByOwnValidReads()
     {
         var boundaryStart = new DateTime(2026, 11, 8, 0, 0, 0, DateTimeKind.Utc);
@@ -1357,6 +1382,19 @@ public class CreatorStatisticsServiceTests
         Assert.True(quota.AiCredits.TotalRemaining > 0);
         Assert.Equal((quota.AiCredits.TotalRemaining, quota.SubmitCredits.TotalRemaining),
             (result.RemainingAiCredits, result.RemainingSubmitCredits));
+    }
+
+    [Fact]
+    public async Task GetPartnerProgressAsync_ForSeveralCreators_ReturnsOneEntryEachMatchingTheContentTab()
+    {
+        var sut = ContentSut();
+        var progress = await sut.GetPartnerProgressAsync([CreatorId, OtherCreatorId], ContentNow);
+
+        Assert.Equal([CreatorId, OtherCreatorId], progress.Keys.Order());
+        Assert.Equal(2m, progress[CreatorId].Criteria.Single(c => c.Key == "published_stories").Current);
+        Assert.All(progress.Values, item => Assert.False(item.IsEligible));
+        Assert.Equal(["published_stories", "completion_rate", "valid_reads", "no_violation_removals"],
+            progress[OtherCreatorId].Criteria.Select(criterion => criterion.Key));
     }
 
     [Fact]

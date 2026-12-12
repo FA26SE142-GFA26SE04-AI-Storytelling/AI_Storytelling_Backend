@@ -1,4 +1,8 @@
 using Moq;
+using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
@@ -547,5 +551,97 @@ public class ChildRewardServiceTests
         var summary = await _sut.GetSummaryAsync(ReadingHarness.Child);
 
         Assert.Null(summary.Badges.Single(b => b.Code == "EXTERNAL_ICON").IconUrl);
+    }
+}
+
+/// <summary>Bé nhận huy hiệu thì báo chủ hồ sơ; phụ huynh xem được huy hiệu của con.</summary>
+public class ChildRewardParentTests
+{
+    private const int OwnerId = 7;
+    private readonly ReadingHarness _h = new();
+    private readonly Mock<INotificationService> _notifications = new();
+    private readonly Mock<INotificationRealtimePublisher> _publisher = new();
+    private readonly Mock<IChildProfileAccessGuard> _guard = new();
+    private readonly ChildRewardService _sut;
+
+    public ChildRewardParentTests()
+    {
+        _h.AddUser(OwnerId);
+        _notifications.Setup(n => n.CreateStoredAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int user, NotificationType type, string? payload, CancellationToken _) =>
+                new NotificationDto { Type = type.ToString(), Payload = payload });
+        _sut = new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System, null, _notifications.Object, _publisher.Object, _guard.Object);
+    }
+
+    [Fact]
+    public async Task EarningABadge_StoresOneNoticeForTheOwner_AndPublishesOnlyAfterCommit()
+    {
+        var outcome = await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: false);
+
+        Assert.Equal(new[] { BadgeCatalog.FirstStory }, outcome.NewBadgeCodes);
+        _notifications.Verify(n => n.CreateStoredAsync(OwnerId, NotificationType.ChildBadgeEarned,
+            It.Is<string?>(p => PayloadIs(p, ReadingHarness.Child, "Bé", BadgeCatalog.FirstStory, "Truyện đầu tiên")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _notifications.Verify(n => n.CreateAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _publisher.Verify(p => p.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await _sut.PublishBadgeNoticesAsync();
+        await _sut.PublishBadgeNoticesAsync();
+
+        _publisher.Verify(p => p.PublishAsync(OwnerId, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private static bool PayloadIs(string? payload, int childId, string nickname, string code, string name)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(payload!);
+        var root = doc.RootElement;
+        return root.GetProperty("childProfileId").GetInt32() == childId
+               && root.GetProperty("nickname").GetString() == nickname
+               && root.GetProperty("badgeCode").GetString() == code
+               && root.GetProperty("badgeName").GetString() == name;
+    }
+
+    [Fact]
+    public async Task NoNewBadge_NoNotice()
+    {
+        await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: false);
+        _notifications.Invocations.Clear();
+
+        var outcome = await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: true);
+
+        Assert.Empty(outcome.NewBadgeCodes);
+        _notifications.Verify(n => n.CreateStoredAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task InactiveOwner_GetsNoNotice_ButBadgeIsStillAwarded()
+    {
+        _h.Users.Single(u => u.Id == OwnerId).Status = AccountStatus.Suspended;
+
+        var outcome = await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: false);
+
+        Assert.Equal(new[] { BadgeCatalog.FirstStory }, outcome.NewBadgeCodes);
+        _notifications.Verify(n => n.CreateStoredAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OwnerSeesEarnedAndNotYetEarnedBadges()
+    {
+        _h.Badges.Add(new Badge { Id = 50, ChildProfileId = ReadingHarness.Child, BadgeCode = BadgeCatalog.FirstStory, EarnedAt = DateTime.UtcNow });
+
+        var badges = await _sut.GetBadgesForOwnerAsync(OwnerId, ReadingHarness.Child);
+
+        _guard.Verify(g => g.EnsureOwnerAsync(ReadingHarness.Child, OwnerId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.True(badges.Single(b => b.Code == BadgeCatalog.FirstStory).Earned);
+        Assert.Contains(badges, b => !b.Earned);
+    }
+
+    [Fact]
+    public async Task NonOwner_IsRejectedByTheGuard()
+    {
+        _guard.Setup(g => g.EnsureOwnerAsync(ReadingHarness.Child, 999, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ForbiddenException("Không có quyền."));
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => _sut.GetBadgesForOwnerAsync(999, ReadingHarness.Child));
     }
 }

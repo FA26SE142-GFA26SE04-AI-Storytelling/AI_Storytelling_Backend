@@ -28,6 +28,28 @@ public sealed class GeminiMediaEvaluatorTests
     }
 
     [Fact]
+    public async Task Anatomy_or_duplicate_defect_is_rejected_even_when_alignment_score_is_high()
+    {
+        string? requestBody = null;
+        var handler = new MockHandler(async (request, ct) =>
+        {
+            requestBody = await request.Content!.ReadAsStringAsync(ct);
+            return JsonResponse("{\"alignmentScore\":0.95,\"containsVisibleText\":false,\"hasVisualDefect\":true,\"reason\":\"Fox has two left hands\"}");
+        });
+        var evaluator = new GeminiMediaAlignmentEvaluator(new HttpClient(handler), Options.Create(new GeminiOptions()),
+            Options.Create(Vertex()), Options.Create(new MediaEvaluationOptions()), NullLogger<GeminiMediaAlignmentEvaluator>.Instance);
+
+        var result = await evaluator.EvaluateAsync(Specification, Illustration);
+
+        Assert.False(result.Passed);
+        Assert.Equal("ILLUSTRATION_VISUAL_DEFECT", result.Reason);
+        using var body = JsonDocument.Parse(requestBody!);
+        var prompt = body.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString();
+        Assert.Contains("hasVisualDefect", prompt);
+        Assert.Contains("two left hands", prompt);
+    }
+
+    [Fact]
     public async Task Missing_text_inspection_cannot_pass_on_score_alone()
     {
         var handler = new MockHandler((_, _) => Task.FromResult(JsonResponse("{\"alignmentScore\":1.0,\"reason\":\"Matches\"}")));

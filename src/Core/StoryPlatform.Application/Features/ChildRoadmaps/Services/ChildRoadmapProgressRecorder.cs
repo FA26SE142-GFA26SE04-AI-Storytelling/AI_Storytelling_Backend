@@ -141,6 +141,7 @@ public class ChildRoadmapProgressRecorder : IChildRoadmapProgressRecorder
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
+            await _rewards.PublishBadgeNoticesAsync(cancellationToken);
         }
         catch
         {

@@ -136,7 +136,7 @@ public sealed class BadgeDefinitionService(
         var storage = media ?? throw new InvalidOperationException("IMediaStorage is not registered.");
         var row = await RowAsync(id, ct);
         if (row.Status != BadgeDefinitionStatus.Draft) throw new ConflictException("Chỉ đổi ảnh được huy hiệu ở trạng thái nháp.");
-        if (content.Length == 0 || content.Length > BadgeIcons.MaxBytes) throw new BadRequestException("Ảnh huy hiệu phải nhỏ hơn 2 MB.");
+        if (content.Length == 0 || content.Length > BadgeIcons.MaxBytes) throw new BadRequestException("Ảnh huy hiệu phải nhỏ hơn 10 MB.");
         var extension = BadgeIcons.ExtensionOf(content)
                         ?? throw new BadRequestException("Ảnh huy hiệu chỉ nhận JPG, PNG hoặc WebP.");
 
@@ -287,7 +287,7 @@ public sealed class BadgeDefinitionService(
 public static class BadgeIcons
 {
     public const string StoragePrefix = "badge-icons/";
-    public const int MaxBytes = 2 * 1024 * 1024;
+    public const int MaxBytes = 10 * 1024 * 1024;
     private static readonly TimeSpan LinkLifetime = TimeSpan.FromHours(12);
 
     public static bool IsStored(string? path) =>

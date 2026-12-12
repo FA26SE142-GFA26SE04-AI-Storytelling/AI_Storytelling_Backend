@@ -1462,6 +1462,9 @@
   "ParentPackageAssetsController.Get#GET {assetId:int}": [
     "User"
   ],
+  "ParentReadingFeedbackController.Badges#GET {childProfileId:int}/badges": [
+    "User"
+  ],
   "ParentReadingFeedbackController.DeleteReadAloudRecording#DELETE {childProfileId:int}/sessions/{sessionId:int}/read-aloud/{recordingId:int}": [
     "User"
   ],

@@ -125,6 +125,7 @@ public class ChildQuizService : IChildQuizService
             }
 
             await _unitOfWork.CommitTransactionAsync(ct);
+            await _rewards.PublishBadgeNoticesAsync(ct);
 
             var runs = QuizRunCalculator.Split(attempts);
             var current = runs.Count == 0 ? new QuizRun(0, 0) : runs[^1];

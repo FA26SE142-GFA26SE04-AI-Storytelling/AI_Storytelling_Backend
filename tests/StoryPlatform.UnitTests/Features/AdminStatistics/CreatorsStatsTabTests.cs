@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 using StoryPlatform.Application.Features.AdminStatistics.DTOs;
 using StoryPlatform.Application.Features.AdminStatistics.Services;
 using StoryPlatform.Application.Features.BusinessReports.Services;
@@ -256,4 +257,32 @@ public class CreatorsStatsTabTests
     {
         Id = _nextSessionId++, StoryId = storyId, ChildProfileId = 10, Status = SessionStatus.Abandoned, StartedAt = startedAt
     });
+
+    [Theory]
+    [InlineData(CreatorSortBy.EstimatedEarnings)]
+    [InlineData(CreatorSortBy.Views)]
+    [InlineData(CreatorSortBy.StoriesCreated)]
+    [InlineData(CreatorSortBy.Favorites)]
+    [InlineData(CreatorSortBy.ValidReads)]
+    public async Task SortBy_EachKey_OrdersDescendingThenByCreatorId(CreatorSortBy sortBy)
+    {
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery
+        {
+            From = From, To = To, SortBy = sortBy, SortDir = SortDirection.Desc, PageSize = 100
+        });
+
+        Func<AdminCreatorStatisticsRowDto, long> key = sortBy switch
+        {
+            CreatorSortBy.EstimatedEarnings => row => row.EstimatedEarningsVnd,
+            CreatorSortBy.Views => row => row.Views,
+            CreatorSortBy.StoriesCreated => row => row.StoriesCreated,
+            CreatorSortBy.Favorites => row => row.Favorites,
+            _ => row => row.ValidReads
+        };
+        var items = result.Creators.Items;
+        Assert.Equal(3, items.Count);
+        Assert.Equal(
+            items.OrderByDescending(key).ThenBy(row => row.CreatorUserId).Select(row => row.CreatorUserId),
+            items.Select(row => row.CreatorUserId));
+    }
 }

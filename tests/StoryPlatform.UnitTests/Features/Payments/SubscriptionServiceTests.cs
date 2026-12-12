@@ -676,4 +676,62 @@ public class SubscriptionServiceTests
 
         _notifications.VerifyNoOtherCalls();
     }
+
+    // ---------- Nhánh biên / lỗi ----------
+
+    [Fact]
+    public async Task ActivateNext_NoRunningCycle_ReturnsFalse()
+    {
+        var scheduled = SeedSubscription(ReadingPlanId, SubscriptionStatus.Scheduled, Now.AddDays(3), Now.AddDays(3).AddMonths(1));
+
+        await _store.BeginTransactionAsync();
+        Assert.False(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+
+        Assert.Equal(SubscriptionStatus.Scheduled, scheduled.Status);
+    }
+
+    [Fact]
+    public async Task Apply_Renewal_WithTwoScheduledCycles_AppendsAfterTheLatest()
+    {
+        var firstEnd = Now.AddDays(5);
+        var secondEnd = firstEnd.AddMonths(1);
+        var thirdEnd = secondEnd.AddMonths(1);
+        SeedSubscription(CreativePlanId, SubscriptionStatus.Active, firstEnd.AddMonths(-1), firstEnd);
+        SeedSubscription(CreativePlanId, SubscriptionStatus.Scheduled, secondEnd, thirdEnd); // seed ngược thứ tự
+        SeedSubscription(CreativePlanId, SubscriptionStatus.Scheduled, firstEnd, secondEnd);
+        var transaction = PaidTransaction(CreativePlanId);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(CreativePlanId), Now);
+
+        var appended = Subscriptions.Single(item => item.PaymentId == transaction.Id);
+        Assert.Equal(
+            (SubscriptionStatus.Scheduled, thirdEnd, thirdEnd.AddMonths(1)),
+            (appended.Status, appended.StartAt, appended.EndAt));
+    }
+
+    [Fact]
+    public async Task Sweep_OneAccountFails_RollsBackItAndStillProcessesTheOthers()
+    {
+        const int OtherUserId = 2;
+        _store.Seed(new UserAccount { Id = OtherUserId, Role = UserRole.User, Status = AccountStatus.Active });
+        var failingStart = Now.AddMinutes(-1);
+        var failing = SeedSubscription(CreativePlanId, SubscriptionStatus.Scheduled, failingStart, failingStart.AddMonths(1));
+        var other = _store.Seed(new UserSubscription
+        {
+            UserId = OtherUserId, PlanId = ReadingPlanId, Status = SubscriptionStatus.Active,
+            StartAt = Now.AddMonths(-1), EndAt = Now.AddMinutes(-1), PaymentId = _nextPaymentId++
+        });
+        var quota = new Mock<ITokenQuotaService>();
+        quota.Setup(service => service.GrantAsync(
+                UserId, It.IsAny<CreditSource>(), It.IsAny<int>(), It.IsAny<DateTime?>(), It.IsAny<int?>(),
+                It.IsAny<CreditType>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated grant failure"));
+
+        var processed = await CreateSut(quota.Object).SweepAsync(Now);
+
+        Assert.Equal(1, processed);
+        Assert.Equal(SubscriptionStatus.Expired, other.Status);
+        Assert.Equal(["begin", $"lock:{UserId}", "rollback", "begin", $"lock:{OtherUserId}", "commit"], _store.Calls);
+        Assert.NotEqual(SubscriptionStatus.Expired, failing.Status);
+    }
 }

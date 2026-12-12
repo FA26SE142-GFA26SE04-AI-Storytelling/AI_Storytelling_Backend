@@ -500,6 +500,18 @@ public class RevenueStatisticsServiceTests
     }
 
     [Fact]
+    public async Task CreatorFund_TwoClosedPeriodsInRange_AddsBothStoredFunds()
+    {
+        // Seed ngược thứ tự thời gian: dịch vụ phải xếp theo ngày bắt đầu kỳ.
+        _store.Seed(new CreatorEarningPeriod { PeriodStart = Utc(2026, 11, 16), PeriodEnd = Utc(2026, 11, 30), CreatorFundVnd = 50_000 });
+        _store.Seed(new CreatorEarningPeriod { PeriodStart = Utc(2026, 11, 1), PeriodEnd = Utc(2026, 11, 15), CreatorFundVnd = 30_000 });
+
+        var result = await _sut.GetAsync(Utc(2026, 11, 1), Utc(2026, 11, 30));
+
+        Assert.Equal(80_000L, result.CreatorFundVnd);
+    }
+
+    [Fact]
     public async Task CreatorFund_MixedRange_AddsCalculatedUnclosedDays()
     {
         var period = _store.Seed(new CreatorEarningPeriod

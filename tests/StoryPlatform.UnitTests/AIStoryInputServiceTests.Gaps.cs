@@ -270,6 +270,52 @@ public sealed partial class AIStoryInputServiceTests
 
     // ---------- AIINPUT-SUBMIT ----------
 
+    /// <summary>Simulates another request with the same idempotency key committing first: this commit fails and the winner row is visible afterwards.</summary>
+    [Fact]
+    public async Task Gap_Submit_ConcurrentWinnerWithDifferentContent_ThrowsConflict()
+    {
+        var store = CreateEligibleUnitOfWork();
+        store.OnCommit = () =>
+        {
+            store.OnCommit = null;
+            store.Repository<StoryGenerationRequest>().DeleteRange(store.Items<StoryGenerationRequest>().ToArray());
+            store.Seed(new StoryGenerationRequest
+            {
+                Id = 900, StoryId = 900, Story = new Story { Id = 900, Scope = StoryScope.Parent }, SubmittedByUserId = 1,
+                IdempotencyKey = "operation-0001", InputFingerprint = "fingerprint-of-other-content", Status = GenerationInputStatus.InputAccepted
+            });
+            throw new InvalidOperationException("unique violation on (SubmittedByUserId, IdempotencyKey)");
+        };
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => ParentService(store).SubmitAsync(1, ValidRequest()));
+
+        Assert.Equal("Idempotency key đã được sử dụng cho một nội dung khác.", error.Message);
+    }
+
+    /// <summary>Simulates another input request for the same creator draft committing first, under a different key.</summary>
+    [Fact]
+    public async Task Gap_Submit_ConcurrentActiveRequestForSameDraft_ThrowsConflict()
+    {
+        var store = CreatorStore();
+        store.Seed(CreatorDraft(50));
+        store.OnCommit = () =>
+        {
+            store.OnCommit = null;
+            store.Repository<StoryGenerationRequest>().DeleteRange(store.Items<StoryGenerationRequest>().ToArray());
+            store.Seed(new StoryGenerationRequest
+            {
+                Id = 901, StoryId = 50, SubmittedByUserId = 13, IdempotencyKey = "creator-other-key",
+                InputFingerprint = "other", Status = GenerationInputStatus.PendingInput
+            });
+            throw new InvalidOperationException("unique violation on the active request of the draft");
+        };
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            CreatorService(store).SubmitAsync(13, CreatorSubmit(new("6-8", 2), existingStoryId: 50)));
+
+        Assert.Equal("Story draft đang có một yêu cầu input hoạt động hoặc đang chờ Generate Outline.", error.Message);
+    }
+
     [Fact]
     public async Task Gap_Submit_SameKeyDifferentContent_ThrowsConflict()
     {

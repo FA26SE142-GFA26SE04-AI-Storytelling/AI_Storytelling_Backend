@@ -428,6 +428,42 @@ public sealed class StoryScopeBoundaryTests
         Assert.True(context.Model.FindEntityType(typeof(Story))!.FindProperty(nameof(Story.ChildProfileId))!.IsNullable);
     }
 
+    [Theory]
+    [InlineData(CreatorTier.Partner, true)]
+    [InlineData(CreatorTier.Standard, false)]
+    public async Task CommunityList_MarksAuthorIsPartnerFromCurrentTier(CreatorTier tier, bool expected)
+    {
+        var story = PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1));
+        story.Author = new UserAccount { Id = 7, FullName = "Tuấn", CreatorTier = tier };
+
+        var result = await Service(PagedStoryRepo(story)).GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto());
+
+        Assert.Equal(expected, Assert.Single(result.Items).AuthorIsPartner);
+    }
+
+    [Fact]
+    public async Task CommunityList_AuthorIsPartnerFollowsRevokedTier()
+    {
+        var author = new UserAccount { Id = 7, FullName = "Tuấn", CreatorTier = CreatorTier.Partner };
+        var story = PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1));
+        story.Author = author;
+        var service = Service(PagedStoryRepo(story));
+        Assert.True(Assert.Single((await service.GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto())).Items).AuthorIsPartner);
+
+        author.CreatorTier = CreatorTier.Standard;
+
+        Assert.False(Assert.Single((await service.GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto())).Items).AuthorIsPartner);
+    }
+
+    [Fact]
+    public async Task CommunityList_WithoutLoadedAuthor_IsNotPartner()
+    {
+        var result = await Service(PagedStoryRepo(PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1))))
+            .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto());
+
+        Assert.False(Assert.Single(result.Items).AuthorIsPartner);
+    }
+
     private static StoryService Service(Mock<IGenericRepository<Story>> repo,
         ReadingSession[]? sessions = null, ReadingProgress[]? progress = null, StoryRating[]? ratings = null,
         IAppCache? cache = null, StoryVersion[]? versions = null, QuizItem[]? quizzes = null, MediaAsset[]? assets = null,

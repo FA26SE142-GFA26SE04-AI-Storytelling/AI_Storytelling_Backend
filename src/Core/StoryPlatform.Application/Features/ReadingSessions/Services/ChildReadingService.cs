@@ -625,6 +625,7 @@ public class ChildReadingService : IChildReadingService
             // The recorder reuses this UOW transaction and may commit it. Queue all completion writes before it.
             var roadmap = await _recorder.RecordSessionCompletedAsync(session.Id, isRetake, ct);
             await _unitOfWork.CommitTransactionAsync(ct);
+            await _rewards.PublishBadgeNoticesAsync(ct);
             await RecordEventActivitySafelyAsync(childProfileId, storyId, session.Id, ct);
             return new ReadingCompletedDto
             {

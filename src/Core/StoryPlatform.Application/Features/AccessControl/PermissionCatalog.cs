@@ -37,7 +37,6 @@ public static class PermissionCatalog
         P(Permissions.Parent.EventParticipate, ParentGroup, "Nộp bài dự thi và ghi nhận nhiệm vụ sự kiện của phụ huynh"),
 
         P(Permissions.Shared.MediaGenerate, SharedGroup, "Sinh tranh, âm thanh và ảnh bìa cho truyện"),
-        P(Permissions.Shared.StoryRatingReport, SharedGroup, "Báo cáo một nhận xét truyện"),
         P(Permissions.Shared.StoryReviewApprove, SharedGroup, "Duyệt hoặc từ chối nội dung truyện AI trước khi đến trẻ"),
         P(Permissions.Shared.StoryPackageConfirm, SharedGroup, "Xác nhận gói truyện"),
         P(Permissions.Shared.CommunityView, SharedGroup, "Đọc thư viện truyện cộng đồng"),
@@ -59,6 +58,7 @@ public static class PermissionCatalog
         Assigned(Permissions.Moderation.RatingModerate, "Duyệt hoặc ẩn nhận xét truyện"),
         P(Permissions.Moderation.CategoryManage, ModerationGroup, "Thêm, sửa, xóa danh mục nội dung"),
         P(Permissions.Moderation.EventManage, ModerationGroup, "Soạn, phát hành và đóng sự kiện; duyệt bài phụ huynh và đề xuất danh sách giải"),
+        P(Permissions.Moderation.BadgeManage, ModerationGroup, "Soạn, sửa, xóa nháp và gửi duyệt huy hiệu cho trẻ"),
         P(Permissions.Moderation.EventOperate, ModerationGroup, "Vận hành sự kiện: xem báo cáo, chấm bài, xử lý khiếu nại, phiếu bầu và trao thưởng"),
         Assigned(Permissions.Review.PublicStory, "Duyệt truyện nhà sáng tạo nộp công khai"),
         Assigned(Permissions.Review.GrayZone, "Duyệt nội dung vùng xám"),
@@ -81,6 +81,7 @@ public static class PermissionCatalog
         P(Permissions.Admin.AuditView, AdminGroup, "Xem nhật ký thao tác"),
         P(Permissions.Admin.PermissionManage, AdminGroup, "Phân quyền cho role nhân viên"),
         P(Permissions.Admin.EventApprove, AdminGroup, "Phê duyệt sự kiện và danh sách giải, phân công Moderator, xóa bản nháp sự kiện"),
+        P(Permissions.Admin.BadgeApprove, AdminGroup, "Duyệt, từ chối và ngừng huy hiệu cho trẻ"),
     ];
 
     public static PermissionDefinition? Find(string code) => All.FirstOrDefault(p => p.Code == code);

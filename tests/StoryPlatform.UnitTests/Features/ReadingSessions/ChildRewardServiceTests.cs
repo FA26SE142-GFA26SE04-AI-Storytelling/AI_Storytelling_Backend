@@ -1,4 +1,9 @@
 using Moq;
+using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
 using StoryPlatform.Domain.Entities;
@@ -33,7 +38,10 @@ public class ChildRewardServiceTests
 
     public ChildRewardServiceTests()
     {
-        _sut = new ChildRewardService(_h.UnitOfWork.Object, _clock);
+        var media = new Mock<IMediaStorage>();
+        media.Setup(m => m.GetSignedUrlAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string path, TimeSpan _, CancellationToken _) => $"https://signed.test/{path}");
+        _sut = new ChildRewardService(_h.UnitOfWork.Object, _clock, media.Object);
     }
 
     private ReadingSession Completed(int storyId = ReadingHarness.Story) =>
@@ -227,7 +235,7 @@ public class ChildRewardServiceTests
 
         Assert.Equal(0, summary.ExpTotal);
         Assert.Equal(0, summary.StreakDays);
-        Assert.Equal(BadgeCatalog.All.Select(b => b.Code), summary.Badges.Select(b => b.Code));
+        Assert.Equal(BadgeCatalog.Defaults.Select(b => b.Code), summary.Badges.Select(b => b.Code));
         Assert.All(summary.Badges, badge =>
         {
             Assert.False(badge.Earned);
@@ -266,7 +274,7 @@ public class ChildRewardServiceTests
         Assert.True(bookworm.Earned);
         Assert.Equal(earnedAt, bookworm.EarnedAt);
         Assert.False(summary.Badges.Single(b => b.Code == BadgeCatalog.FirstStory).Earned);
-        Assert.Equal(BadgeCatalog.All.Count, summary.Badges.Count);
+        Assert.Equal(BadgeCatalog.Defaults.Count, summary.Badges.Count);
     }
     // ---- Sổ tay, lộ trình ----
 
@@ -462,5 +470,178 @@ public class ChildRewardServiceTests
 
         Assert.Equal(10, _h.KnowledgeTrees.Single(t => t.ChildProfileId == ReadingHarness.OtherChild).CurrentTreeExp);
         Assert.Equal(40, Tree().CurrentTreeExp);
+    }
+
+
+    private BadgeDefinition Define(string code, BadgeCriteriaType type, int threshold,
+        BadgeDefinitionStatus status = BadgeDefinitionStatus.Active, int displayOrder = 100)
+    {
+        var row = new BadgeDefinition
+        {
+            Id = _h.BadgeDefinitions.Max(d => d.Id) + 1, Code = code, Name = code, Description = "d",
+            HowToEarn = "h", IconUrl = $"badge-icons/{code}.png", CriteriaType = type,
+            Threshold = threshold, DisplayOrder = displayOrder, Status = status
+        };
+        _h.BadgeDefinitions.Add(row);
+        return row;
+    }
+
+    [Fact]
+    public async Task ApprovedBadge_IsAwardedWhenThresholdReached()
+    {
+        Define("TWO_STORIES", BadgeCriteriaType.StoriesCompleted, 2);
+
+        var first = await _sut.OnStoryCompletedAsync(Completed(storyId: 1), isRetake: false);
+        var second = await _sut.OnStoryCompletedAsync(Completed(storyId: 2), isRetake: false);
+
+        Assert.DoesNotContain("TWO_STORIES", first.NewBadgeCodes);
+        Assert.Contains("TWO_STORIES", second.NewBadgeCodes);
+    }
+
+    [Theory]
+    [InlineData(BadgeDefinitionStatus.Draft)]
+    [InlineData(BadgeDefinitionStatus.PendingApproval)]
+    [InlineData(BadgeDefinitionStatus.Retired)]
+    public async Task NonActiveBadge_IsNeverAwarded(BadgeDefinitionStatus status)
+    {
+        Define("ONE_STORY_X", BadgeCriteriaType.StoriesCompleted, 1, status);
+
+        var outcome = await _sut.OnStoryCompletedAsync(Completed(), isRetake: false);
+
+        Assert.DoesNotContain("ONE_STORY_X", outcome.NewBadgeCodes);
+        Assert.DoesNotContain(_h.Badges, b => b.BadgeCode == "ONE_STORY_X");
+    }
+
+    [Fact]
+    public async Task RetiredDefaultBadge_StopsBeingAwarded()
+    {
+        _h.BadgeDefinitions.Single(d => d.Code == BadgeCatalog.FirstStory).Status = BadgeDefinitionStatus.Retired;
+
+        var outcome = await _sut.OnStoryCompletedAsync(Completed(), isRetake: false);
+
+        Assert.Empty(outcome.NewBadgeCodes);
+    }
+
+    [Fact]
+    public async Task Summary_ShowsActiveAndEarnedRetired_HidesDraftAndUnearnedRetired_InDisplayOrder()
+    {
+        Define("DRAFT_X", BadgeCriteriaType.StreakDays, 2, BadgeDefinitionStatus.Draft, displayOrder: 0);
+        Define("RETIRED_EARNED", BadgeCriteriaType.StreakDays, 30, BadgeDefinitionStatus.Retired, displayOrder: 0);
+        Define("RETIRED_UNEARNED", BadgeCriteriaType.StreakDays, 31, BadgeDefinitionStatus.Retired, displayOrder: 0);
+        _h.Badges.Add(new Badge { Id = 99, ChildProfileId = ReadingHarness.Child, BadgeCode = "RETIRED_EARNED", EarnedAt = DateTime.UtcNow });
+
+        var summary = await _sut.GetSummaryAsync(ReadingHarness.Child);
+
+        var codes = summary.Badges.Select(b => b.Code).ToList();
+        Assert.Equal("RETIRED_EARNED", codes[0]);
+        Assert.Equal(8, codes.Count);
+        Assert.DoesNotContain("DRAFT_X", codes);
+        Assert.DoesNotContain("RETIRED_UNEARNED", codes);
+        var retired = summary.Badges[0];
+        Assert.True(retired.Earned);
+        Assert.Equal("h", retired.HowToEarn);
+        Assert.Equal("https://signed.test/badge-icons/RETIRED_EARNED.png", retired.IconUrl);
+    }
+
+    [Fact]
+    public async Task Summary_NeverShowsIconOutsideMediaStore()
+    {
+        Define("EXTERNAL_ICON", BadgeCriteriaType.StreakDays, 30).IconUrl = "https://evil.test/swap-me.png";
+
+        var summary = await _sut.GetSummaryAsync(ReadingHarness.Child);
+
+        Assert.Null(summary.Badges.Single(b => b.Code == "EXTERNAL_ICON").IconUrl);
+    }
+}
+
+/// <summary>Bé nhận huy hiệu thì báo chủ hồ sơ; phụ huynh xem được huy hiệu của con.</summary>
+public class ChildRewardParentTests
+{
+    private const int OwnerId = 7;
+    private readonly ReadingHarness _h = new();
+    private readonly Mock<INotificationService> _notifications = new();
+    private readonly Mock<INotificationRealtimePublisher> _publisher = new();
+    private readonly Mock<IChildProfileAccessGuard> _guard = new();
+    private readonly ChildRewardService _sut;
+
+    public ChildRewardParentTests()
+    {
+        _h.AddUser(OwnerId);
+        _notifications.Setup(n => n.CreateStoredAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int user, NotificationType type, string? payload, CancellationToken _) =>
+                new NotificationDto { Type = type.ToString(), Payload = payload });
+        _sut = new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System, null, _notifications.Object, _publisher.Object, _guard.Object);
+    }
+
+    [Fact]
+    public async Task EarningABadge_StoresOneNoticeForTheOwner_AndPublishesOnlyAfterCommit()
+    {
+        var outcome = await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: false);
+
+        Assert.Equal(new[] { BadgeCatalog.FirstStory }, outcome.NewBadgeCodes);
+        _notifications.Verify(n => n.CreateStoredAsync(OwnerId, NotificationType.ChildBadgeEarned,
+            It.Is<string?>(p => PayloadIs(p, ReadingHarness.Child, "Bé", BadgeCatalog.FirstStory, "Truyện đầu tiên")),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _notifications.Verify(n => n.CreateAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _publisher.Verify(p => p.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Never);
+
+        await _sut.PublishBadgeNoticesAsync();
+        await _sut.PublishBadgeNoticesAsync();
+
+        _publisher.Verify(p => p.PublishAsync(OwnerId, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private static bool PayloadIs(string? payload, int childId, string nickname, string code, string name)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(payload!);
+        var root = doc.RootElement;
+        return root.GetProperty("childProfileId").GetInt32() == childId
+               && root.GetProperty("nickname").GetString() == nickname
+               && root.GetProperty("badgeCode").GetString() == code
+               && root.GetProperty("badgeName").GetString() == name;
+    }
+
+    [Fact]
+    public async Task NoNewBadge_NoNotice()
+    {
+        await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: false);
+        _notifications.Invocations.Clear();
+
+        var outcome = await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: true);
+
+        Assert.Empty(outcome.NewBadgeCodes);
+        _notifications.Verify(n => n.CreateStoredAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task InactiveOwner_GetsNoNotice_ButBadgeIsStillAwarded()
+    {
+        _h.Users.Single(u => u.Id == OwnerId).Status = AccountStatus.Suspended;
+
+        var outcome = await _sut.OnStoryCompletedAsync(_h.AddSession(SessionStatus.Completed), isRetake: false);
+
+        Assert.Equal(new[] { BadgeCatalog.FirstStory }, outcome.NewBadgeCodes);
+        _notifications.Verify(n => n.CreateStoredAsync(It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OwnerSeesEarnedAndNotYetEarnedBadges()
+    {
+        _h.Badges.Add(new Badge { Id = 50, ChildProfileId = ReadingHarness.Child, BadgeCode = BadgeCatalog.FirstStory, EarnedAt = DateTime.UtcNow });
+
+        var badges = await _sut.GetBadgesForOwnerAsync(OwnerId, ReadingHarness.Child);
+
+        _guard.Verify(g => g.EnsureOwnerAsync(ReadingHarness.Child, OwnerId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.True(badges.Single(b => b.Code == BadgeCatalog.FirstStory).Earned);
+        Assert.Contains(badges, b => !b.Earned);
+    }
+
+    [Fact]
+    public async Task NonOwner_IsRejectedByTheGuard()
+    {
+        _guard.Setup(g => g.EnsureOwnerAsync(ReadingHarness.Child, 999, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new ForbiddenException("Không có quyền."));
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => _sut.GetBadgesForOwnerAsync(999, ReadingHarness.Child));
     }
 }

@@ -26,6 +26,8 @@ public class StoryDto
     public DateTime? PublishedAt { get; set; }
     public int AuthorUserId { get; set; }
     public string? AuthorName { get; set; }
+    /// <summary>Tác giả hiện là nhà sáng tạo đối tác (theo cấp hiện tại, không lưu theo truyện).</summary>
+    public bool AuthorIsPartner { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }

@@ -10,7 +10,6 @@ public static class StoryRatingRules
     public const int MinRating = 1;
     public const int MaxRating = 5;
     public const int MaxCommentLength = 1000;
-    public const int MaxReportNoteLength = 500;
     public const int MaxHiddenReasonLength = 1000;
     public const string ReviewerPrefix = "Phụ huynh";
 

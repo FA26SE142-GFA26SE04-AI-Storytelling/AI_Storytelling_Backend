@@ -1,7 +1,11 @@
 using System.Text.Json;
 using Moq;
 using StoryPlatform.Application.Abstractions.Communication;
+using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Application.Features.AccessControl.Interfaces;
+using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.CreatorPayouts.DTOs;
@@ -361,7 +365,7 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal("FT26321123456", payout.BankTransactionCode);
         Assert.Equal("001100000002", payout.AccountNumber);
         Assert.Contains($"lock:{CreatorA}", _store.Calls);
-        _notifications.Verify(n => n.CreateAsync(CreatorA, NotificationType.CreatorPayoutPaid,
+        _notifications.Verify(n => n.CreateStoredAsync(CreatorA, NotificationType.CreatorPayoutPaid,
             It.Is<string>(json => json.Contains("655000")), It.IsAny<CancellationToken>()), Times.Once);
         _audit.Verify(a => a.LogAsync(AdminId, "CreatorPayoutMarkedPaid", nameof(CreatorBalanceEntry), payout.PayoutId,
             It.IsAny<object>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -546,7 +550,7 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal("Ngân hàng trả lại tiền do sai tên chủ tài khoản", history.CancelReason);
         _audit.Verify(a => a.LogAsync(AdminId, "CreatorPayoutCancelled", nameof(CreatorBalanceEntry), payout.PayoutId,
             It.IsAny<object>(), It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Once);
-        _notifications.Verify(n => n.CreateAsync(CreatorA, NotificationType.CreatorPayoutCancelled,
+        _notifications.Verify(n => n.CreateStoredAsync(CreatorA, NotificationType.CreatorPayoutCancelled,
             It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
 
         // Số dư được cộng lại nên Admin chi lại được.
@@ -763,6 +767,454 @@ public sealed class CreatorPayoutServiceTests
         VerifyEarningsFor(Day(11, 27), Day(12, 3));
         _statistics.Verify(s => s.GetPeriodEarningsAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // ---- Thông báo khi chốt kỳ (spec 2026-12-11-creator-period-close-notification-design.md) ----
+
+    private readonly Mock<INotificationRealtimePublisher> _realtime = new();
+    private readonly Mock<IRealtimeActivityPublisher> _activity = new();
+    private readonly List<(int Recipient, NotificationType Type, JsonElement Payload)> _stored = [];
+
+    /// <summary>26/11/2026 23:00 giờ Việt Nam; tháng 10 đã chốt nên kỳ là 01/11–26/11.</summary>
+    private static readonly DateTime CloseAt = new(2026, 11, 26, 16, 0, 0, DateTimeKind.Utc);
+
+    private CreatorPayoutService WithPublishers(IAccessPolicy? accessPolicy = null)
+    {
+        var nextId = 0;
+        _notifications.Setup(n => n.CreateStoredAsync(
+                It.IsAny<int>(), It.IsAny<NotificationType>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((int recipient, NotificationType type, string? payload, CancellationToken _) =>
+                _stored.Add((recipient, type, JsonDocument.Parse(payload ?? "{}").RootElement.Clone())))
+            .ReturnsAsync(() => new NotificationDto { Id = ++nextId });
+        return new CreatorPayoutService(_store, _statistics.Object, _audit.Object, _notifications.Object,
+            accessPolicy: accessPolicy, notificationPublisher: _realtime.Object, activityPublisher: _activity.Object);
+    }
+
+    private JsonElement StoredFor(int recipient, NotificationType type) =>
+        Assert.Single(_stored, n => n.Recipient == recipient && n.Type == type).Payload;
+
+    private void SeedAdmin(int id, string? fullName = null, AccountStatus status = AccountStatus.Active, DateTime? lockedUntil = null) =>
+        _store.Seed(new UserAccount
+        {
+            Id = id, Username = $"admin_{id}", FullName = fullName ?? string.Empty, Role = UserRole.Administrator,
+            Status = status, LockedUntil = lockedUntil
+        });
+
+    [Fact]
+    public async Task CloseNow_NotifiesOnlyCreditedCreators_WithAmountAndBalance()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0);
+        SeedCreator(CreatorB, 0);
+        SetupEarnings((CreatorA, 28, 69_000), (CreatorB, 1, 0));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited);
+        Assert.DoesNotContain(_stored, n => n.Recipient == CreatorB);
+        Assert.Equal(69_000, payload.GetProperty("amountVnd").GetInt64());
+        Assert.Equal(69_000, payload.GetProperty("balanceVnd").GetInt64());
+        Assert.Equal("2026-11-01", payload.GetProperty("periodStart").GetString());
+        Assert.Equal("2026-11-26", payload.GetProperty("periodEnd").GetString());
+        Assert.True(payload.GetProperty("periodId").GetInt32() > 0);
+    }
+
+    [Fact]
+    public async Task CloseNow_CreatorPayload_BalanceIncludesCarryOver()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 5_000);
+        SetupEarnings((CreatorA, 3, 10_000));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited);
+        Assert.Equal(10_000, payload.GetProperty("amountVnd").GetInt64());
+        Assert.Equal(15_000, payload.GetProperty("balanceVnd").GetInt64());
+    }
+
+    [Theory]
+    [InlineData(false, 0, "MissingPayoutAccount")]
+    [InlineData(true, 100_000, "BelowMinimum")]
+    [InlineData(true, 0, "Due")]
+    public async Task CloseNow_CreatorPayoutStatus(bool withAccount, long minimum, string expected)
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(minimum);
+        SeedCreator(CreatorA, 0, withAccount);
+        SetupEarnings((CreatorA, 28, 69_000));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited);
+        Assert.Equal(expected, payload.GetProperty("payoutStatus").GetString());
+        Assert.Equal(minimum, payload.GetProperty("minimumPayoutVnd").GetInt64());
+    }
+
+    [Fact]
+    public async Task CloseNow_NotifiesOtherActiveAdmins_NotTheActor()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0);
+        SetupEarnings((CreatorA, 28, 69_000));
+        SeedAdmin(6, "Admin Six");
+        SeedAdmin(8, lockedUntil: DateTime.UtcNow.AddDays(1));
+        SeedAdmin(9, status: AccountStatus.Suspended);
+
+        await WithPublishers().CloseNowAsync(6, CloseAt);
+
+        var payload = StoredFor(AdminId, NotificationType.CreatorEarningPeriodClosed);
+        Assert.DoesNotContain(_stored, n => n.Type == NotificationType.CreatorEarningPeriodClosed && n.Recipient is 6 or 8 or 9);
+        Assert.Equal("Admin", payload.GetProperty("closedBy").GetString());
+        Assert.Equal(6, payload.GetProperty("closedByUserId").GetInt32());
+        Assert.Equal("Admin Six", payload.GetProperty("closedByName").GetString());
+        Assert.Equal(1, payload.GetProperty("creditedCreators").GetInt32());
+        Assert.Equal(69_000, payload.GetProperty("distributedVnd").GetInt64());
+        Assert.Equal("2026-11-01", payload.GetProperty("periodStart").GetString());
+        Assert.Equal("2026-11-26", payload.GetProperty("periodEnd").GetString());
+    }
+
+    [Fact]
+    public async Task CloseNow_ActorWithoutFullName_UsesUsername()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetupEarnings();
+        SeedAdmin(6);
+
+        await WithPublishers().CloseNowAsync(6, CloseAt);
+
+        Assert.Equal("admin_6", StoredFor(AdminId, NotificationType.CreatorEarningPeriodClosed)
+            .GetProperty("closedByName").GetString());
+    }
+
+    [Fact]
+    public async Task CloseDue_Worker_NotifiesAllActiveAdmins_ClosedByAuto()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, CreatorPeriodCloseDay = 1, MinimumPayoutVnd = 0 });
+        SeedCreator(CreatorA, 0);
+        SetupEarnings((CreatorA, 28, 69_000));
+
+        Assert.True(await WithPublishers().CloseDuePeriodAsync(new DateTime(2026, 12, 1, 3, 0, 0, DateTimeKind.Utc)));
+
+        var payload = StoredFor(AdminId, NotificationType.CreatorEarningPeriodClosed);
+        Assert.Equal("Auto", payload.GetProperty("closedBy").GetString());
+        Assert.Equal(JsonValueKind.Null, payload.GetProperty("closedByUserId").ValueKind);
+        Assert.Equal(JsonValueKind.Null, payload.GetProperty("closedByName").ValueKind);
+        StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited);
+    }
+
+    [Fact]
+    public async Task CloseNow_NoCreditedCreators_StillNotifiesAdmins()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetupEarnings();
+        SeedAdmin(7);
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(7, NotificationType.CreatorEarningPeriodClosed);
+        Assert.Equal(0, payload.GetProperty("creditedCreators").GetInt32());
+        Assert.DoesNotContain(_stored, n => n.Type == NotificationType.CreatorPeriodEarningCredited);
+    }
+
+    [Fact]
+    public async Task CloseNow_AdminDueCounts_MatchGetDue()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0);
+        SeedCreator(CreatorC, 20_000, withAccount: false);
+        SetupEarnings((CreatorA, 28, 69_000));
+        SeedAdmin(7);
+        var service = WithPublishers();
+
+        await service.CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(7, NotificationType.CreatorEarningPeriodClosed);
+        var due = await service.GetDueAsync();
+        Assert.Equal(due.Count, payload.GetProperty("dueCreators").GetInt32());
+        Assert.Equal(1, payload.GetProperty("dueCreators").GetInt32());
+        Assert.Equal(69_000, payload.GetProperty("dueTotalVnd").GetInt64());
+    }
+
+    [Fact]
+    public async Task CloseNow_PublishesOnlyAfterCommit()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0);
+        SetupEarnings((CreatorA, 28, 69_000));
+        var committedAtPublish = new List<bool>();
+        _realtime.Setup(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .Callback(() => committedAtPublish.Add(_store.Calls.Contains("commit")))
+            .Returns(Task.CompletedTask);
+        _activity.Setup(a => a.PublishToUserAsync(It.IsAny<int>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .Callback(() => committedAtPublish.Add(_store.Calls.Contains("commit")))
+            .Returns(Task.CompletedTask);
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        Assert.NotEmpty(committedAtPublish);
+        Assert.All(committedAtPublish, Assert.True);
+        _realtime.Verify(r => r.PublishAsync(CreatorA, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToUserAsync(CreatorA,
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == "period_closed"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == "period_closed"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "admin_todo" && e.Action == "creator_period_closed"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CloseNow_PublisherThrows_CloseStillSucceeds()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0);
+        SeedAdmin(7);
+        SetupEarnings((CreatorA, 28, 69_000));
+        _realtime.Setup(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+        _activity.Setup(a => a.PublishToUserAsync(It.IsAny<int>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+        _activity.Setup(a => a.PublishToRolesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+
+        var closed = await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        Assert.Equal(1, closed.CreditedCreators);
+        Assert.Equal(69_000, BalanceOf(CreatorA));
+        Assert.Contains("commit", _store.Calls);
+        Assert.DoesNotContain("rollback", _store.Calls);
+        // Cả hai thông báo (Creator + Admin 7) đều được thử đẩy dù lần đầu lỗi.
+        _realtime.Verify(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task CloseNow_Conflict_SendsNothing()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedCreator(CreatorA, 0);
+        SetupEarnings((CreatorA, 10, 50_000));
+        var service = WithPublishers();
+        await service.CloseNowAsync(AdminId, CloseAt);
+        _stored.Clear();
+        _realtime.Invocations.Clear();
+        _activity.Invocations.Clear();
+
+        await Assert.ThrowsAsync<ConflictException>(() => service.CloseNowAsync(AdminId, CloseAt.AddMinutes(30)));
+
+        Assert.Empty(_stored);
+        _realtime.Verify(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(_activity.Invocations);
+    }
+
+    [Fact]
+    public async Task CloseNow_AdminRoleLacksPayoutPermission_NoAdminNotice()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedCreator(CreatorA, 0);
+        SeedAdmin(7);
+        SetupEarnings((CreatorA, 28, 69_000));
+        var policy = new Mock<IAccessPolicy>();
+        policy.Setup(p => p.RoleHoldsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        policy.Setup(p => p.RoleHoldsAsync(RoleCodes.Administrator, Permissions.Admin.CreatorPayoutManage, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await WithPublishers(policy.Object).CloseNowAsync(AdminId, CloseAt);
+
+        Assert.DoesNotContain(_stored, n => n.Type == NotificationType.CreatorEarningPeriodClosed);
+        StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited);
+    }
+
+    [Fact]
+    public async Task CloseNow_WithoutPublishers_StillStoresNotices()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedCreator(CreatorA, 0);
+        SetupEarnings((CreatorA, 28, 69_000));
+
+        await _sut.CloseNowAsync(AdminId, CloseAt);
+
+        _notifications.Verify(n => n.CreateStoredAsync(CreatorA, NotificationType.CreatorPeriodEarningCredited,
+            It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ---- Đã chi / Huỷ chi: lưu trong transaction, đẩy sau commit (spec mục 9) ----
+
+    private void TrackPublishOrder(List<bool> committedAtPublish)
+    {
+        _realtime.Setup(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .Callback(() => committedAtPublish.Add(_store.Calls.Contains("commit")))
+            .Returns(Task.CompletedTask);
+        _activity.Setup(a => a.PublishToUserAsync(It.IsAny<int>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .Callback(() => committedAtPublish.Add(_store.Calls.Contains("commit")))
+            .Returns(Task.CompletedTask);
+    }
+
+    private void VerifyPayoutSignals(string action, int payoutId)
+    {
+        _activity.Verify(a => a.PublishToUserAsync(CreatorA,
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == action && e.EntityId == payoutId),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == action),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "admin_todo" && e.Action == action),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkPaid_PublishesNoticeAndSignalsOnlyAfterCommit()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var committedAtPublish = new List<bool>();
+        TrackPublishOrder(committedAtPublish);
+
+        var payout = await WithPublishers().MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        Assert.NotEmpty(committedAtPublish);
+        Assert.All(committedAtPublish, Assert.True);
+        Assert.Equal(655_000, StoredFor(CreatorA, NotificationType.CreatorPayoutPaid).GetProperty("amountVnd").GetInt64());
+        _realtime.Verify(r => r.PublishAsync(CreatorA, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+        VerifyPayoutSignals("payout_paid", payout.PayoutId);
+    }
+
+    [Fact]
+    public async Task CancelPayout_PublishesNoticeAndSignalsOnlyAfterCommit()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var service = WithPublishers();
+        var payout = await service.MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+        _store.Calls.Clear();
+        _realtime.Invocations.Clear();
+        _activity.Invocations.Clear();
+        var committedAtPublish = new List<bool>();
+        TrackPublishOrder(committedAtPublish);
+
+        await service.CancelPayoutAsync(AdminId, payout.PayoutId, new CancelCreatorPayoutRequestDto { Reason = "Sai tên" });
+
+        Assert.NotEmpty(committedAtPublish);
+        Assert.All(committedAtPublish, Assert.True);
+        StoredFor(CreatorA, NotificationType.CreatorPayoutCancelled);
+        _realtime.Verify(r => r.PublishAsync(CreatorA, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Once);
+        VerifyPayoutSignals("payout_cancelled", payout.PayoutId);
+    }
+
+    [Fact]
+    public async Task MarkPaid_PublisherThrows_PayoutStillRecorded()
+    {
+        SeedCreator(CreatorA, 655_000);
+        _realtime.Setup(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+        _activity.Setup(a => a.PublishToRolesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+
+        var payout = await WithPublishers().MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        Assert.Equal("Paid", payout.Status);
+        Assert.Equal(0, BalanceOf(CreatorA));
+        Assert.DoesNotContain("rollback", _store.Calls);
+    }
+
+    [Fact]
+    public async Task MarkPaid_WrongAmount_StoresAndPublishesNothing()
+    {
+        SeedCreator(CreatorA, 655_000);
+
+        await Assert.ThrowsAsync<ConflictException>(() => WithPublishers().MarkPaidAsync(AdminId, CreatorA, Paid(600_000)));
+
+        Assert.Empty(_stored);
+        _realtime.Verify(r => r.PublishAsync(It.IsAny<int>(), It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(_activity.Invocations);
+    }
+
+    // ---------- Nhánh biên / lỗi ----------
+
+    [Fact]
+    public async Task MarkPaid_TransactionCodeLongerThan100_IsBadRequest()
+    {
+        SeedCreator(CreatorA, 655_000);
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000, new string('F', 101))));
+
+        Assert.Equal("Mã giao dịch tối đa 100 ký tự.", error.Message);
+        Assert.Equal(655_000, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task MarkPaid_TransactionCodeOfExactly100_Records()
+    {
+        SeedCreator(CreatorA, 655_000);
+
+        await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000, new string('F', 100)));
+
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task CancelPayout_ReasonLongerThan500_IsBadRequest()
+    {
+        SeedCreator(CreatorA, 655_000);
+        var payout = await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CancelPayoutAsync(AdminId, payout.PayoutId,
+            new CancelCreatorPayoutRequestDto { Reason = new string('x', 501) }));
+
+        Assert.Equal("Lý do huỷ tối đa 500 ký tự.", error.Message);
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task CloseNow_EarningsCalculationFails_RollsBackAndCreditsNothing()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedCreator(CreatorA, 0);
+        _statistics.Setup(s => s.GetPeriodEarningsAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("statistics down"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.CloseNowAsync(AdminId, new DateTime(2026, 11, 26, 3, 0, 0, DateTimeKind.Utc)));
+
+        Assert.Equal("rollback", _store.Calls[^1]);
+        Assert.DoesNotContain("commit", _store.Calls);
+        Assert.Single(_store.Items<CreatorEarningPeriod>());
+        Assert.Equal(0, BalanceOf(CreatorA));
+        _notifications.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task GetOverview_SeveralClosedPeriods_ListsEarningsNewestPeriodFirst()
+    {
+        SeedCreator(CreatorA, 0);
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SeedPeriod(2, Day(11, 1), Day(11, 26));
+        _store.Seed(new CreatorBalanceEntry
+        {
+            Id = 501, CreatorUserId = CreatorA, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 40_000,
+            ValidReads = 8, EarningPeriodId = 1
+        });
+        _store.Seed(new CreatorBalanceEntry
+        {
+            Id = 502, CreatorUserId = CreatorA, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 70_000,
+            ValidReads = 14, EarningPeriodId = 2
+        });
+
+        var overview = await _sut.GetOverviewAsync(CreatorA);
+
+        Assert.Equal(110_000, overview.BalanceVnd);
+        Assert.Equal([Day(11, 1), Day(10, 1)], overview.Earnings.Select(entry => entry.PeriodStart));
+        Assert.Equal([70_000L, 40_000L], overview.Earnings.Select(entry => entry.AmountVnd));
     }
 
     [Fact]

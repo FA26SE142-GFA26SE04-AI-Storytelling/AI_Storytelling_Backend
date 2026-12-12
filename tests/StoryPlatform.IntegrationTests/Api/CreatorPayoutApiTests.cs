@@ -193,6 +193,27 @@ public sealed class CreatorPayoutApiTests(ApiFactory factory) : IClassFixture<Ap
         }
     }
 
+    [Fact]
+    public async Task CloseNow_StoresPeriodClosedNoticeForOtherAdmins_NotForTheActor()
+    {
+        var actor = await factory.AddUserAsync(UserRole.Administrator);
+        var other = await factory.AddUserAsync(UserRole.Administrator);
+        using var actorClient = factory.ClientFor(actor);
+        using var otherClient = factory.ClientFor(other);
+
+        var closed = await AdminApi.PostDataAsync(actorClient, "/api/v1/admin/creator-payouts/periods/close-now", new { },
+            HttpStatusCode.OK);
+
+        var notice = Assert.Single((await AdminApi.GetDataAsync(otherClient, "/api/v1/Notification")).EnumerateArray(),
+            n => n.GetProperty("type").GetString() == nameof(NotificationType.CreatorEarningPeriodClosed));
+        var payload = JsonDocument.Parse(notice.GetProperty("payload").GetString()!).RootElement;
+        Assert.Equal(closed.GetProperty("id").GetInt32(), payload.GetProperty("periodId").GetInt32());
+        Assert.Equal("Admin", payload.GetProperty("closedBy").GetString());
+        Assert.Equal(actor.Id, payload.GetProperty("closedByUserId").GetInt32());
+        Assert.DoesNotContain((await AdminApi.GetDataAsync(actorClient, "/api/v1/Notification")).EnumerateArray(),
+            n => n.GetProperty("type").GetString() == nameof(NotificationType.CreatorEarningPeriodClosed));
+    }
+
     private Task SeedEarningAsync(int creatorUserId, long amount) =>
         factory.WithDbAsync(async db =>
         {

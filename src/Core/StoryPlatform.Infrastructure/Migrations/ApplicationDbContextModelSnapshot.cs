@@ -4328,11 +4328,28 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AddOnChildProfiles")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AddOnLibraryStories")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AddOnWritingAssistPerDay")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("AiCredits")
                         .HasColumnType("integer");
 
                     b.Property<int>("Amount")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("BenefitsSnapshotted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<bool?>("CanCopyRoadmapTemplates")
+                        .HasColumnType("boolean");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -4344,6 +4361,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<int>("LibraryLimitRule")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("MaxChildProfiles")
                         .HasColumnType("integer");
 
                     b.Property<int?>("NewLibraryStoriesLimit")
@@ -4360,6 +4380,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<string>("QrCodeUrl")
                         .HasColumnType("text");
+
+                    b.Property<int?>("ReadAloudPerMonth")
+                        .HasColumnType("integer");
 
                     b.Property<string>("SepayTransactionId")
                         .HasColumnType("text");
@@ -4379,6 +4402,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("WritingAssistPerDay")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -7118,6 +7144,21 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("AddOnChildProfiles")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("AddOnLibraryStories")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("AddOnWritingAssistPerDay")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<int>("AiCredits")
                         .HasColumnType("integer");
 
@@ -7181,6 +7222,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 1,
+                            AddOnChildProfiles = 0,
+                            AddOnLibraryStories = 0,
+                            AddOnWritingAssistPerDay = 0,
                             AiCredits = 50,
                             Audience = "User",
                             CanCopyRoadmapTemplates = false,
@@ -7197,6 +7241,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 2,
+                            AddOnChildProfiles = 0,
+                            AddOnLibraryStories = 0,
+                            AddOnWritingAssistPerDay = 0,
                             AiCredits = 0,
                             Audience = "User",
                             CanCopyRoadmapTemplates = true,
@@ -7214,6 +7261,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 3,
+                            AddOnChildProfiles = 0,
+                            AddOnLibraryStories = 0,
+                            AddOnWritingAssistPerDay = 0,
                             AiCredits = 4,
                             Audience = "User",
                             CanCopyRoadmapTemplates = true,
@@ -7231,6 +7281,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 4,
+                            AddOnChildProfiles = 0,
+                            AddOnLibraryStories = 0,
+                            AddOnWritingAssistPerDay = 0,
                             AiCredits = 2,
                             Audience = "User",
                             CanCopyRoadmapTemplates = false,
@@ -7247,6 +7300,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 5,
+                            AddOnChildProfiles = 0,
+                            AddOnLibraryStories = 0,
+                            AddOnWritingAssistPerDay = 0,
                             AiCredits = 6,
                             Audience = "Creator",
                             CanCopyRoadmapTemplates = false,
@@ -7496,6 +7552,59 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("user_accounts", (string)null);
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.UserAddOn", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("ChildProfiles")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LibraryStories")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("PaymentId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("StartAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("SubscriptionId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("WritingAssistPerDay")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("SubscriptionId");
+
+                    b.HasIndex("UserId", "ExpiresAt");
+
+                    b.ToTable("user_add_ons", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.UserSubscription", b =>
@@ -9745,6 +9854,32 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("AccessRole");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.UserAddOn", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.PaymentTransaction", "Payment")
+                        .WithMany()
+                        .HasForeignKey("PaymentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.UserSubscription", "Subscription")
+                        .WithMany()
+                        .HasForeignKey("SubscriptionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.UserAccount", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Payment");
+
+                    b.Navigation("Subscription");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.UserSubscription", b =>

@@ -38,4 +38,12 @@ public class PlanBenefitsDto
     /// <summary>Chỉ hiển thị, chưa chặn.</summary>
     public int? ReadAloudPerMonth { get; set; }
     public int WritingAssistPerDay { get; set; }
+
+    // Phần Gói bổ sung còn hiệu lực đã cộng vào các hạn mức trên (để hiển thị "4 + 1 hồ sơ").
+    /// <summary>Số hồ sơ trẻ cộng thêm đã nằm trong MaxChildProfiles.</summary>
+    public int AddOnChildProfiles { get; set; }
+    /// <summary>Số lượt đọc thư viện cộng thêm đã nằm trong WeeklyNewLibraryStories (0 khi hạn mức là không giới hạn).</summary>
+    public int AddOnLibraryStories { get; set; }
+    /// <summary>Số lượt trợ lý viết cộng thêm mỗi ngày đã nằm trong WritingAssistPerDay.</summary>
+    public int AddOnWritingAssistPerDay { get; set; }
 }

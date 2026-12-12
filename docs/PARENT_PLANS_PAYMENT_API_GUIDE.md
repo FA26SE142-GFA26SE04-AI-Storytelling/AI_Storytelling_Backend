@@ -13,7 +13,7 @@ Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
 | 1 | Personal | `Legacy` | 49.000 đ | 50 | Đã xóa mềm cùng các giao dịch của nó; lượt đã cấp vẫn giữ |
 | 2 | Gói Đọc | `Reading` | 49.000 đ / tháng | 0 | Không có lượt AI |
 | 3 | Gói Sáng tạo | `Creative` | 99.000 đ / tháng | 4 | Lượt cấp mỗi chu kỳ, không cộng dồn |
-| 4 | Add-on | `AddOn` | 29.000 đ | 2 | Chỉ mua khi đang có gói; hết hạn cùng chu kỳ |
+| 4 | Add-on | `AddOn` | 29.000 đ | 2 | Chỉ mua khi đang có gói; hết hạn cùng chu kỳ. Từ 12/12/2026 Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
 
 - Tài khoản không có gói còn hiệu lực ở mức **Miễn phí**. Tài khoản phụ huynh có hồ sơ trẻ Active đầu tiên được cấp
   **1 lượt dùng thử**, một lần duy nhất, không hết hạn.
@@ -31,11 +31,25 @@ Trả các gói đang bán (không gồm `Legacy`).
   { "id": 2, "name": "Gói Đọc", "planType": "Reading", "priceVnd": 49000, "aiCredits": 0, "isPurchasable": true, "lockedReason": null },
   { "id": 3, "name": "Gói Sáng tạo", "planType": "Creative", "priceVnd": 99000, "aiCredits": 4, "isPurchasable": true, "lockedReason": null },
   { "id": 4, "name": "Add-on", "planType": "AddOn", "priceVnd": 29000, "aiCredits": 2, "isPurchasable": false,
-    "lockedReason": "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Add-on." }
+    "lockedReason": "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.",
+    "addOnBenefits": { "childProfiles": 1, "libraryStories": 0, "writingAssistPerDay": 0 }, "addOnExpiresAt": null }
 ]
 ```
 
 Thay đổi so với bản cũ: bỏ `quotaAmount`; thêm `planType`, `aiCredits`, `isPurchasable`, `lockedReason`.
+
+Bổ sung 12/12/2026 (chỉ có ở gói `AddOn`, gói khác trả `null`):
+
+| Trường | Ý nghĩa |
+|---|---|
+| `addOnBenefits.childProfiles` | Số hồ sơ trẻ cộng thêm |
+| `addOnBenefits.libraryStories` | Số lượt đọc thư viện cộng thêm vào hạn mức của chu kỳ đang dùng |
+| `addOnBenefits.writingAssistPerDay` | Số lượt trợ lý viết cộng thêm mỗi ngày |
+| `addOnExpiresAt` | Ngày phần cộng thêm hết hạn (UTC) = ngày kết thúc chu kỳ đang dùng. `null` khi chưa mua được |
+
+Lượt AI cộng thêm vẫn là `aiCredits`. Khi chu kỳ đang dùng còn không quá 15 phút (`EndAt <= now + 15 phút`), Gói bổ sung có
+`isPurchasable = false` và `lockedReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung."`
+Mục đích là không để tiền về sau khi chu kỳ đã hết.
 
 ### POST /api/v1/Payment/transactions — role `User`
 
@@ -49,6 +63,11 @@ Body `{ "planId": 3 }`. Trả 201 với `PaymentTransactionDto` (Pending, hết 
 | Mua Gói Đọc / Gói Sáng tạo khi đang có một giao dịch gói Pending còn hạn | 409 |
 | Mua Add-on khi không có gói còn hiệu lực | 409 |
 | Mua Add-on khi đang có một giao dịch Add-on Pending còn hạn | 409 |
+| Mua Add-on khi chu kỳ đang dùng còn không quá 15 phút (bổ sung 12/12/2026) | 409, "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung." |
+
+Từ 12/12/2026, giao dịch chốt quyền lợi của gói lúc tạo: Gói Đọc / Gói Sáng tạo chốt số hồ sơ, quyền sao chép lộ trình mẫu,
+đọc to mỗi tháng và trợ lý viết mỗi ngày (cờ `BenefitsSnapshotted = true`); Gói bổ sung chốt 3 phần cộng thêm. Admin sửa gói
+sau đó không ảnh hưởng giao dịch đã tạo. Giao dịch tạo trước ngày này (`BenefitsSnapshotted = false`) vẫn đọc quyền lợi từ gói.
 
 Giao dịch gói và giao dịch Add-on được tính riêng: có thể cùng lúc có một giao dịch gói và một giao dịch Add-on Pending.
 
@@ -137,6 +156,7 @@ không còn được đọc. Admin cấp / điều chỉnh lượt cho từng t�
 | Các trường hợp khác khi đang có gói | Gia hạn sớm khi còn lượt, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
 | Add-on | Đang có gói | +2 lượt, hết hạn cùng ngày kết thúc chu kỳ |
 | Add-on | Gói vừa hết lúc tiền về | +2 lượt, dùng trong 1 tháng từ lúc Paid |
+| Add-on có phần cộng thêm (từ 12/12/2026) | Bất kỳ | Ngoài lượt AI, tạo một dòng `user_add_ons` với số chốt trên giao dịch, cùng hạn với lượt AI; vòng đời ở mục 10.5. Add-on chỉ có lượt AI không tạo dòng này |
 
 Một giao dịch chỉ được áp một lần: webhook gửi lại hoặc mark-paid sau đó không tạo thêm chu kỳ hay lượt.
 Áp gói lỗi thì giao dịch vẫn Paid và có audit `PaymentCreditFailed`; Admin xử lý ở mục 5.3.
@@ -234,11 +254,12 @@ Worker (mỗi 15 phút) tìm giao dịch `Paid` đã quá 5 phút mà chưa có 
 ### 5.4 Quản lý gói (Luồng 5, 5a)
 
 `GET /api/v1/Payment/admin/plans` — mọi gói, gồm gói tắt bán và gói `Legacy`: `id`, `name`, `planType`, `priceVnd`,
-`aiCredits`, `isActive`.
+`aiCredits`, `isActive`, và từ 12/12/2026 `addOnBenefits` (chỉ gói `AddOn`).
 
 `PUT /api/v1/Payment/admin/plans/{id}` — body `{ "name": "Gói Sáng tạo", "priceVnd": 109000, "aiCredits": 5, "isActive": true }`
 
-- 400 khi: tên rỗng hoặc quá 150 ký tự; `priceVnd <= 0`; `aiCredits < 0`; bật bán gói `Legacy`.
+- 400 khi: tên rỗng hoặc quá 150 ký tự; `priceVnd <= 0`; `aiCredits < 0`; bật bán gói `Legacy`; vi phạm R2–R8 (mục 10.1).
+- 409 khi tên trùng gói khác (R1).
 - Không đổi được loại gói. Tạo gói mới và quyền lợi của gói: xem mục 10.
 - Số tiền, số lượt và hạn mức thư viện chỉ thay đổi với giao dịch tạo sau khi lưu.
 - Gói tắt bán biến mất khỏi `GET Payment/plans` và không mua được nữa. Ghi audit `SubscriptionPlanUpdated`.
@@ -515,11 +536,39 @@ cột `child_profiles.ReadingSlotSelectedAt`). Seed: `37_subscription_plans.sql`
   `weeklyNewLibraryStories` là số lượt đọc thư viện mỗi chu kỳ thanh toán cho giao dịch mới, `null` là không giới hạn.
   Add-on và Gói Creator bỏ qua `benefits`.
 - `submitCredits` chỉ dùng cho `CreatorPack`. Ghi audit `SubscriptionPlanCreated`.
+- Gói `AddOn` nhận `addOnBenefits` (bổ sung 12/12/2026), ví dụ thêm 1 hồ sơ trẻ:
 
-`PUT /api/v1/Payment/admin/plans/{id}` nhận thêm `benefits` (tuỳ chọn, bỏ trống thì giữ nguyên). Giá, số lượt và hạn mức
+```json
+{
+  "name": "Thêm 1 hồ sơ bé", "audience": "User", "planType": "AddOn",
+  "priceVnd": 19000, "aiCredits": 0, "submitCredits": 0, "isActive": true,
+  "addOnBenefits": { "childProfiles": 1, "libraryStories": 0, "writingAssistPerDay": 0 }
+}
+```
+
+  Để `addOnBenefits` là `null` khi tạo Gói bổ sung thì cả 3 số bằng 0 (client cũ chỉ gửi lượt AI vẫn chạy).
+
+Quy tắc kiểm tra khi tạo và sửa gói (bổ sung 12/12/2026). Khi sửa, quy tắc được kiểm trên giá trị **sau khi sửa**:
+
+| # | Quy tắc | Lỗi |
+|---|---|---|
+| R1 | Tên không trùng gói khác, kể cả gói ngừng bán (so sau khi trim, không phân biệt hoa thường; khi sửa bỏ qua chính gói đó) | 409, "Tên gói đã tồn tại." |
+| R2 | `priceVnd` ≤ 100.000.000 | 400, "Giá gói không được vượt quá 100.000.000đ." |
+| R3 | `aiCredits` và `submitCredits` ≤ 100.000 | 400, "Số lượt không được vượt quá 100.000." |
+| R4 | Gói chu kỳ: `maxChildProfiles` 1–20; `weeklyNewLibraryStories` và `readAloudPerMonth` (nếu có) ≤ 10.000; `writingAssistPerDay` ≤ 1.000 | 400, "Quyền lợi vượt giới hạn cho phép." |
+| R5 | `AddOn`: mỗi số cộng thêm ≥ 0; `childProfiles` ≤ 10; `libraryStories` ≤ 10.000; `writingAssistPerDay` ≤ 1.000 | 400, "Số lần trong quyền lợi không được âm." hoặc "Quyền lợi cộng thêm vượt giới hạn cho phép." |
+| R6 | `AddOn`: `aiCredits` + 3 số cộng thêm > 0 | 400, "Gói bổ sung phải cộng thêm ít nhất một quyền lợi." |
+| R7 | `CreatorPack`: `aiCredits + submitCredits` > 0 | 400, "Gói nhà sáng tạo phải có lượt AI hoặc lượt gửi duyệt." |
+| R8 | `addOnBenefits` gửi với gói không phải `AddOn`, hoặc `submitCredits > 0` với gói không phải `CreatorPack` | 400, "{tên loại gói} không có trường AddOnBenefits." / "... không có trường SubmitCredits." |
+
+`benefits` gửi kèm Gói bổ sung hoặc Gói Creator vẫn bị bỏ qua, không báo lỗi. Khi sửa, `submitCredits` chỉ được ghi với
+`CreatorPack`; gửi `0` hoặc bỏ trống với gói khác thì bỏ qua.
+
+`PUT /api/v1/Payment/admin/plans/{id}` nhận thêm `benefits` và `addOnBenefits` (tuỳ chọn, bỏ trống thì giữ nguyên). Giá, số lượt và hạn mức
 thư viện được chốt trên giao dịch cùng quy tắc tính. Thay đổi hạn mức chỉ áp dụng cho giao dịch tạo sau khi lưu.
 Chu kỳ đang dùng và chu kỳ đã trả trước giữ hạn mức và quy tắc đã chốt. Giao dịch cũ chưa chốt hạn mức được dùng không giới hạn.
-Các quyền lợi khác lấy trực tiếp từ cấu hình gói.
+Từ 12/12/2026 các quyền lợi khác (số hồ sơ, sao chép lộ trình mẫu, đọc to, trợ lý viết) cũng được chốt trên giao dịch
+(mục 2, `POST /Payment/transactions`). Chỉ giao dịch tạo trước ngày này mới lấy các quyền lợi đó trực tiếp từ cấu hình gói.
 
 `GET /Payment/plans` và `GET /Payment/admin/plans` trả thêm `benefits` cho gói `Reading` / `Creative` (null với gói khác).
 
@@ -575,6 +624,7 @@ Ngưỡng 0 giữ đúng hành vi cũ. Ngưỡng chỉ ảnh hưởng hạng Cre
 ### 10.3 Chặn theo quyền lợi
 
 Quyền lợi hiệu lực = gói `Reading` / `Creative` có chu kỳ `Active` còn hạn; không có thì là mức Miễn phí.
+Từ 12/12/2026 cộng thêm phần của các Gói bổ sung còn hiệu lực (mục 10.5) trước khi áp mức nâng riêng của Admin.
 
 | Việc | Điều kiện chặn | Lỗi |
 |---|---|---|
@@ -623,6 +673,33 @@ không bị xoá, không đổi trạng thái; gia hạn gói thì đọc lại 
 - `PUT /api/v1/ChildProfile/reading-slots` với `{ "childProfileIds": [12] }`: chọn 1 đến `slots` hồ sơ Active của chính
   tài khoản (sai → 400). Đổi tối đa **1 lần mỗi tuần**: lần thứ hai trong tuần → 409 kèm ngày được đổi tiếp. Trẻ của hồ sơ
   chuyển sang chỉ xem bị đăng xuất. Ghi audit `ReadingSlotsChanged`.
+
+### 10.5 Gói bổ sung có quyền lợi (bổ sung 12/12/2026)
+
+Cần migration `AddPlanAddOnBenefits`: 3 cột `AddOn*` trên `subscription_plans` (mặc định 0), các cột chốt quyền lợi trên
+`payment_transactions` (`BenefitsSnapshotted` và 7 cột nullable), bảng mới `user_add_ons`. Seed: `39_payment_transactions.sql`
+(giao dịch 9: phụ huynh 2 mua Gói bổ sung +1 hồ sơ, Paid), `101_user_add_ons.sql`. Không backfill: Add-on bán trước đây
+chỉ có lượt AI, vẫn nằm trong `credit_lots`.
+
+Mỗi Gói bổ sung đã Paid có ít nhất một phần cộng thêm lớn hơn 0 tạo **một** dòng `user_add_ons` (unique theo giao dịch,
+áp lại không tạo thêm). Dòng này còn hiệu lực khi `StartAt <= now < ExpiresAt`.
+
+| Sự kiện | Phần cộng thêm |
+|---|---|
+| Chu kỳ hết hạn bình thường | `ExpiresAt` = ngày kết thúc chu kỳ nên tự hết, không cần job |
+| Nâng Gói Đọc → Gói Sáng tạo | Giống lượt AI: chuyển sang chu kỳ mới, hết cùng chu kỳ mới |
+| Gia hạn sớm, hạ gói (xếp lịch) | Không đổi, hết cùng chu kỳ đang dùng |
+| Kích hoạt sớm vì hết lượt đọc thư viện (mục 4.1) | Giữ hạn cũ. Hồ sơ và trợ lý viết cộng thêm vẫn dùng đến hạn; lượt đọc thư viện cộng thêm **không** mang sang chu kỳ mới |
+| Lúc áp không còn chu kỳ (ví dụ Admin đánh dấu đã trả muộn) | Hiệu lực 1 tháng từ lúc trả; hồ sơ và trợ lý viết cộng vào mức Miễn phí; lượt đọc thư viện cộng thêm không áp dụng |
+
+Cách cộng vào quyền lợi (Creator không được cộng):
+
+- `maxChildProfiles` và `writingAssistPerDay` cộng tổng các dòng còn hiệu lực.
+- Lượt đọc thư viện chỉ cộng các dòng gắn với chu kỳ đang dùng. Hạn mức gốc là `null` (không giới hạn) thì vẫn `null`.
+  Chu kỳ kế tiếp chỉ kích hoạt sớm khi đã dùng hết cả phần mua thêm.
+- Mức nâng riêng của Admin (`WeeklyNewLibraryStoriesOverride`) áp sau cùng như trước.
+
+Khi phần cộng thêm hết hạn, hồ sơ dư chuyển sang chỉ xem theo mục 10.4, không bị xoá. Không có endpoint mới.
 
 ## 11. Admin quản lý tài khoản phụ huynh
 

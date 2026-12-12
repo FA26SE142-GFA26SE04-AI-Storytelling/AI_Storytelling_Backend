@@ -41,25 +41,30 @@ public class PlanBenefitService(IUnitOfWork unitOfWork, IPlanSettingsProvider se
         if (cycle?.Plan is { } plan)
         {
             var payment = await unitOfWork.Repository<PaymentTransaction>().GetByIdAsync(cycle.PaymentId, cancellationToken);
+            // Giao dịch mới chốt quyền lợi lúc mua; giao dịch cũ (chưa chốt) đọc từ gói như trước.
+            var snapshot = payment is { BenefitsSnapshotted: true };
             benefits = new PlanBenefitsDto
             {
                 Tier = plan.Name,
                 PlanId = plan.Id,
-                MaxChildProfiles = plan.MaxChildProfiles,
+                MaxChildProfiles = snapshot ? payment!.MaxChildProfiles ?? plan.MaxChildProfiles : plan.MaxChildProfiles,
                 WeeklyNewLibraryStories = payment?.NewLibraryStoriesLimit,
                 LibraryLimitRule = PlanBenefitsDto.GetLibraryLimitRuleName(payment?.LibraryLimitRule),
                 NewLibraryStoriesPeriod = PlanBenefitsDto.CyclePeriod,
                 NewLibraryStoriesPeriodStart = cycle.StartAt,
                 NewLibraryStoriesResetsAt = cycle.EndAt,
-                CanCopyRoadmapTemplates = plan.CanCopyRoadmapTemplates,
-                ReadAloudPerMonth = plan.ReadAloudPerMonth,
-                WritingAssistPerDay = plan.WritingAssistPerDay
+                CanCopyRoadmapTemplates = snapshot ? payment!.CanCopyRoadmapTemplates ?? plan.CanCopyRoadmapTemplates : plan.CanCopyRoadmapTemplates,
+                // Đã chốt thì null nghĩa là không giới hạn, không quay về đọc từ gói.
+                ReadAloudPerMonth = snapshot ? payment!.ReadAloudPerMonth : plan.ReadAloudPerMonth,
+                WritingAssistPerDay = snapshot ? payment!.WritingAssistPerDay ?? plan.WritingAssistPerDay : plan.WritingAssistPerDay
             };
         }
         else
         {
             benefits = FreeBenefits(settings, now);
         }
+
+        await AddActiveAddOnsAsync(benefits, userId, cycle?.Plan != null ? cycle.Id : null, now, cancellationToken);
 
         if (user is { Role: UserRole.User, WeeklyNewLibraryStoriesOverride: >= 0 }
             && benefits.WeeklyNewLibraryStories.HasValue)
@@ -69,6 +74,33 @@ public class PlanBenefitService(IUnitOfWork unitOfWork, IPlanSettingsProvider se
         }
 
         return benefits;
+    }
+
+    /// <summary>
+    /// Cộng phần Gói bổ sung còn hiệu lực (StartAt &lt;= now &lt; ExpiresAt). Lượt đọc cộng thêm chỉ tính cho chu kỳ mà
+    /// Add-on gắn vào và chỉ khi hạn mức đang có giới hạn.
+    /// </summary>
+    private async Task AddActiveAddOnsAsync(
+        PlanBenefitsDto benefits, int userId, int? cycleId, DateTime now, CancellationToken cancellationToken)
+    {
+        var addOns = await unitOfWork.Repository<UserAddOn>().FindAsync(
+            item => item.UserId == userId && item.StartAt <= now && item.ExpiresAt > now,
+            cancellationToken: cancellationToken);
+        if (addOns.Count == 0)
+        {
+            return;
+        }
+
+        benefits.AddOnChildProfiles = addOns.Sum(item => item.ChildProfiles);
+        benefits.AddOnWritingAssistPerDay = addOns.Sum(item => item.WritingAssistPerDay);
+        benefits.MaxChildProfiles += benefits.AddOnChildProfiles;
+        benefits.WritingAssistPerDay += benefits.AddOnWritingAssistPerDay;
+
+        if (cycleId.HasValue && benefits.WeeklyNewLibraryStories is int limit)
+        {
+            benefits.AddOnLibraryStories = addOns.Where(item => item.SubscriptionId == cycleId).Sum(item => item.LibraryStories);
+            benefits.WeeklyNewLibraryStories = limit + benefits.AddOnLibraryStories;
+        }
     }
 
     private static PlanBenefitsDto FreeBenefits(PlanSettings settings, DateTime now) => new()

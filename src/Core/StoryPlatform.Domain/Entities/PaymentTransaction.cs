@@ -21,6 +21,20 @@ public class PaymentTransaction : BaseEntity
     /// <summary>Hạn mức truyện thư viện mới mỗi chu kỳ, chốt từ SubscriptionPlan.WeeklyNewLibraryStories lúc tạo giao dịch; null là không giới hạn.</summary>
     public int? NewLibraryStoriesLimit { get; set; }
     public LibraryLimitRule LibraryLimitRule { get; set; } = LibraryLimitRule.NewStories;
+
+    // Quyền lợi gói chu kỳ (Reading/Creative) chốt lúc tạo giao dịch; chỉ đọc khi BenefitsSnapshotted = true.
+    /// <summary>True khi các cột quyền lợi gói chu kỳ đã được chốt; false với giao dịch cũ thì đọc từ gói.</summary>
+    public bool BenefitsSnapshotted { get; set; }
+    public int? MaxChildProfiles { get; set; }
+    public bool? CanCopyRoadmapTemplates { get; set; }
+    /// <summary>Null khi đã chốt nghĩa là không giới hạn.</summary>
+    public int? ReadAloudPerMonth { get; set; }
+    public int? WritingAssistPerDay { get; set; }
+
+    // Phần cộng thêm của Gói bổ sung chốt lúc tạo giao dịch; null với gói khác hoặc giao dịch cũ (coi như 0).
+    public int? AddOnChildProfiles { get; set; }
+    public int? AddOnLibraryStories { get; set; }
+    public int? AddOnWritingAssistPerDay { get; set; }
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
     public string? SepayTransactionId { get; set; }
     public string? QrCodeUrl { get; set; }

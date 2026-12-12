@@ -1083,4 +1083,432 @@ public class PaymentServiceTests
         Assert.Equal(4, plans.Single(plan => plan.Id == ReadingPlanId).Benefits!.MaxChildProfiles);
         Assert.Null(plans.Single(plan => plan.Id == AddOnPlanId).Benefits);
     }
+
+    // ---------- Gói bổ sung có quyền lợi, quy tắc R1–R8 (spec 2026-12-12-plan-addon-benefits) ----------
+
+    private static CreateSubscriptionPlanRequestDto NewAddOn(
+        int credits = 0, AddOnBenefitsDto? addOn = null, string name = "Thêm hồ sơ") => new()
+    {
+        Name = name, Audience = "User", PlanType = "AddOn", PriceVnd = 19000, AiCredits = credits,
+        IsActive = true, AddOnBenefits = addOn
+    };
+
+    private static UpdateSubscriptionPlanRequestDto AddOnUpdate(int credits = 2, AddOnBenefitsDto? addOn = null, int? submit = null) => new()
+    {
+        Name = "Add-on", PriceVnd = 29000, AiCredits = credits, IsActive = true, AddOnBenefits = addOn, SubmitCredits = submit
+    };
+
+    [Fact]
+    public async Task CreatePlan_AddOnChildOnly_Succeeds()
+    {
+        var result = await _sut.CreatePlanAsync(AdminId, NewAddOn(addOn: new AddOnBenefitsDto { ChildProfiles = 1 }));
+
+        var plan = Plan(result.Id);
+        Assert.Equal((1, 0, 0, 0), (plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay, plan.AiCredits));
+        Assert.Equal(1, result.AddOnBenefits!.ChildProfiles);
+        Assert.Null(result.Benefits);
+    }
+
+    [Fact]
+    public async Task CreatePlan_AddOnAllZero_Throws()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.CreatePlanAsync(AdminId, NewAddOn(addOn: new AddOnBenefitsDto())));
+
+        Assert.Equal("Gói bổ sung phải cộng thêm ít nhất một quyền lợi.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreatePlan_AddOnWithoutAddOnBenefits_TreatsAsZero()
+    {
+        var result = await _sut.CreatePlanAsync(AdminId, NewAddOn(credits: 2));
+
+        var plan = Plan(result.Id);
+        Assert.Equal((2, 0, 0, 0), (plan.AiCredits, plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay));
+    }
+
+    [Fact]
+    public async Task CreatePlan_CreatorPackNoCredits_Throws()
+    {
+        var request = NewPlan(audience: "Creator", type: "CreatorPack", price: 149000, credits: 0);
+        request.SubmitCredits = 0;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
+
+        Assert.Equal("Gói nhà sáng tạo phải có lượt AI hoặc lượt gửi duyệt.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreatePlan_DuplicateName_Throws()
+    {
+        var count = _store.Items<SubscriptionPlan>().Count;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.CreatePlanAsync(AdminId, NewPlan(name: "  gói đọc ")));
+
+        Assert.Equal("Tên gói đã tồn tại.", error.Message);
+        Assert.Equal(count, _store.Items<SubscriptionPlan>().Count);
+    }
+
+    [Fact]
+    public async Task CreatePlan_DuplicateNameOfInactivePlan_Throws()
+    {
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.CreatePlanAsync(AdminId, NewPlan(name: "PERSONAL")));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_KeepsOwnName_Succeeds()
+    {
+        var result = await _sut.UpdatePlanAsync(AdminId, ReadingPlanId, new UpdateSubscriptionPlanRequestDto
+        {
+            Name = " GÓI ĐỌC ", PriceVnd = 49000, AiCredits = 0, IsActive = true
+        });
+
+        Assert.Equal("GÓI ĐỌC", result.Name);
+    }
+
+    [Fact]
+    public async Task UpdatePlan_RenameToOtherPlanName_Throws()
+    {
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.UpdatePlanAsync(AdminId, ReadingPlanId, new UpdateSubscriptionPlanRequestDto
+        {
+            Name = "gói sáng tạo", PriceVnd = 49000, AiCredits = 0, IsActive = true
+        }));
+
+        Assert.Equal("Gói Đọc", Plan(ReadingPlanId).Name);
+    }
+
+    [Fact]
+    public async Task CreatePlan_ReadingWithAddOnBenefits_Throws()
+    {
+        var request = NewPlan();
+        request.AddOnBenefits = new AddOnBenefitsDto { ChildProfiles = 1 };
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
+
+        Assert.Equal("Gói Đọc không có trường AddOnBenefits.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreatePlan_ReadingWithSubmitCredits_Throws()
+    {
+        var request = NewPlan();
+        request.SubmitCredits = 5;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
+
+        Assert.Equal("Gói Đọc không có trường SubmitCredits.", error.Message);
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnWithSubmitCredits_ThrowsAndPlanUnchanged()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 5, submit: 5)));
+
+        Assert.Equal("Gói bổ sung không có trường SubmitCredits.", error.Message);
+        Assert.Equal((2, 0), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).SubmitCredits));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnWithZeroSubmitCredits_IsIgnored()
+    {
+        await _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 3, submit: 0));
+
+        Assert.Equal((3, 0), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).SubmitCredits));
+    }
+
+    public static TheoryData<CreateSubscriptionPlanRequestDto> OverCapPlans => new()
+    {
+        NewPlan(price: 100_000_001),
+        NewPlan(credits: 100_001),
+        NewPlan(benefits: new PlanBenefitsInputDto { MaxChildProfiles = 21, WritingAssistPerDay = 5 }),
+        NewPlan(benefits: new PlanBenefitsInputDto { MaxChildProfiles = 2, WritingAssistPerDay = 1_001 }),
+        NewPlan(benefits: new PlanBenefitsInputDto { MaxChildProfiles = 2, WeeklyNewLibraryStories = 10_001 }),
+        NewPlan(benefits: new PlanBenefitsInputDto { MaxChildProfiles = 2, ReadAloudPerMonth = 10_001 }),
+        NewAddOn(addOn: new AddOnBenefitsDto { ChildProfiles = 11 }),
+        NewAddOn(addOn: new AddOnBenefitsDto { LibraryStories = 10_001 }),
+        NewAddOn(addOn: new AddOnBenefitsDto { WritingAssistPerDay = 1_001 }),
+        NewAddOn(credits: 1, addOn: new AddOnBenefitsDto { ChildProfiles = -1 })
+    };
+
+    [Theory]
+    [MemberData(nameof(OverCapPlans))]
+    public async Task CreatePlan_OverCaps_Throws(CreateSubscriptionPlanRequestDto request)
+    {
+        var count = _store.Items<SubscriptionPlan>().Count;
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
+
+        Assert.Equal(count, _store.Items<SubscriptionPlan>().Count);
+    }
+
+    [Fact]
+    public async Task CreatePlan_AtCaps_Succeeds()
+    {
+        var reading = await _sut.CreatePlanAsync(AdminId, NewPlan(price: 100_000_000, credits: 100_000,
+            benefits: new PlanBenefitsInputDto { MaxChildProfiles = 20, WeeklyNewLibraryStories = 10_000, ReadAloudPerMonth = 10_000, WritingAssistPerDay = 1_000 }));
+        var addOn = await _sut.CreatePlanAsync(AdminId, NewAddOn(addOn: new AddOnBenefitsDto
+        {
+            ChildProfiles = 10, LibraryStories = 10_000, WritingAssistPerDay = 1_000
+        }));
+
+        Assert.Equal((20, 10), (Plan(reading.Id).MaxChildProfiles, Plan(addOn.Id).AddOnChildProfiles));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_CreatorPackSubmitOver100k_Throws()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId,
+            new UpdateSubscriptionPlanRequestDto { Name = "Gói nhà sáng tạo", PriceVnd = 99000, AiCredits = 6, IsActive = true, SubmitCredits = 100_001 }));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_CreatorPackToNoCredits_Throws()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId,
+            new UpdateSubscriptionPlanRequestDto { Name = "Gói nhà sáng tạo", PriceVnd = 99000, AiCredits = 0, IsActive = true, SubmitCredits = 0 }));
+
+        Assert.Equal((6, 20), (Plan(CreatorPackPlanId).AiCredits, Plan(CreatorPackPlanId).SubmitCredits));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnAiToZeroWithNoExtras_Throws()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 0)));
+
+        Assert.Equal(2, Plan(AddOnPlanId).AiCredits);
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnAiToZeroWithExistingExtras_Succeeds()
+    {
+        Plan(AddOnPlanId).AddOnChildProfiles = 1;
+
+        await _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 0));
+
+        Assert.Equal((0, 1), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).AddOnChildProfiles));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnBenefits_UpdatesColumns()
+    {
+        var result = await _sut.UpdatePlanAsync(AdminId, AddOnPlanId,
+            AddOnUpdate(addOn: new AddOnBenefitsDto { ChildProfiles = 2, LibraryStories = 20, WritingAssistPerDay = 5 }));
+
+        var plan = Plan(AddOnPlanId);
+        Assert.Equal((2, 20, 5), (plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay));
+        Assert.Equal((2, 20, 5), (result.AddOnBenefits!.ChildProfiles, result.AddOnBenefits.LibraryStories, result.AddOnBenefits.WritingAssistPerDay));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnBenefitsNull_KeepsExisting()
+    {
+        Plan(AddOnPlanId).AddOnChildProfiles = 1;
+        Plan(AddOnPlanId).AddOnLibraryStories = 10;
+
+        await _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 4));
+
+        Assert.Equal((4, 1, 10), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).AddOnChildProfiles, Plan(AddOnPlanId).AddOnLibraryStories));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AddOnInvalidBenefits_ChangesNothing()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, AddOnPlanId,
+            AddOnUpdate(credits: 7, addOn: new AddOnBenefitsDto { ChildProfiles = 11 })));
+
+        Assert.Equal((2, 0, "Add-on"), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).AddOnChildProfiles, Plan(AddOnPlanId).Name));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_ReadingWithAddOnBenefits_Throws()
+    {
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, ReadingPlanId, new UpdateSubscriptionPlanRequestDto
+        {
+            Name = "Gói Đọc", PriceVnd = 49000, AiCredits = 0, IsActive = true, AddOnBenefits = new AddOnBenefitsDto { ChildProfiles = 1 }
+        }));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AuditIncludesAddOnColumns()
+    {
+        object? after = null;
+        _auditLogWriter.Setup(writer => writer.LogAsync(AdminId, "SubscriptionPlanUpdated", nameof(SubscriptionPlan), AddOnPlanId,
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback<int?, string, string, int, object?, object?, CancellationToken>((_, _, _, _, _, a, _) => after = a)
+            .Returns(Task.CompletedTask);
+
+        await _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(addOn: new AddOnBenefitsDto { ChildProfiles = 1 }));
+
+        var json = System.Text.Json.JsonSerializer.Serialize(after);
+        Assert.Contains("\"AddOnChildProfiles\":1", json);
+        Assert.Contains("AddOnLibraryStories", json);
+        Assert.Contains("AddOnWritingAssistPerDay", json);
+    }
+
+    [Fact]
+    public async Task ListAllPlans_AddOnBenefitsOnlyForAddOn()
+    {
+        Plan(AddOnPlanId).AddOnChildProfiles = 1;
+
+        var plans = await _sut.ListAllPlansAsync();
+
+        Assert.Equal(1, plans.Single(plan => plan.Id == AddOnPlanId).AddOnBenefits!.ChildProfiles);
+        Assert.All(plans.Where(plan => plan.Id != AddOnPlanId), plan => Assert.Null(plan.AddOnBenefits));
+    }
+
+    // ---------- Task 3: chốt quyền lợi trên giao dịch, khóa Add-on sát hạn ----------
+
+    private const string AddOnCycleEndingReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung.";
+
+    private DateTime HasActivePlanEndingIn(TimeSpan remaining, int userId = ParentId)
+    {
+        var endAt = DateTime.UtcNow.Add(remaining);
+        _subscriptionService
+            .Setup(service => service.GetActiveAsync(userId, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UserSubscription
+            {
+                UserId = userId, PlanId = ReadingPlanId, Status = SubscriptionStatus.Active,
+                StartAt = endAt.AddMonths(-1), EndAt = endAt
+            });
+        return endAt;
+    }
+
+    private PaymentTransaction Stored(int id) => _store.Items<PaymentTransaction>().Single(item => item.Id == id);
+
+    private void GiveReadingBenefits(int? readAloud = 30)
+    {
+        var plan = Plan(ReadingPlanId);
+        plan.MaxChildProfiles = 4;
+        plan.CanCopyRoadmapTemplates = true;
+        plan.ReadAloudPerMonth = readAloud;
+        plan.WritingAssistPerDay = 5;
+        plan.WeeklyNewLibraryStories = 60;
+    }
+
+    [Fact]
+    public async Task CreateTransaction_Reading_SnapshotsBenefits()
+    {
+        GiveReadingBenefits();
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = ReadingPlanId });
+
+        var stored = Stored(result.Id);
+        Assert.True(stored.BenefitsSnapshotted);
+        Assert.Equal(((int?)4, (bool?)true, (int?)30, (int?)5, (int?)60),
+            (stored.MaxChildProfiles, stored.CanCopyRoadmapTemplates, stored.ReadAloudPerMonth, stored.WritingAssistPerDay, stored.NewLibraryStoriesLimit));
+        Assert.Equal(((int?)null, (int?)null, (int?)null),
+            (stored.AddOnChildProfiles, stored.AddOnLibraryStories, stored.AddOnWritingAssistPerDay));
+    }
+
+    [Fact]
+    public async Task CreateTransaction_ReadingReadAloudNull_SnapshotsNullWithFlag()
+    {
+        GiveReadingBenefits(readAloud: null);
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = ReadingPlanId });
+
+        Assert.Equal((true, (int?)null), (Stored(result.Id).BenefitsSnapshotted, Stored(result.Id).ReadAloudPerMonth));
+    }
+
+    [Fact]
+    public async Task CreateTransaction_PlanEditedAfterCreation_SnapshotUnchanged()
+    {
+        GiveReadingBenefits();
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = ReadingPlanId });
+
+        Plan(ReadingPlanId).MaxChildProfiles = 2;
+
+        Assert.Equal(4, Stored(result.Id).MaxChildProfiles);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_AddOn_SnapshotsAddOnColumns()
+    {
+        HasActivePlan();
+        var plan = Plan(AddOnPlanId);
+        (plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay) = (1, 20, 5);
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId });
+
+        var stored = Stored(result.Id);
+        Assert.Equal(((int?)1, (int?)20, (int?)5, (int?)2),
+            (stored.AddOnChildProfiles, stored.AddOnLibraryStories, stored.AddOnWritingAssistPerDay, stored.AiCredits));
+        Assert.False(stored.BenefitsSnapshotted);
+        Assert.Null(stored.MaxChildProfiles);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_CreatorPack_NoBenefitSnapshot()
+    {
+        var result = await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId });
+
+        var stored = Stored(result.Id);
+        Assert.False(stored.BenefitsSnapshotted);
+        Assert.Equal(((int?)null, (int?)null), (stored.MaxChildProfiles, stored.AddOnChildProfiles));
+    }
+
+    [Fact]
+    public async Task CreateTransaction_AddOnCycleEndsWithin15Min_Throws()
+    {
+        HasActivePlanEndingIn(TimeSpan.FromMinutes(10));
+
+        var error = await Assert.ThrowsAsync<ConflictException>(
+            () => _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId }));
+
+        Assert.Equal(AddOnCycleEndingReason, error.Message);
+        Assert.Empty(_store.Items<PaymentTransaction>());
+    }
+
+    [Fact]
+    public async Task CreateTransaction_AddOnCycleEndsIn16Min_Succeeds()
+    {
+        HasActivePlanEndingIn(TimeSpan.FromMinutes(16));
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId });
+
+        Assert.Equal("Pending", result.Status);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_ReadingCycleEnding_NotBlocked()
+    {
+        HasActivePlanEndingIn(TimeSpan.FromMinutes(5));
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = ReadingPlanId });
+
+        Assert.Equal("Pending", result.Status);
+    }
+
+    [Fact]
+    public async Task ListActivePlans_AddOn_HasBenefitsAndExpiry()
+    {
+        var endAt = HasActivePlanEndingIn(TimeSpan.FromDays(20));
+        Plan(AddOnPlanId).AddOnChildProfiles = 1;
+
+        var plans = await _sut.ListActivePlansAsync(ParentId);
+
+        var addOn = plans.Single(plan => plan.Id == AddOnPlanId);
+        Assert.Equal((true, 1, (DateTime?)endAt), (addOn.IsPurchasable, addOn.AddOnBenefits!.ChildProfiles, addOn.AddOnExpiresAt));
+        Assert.All(plans.Where(plan => plan.Id != AddOnPlanId), plan => Assert.Equal(((AddOnBenefitsDto?)null, (DateTime?)null), (plan.AddOnBenefits, plan.AddOnExpiresAt)));
+    }
+
+    [Fact]
+    public async Task ListActivePlans_AddOnCycleEnding_Locked()
+    {
+        HasActivePlanEndingIn(TimeSpan.FromMinutes(10));
+
+        var addOn = (await _sut.ListActivePlansAsync(ParentId)).Single(plan => plan.Id == AddOnPlanId);
+
+        Assert.Equal((false, AddOnCycleEndingReason, (DateTime?)null), (addOn.IsPurchasable, addOn.LockedReason, addOn.AddOnExpiresAt));
+    }
+
+    [Fact]
+    public async Task ListActivePlans_AddOnNoCycle_KeepsExistingLockedReason()
+    {
+        var addOn = (await _sut.ListActivePlansAsync(ParentId)).Single(plan => plan.Id == AddOnPlanId);
+
+        Assert.Equal((false, AddOnLockedReason, (DateTime?)null), (addOn.IsPurchasable, addOn.LockedReason, addOn.AddOnExpiresAt));
+        Assert.NotNull(addOn.AddOnBenefits);
+    }
 }

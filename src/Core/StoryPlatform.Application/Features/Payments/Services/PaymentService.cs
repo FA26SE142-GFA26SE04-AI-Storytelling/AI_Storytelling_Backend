@@ -21,6 +21,7 @@ public class PaymentService : IPaymentService
     private static readonly TimeSpan LateTransferLookback = TimeSpan.FromDays(7);
 
     private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
+    private const string AddOnCycleEndingReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung.";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAuditLogWriter _auditLogWriter;
@@ -63,15 +64,19 @@ public class PaymentService : IPaymentService
         var plans = await _unitOfWork.Repository<SubscriptionPlan>().FindAsync(
             item => item.IsActive && item.PlanType != PlanType.Legacy && item.Audience == audience,
             cancellationToken: cancellationToken);
-        var hasActivePlan = audience == PlanAudience.User
-                            && await _subscriptionService.GetActiveAsync(userId, DateTime.UtcNow, cancellationToken) != null;
+        var now = DateTime.UtcNow;
+        var active = audience == PlanAudience.User
+            ? await _subscriptionService.GetActiveAsync(userId, now, cancellationToken)
+            : null;
+        var addOnLockedReason = AddOnLockReason(active, now);
 
         return plans
             .OrderBy(plan => plan.Id)
             .Select(plan =>
             {
-                // Add-on chỉ mua được khi đang có Gói Đọc hoặc Gói Sáng tạo còn hiệu lực.
-                var locked = plan.PlanType == PlanType.AddOn && !hasActivePlan;
+                // Add-on chỉ mua được khi đang có Gói Đọc hoặc Gói Sáng tạo còn hiệu lực và chưa sắp hết.
+                var isAddOn = plan.PlanType == PlanType.AddOn;
+                var locked = isAddOn && addOnLockedReason != null;
                 return new SubscriptionPlanDto
                 {
                     Id = plan.Id,
@@ -82,12 +87,22 @@ public class PaymentService : IPaymentService
                     AiCredits = plan.AiCredits,
                     SubmitCredits = plan.SubmitCredits,
                     IsPurchasable = !locked,
-                    LockedReason = locked ? AddOnLockedReason : null,
-                    Benefits = BenefitsOf(plan)
+                    LockedReason = locked ? addOnLockedReason : null,
+                    Benefits = BenefitsOf(plan),
+                    AddOnBenefits = AddOnBenefitsOf(plan),
+                    AddOnExpiresAt = isAddOn && !locked ? active?.EndAt : null
                 };
             })
             .ToList();
     }
+
+    /// <summary>
+    /// Lý do khóa mua Add-on; null khi mua được. Chu kỳ còn ≤ thời hạn giao dịch thì khóa để tiền không về sau khi chu kỳ đã hết.
+    /// </summary>
+    private static string? AddOnLockReason(UserSubscription? active, DateTime now) =>
+        active == null ? AddOnLockedReason
+        : active.EndAt <= now.Add(TransactionTtl) ? AddOnCycleEndingReason
+        : null;
 
     public async Task<PaymentTransactionDto> CreateTransactionAsync(
         int payerUserId, CreatePaymentTransactionRequestDto request, CancellationToken cancellationToken = default)
@@ -124,9 +139,9 @@ public class PaymentService : IPaymentService
 
         var now = DateTime.UtcNow;
         var isAddOn = plan.PlanType == PlanType.AddOn;
-        if (isAddOn && await _subscriptionService.GetActiveAsync(payerUserId, now, cancellationToken) == null)
+        if (isAddOn && AddOnLockReason(await _subscriptionService.GetActiveAsync(payerUserId, now, cancellationToken), now) is { } lockReason)
         {
-            throw new ConflictException(AddOnLockedReason);
+            throw new ConflictException(lockReason);
         }
 
         // Mỗi tài khoản chỉ có 1 giao dịch chờ thanh toán cho mỗi nhóm: gói tháng (Gói Đọc / Gói Sáng tạo), Add-on,
@@ -170,6 +185,7 @@ public class PaymentService : IPaymentService
             QrCodeUrl = qrCodeUrl,
             ExpiresAt = now.Add(TransactionTtl)
         };
+        SnapshotBenefits(transaction, plan);
 
         await _unitOfWork.Repository<PaymentTransaction>().AddAsync(transaction, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -345,11 +361,16 @@ public class PaymentService : IPaymentService
         }
 
         ValidatePriceAndCredits(request.PriceVnd, request.AiCredits, request.SubmitCredits);
+        EnsureFieldsBelongToType(planType, request.AddOnBenefits, request.SubmitCredits);
         var isCyclePlan = IsCyclePlan(planType);
         if (isCyclePlan && request.Benefits == null)
         {
             throw new BadRequestException("Gói Đọc và Gói Sáng tạo phải có quyền lợi.");
         }
+
+        var submitCredits = planType == PlanType.CreatorPack ? request.SubmitCredits : 0;
+        var addOn = planType == PlanType.AddOn ? request.AddOnBenefits ?? new AddOnBenefitsDto() : null;
+        EnsureSellsSomething(planType, request.AiCredits, submitCredits, addOn);
 
         var plan = new SubscriptionPlan
         {
@@ -358,7 +379,7 @@ public class PaymentService : IPaymentService
             PlanType = planType,
             PriceVnd = request.PriceVnd,
             AiCredits = request.AiCredits,
-            SubmitCredits = planType == PlanType.CreatorPack ? request.SubmitCredits : 0,
+            SubmitCredits = submitCredits,
             IsActive = request.IsActive
         };
         if (isCyclePlan)
@@ -366,6 +387,12 @@ public class PaymentService : IPaymentService
             ApplyBenefits(plan, request.Benefits!);
         }
 
+        if (addOn != null)
+        {
+            ApplyAddOnBenefits(plan, addOn);
+        }
+
+        await EnsureUniqueNameAsync(name, exceptPlanId: null, cancellationToken);
         await _unitOfWork.Repository<SubscriptionPlan>().AddAsync(plan, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _auditLogWriter.LogAsync(
@@ -375,6 +402,25 @@ public class PaymentService : IPaymentService
     }
 
     private static bool IsCyclePlan(PlanType planType) => planType is PlanType.Reading or PlanType.Creative;
+
+    /// <summary>Chốt quyền lợi lúc tạo giao dịch để sửa gói sau đó không ảnh hưởng người đã mua.</summary>
+    private static void SnapshotBenefits(PaymentTransaction transaction, SubscriptionPlan plan)
+    {
+        if (IsCyclePlan(plan.PlanType))
+        {
+            transaction.BenefitsSnapshotted = true;
+            transaction.MaxChildProfiles = plan.MaxChildProfiles;
+            transaction.CanCopyRoadmapTemplates = plan.CanCopyRoadmapTemplates;
+            transaction.ReadAloudPerMonth = plan.ReadAloudPerMonth;
+            transaction.WritingAssistPerDay = plan.WritingAssistPerDay;
+        }
+        else if (plan.PlanType == PlanType.AddOn)
+        {
+            transaction.AddOnChildProfiles = plan.AddOnChildProfiles;
+            transaction.AddOnLibraryStories = plan.AddOnLibraryStories;
+            transaction.AddOnWritingAssistPerDay = plan.AddOnWritingAssistPerDay;
+        }
+    }
 
     private static string ValidatePlanName(string? value)
     {
@@ -394,11 +440,107 @@ public class PaymentService : IPaymentService
             throw new BadRequestException("Giá gói phải lớn hơn 0.");
         }
 
+        if (priceVnd > MaxPriceVnd)
+        {
+            throw new BadRequestException("Giá gói không được vượt quá 100.000.000đ.");
+        }
+
         if (aiCredits < 0 || submitCredits < 0)
         {
             throw new BadRequestException("Số lượt không được âm.");
         }
+
+        if (aiCredits > MaxCredits || submitCredits > MaxCredits)
+        {
+            throw new BadRequestException("Số lượt không được vượt quá 100.000.");
+        }
     }
+
+    // Mức trần chặn lỗi gõ nhầm (spec R2–R5).
+    private const int MaxPriceVnd = 100_000_000;
+    private const int MaxCredits = 100_000;
+    private const int MaxChildProfilesCap = 20;
+    private const int MaxMonthlyCountCap = 10_000;
+    private const int MaxWritingAssistPerDayCap = 1_000;
+    private const int MaxAddOnChildProfiles = 10;
+
+    private static string PlanTypeLabel(PlanType planType) => planType switch
+    {
+        PlanType.Reading => "Gói Đọc",
+        PlanType.Creative => "Gói Sáng tạo",
+        PlanType.AddOn => "Gói bổ sung",
+        PlanType.CreatorPack => "Gói nhà sáng tạo",
+        _ => "Gói cũ"
+    };
+
+    /// <summary>R8: trường mới không thuộc loại gói thì từ chối. Benefits gửi kèm Add-on/Creator vẫn bị bỏ qua như cũ.</summary>
+    private static void EnsureFieldsBelongToType(PlanType planType, AddOnBenefitsDto? addOn, int? submitCredits)
+    {
+        if (addOn != null && planType != PlanType.AddOn)
+        {
+            throw new BadRequestException($"{PlanTypeLabel(planType)} không có trường AddOnBenefits.");
+        }
+
+        if (submitCredits > 0 && planType != PlanType.CreatorPack)
+        {
+            throw new BadRequestException($"{PlanTypeLabel(planType)} không có trường SubmitCredits.");
+        }
+    }
+
+    /// <summary>R5–R7 trên giá trị cuối cùng của gói.</summary>
+    private static void EnsureSellsSomething(PlanType planType, int aiCredits, int submitCredits, AddOnBenefitsDto? addOn)
+    {
+        if (planType == PlanType.AddOn && addOn != null)
+        {
+            if (addOn.ChildProfiles < 0 || addOn.LibraryStories < 0 || addOn.WritingAssistPerDay < 0)
+            {
+                throw new BadRequestException("Số lần trong quyền lợi không được âm.");
+            }
+
+            if (addOn.ChildProfiles > MaxAddOnChildProfiles || addOn.LibraryStories > MaxMonthlyCountCap
+                || addOn.WritingAssistPerDay > MaxWritingAssistPerDayCap)
+            {
+                throw new BadRequestException("Quyền lợi cộng thêm vượt giới hạn cho phép.");
+            }
+
+            if (aiCredits + addOn.ChildProfiles + addOn.LibraryStories + addOn.WritingAssistPerDay <= 0)
+            {
+                throw new BadRequestException("Gói bổ sung phải cộng thêm ít nhất một quyền lợi.");
+            }
+        }
+
+        if (planType == PlanType.CreatorPack && aiCredits + submitCredits <= 0)
+        {
+            throw new BadRequestException("Gói nhà sáng tạo phải có lượt AI hoặc lượt gửi duyệt.");
+        }
+    }
+
+    private async Task EnsureUniqueNameAsync(string name, int? exceptPlanId, CancellationToken cancellationToken)
+    {
+        var lowered = name.ToLower();
+        if (await _unitOfWork.Repository<SubscriptionPlan>().ExistsAsync(
+                item => item.Name.ToLower() == lowered && (exceptPlanId == null || item.Id != exceptPlanId),
+                cancellationToken))
+        {
+            throw new ConflictException("Tên gói đã tồn tại.");
+        }
+    }
+
+    private static void ApplyAddOnBenefits(SubscriptionPlan plan, AddOnBenefitsDto addOn)
+    {
+        plan.AddOnChildProfiles = addOn.ChildProfiles;
+        plan.AddOnLibraryStories = addOn.LibraryStories;
+        plan.AddOnWritingAssistPerDay = addOn.WritingAssistPerDay;
+    }
+
+    private static AddOnBenefitsDto? AddOnBenefitsOf(SubscriptionPlan plan) => plan.PlanType == PlanType.AddOn
+        ? new AddOnBenefitsDto
+        {
+            ChildProfiles = plan.AddOnChildProfiles,
+            LibraryStories = plan.AddOnLibraryStories,
+            WritingAssistPerDay = plan.AddOnWritingAssistPerDay
+        }
+        : null;
 
     private static void ApplyBenefits(SubscriptionPlan plan, PlanBenefitsInputDto benefits)
     {
@@ -410,6 +552,12 @@ public class PaymentService : IPaymentService
         if (benefits.WeeklyNewLibraryStories < 0 || benefits.ReadAloudPerMonth < 0 || benefits.WritingAssistPerDay < 0)
         {
             throw new BadRequestException("Số lần trong quyền lợi không được âm.");
+        }
+
+        if (benefits.MaxChildProfiles > MaxChildProfilesCap || benefits.WeeklyNewLibraryStories > MaxMonthlyCountCap
+            || benefits.ReadAloudPerMonth > MaxMonthlyCountCap || benefits.WritingAssistPerDay > MaxWritingAssistPerDayCap)
+        {
+            throw new BadRequestException("Quyền lợi vượt giới hạn cho phép.");
         }
 
         plan.MaxChildProfiles = benefits.MaxChildProfiles;
@@ -434,7 +582,8 @@ public class PaymentService : IPaymentService
     {
         plan.Name, Audience = plan.Audience.ToString(), PlanType = plan.PlanType.ToString(), plan.PriceVnd, plan.AiCredits,
         plan.SubmitCredits, plan.IsActive, plan.MaxChildProfiles, plan.WeeklyNewLibraryStories,
-        plan.CanCopyRoadmapTemplates, plan.ReadAloudPerMonth, plan.WritingAssistPerDay
+        plan.CanCopyRoadmapTemplates, plan.ReadAloudPerMonth, plan.WritingAssistPerDay,
+        plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay
     };
 
     public async Task<AdminSubscriptionPlanDto> UpdatePlanAsync(
@@ -453,19 +602,34 @@ public class PaymentService : IPaymentService
             throw new BadRequestException("Gói Personal cũ đã ngừng bán và không thể mở bán lại.");
         }
 
-        // Giao dịch đã tạo giữ Amount và số lượt chốt lúc tạo, nên thay đổi chỉ áp dụng cho giao dịch tạo sau đó.
+        EnsureFieldsBelongToType(plan.PlanType, request.AddOnBenefits, request.SubmitCredits);
+        var submitCredits = plan.PlanType == PlanType.CreatorPack ? request.SubmitCredits ?? plan.SubmitCredits : plan.SubmitCredits;
+        var addOn = plan.PlanType == PlanType.AddOn ? request.AddOnBenefits ?? AddOnBenefitsOf(plan) : null;
+        // Kiểm tra trên giá trị cuối (sau khi trộn với giá trị đang có) trước khi ghi gì vào gói.
+        EnsureSellsSomething(plan.PlanType, request.AiCredits, submitCredits, addOn);
+        if (request.Benefits != null && IsCyclePlan(plan.PlanType))
+        {
+            ApplyBenefits(new SubscriptionPlan(), request.Benefits);
+        }
+
+        await EnsureUniqueNameAsync(name, plan.Id, cancellationToken);
+
+        // Giao dịch đã tạo giữ Amount và quyền lợi chốt lúc tạo, nên thay đổi chỉ áp dụng cho giao dịch tạo sau đó.
         var beforeState = AuditState(plan);
         if (request.Benefits != null && IsCyclePlan(plan.PlanType))
         {
-            // Kiểm tra trên bản nháp để quyền lợi sai không làm thay đổi gói.
-            ApplyBenefits(new SubscriptionPlan(), request.Benefits);
             ApplyBenefits(plan, request.Benefits);
+        }
+
+        if (addOn != null)
+        {
+            ApplyAddOnBenefits(plan, addOn);
         }
 
         plan.Name = name;
         plan.PriceVnd = request.PriceVnd;
         plan.AiCredits = request.AiCredits;
-        plan.SubmitCredits = request.SubmitCredits ?? plan.SubmitCredits;
+        plan.SubmitCredits = submitCredits;
         plan.IsActive = request.IsActive;
         plan.UpdatedAt = DateTime.UtcNow;
         repo.Update(plan);
@@ -568,7 +732,8 @@ public class PaymentService : IPaymentService
         AiCredits = plan.AiCredits,
         SubmitCredits = plan.SubmitCredits,
         IsActive = plan.IsActive,
-        Benefits = BenefitsOf(plan)
+        Benefits = BenefitsOf(plan),
+        AddOnBenefits = AddOnBenefitsOf(plan)
     };
 
     /// <summary>Phụ huynh mua gói phụ huynh, Content Creator mua Gói Creator; vai trò khác không mua gói.</summary>

@@ -645,6 +645,7 @@ public class ChildQuizServiceTests
 
         Assert.Equal(2, result.ExpGained);
         _rewards.Verify(r => r.OnQuizAnsweredAsync(session, true, false, It.IsAny<CancellationToken>()), Times.Once);
+        _rewards.Verify(r => r.PublishBadgeNoticesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

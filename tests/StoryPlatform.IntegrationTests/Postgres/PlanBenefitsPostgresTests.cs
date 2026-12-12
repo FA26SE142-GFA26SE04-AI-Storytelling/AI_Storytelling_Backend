@@ -135,5 +135,7 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
         public Task<RewardOutcome> OnRoadmapFinishedAsync(ReadingSession session, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<ChildRewardsDto> GetSummaryAsync(int childProfileId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<WaterKnowledgeTreeResultDto> WaterKnowledgeTreeAsync(int childProfileId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task PublishBadgeNoticesAsync(CancellationToken ct = default) => Task.CompletedTask;
+        public Task<IReadOnlyList<ChildBadgeDto>> GetBadgesForOwnerAsync(int ownerUserId, int childProfileId, CancellationToken ct = default) => throw new NotSupportedException();
     }
 }

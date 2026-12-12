@@ -15,12 +15,23 @@ public class ParentReadingFeedbackController : BaseApiController
     private readonly IParentReadingFeedbackService _feedback;
     private readonly IParentReadAloudRecordingService _readAloud;
     private readonly IParentStoryReflectionService _reflections;
+    private readonly IChildRewardService _rewards;
 
-    public ParentReadingFeedbackController(IParentReadingFeedbackService feedback, IParentReadAloudRecordingService readAloud, IParentStoryReflectionService reflections)
+    public ParentReadingFeedbackController(IParentReadingFeedbackService feedback, IParentReadAloudRecordingService readAloud, IParentStoryReflectionService reflections,
+        IChildRewardService rewards)
     {
         _feedback = feedback;
         _readAloud = readAloud;
         _reflections = reflections;
+        _rewards = rewards;
+    }
+
+    /// <summary>Huy hiệu của con: đã nhận (kèm ngày nhận) và chưa nhận (kèm cách nhận), đúng danh sách bé thấy. Chỉ chủ hồ sơ.</summary>
+    [HttpGet("{childProfileId:int}/badges")]
+    public async Task<ActionResult<ApiResponse<IReadOnlyList<ChildBadgeDto>>>> Badges(int childProfileId, CancellationToken cancellationToken)
+    {
+        var result = await _rewards.GetBadgesForOwnerAsync(GetCurrentUserId(), childProfileId, cancellationToken);
+        return HandleResult(result, "Lấy huy hiệu của con thành công.");
     }
 
     [HttpGet("{childProfileId:int}")]

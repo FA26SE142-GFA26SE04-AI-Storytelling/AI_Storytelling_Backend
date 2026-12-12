@@ -172,9 +172,11 @@ public sealed class StorytellingVoiceInteractRequest
 
 /// <summary>
 /// Kết quả nghe tên gọi. <paramref name="HasQuestion"/>: bé hỏi luôn trong cùng câu, màn đọc gửi tiếp đoạn đó thành lượt hỏi.
-/// Câu nhắc chỉ có khi gói hội thoại đã duyệt có mục này.
+/// Câu nhắc chỉ có khi gói hội thoại đã duyệt có mục này. <paramref name="Unsure"/>: nghe giống tiếng gọi nhưng không chắc,
+/// màn đọc hỏi lại bé.
 /// </summary>
-public sealed record StorytellingWakeCheckDto(bool Addressed, bool HasQuestion, string? PromptText, string? PromptAudioUrl);
+public sealed record StorytellingWakeCheckDto(
+    bool Addressed, bool HasQuestion, string? PromptText, string? PromptAudioUrl, bool Unsure = false);
 
 public sealed record StorytellingResumePointDto(int SceneId, int SegmentId, int PlaybackTimeMs);
 

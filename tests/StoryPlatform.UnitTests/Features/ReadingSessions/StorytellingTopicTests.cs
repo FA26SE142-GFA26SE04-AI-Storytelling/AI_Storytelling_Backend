@@ -28,6 +28,12 @@ public sealed class StorytellingTopicTests
     private static (string Intent, string? TargetText) Resolve(string phrase) =>
         StorytellingIntentResolver.ResolveFromSpeech(Words(phrase), ["xung phong", "tinh anh"]);
 
+    public StorytellingTopicTests()
+    {
+        _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+    }
+
     [Theory]
     // An toàn
     [InlineData("có người đánh con", "safe-tell")]
@@ -230,7 +236,7 @@ public sealed class StorytellingTopicTests
     {
         var story = Seed();
         _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Tale ơi, có người đánh con.");
+            .ReturnsAsync(["Tale ơi, có người đánh con."]);
 
         Assert.Equal("safe-tell", (await Ask(story, "có người bánh con", 0.4)).ReplyKey);
     }

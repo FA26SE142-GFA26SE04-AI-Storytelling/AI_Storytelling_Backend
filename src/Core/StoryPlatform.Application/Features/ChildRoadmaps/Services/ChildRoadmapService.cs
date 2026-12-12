@@ -117,7 +117,10 @@ public partial class ChildRoadmapService : IChildRoadmapService
         var unsuitable = await _eligibility.EvaluateForParentSelectionAsync(child, story, cancellationToken);
         if (unsuitable.HasValue)
         {
-            return Skipped(childId, SkipCodeFor(unsuitable.Value));
+            var skipped = Skipped(childId, SkipCodeFor(unsuitable.Value));
+            if (unsuitable == ChildRoadmapSkipReason.BlockedTopic)
+                skipped.Message = await _eligibility.DescribeBlockedTopicAsync(child, story, cancellationToken) ?? skipped.Message;
+            return skipped;
         }
 
         // Truyện tự viết: chỉ vào lộ trình khi có gói đã xác nhận cho đúng bé và gói có tương tác hợp kỹ năng của chặng.

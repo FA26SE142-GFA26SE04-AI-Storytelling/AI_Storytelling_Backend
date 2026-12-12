@@ -84,7 +84,7 @@ public static partial class StorytellingResponseValidator
             characters);
     }
 
-    /// <summary>Chuẩn hoá một câu; null nếu rỗng, quá dài hoặc bị guardrail chặn.</summary>
+    /// <summary>Chuẩn hoá một câu; null nếu rỗng, quá dài, có chữ không an toàn hoặc bị guardrail chặn.</summary>
     public static string? CleanText(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
@@ -96,7 +96,7 @@ public static partial class StorytellingResponseValidator
         }
 
         var cleaned = WhitespaceRegex().Replace(builder.ToString(), " ").Trim();
-        if (cleaned.Length is 0 or > MaxTextLength) return null;
+        if (cleaned.Length is 0 or > MaxTextLength || StorytellingUnsafeWords.Find(cleaned) is not null) return null;
 
         var verdict = Guardrail.CheckAsync(new InputGuardrailRequest(cleaned, [], null, string.Empty, [], []))
             .GetAwaiter().GetResult();

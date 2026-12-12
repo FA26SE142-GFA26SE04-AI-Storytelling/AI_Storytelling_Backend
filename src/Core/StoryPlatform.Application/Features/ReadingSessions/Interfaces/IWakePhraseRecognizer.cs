@@ -9,5 +9,6 @@ public interface IWakePhraseRecognizer
     /// <summary>Đang dùng chung model với bộ nghe câu hỏi: nghe lại lần hai chỉ ra đúng chữ cũ mà mất độ tin cậy.</summary>
     bool SharesQuestionModel { get; }
 
-    Task<string> TranscribeAsync(byte[] audio, IReadOnlyList<string> phraseHints, CancellationToken cancellationToken = default);
+    /// <summary>Các cách nghe được, cách chắc nhất đứng đầu; không nghe ra chữ nào thì rỗng.</summary>
+    Task<IReadOnlyList<string>> TranscribeAsync(byte[] audio, IReadOnlyList<string> phraseHints, CancellationToken cancellationToken = default);
 }

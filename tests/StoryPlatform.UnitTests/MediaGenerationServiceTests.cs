@@ -1563,6 +1563,35 @@ public sealed partial class MediaGenerationServiceTests
             service.UpdateItemAsync(1, 1, draft.Items[0].ItemId, new(UnsafeAnswer)));
     }
 
+    [Theory]
+    [InlineData("Nhím Nâu lấy dao đâm chết bạn.", "đâm chết")]
+    [InlineData("Nhím Nâu buồn quá nên TỰ  TỬ.", "tự tử")]
+    [InlineData("Bạn ấy tự làm đau mình.", "tự làm đau")]
+    [InlineData("Sói bị giết, rồi hết truyện.", "giết")]
+    public async Task StorytellingPackage_ViolentOrSelfHarmText_IsRefusedEverywhereTheCreatorCanType(string text, string word)
+    {
+        var (service, store) = StorytellingPackageForOneScene();
+        var draft = await service.GenerateAsync(1, 1);
+        var sceneId = store.Items<StoryScene>().Single().Id;
+        Assert.Null(StorytellingResponseValidator.CleanText(text));
+        Assert.Null(StorytellingFactValidator.CleanText(text, 300));
+
+        var edited = await Assert.ThrowsAsync<BadRequestException>(() => service.UpdateItemAsync(1, 1, draft.Items[0].ItemId, new(text)));
+        var answer = await Assert.ThrowsAsync<BadRequestException>(() => service.AddQuestionAsync(1, 1, new(sceneId, ["Pin Vuông làm đồng hồ gì?"], text)));
+        var phrase = await Assert.ThrowsAsync<BadRequestException>(() => service.AddQuestionAsync(1, 1, new(sceneId, [text], "Pin Vuông rất vui.")));
+
+        // Nói rõ chữ nào để người tạo biết mà sửa.
+        Assert.All([edited, answer, phrase], error => Assert.Contains($"“{word}”", error.Message));
+    }
+
+    [Theory]
+    [InlineData("Cây đâm chồi nảy lộc.")]
+    [InlineData("Bé không đánh nhau với bạn.")]
+    [InlineData("Bạn cắt tay áo cho búp bê.")]
+    [InlineData("Ông nội đã mất, bé nhớ ông lắm.")]
+    public void StorytellingPackage_OrdinaryStoryWords_AreKept(string text) =>
+        Assert.Equal(text, StorytellingResponseValidator.CleanText(text));
+
     private const string UnsafeAnswer = "Pin Vuông làm đồng hồ, liên hệ lienhe@example.com.";
 
     [Fact]

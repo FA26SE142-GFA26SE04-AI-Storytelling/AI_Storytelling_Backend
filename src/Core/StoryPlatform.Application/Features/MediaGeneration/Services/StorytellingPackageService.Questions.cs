@@ -66,6 +66,7 @@ public sealed partial class StorytellingPackageService
         EnsureSceneMatchesPackage(draft.State, scene);
 
         var phrases = ValidatePhrases(request.Phrases);
+        EnsureSafeWords(request.Answer);
         var answer = StorytellingResponseValidator.CleanText(request.Answer)
                      ?? throw new BadRequestException("Câu trả lời cần từ 1 đến 300 ký tự và phù hợp với trẻ.");
         var existing = QuestionsOf(draft.State, scene.Id);
@@ -160,8 +161,16 @@ public sealed partial class StorytellingPackageService
             throw new ConflictException("STALE_STORYTELLING_SOURCE");
     }
 
+    /// <summary>Báo đúng chữ nào không phù hợp để người tạo biết chỗ sửa.</summary>
+    private static void EnsureSafeWords(params IEnumerable<string?> texts)
+    {
+        if (texts.Select(StorytellingUnsafeWords.Find).FirstOrDefault(word => word is not null) is { } unsafeWord)
+            throw new BadRequestException($"Chữ “{unsafeWord}” không phù hợp với trẻ. Hãy viết lại câu này nhẹ nhàng hơn.");
+    }
+
     private static string[] ValidatePhrases(IReadOnlyList<string>? raw)
     {
+        EnsureSafeWords(raw ?? []);
         var phrases = (raw ?? []).Where(phrase => !string.IsNullOrWhiteSpace(phrase))
             .Select(phrase => StorytellingResponseValidator.CleanText(phrase)
                               ?? throw new BadRequestException("Cách hỏi cần dưới 300 ký tự và phù hợp với trẻ."))

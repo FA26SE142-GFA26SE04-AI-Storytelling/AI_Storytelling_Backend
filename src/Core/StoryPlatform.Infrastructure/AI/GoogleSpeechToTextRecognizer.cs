@@ -35,7 +35,7 @@ public sealed class GoogleSpeechToTextRecognizer(
         return SendAsync(RecognizeUri(_options), body, _options.TimeoutSeconds, ParseWords, cancellationToken);
     }
 
-    public Task<string> TranscribeAsync(
+    public Task<IReadOnlyList<string>> TranscribeAsync(
         byte[] audio, IReadOnlyList<string> phraseHints, CancellationToken cancellationToken = default)
     {
         var config = new Dictionary<string, object>
@@ -53,9 +53,26 @@ public sealed class GoogleSpeechToTextRecognizer(
                     new { inlinePhraseSet = new { phrases = phraseHints.Select(value => new { value }).ToArray() } }
                 }
             };
+        else
+            config["features"] = new { maxAlternatives = MaxWakeHearings };
         var body = new { config, content = Convert.ToBase64String(audio) };
         return SendAsync(RecognizeUri(_options.ProjectId, _options.WakeLocation), body, _options.WakeTimeoutSeconds,
-            json => string.Join(' ', ParseWords(json).Select(word => word.Text)), cancellationToken);
+            ParseHearings, cancellationToken);
+    }
+
+    private const int MaxWakeHearings = 5;
+
+    /// <summary>Cách nghe chắc nhất của cả đoạn, rồi các cách khác nếu đoạn chỉ có một phần (nhiều phần thì không ghép chéo).</summary>
+    private static IReadOnlyList<string> ParseHearings(string json)
+    {
+        var best = string.Join(' ', ParseWords(json).Select(word => word.Text));
+        if (best.Length == 0) return [];
+        using var document = JsonDocument.Parse(json);
+        var results = document.RootElement.GetProperty("results");
+        if (results.GetArrayLength() != 1) return [best];
+        return [best, .. results[0].GetProperty("alternatives").EnumerateArray().Skip(1)
+            .Select(other => other.TryGetProperty("transcript", out var text) ? text.GetString() : null)
+            .OfType<string>().Where(text => !string.IsNullOrWhiteSpace(text))];
     }
 
     private async Task<T> SendAsync<T>(

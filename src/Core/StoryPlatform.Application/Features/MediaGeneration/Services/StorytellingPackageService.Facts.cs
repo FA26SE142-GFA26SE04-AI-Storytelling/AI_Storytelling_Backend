@@ -307,6 +307,7 @@ public sealed partial class StorytellingPackageService
         if (!StorytellingFactCategories.TryNormalize(request.Category, out var category))
             throw new BadRequestException("Loại dữ kiện phải là Character, Event, Cause, Effect hoặc Lesson.");
 
+        EnsureSafeWords(request.Title, request.Statement);
         var title = StorytellingFactValidator.CleanText(request.Title, StorytellingFactValidator.MaxTitleLength)
                     ?? throw new BadRequestException("Tiêu đề dữ kiện không hợp lệ hoặc không phù hợp với trẻ.");
         var statement = StorytellingFactValidator.CleanText(request.Statement, StorytellingFactValidator.MaxStatementLength)

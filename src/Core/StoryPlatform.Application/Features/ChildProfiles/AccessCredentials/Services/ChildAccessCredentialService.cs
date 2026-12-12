@@ -274,7 +274,7 @@ public class ChildAccessCredentialService : IChildAccessCredentialService
                 Nickname = child.Nickname,
                 CanRead = skipCode == null,
                 SkipCode = skipCode,
-                Message = skipCode == null ? null : HandoverMessageFor(skipCode)
+                Message = skipCode == null ? null : await HandoverMessageAsync(child, story, skipCode, cancellationToken)
             });
         }
 
@@ -301,10 +301,10 @@ public class ChildAccessCredentialService : IChildAccessCredentialService
             currentUserId, supervisorRefreshToken, cancellationToken);
         var child = await EnsureChildCanEnterAsync(childProfileId, cancellationToken);
 
-        var (skipCode, _) = await EvaluateStoryForChildAsync(child, storyId, cancellationToken);
+        var (skipCode, handoverStory) = await EvaluateStoryForChildAsync(child, storyId, cancellationToken);
         if (skipCode != null)
         {
-            throw new ForbiddenException(HandoverMessageFor(skipCode));
+            throw new ForbiddenException(await HandoverMessageAsync(child, handoverStory, skipCode, cancellationToken));
         }
 
         var credential = await FindActiveCredentialAsync(childProfileId, cancellationToken);
@@ -408,6 +408,12 @@ public class ChildAccessCredentialService : IChildAccessCredentialService
         ChildRoadmapSkipReason.TooLong => ChildRoadmapSkipCodes.TooLong,
         _ => ChildRoadmapSkipCodes.StoryUnavailable
     };
+
+    /// <summary>Chủ đề không hợp: nêu đúng tên chủ đề để phụ huynh biết sửa ở đâu.</summary>
+    private async Task<string> HandoverMessageAsync(ChildProfile child, Story? story, string skipCode, CancellationToken cancellationToken) =>
+        skipCode == ChildRoadmapSkipCodes.BlockedTopic && story != null
+            ? await _eligibility.DescribeBlockedTopicAsync(child, story, cancellationToken) ?? HandoverMessageFor(skipCode)
+            : HandoverMessageFor(skipCode);
 
     // Cùng câu báo với lộ trình (ChildRoadmapService.MessageFor) — phụ huynh thấy lý do, trẻ thì không.
     private static string HandoverMessageFor(string skipCode) => skipCode switch

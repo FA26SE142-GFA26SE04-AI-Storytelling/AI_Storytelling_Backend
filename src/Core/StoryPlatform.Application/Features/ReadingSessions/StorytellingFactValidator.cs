@@ -91,7 +91,7 @@ public static partial class StorytellingFactValidator
         }
 
         var cleaned = WhitespaceRegex().Replace(builder.ToString(), " ").Trim();
-        if (cleaned.Length == 0 || cleaned.Length > maxLength) return null;
+        if (cleaned.Length == 0 || cleaned.Length > maxLength || StorytellingUnsafeWords.Find(cleaned) is not null) return null;
 
         var verdict = Guardrail.CheckAsync(new InputGuardrailRequest(cleaned, [], null, string.Empty, [], []))
             .GetAwaiter().GetResult();

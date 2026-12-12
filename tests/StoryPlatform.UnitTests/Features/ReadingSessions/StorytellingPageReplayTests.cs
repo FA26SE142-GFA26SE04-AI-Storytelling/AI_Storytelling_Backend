@@ -22,6 +22,12 @@ public class StorytellingPageReplayTests
     private static IReadOnlyList<RecognizedWord> Words(string phrase, double confidence = 0.92) =>
         phrase.Split(' ').Select(word => new RecognizedWord(word, confidence)).ToArray();
 
+    public StorytellingPageReplayTests()
+    {
+        _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+    }
+
     [Theory]
     [InlineData("nghe lại đoạn 1", "1")]
     [InlineData("con muốn nghe lại đoạn một", "1")]
@@ -98,7 +104,7 @@ public class StorytellingPageReplayTests
 
     private void WakeHears(string phrase) =>
         _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(phrase);
+            .ReturnsAsync([phrase]);
 
     [Fact]
     public async Task HeardPages_AreReplayedInTheRequestedOrder()
@@ -179,6 +185,21 @@ public class StorytellingPageReplayTests
         var story = Seed(viewedPage: 2);
         Hears(phrase);
         Assert.Equal(isPrivate, (await Ask(story, page: 2)).ReplyKey == "private");
+    }
+
+    [Theory]
+    [InlineData("kể chuyện ơi dừng lại", "PAUSE")]
+    [InlineData("dừng lại đi", "PAUSE")]
+    [InlineData("tale ơi dừng kể nhé", "PAUSE")]
+    [InlineData("con muốn dừng", "PAUSE")]
+    [InlineData("ngừng lại ạ", "PAUSE")]
+    [InlineData("đừng dừng lại", "UNKNOWN")]
+    [InlineData("đèn đỏ thì bạn nhím dừng lại", "UNKNOWN")] // đang kể về truyện, không phải ra lệnh
+    public async Task PlainStopWords_PauseOnlyWhenTheyAreTheWholeRequest(string phrase, string intent)
+    {
+        var story = Seed(viewedPage: 2);
+        Hears(phrase);
+        Assert.Equal(intent, (await Ask(story, page: 2)).ResolvedIntent);
     }
 
     [Fact]

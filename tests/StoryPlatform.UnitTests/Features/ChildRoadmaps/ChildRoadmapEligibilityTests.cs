@@ -105,6 +105,46 @@ public class ChildRoadmapEligibilityTests
     }
 
     [Fact]
+    public async Task TopicOutsideTheAllowedList_NamesTheMissingTopic()
+    {
+        _h.Allow(Child.Id, 5);
+        _h.Tag(Story.Id, 5); _h.Tag(Story.Id, 6);
+
+        Assert.Equal(ChildRoadmapSkipReason.BlockedTopic, await _sut.EvaluateAsync(Child, Story));
+        Assert.Equal("Chủ đề Động vật chưa được cho phép với bé này. Bật “Cho phép” cho chủ đề này ở tab An toàn để bé đọc được.",
+            await _sut.DescribeBlockedTopicAsync(Child, Story));
+    }
+
+    [Fact]
+    public async Task BlockedTopic_NamesTheBlockedTopicFirst()
+    {
+        _h.Allow(Child.Id, 5);
+        _h.Block(Child.Id, 6);
+        _h.Categories.Add(new StoryPlatform.Domain.Entities.ContentCategory { Id = 7, Code = "family", DisplayName = "Gia đình", IsActive = true });
+        _h.Tag(Story.Id, 6); _h.Tag(Story.Id, 7);
+
+        Assert.Equal("Truyện có chủ đề Động vật mà bạn đã chặn với bé này.", await _sut.DescribeBlockedTopicAsync(Child, Story));
+    }
+
+    [Fact]
+    public async Task SeveralMissingTopics_AreAllNamed()
+    {
+        _h.Allow(Child.Id, 5);
+        _h.Categories.Add(new StoryPlatform.Domain.Entities.ContentCategory { Id = 7, Code = "family", DisplayName = "Gia đình", IsActive = true });
+        _h.Tag(Story.Id, 6); _h.Tag(Story.Id, 7);
+
+        Assert.Equal("Các chủ đề Động vật, Gia đình chưa được cho phép với bé này. Bật “Cho phép” cho các chủ đề này ở tab An toàn để bé đọc được.",
+            await _sut.DescribeBlockedTopicAsync(Child, Story));
+    }
+
+    [Fact]
+    public async Task PermittedStory_HasNoTopicMessage()
+    {
+        _h.Allow(Child.Id, 5); _h.Tag(Story.Id, 5);
+        Assert.Null(await _sut.DescribeBlockedTopicAsync(Child, Story));
+    }
+
+    [Fact]
     public async Task StoryOverLengthLimit_IsRejected()
     {
         _h.AddPolicy(Child.Id, 100);

@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Text.Json;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ReadingSessions.Services;
 
@@ -9,7 +12,7 @@ public sealed partial class ChildStorytellingService
 
     /// <summary>
     /// Rảnh tay: cho biết đoạn vừa nghe có gọi "Tale ơi" không, truyện vẫn kể trong lúc chờ. Đoạn nói có thể là của người
-    /// khác trong phòng nên không ghi nhật ký, không trả chữ nghe được về trình duyệt và không lưu gì.
+    /// khác trong phòng nên không trả chữ nghe được về trình duyệt và không lưu chữ nào: nhật ký chỉ có kết quả nghe tên.
     /// </summary>
     public async Task<StorytellingWakeCheckDto> CheckWakeWordAsync(
         int childProfileId, int sessionId, byte[] audio, CancellationToken ct = default)
@@ -26,13 +29,15 @@ public sealed partial class ChildStorytellingService
         if (package is null) throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
         if (audio.Length == 0 || _wakePhraseRecognizer is null) return NotAddressed;
 
-        string transcript;
+        IReadOnlyList<string> heard;
+        var startedAt = Stopwatch.GetTimestamp();
         try
         {
-            transcript = await _wakePhraseRecognizer.TranscribeAsync(audio, StorytellingWakeWord.PhraseHints, ct);
+            heard = await _wakePhraseRecognizer.TranscribeAsync(audio, StorytellingWakeWord.PhraseHints, ct);
         }
         catch (SpeechRecognitionUnavailableException)
         {
+            await TraceWakeCheckAsync(sessionId, "unavailable", audio.Length, startedAt, ct);
             return NotAddressed;
         }
 
@@ -40,8 +45,16 @@ public sealed partial class ChildStorytellingService
         session = await RequireActiveSessionAsync(childProfileId, sessionId, ct);
         await RequireHandsFreeAsync(childProfileId, session, ct);
 
-        var match = StorytellingWakeWord.Match(transcript);
-        if (!match.Addressed) return NotAddressed;
+        var match = StorytellingWakeWord.Match(heard);
+        var outcome = match switch
+        {
+            { Addressed: true, HasQuestion: true } => "question",
+            { Addressed: true } => "name",
+            { Unsure: true } => "unsure",
+            _ => heard.Count == 0 ? "silent" : "none"
+        };
+        await TraceWakeCheckAsync(sessionId, outcome, audio.Length, startedAt, ct);
+        if (!match.Addressed) return NotAddressed with { Unsure = match.Unsure };
         if (match.HasQuestion) return new StorytellingWakeCheckDto(true, true, null, null);
 
         // Gói duyệt trước khi có tính năng này thì chưa có câu "Tale nghe đây": màn đọc dùng tiếng báo.
@@ -50,6 +63,24 @@ public sealed partial class ChildStorytellingService
         if (prompt is null) return new StorytellingWakeCheckDto(true, false, null, null);
         var signed = await SignItemAsync(prompt, ct);
         return new StorytellingWakeCheckDto(true, false, signed.Text, signed.AudioUrl);
+    }
+
+    /// <summary>Đo được bao nhiêu lần bé gọi mà Tale không nhận ra. Không ghi chữ nào nghe được.</summary>
+    private async Task TraceWakeCheckAsync(int sessionId, string outcome, int audioBytes, long startedAt, CancellationToken ct)
+    {
+        await _unitOfWork.Repository<TelemetryLog>().AddAsync(new TelemetryLog
+        {
+            ReadingSessionId = sessionId,
+            EventType = TelemetryEventType.StorytellingWakeCheck,
+            EventPayload = JsonSerializer.Serialize(new
+            {
+                outcome,
+                audioBytes,
+                latencyMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
+            }),
+            OccurredAt = DateTime.UtcNow
+        }, ct);
+        await _unitOfWork.SaveChangesAsync(ct);
     }
 
     private async Task RequireHandsFreeAsync(int childProfileId, ReadingSession session, CancellationToken ct)

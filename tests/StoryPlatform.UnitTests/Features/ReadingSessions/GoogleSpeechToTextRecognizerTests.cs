@@ -183,7 +183,7 @@ public sealed class GoogleSpeechToTextRecognizerTests
 
         var text = await Create(transport).TranscribeAsync([1, 2, 3], ["Tale ơi"]);
 
-        Assert.Equal("Tale ơi, kể lại đi.", text);
+        Assert.Equal(["Tale ơi, kể lại đi."], text);
         var (request, body) = Assert.Single(transport.Calls);
         Assert.Equal("https://us-speech.googleapis.com/v2/projects/demo-project/locations/us/recognizers/_:recognize",
             request.RequestUri!.ToString());
@@ -208,6 +208,18 @@ public sealed class GoogleSpeechToTextRecognizerTests
         var config = json.RootElement.GetProperty("config");
         Assert.Equal("long", config.GetProperty("model").GetString());
         Assert.False(config.TryGetProperty("adaptation", out _));
+        Assert.Equal(5, config.GetProperty("features").GetProperty("maxAlternatives").GetInt32());
+    }
+
+    [Fact]
+    public async Task Transcribe_ReturnsEveryHearingBestFirst()
+    {
+        var transport = new Transport(_ => Task.FromResult(Json(
+            """{"results":[{"alternatives":[{"transcript":"Trời ơi"},{"transcript":"Tài ơi"}]}]}""")));
+        var options = Options();
+        options.WakeModel = "long";
+
+        Assert.Equal(["Trời ơi", "Tài ơi"], await Create(transport, options).TranscribeAsync([1], ["Tale ơi"]));
     }
 
     [Fact]

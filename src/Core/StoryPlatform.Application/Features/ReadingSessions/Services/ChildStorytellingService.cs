@@ -151,8 +151,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             request.HeardTextRatio,
             async (cancellationToken, heardVocab) =>
             {
-                if (request.Audio.Length == 0)
-                    return (StorytellingIntents.Unknown, null);
+                // Hết giờ sau lời mời mà bé không nói gì: kể tiếp, không báo "chưa nghe rõ" (ST-TC-29).
+                var silence = StorytellingInitiators.Normalize(request.Initiator ?? string.Empty) == StorytellingInitiators.Storyteller
+                    ? StorytellingIntents.Skip : StorytellingIntents.Unknown;
+                if (request.Audio.Length == 0) return (silence, null);
 
                 await RequireVoicePermissionAsync(childProfileId, request.Initiator, cancellationToken);
                 (string Intent, string? TargetText) resolved = (StorytellingIntents.Unknown, null);
@@ -160,8 +162,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                 {
                     var words = await _recognizer.RecognizeAsync(request.Audio, cancellationToken);
                     await RequireVoicePermissionAsync(childProfileId, request.Initiator, cancellationToken);
+                    if (words.Count == 0 && silence == StorytellingIntents.Skip) return (silence, null);
                     // Bé chưa biết người kể đang chờ nên gọi tên lần nữa.
-                    if (StorytellingWakeWord.Match(string.Join(' ', words.Select(word => word.Text))) is { Addressed: true, HasQuestion: false })
+                    var said = string.Join(' ', words.Select(word => word.Text));
+                    if (StorytellingWakeWord.Match(said) is { Addressed: true, HasQuestion: false }
+                        || request.CalledByName && StorytellingWakeWord.ConfirmsCall(said))
                         return (StorytellingIntents.FixedReply, StorytellingFixedReplies.Listening.Key);
                     if (request.CalledByName) words = StorytellingWakeWord.StripCall(words);
                     var vocabTerms = heardVocab.Select(v => v.Term).ToArray();
@@ -196,7 +201,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             await RequireVoicePermissionAsync(childProfileId, request.Initiator, ct);
             if (StorytellingWakeWord.Match(heard) is { Addressed: true, HasQuestion: false })
                 return (StorytellingIntents.FixedReply, StorytellingFixedReplies.Listening.Key);
-            return StorytellingIntentResolver.ResolvePlaybackCommand(StorytellingWakeWord.StripCall(heard));
+            return StorytellingIntentResolver.ResolvePlaybackCommand(StorytellingWakeWord.StripCall(heard.FirstOrDefault()));
         }
         catch (SpeechRecognitionUnavailableException)
         {

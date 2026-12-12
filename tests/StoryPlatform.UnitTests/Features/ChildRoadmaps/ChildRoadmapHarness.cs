@@ -222,6 +222,18 @@ public sealed class ChildRoadmapHarness
         });
     }
 
+    public void Allow(int childId, int categoryId)
+    {
+        var policy = Policies.FirstOrDefault(existing => existing.ChildProfileId == childId) ?? AddPolicy(childId);
+        PolicyCategories.Add(new SafetyPolicyCategory
+        {
+            Id = PolicyCategories.Count + 1,
+            SafetyPolicyId = policy.Id,
+            ContentCategoryId = categoryId,
+            Rule = PolicyRule.Allowed
+        });
+    }
+
     public void Tag(int storyId, int categoryId) => StoryCategories.Add(new StoryCategory
     {
         Id = StoryCategories.Count + 1,

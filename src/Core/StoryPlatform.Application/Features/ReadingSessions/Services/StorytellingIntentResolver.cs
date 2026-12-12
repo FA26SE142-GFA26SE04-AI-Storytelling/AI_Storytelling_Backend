@@ -126,6 +126,12 @@ public static partial class StorytellingIntentResolver
     [GeneratedRegex(@"[^\p{L}\p{N}\p{M}]+", RegexOptions.CultureInvariant)]
     private static partial Regex NonWordRegex();
 
+    /// <summary>
+    /// "Dừng lại", "dừng kể nhé": chỉ là lệnh khi cả câu không còn nội dung khác, vì nhân vật trong truyện cũng hay "dừng lại".
+    /// </summary>
+    [GeneratedRegex(@"^(?:(?:kể chuyện|người kể|tale|bạn|cô|chú|ơi|con|em|mình|muốn|cho|hãy|thôi) )*(?:dừng|ngừng)(?: (?:lại|kể|đọc|nghe|chuyện|truyện|chút|một|đi|nhé|nha|ạ|thôi|đã))*$", RegexOptions.CultureInvariant)]
+    private static partial Regex PlainStopRegex();
+
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
     private static partial Regex MultiSpaceRegex();
 
@@ -306,7 +312,7 @@ public static partial class StorytellingIntentResolver
         if (pageTarget is not null && ContainsAffirmedPhrase(normalized, PageCommandPhrases))
             return (StorytellingIntents.Repeat, pageTarget);
 
-        if (ContainsAffirmedPhrase(normalized, PausePatterns))
+        if (ContainsAffirmedPhrase(normalized, PausePatterns) || PlainStopRegex().IsMatch(normalized))
             return (StorytellingIntents.Pause, null);
 
         if (ContainsAffirmedPhrase(normalized, ResumePatterns))

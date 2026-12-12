@@ -20,6 +20,12 @@ public sealed class StorytellingWakeWordTests
     private readonly Mock<IStorytellingPackageService> _packages = new();
     private readonly Mock<IChildMediaUrlSigner> _signer = new();
 
+    public StorytellingWakeWordTests()
+    {
+        _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+    }
+
     [Theory]
     // Bộ nghe nghe sai tên nhưng phần sau rõ ràng là yêu cầu cho người kể.
     [InlineData("trai ơi, nội dung đoạn một là gì?", true)]
@@ -46,6 +52,30 @@ public sealed class StorytellingWakeWordTests
     [InlineData("Tăng Lê ơi.", true, false)]
     [InlineData("Tài ơi.", true, false)]
     [InlineData("Tài ơi, Tài ơi.", true, false)]
+    // Chữ ghi được khi gọi "Tale ơi" bằng nhiều giọng (bộ nghe không nhận gợi ý từ).
+    [InlineData("theo ơi", true, false)]
+    [InlineData("Thêu ơi", true, false)]
+    [InlineData("tiêu ơi", true, false)]
+    [InlineData("tiểu ơi", true, false)]
+    [InlineData("Tèo ơi", true, false)]
+    // Bộ nghe thường ghi "Tale ơi" thành tên tiếng Anh gần âm (thử 12/12/2026).
+    [InlineData("Charlie ơi", true, false)]
+    [InlineData("chali ơi", true, false)]
+    [InlineData("Sali ơi", true, false)]
+    [InlineData("teo ơi, teo ơi", true, false)]
+    [InlineData("tha lời ơi", true, false)]
+    [InlineData("ta là ơi", true, false)]
+    [InlineData("ta Ly ơi", true, false)]
+    [InlineData("Tây Hồ ơi", true, false)]
+    [InlineData("Trời ơi", false, false)]
+    [InlineData("Thầy ơi", false, false)]
+    [InlineData("Thảo ơi", false, false)]
+    [InlineData("Thảo Ly ơi", false, false)]
+    [InlineData("Tí ơi", false, false)]
+    [InlineData("Tâm ơi", false, false)]
+    [InlineData("tiêu rồi", false, false)]
+    [InlineData("theo lời mẹ", false, false)]
+    [InlineData("Theo ơi, ra đây chơi", false, false)]
     [InlineData("Ta Le ơi", true, false)]
     [InlineData("Ta Lê ơi!", true, false)]
     [InlineData("Tale ơi à", true, false)]
@@ -67,6 +97,10 @@ public sealed class StorytellingWakeWordTests
     [InlineData("Bạn kể chuyện ơi, vì sao bạn thỏ buồn?", true, true)]
     [InlineData("Bàn kể chuyện ơi", true, false)]
     [InlineData("Cáo Nhỏ đi vào rừng kể chuyện ơi mình đang ở trang mấy", true, true)]
+    // "Ơi con" bị ghi thành "ngôi con" (đo thật); "kể chuyện ngôi nhà" thì vẫn là nói chuyện thường.
+    [InlineData("kể chuyện ngôi con bị chảy máu rồi", true, true)]
+    [InlineData("kể chuyện ngôi nhà nhỏ", false, false)]
+    [InlineData("bà kể chuyện ngôi sao cho con", false, false)]
     [InlineData("Bà ơi, bà kể chuyện đi.", false, false)]
     [InlineData("Mẹ đang kể chuyện cho em", false, false)]
     [InlineData("Kể chuyện đi mẹ ơi", false, false)]
@@ -78,6 +112,16 @@ public sealed class StorytellingWakeWordTests
 
         Assert.Equal(addressed, result.Addressed);
         Assert.Equal(hasQuestion, result.HasQuestion);
+    }
+
+    [Fact]
+    public void Match_UsesOtherHearingsOnlyForABareCall()
+    {
+        Assert.Equal(new(true, false), StorytellingWakeWord.Match((string[])["Trời ơi", "Tài ơi"]));
+        Assert.Equal(new(true, true), StorytellingWakeWord.Match((string[])["Tale ơi kể lại đi", "Tài ơi"]));
+        Assert.Equal(new(false, false), StorytellingWakeWord.Match((string[])["mẹ ơi kể lại đi", "Tale ơi kể lại đi"]));
+        Assert.Equal(new(false, false), StorytellingWakeWord.Match((string[])["Trời ơi", "trời ơi."]));
+        Assert.Equal(new(false, false), StorytellingWakeWord.Match(Array.Empty<string>()));
     }
 
     [Theory]
@@ -136,7 +180,7 @@ public sealed class StorytellingWakeWordTests
 
     private void Hears(string text) =>
         _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(text);
+            .ReturnsAsync([text]);
 
     private Task<StorytellingWakeCheckDto> Check(ReadingSession session, byte[]? audio = null, bool withWake = true) =>
         Sut(withWake).CheckWakeWordAsync(ReadingHarness.Child, session.Id, audio ?? [1, 2, 3]);
@@ -169,17 +213,80 @@ public sealed class StorytellingWakeWordTests
         Assert.Null(result.PromptAudioUrl);
     }
 
+    [Theory]
+    // Cả câu chỉ là một tiếng gọi nghe gần giống "Tale ơi": hỏi lại.
+    [InlineData(true, "cháu ơi", "chào ơi")]
+    [InlineData(true, "cha ơi", "Hello ơi")]
+    [InlineData(true, "Cali ơi")]
+    [InlineData(true, "tell ơi")]
+    [InlineData(true, "trai ơi")]
+    // Gọi người khác, nói chuyện thường, hoặc có thêm lời: không chen vào.
+    [InlineData(false, "mẹ ơi", "Mẹ ơi mẹ")]
+    [InlineData(false, "cháu ơi", "cháu ơi.")]
+    [InlineData(false, "Trời ơi")]
+    [InlineData(false, "Lan ơi")]
+    [InlineData(false, "thầy ơi", "Trời ơi")]
+    [InlineData(false, "chào cháu")]
+    [InlineData(false, "trai ơi ra ăn cơm")]
+    [InlineData(false, "hello")]
+    public void Match_AsksBackOnlyForABareCallThatSoundsLikeTheName(bool unsure, params string[] hearings) =>
+        Assert.Equal(new(false, false, unsure), StorytellingWakeWord.Match(hearings));
+
     [Fact]
-    public async Task OtherSpeech_IsNotAddressed_AndLeavesNoTrace()
+    public async Task UnsureCall_IsReportedWithoutOpeningATurn()
     {
         var (session, _, _) = Seed();
-        var before = _h.Telemetry.Count;
+        Hears("Cali ơi");
+
+        Assert.Equal(new StorytellingWakeCheckDto(false, false, null, null, Unsure: true), await Check(session));
+        AssertWakeTrace("unsure", "Cali");
+    }
+
+    [Fact]
+    public async Task OtherSpeech_IsNotAddressed_AndLeavesOnlyTheOutcome()
+    {
+        var (session, _, _) = Seed();
         Hears("Tèo ơi, vào ăn cơm đi con.");
 
         var result = await Check(session);
 
         Assert.Equal(new StorytellingWakeCheckDto(false, false, null, null), result);
-        Assert.Equal(before, _h.Telemetry.Count);
+        AssertWakeTrace("none", "cơm");
+    }
+
+    [Theory]
+    [InlineData("Tale ơi.", "name")]
+    [InlineData("Tale ơi, vì sao bạn cáo buồn?", "question")]
+    public async Task Call_LeavesTheOutcomeWithoutTheWords(string heard, string outcome)
+    {
+        var (session, _, _) = Seed();
+        Hears(heard);
+
+        await Check(session);
+
+        AssertWakeTrace(outcome, "cáo");
+    }
+
+    [Fact]
+    public async Task RecognizerDown_LeavesAnUnavailableOutcome()
+    {
+        var (session, _, _) = Seed();
+        _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new SpeechRecognitionUnavailableException());
+
+        Assert.False((await Check(session)).Addressed);
+        AssertWakeTrace("unavailable", "Tale");
+    }
+
+    /// <summary>Chỉ ghi kết quả, độ dài đoạn ghi và thời gian chờ: không một chữ nào bé (hay người khác) nói.</summary>
+    private void AssertWakeTrace(string outcome, string spokenWord)
+    {
+        var trace = Assert.Single(_h.Telemetry, row => row.EventType == TelemetryEventType.StorytellingWakeCheck);
+        Assert.Contains($"\"outcome\":\"{outcome}\"", trace.EventPayload);
+        Assert.Contains("\"latencyMs\":", trace.EventPayload);
+        Assert.Contains("\"audioBytes\":3", trace.EventPayload);
+        Assert.DoesNotContain(spokenWord, trace.EventPayload, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("transcript", trace.EventPayload);
     }
 
     [Fact]
@@ -230,7 +337,7 @@ public sealed class StorytellingWakeWordTests
             .ReturnsAsync(() =>
             {
                 _h.Policies.Single().VoiceAnswersEnabled = false;
-                return "Tale ơi";
+                return ["Tale ơi"];
             });
 
         await Assert.ThrowsAsync<ForbiddenException>(() => Check(session));
@@ -269,6 +376,27 @@ public sealed class StorytellingWakeWordTests
         });
 
         Assert.Equal(expectedIntent, result.ResolvedIntent);
+    }
+
+    [Theory]
+    // Tale hỏi "Em gọi Tale phải không?": bé đáp "dạ", hoặc gọi lại mà vẫn bị nghe hơi sai.
+    [InlineData("dạ", true)]
+    [InlineData("Dạ đúng rồi ạ", true)]
+    [InlineData("ừ", true)]
+    [InlineData("phải", true)]
+    [InlineData("Cali ơi", true)]
+    [InlineData("mẹ ơi", false)]
+    [InlineData("đúng rồi kể tiếp đi", false)]
+    public async Task AnsweringYesToTale_InvitesTheQuestion(string phrase, bool invited)
+    {
+        var (session, scene, segment) = Seed();
+        _recognizer.Setup(r => r.RecognizeAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(phrase.Split(' ').Select(word => new RecognizedWord(word, 0.95)).ToArray());
+
+        var result = await Ask(Sut(), (session, scene, segment), "yes");
+
+        Assert.Equal(invited, result.ReplyKey == "listening");
+        if (invited) Assert.True(result.ListenAgain);
     }
 
     private Task<StorytellingInteractResponseDto> Ask(ChildStorytellingService sut, (ReadingSession Session, StoryScene Scene, StorySegment Segment) seed, string turn) =>

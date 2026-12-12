@@ -13,4 +13,10 @@ public interface IChildRoadmapEligibility
     /// <summary>Age is advisory when an authorized supervisor explicitly selects a story.</summary>
     Task<ChildRoadmapSkipReason?> EvaluateForParentSelectionAsync(
         ChildProfile child, Story? story, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Câu báo cho phụ huynh nêu đúng chủ đề làm truyện không đọc được: chủ đề đã chặn, hoặc chủ đề nằm ngoài danh sách cho phép.
+    /// Null khi chủ đề của truyện không vướng gì.
+    /// </summary>
+    Task<string?> DescribeBlockedTopicAsync(ChildProfile child, Story story, CancellationToken cancellationToken = default);
 }

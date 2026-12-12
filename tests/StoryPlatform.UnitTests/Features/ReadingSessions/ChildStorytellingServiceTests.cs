@@ -693,6 +693,33 @@ public class ChildStorytellingServiceTests
         Assert.Equal("not-heard-again", nullConf.ReplyKey);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    public async Task ST_TC_29_SilenceAfterAnInvite_ContinuesWithoutAReply(int audioBytes)
+    {
+        var (session, scene1, seg1, _, _) = SeedTwoSceneStory();
+        _recognizer.Setup(r => r.RecognizeAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var invite = SetupApprovedInvite(session, scene1, seg1);
+
+        var invited = await _sut.InteractVoiceAsync(ReadingHarness.Child, session.Id, new StorytellingVoiceInteractRequest
+        {
+            PackageRevision = 1, Initiator = StorytellingInitiators.Storyteller, CueId = invite.CueId,
+            ClientEventId = "evt-silent-1", TurnId = "turn-silent-1", SceneId = scene1.Id, SegmentId = seg1.Id, Audio = new byte[audioBytes]
+        });
+        var asked = await _sut.InteractVoiceAsync(ReadingHarness.Child, session.Id, new StorytellingVoiceInteractRequest
+        {
+            PackageRevision = 1,
+            ClientEventId = "evt-silent-2", TurnId = "turn-silent-2", SceneId = scene1.Id, SegmentId = seg1.Id, Audio = [1]
+        });
+
+        Assert.Equal(StorytellingActions.Continue, invited.Action);
+        Assert.Null(invited.ResponseText);
+        Assert.Null(invited.ResponseAudioUrl);
+        // Bé tự bấm hỏi thì vẫn được báo là chưa nghe rõ.
+        Assert.Equal(StorytellingActions.Fallback, asked.Action);
+    }
+
     [Fact]
     public async Task ST_TC_19_And_ST_TC_33_DuplicateClientEventAndResolvedTurn_AreGuarded()
     {

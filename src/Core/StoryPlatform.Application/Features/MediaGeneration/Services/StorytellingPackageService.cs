@@ -248,6 +248,7 @@ public sealed partial class StorytellingPackageService : IStorytellingPackageSer
     public async Task<StorytellingPackageDto> UpdateItemAsync(
         int userId, int storyId, string itemId, UpdateStorytellingItemRequest request, CancellationToken ct = default)
     {
+        EnsureSafeWords(request.Text);
         var trimmed = StorytellingResponseValidator.CleanText(request.Text)
                       ?? throw new BadRequestException("Nội dung phản hồi cần từ 1 đến 300 ký tự và phù hợp với trẻ.");
 

@@ -334,6 +334,8 @@ public class RoadmapLibraryServiceTests
         Assert.Equal(new[] { 2, 5, 2 }, child.Steps.Select(step => step.Days));
         Assert.Equal(ChildRoadmapSkipCodes.BlockedTopic,
             child.Steps.Single(step => step.StoryId == 11).SkipCode);
+        Assert.Equal("Truyện có chủ đề Tình bạn mà bạn đã chặn với bé này.",
+            child.Steps.Single(step => step.StoryId == 11).Message);
         Assert.Empty(_h.Items);
         _h.UnitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
     }

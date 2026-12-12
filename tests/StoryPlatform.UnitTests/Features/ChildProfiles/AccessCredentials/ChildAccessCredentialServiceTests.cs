@@ -748,6 +748,22 @@ public class ChildAccessCredentialServiceTests
     }
 
     [Fact]
+    public async Task StartStoryHandoverAsync_TopicNotAllowed_SaysWhichTopic()
+    {
+        AllowSupervision();
+        SetupSupervisorSession(SupervisorSession());
+        SetupStory(LibraryStory());
+        SetupEligibility(1, ChildRoadmapSkipReason.BlockedTopic);
+        const string named = "Chủ đề Gia đình chưa được cho phép với bé này. Bật “Cho phép” cho chủ đề này ở tab An toàn để bé đọc được.";
+        _eligibility.Setup(e => e.DescribeBlockedTopicAsync(It.IsAny<ChildProfile>(), It.IsAny<Story>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(named);
+
+        var ex = await Assert.ThrowsAsync<ForbiddenException>(() => _sut.StartStoryHandoverAsync(1, 2, 42, "supervisor-refresh"));
+
+        Assert.Equal(named, ex.Message);
+    }
+
+    [Fact]
     public async Task StartStoryHandoverAsync_MissingStory_IsForbiddenAsUnavailable()
     {
         AllowSupervision();

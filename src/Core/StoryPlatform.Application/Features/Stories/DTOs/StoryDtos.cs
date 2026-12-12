@@ -12,6 +12,8 @@ public class StoryDto
     public string? Content { get; set; }
     public string? CoverImageUrl { get; set; }
     public string? Genre { get; set; }
+    /// <summary>Tên các chủ đề đang bật đã gắn cho truyện (StoryCategory), xếp theo tên; rỗng khi chưa gắn.</summary>
+    public List<string> Categories { get; set; } = new();
     public string? MoralLesson { get; set; }
     public string AgeBand { get; set; } = string.Empty;
     /// <summary>Tuổi cụ thể (6–10) truyện được viết cho; null với truyện chưa có tuổi cụ thể (chỉ có nhóm tuổi).</summary>

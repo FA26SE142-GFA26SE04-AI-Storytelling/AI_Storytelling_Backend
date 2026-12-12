@@ -72,9 +72,32 @@ public class StoryService : IStoryService
             cancellationToken: cancellationToken);
 
         var cover = await CoverResolverAsync(items, cancellationToken);
-        var dtos = items.Select(story => MapToStoryDto(story, cover)).ToList();
+        var categories = await CategoryNamesAsync(items.Select(story => story.Id).ToList(), cancellationToken);
+        var dtos = items.Select(story => WithCategories(MapToStoryDto(story, cover), categories)).ToList();
 
         return new PagedResult<StoryDto>(dtos, totalCount, filter.PageIndex, filter.PageSize);
+    }
+
+    /// <summary>Tên các chủ đề đang bật đã gắn cho từng truyện (StoryCategory), xếp theo tên.</summary>
+    private async Task<ILookup<int, string>> CategoryNamesAsync(List<int> storyIds, CancellationToken cancellationToken)
+    {
+        if (storyIds.Count == 0) return Array.Empty<StoryCategory>().ToLookup(x => x.StoryId, _ => string.Empty);
+        var links = await _unitOfWork.Repository<StoryCategory>().FindAsync(
+            link => storyIds.Contains(link.StoryId), cancellationToken: cancellationToken);
+        var categoryIds = links.Select(link => link.ContentCategoryId).Distinct().ToList();
+        var names = (await _unitOfWork.Repository<ContentCategory>().FindAsync(
+                category => category.IsActive && categoryIds.Contains(category.Id), cancellationToken: cancellationToken))
+            .ToDictionary(category => category.Id, category => category.DisplayName);
+        return links.Where(link => names.ContainsKey(link.ContentCategoryId))
+            .Select(link => (link.StoryId, Name: names[link.ContentCategoryId]))
+            .Distinct().OrderBy(x => x.Name)
+            .ToLookup(x => x.StoryId, x => x.Name);
+    }
+
+    private static T WithCategories<T>(T dto, ILookup<int, string> categories) where T : StoryDto
+    {
+        dto.Categories = categories[dto.Id].ToList();
+        return dto;
     }
 
     public const string CommunityCacheKeyPrefix = "community-stories:";
@@ -153,9 +176,10 @@ public class StoryService : IStoryService
             .Select(version => version.StoryId).ToHashSet();
 
         var cover = await CoverResolverAsync(items, cancellationToken);
+        var categories = await CategoryNamesAsync(storyIds, cancellationToken);
         var dtos = items.Select(story =>
         {
-            var dto = Fill(new CommunityStoryDto(), story, cover);
+            var dto = WithCategories(Fill(new CommunityStoryDto(), story, cover), categories);
             dto.HasQuiz = withQuiz.Contains(story.Id);
             dto.HasWordHighlight = withHighlight.Contains(story.Id);
             dto.ViewCount = views.GetValueOrDefault(story.Id);
@@ -234,7 +258,8 @@ public class StoryService : IStoryService
             throw new NotFoundException("Câu chuyện", id);
         }
 
-        return MapToStoryDto(story, await CoverResolverAsync([story], cancellationToken));
+        return WithCategories(MapToStoryDto(story, await CoverResolverAsync([story], cancellationToken)),
+            await CategoryNamesAsync([story.Id], cancellationToken));
     }
 
     public async Task<StoryDto> CreateStoryAsync(int authorUserId, CreateStoryRequestDto request, CancellationToken cancellationToken = default)

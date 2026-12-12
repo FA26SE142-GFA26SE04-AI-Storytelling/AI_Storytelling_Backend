@@ -21,4 +21,12 @@ public class SubscriptionPlan : BaseEntity
     /// <summary>Chỉ lưu, chưa chặn (để sau Defense 1.1).</summary>
     public int? ReadAloudPerMonth { get; set; }
     public int WritingAssistPerDay { get; set; }
+
+    // Phần cộng thêm của Gói bổ sung (chỉ có nghĩa với AddOn); hết hạn cùng chu kỳ gói hiện tại.
+    /// <summary>Số hồ sơ trẻ cộng thêm.</summary>
+    public int AddOnChildProfiles { get; set; }
+    /// <summary>Số lượt đọc thư viện cộng thêm vào hạn mức của chu kỳ.</summary>
+    public int AddOnLibraryStories { get; set; }
+    /// <summary>Số lượt trợ lý viết cộng thêm mỗi ngày.</summary>
+    public int AddOnWritingAssistPerDay { get; set; }
 }

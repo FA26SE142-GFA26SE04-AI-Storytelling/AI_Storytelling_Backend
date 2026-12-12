@@ -65,8 +65,12 @@ public sealed class RevenueStatisticsApiTests(ApiFactory factory) : IClassFixtur
         // Kỳ chứa trọn hai chu kỳ → 30% × 49.000 + 10% × 99.000.
         Assert.Equal(24600L, cycleRevenue.GetProperty("creatorFundVnd").GetInt64());
 
+        // Kỳ hôm nay chưa kết thúc → báo cáo tạm tính.
         var generated = await AdminApi.PostDataAsync(admin, "/api/v1/BusinessReport/generate", new { periodStart = today, periodEnd = today }, HttpStatusCode.Created);
-        Assert.Equal(("Compiling", 177000L), (generated.GetProperty("status").GetString(), generated.GetProperty("revenue").GetProperty("totalRevenueVnd").GetInt64()));
+        Assert.Equal(
+            ("Compiling", false, 177000L),
+            (generated.GetProperty("status").GetString(), generated.GetProperty("isFinalized").GetBoolean(),
+                generated.GetProperty("revenue").GetProperty("totalRevenueVnd").GetInt64()));
         var reportId = generated.GetProperty("id").GetInt32();
 
         // Kỳ chồng lên báo cáo đã có bị từ chối.
@@ -74,23 +78,33 @@ public sealed class RevenueStatisticsApiTests(ApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.Conflict,
             (await admin.PostAsJsonAsync("/api/v1/BusinessReport/generate", new { periodStart = yesterday, periodEnd = today })).StatusCode);
 
-        var published = await AdminApi.PostDataAsync(admin, $"/api/v1/BusinessReport/{reportId}/publish", new { }, HttpStatusCode.OK);
-        Assert.Equal("Published", published.GetProperty("status").GetString());
+        // Kỳ chưa kết thúc thì chưa công bố được.
         Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/v1/BusinessReport/{reportId}/publish", new { })).StatusCode);
 
-        // Giao dịch đến sau không làm đổi báo cáo đã chụp, nhưng số liệu trực tiếp thì có.
+        // Báo cáo tạm tính tính lại mỗi lần đọc: giao dịch đến sau được cộng vào ngay.
         await PayByWebhookAsync(await CreateAsync(second, AddOnPlanId), 29000);
-        var stored = await AdminApi.GetDataAsync(admin, $"/api/v1/BusinessReport/admin/{reportId}");
-        Assert.Equal(177000L, stored.GetProperty("revenue").GetProperty("totalRevenueVnd").GetInt64());
+        var provisional = await AdminApi.GetDataAsync(admin, $"/api/v1/BusinessReport/admin/{reportId}");
+        Assert.Equal(
+            (false, 206000L),
+            (provisional.GetProperty("isFinalized").GetBoolean(), provisional.GetProperty("revenue").GetProperty("totalRevenueVnd").GetInt64()));
         var live = await AdminApi.GetDataAsync(admin, $"/api/v1/BusinessReport/admin/revenue?periodStart={today}&periodEnd={today}");
         Assert.Equal(206000L, live.GetProperty("totalRevenueVnd").GetInt64());
 
         var list = await AdminApi.GetDataAsync(admin, "/api/v1/BusinessReport/admin");
         Assert.Contains(list.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetInt32() == reportId);
 
+        // Kỳ đã kết thúc: chốt ngay khi tạo, công bố được một lần.
+        var pastDay = DateTime.UtcNow.AddDays(-30).ToString("yyyy-MM-dd");
+        var past = await AdminApi.PostDataAsync(admin, "/api/v1/BusinessReport/generate", new { periodStart = pastDay, periodEnd = pastDay }, HttpStatusCode.Created);
+        Assert.True(past.GetProperty("isFinalized").GetBoolean());
+        var pastId = past.GetProperty("id").GetInt32();
+        var published = await AdminApi.PostDataAsync(admin, $"/api/v1/BusinessReport/{pastId}/publish", new { }, HttpStatusCode.OK);
+        Assert.Equal("Published", published.GetProperty("status").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PostAsJsonAsync($"/api/v1/BusinessReport/{pastId}/publish", new { })).StatusCode);
+
         // Phụ huynh xem được báo cáo mới nhất nhưng không thấy doanh thu.
         var forParents = await AdminApi.GetDataAsync(first, "/api/v1/BusinessReport/latest-published");
-        Assert.Equal(reportId, forParents.GetProperty("id").GetInt32());
+        Assert.Equal(pastId, forParents.GetProperty("id").GetInt32());
         Assert.False(forParents.TryGetProperty("revenue", out _));
     }
 

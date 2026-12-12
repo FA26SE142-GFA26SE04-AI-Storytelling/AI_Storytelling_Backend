@@ -20,7 +20,7 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.ChildProfiles.AccessCredentials;
 
-public class ChildAccessCredentialServiceTests
+public partial class ChildAccessCredentialServiceTests
 {
     private const string ClientKey = "203.0.113.7";
 

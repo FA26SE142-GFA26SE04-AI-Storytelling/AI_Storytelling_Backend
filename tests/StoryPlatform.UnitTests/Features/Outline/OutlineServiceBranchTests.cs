@@ -16,7 +16,7 @@ using Store = StoryPlatform.UnitTests.OutlineServiceTests.FakeUnitOfWork;
 namespace StoryPlatform.UnitTests.Features.Outline;
 
 /// <summary>One test per guard/exception branch of OutlineService (Report 5, Việc 3.1).</summary>
-public sealed class OutlineServiceBranchTests
+public sealed partial class OutlineServiceBranchTests
 {
     private const string ActiveJobMessage = "Đang có một thao tác outline khác hoạt động cho Story này.";
     private const string NotReviewMessage = "Story không ở trạng thái outline_review.";

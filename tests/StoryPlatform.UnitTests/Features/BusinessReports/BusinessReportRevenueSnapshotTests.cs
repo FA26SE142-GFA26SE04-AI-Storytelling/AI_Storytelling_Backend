@@ -199,7 +199,9 @@ public class BusinessReportRevenueSnapshotTests
     {
         _store.Seed(new BusinessReport
         {
-            PeriodStart = Utc("2026-09-01"), PeriodEnd = Utc("2026-09-30"), StoriesGenerated = 7, Status = ReportStatus.Published
+            PeriodStart = Utc("2026-09-01"), PeriodEnd = Utc("2026-09-30"), StoriesGenerated = 7, Status = ReportStatus.Published,
+            // Báo cáo cũ tạo sau khi kỳ đã hết: migration AddBusinessReportFinalizedAt đánh dấu đã chốt.
+            FinalizedAt = Utc("2026-10-01")
         });
         await _sut.GenerateAsync(AdminId, Period(November1, November30));
         await _sut.GenerateAsync(AdminId, Period(Utc("2026-10-01"), Utc("2026-10-31")));

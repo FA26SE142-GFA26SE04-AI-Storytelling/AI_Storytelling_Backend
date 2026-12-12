@@ -21,6 +21,9 @@ public class PaymentTransactionConfiguration : IEntityTypeConfiguration<PaymentT
             .HasMaxLength(30)
             .IsRequired();
 
+        builder.Property(x => x.BenefitsSnapshotted)
+            .HasDefaultValue(false);
+
         builder.HasOne(x => x.Plan)
             .WithMany()
             .HasForeignKey(x => x.PlanId)

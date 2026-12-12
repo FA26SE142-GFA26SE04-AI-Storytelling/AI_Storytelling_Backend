@@ -791,8 +791,12 @@ public sealed partial class AIStoryInputServiceTests
         public Task AcquireTransactionLockAsync(int resourceId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task RollbackTransactionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+        /// <summary>Optional hook run when a commit starts; it may change rows or throw to simulate a concurrent writer.</summary>
+        public Action? OnCommit { get; set; }
+
         public Task CommitTransactionAsync(CancellationToken cancellationToken = default)
         {
+            OnCommit?.Invoke();
             foreach (var request in Items<StoryGenerationRequest>())
             {
                 if (request.Story is not null)

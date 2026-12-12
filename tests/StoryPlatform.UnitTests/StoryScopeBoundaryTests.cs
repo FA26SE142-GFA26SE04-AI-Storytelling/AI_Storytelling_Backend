@@ -99,6 +99,31 @@ public sealed class StoryScopeBoundaryTests
     }
 
     [Fact]
+    public async Task CommunityList_ReturnsActiveCategoryNamesSortedPerStory()
+    {
+        var links = new[]
+        {
+            new StoryCategory { StoryId = 10, ContentCategoryId = 2 },
+            new StoryCategory { StoryId = 10, ContentCategoryId = 1 },
+            new StoryCategory { StoryId = 10, ContentCategoryId = 3 },
+            new StoryCategory { StoryId = 11, ContentCategoryId = 2 },
+        };
+        var categories = new[]
+        {
+            new ContentCategory { Id = 1, DisplayName = "Tình bạn" },
+            new ContentCategory { Id = 2, DisplayName = "Phiêu lưu" },
+            new ContentCategory { Id = 3, DisplayName = "Đã tắt", IsActive = false },
+        };
+        var repo = PagedStoryRepo(PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1)), PublishedCreatorStory(12, 7, new DateTime(2026, 11, 2)));
+
+        var result = await Service(repo, categoryLinks: links, categories: categories)
+            .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto());
+
+        Assert.Equal(new[] { "Phiêu lưu", "Tình bạn" }, result.Items.Single(item => item.Id == 10).Categories);
+        Assert.Empty(result.Items.Single(item => item.Id == 12).Categories);
+    }
+
+    [Fact]
     public async Task StoryList_FiltersBySpecificAge_AndKeepsSameBandStoriesWithoutAge()
     {
         var rows = new[]
@@ -441,7 +466,8 @@ public sealed class StoryScopeBoundaryTests
 
     private static StoryService Service(Mock<IGenericRepository<Story>> repo,
         ReadingSession[]? sessions = null, ReadingProgress[]? progress = null, StoryRating[]? ratings = null,
-        IAppCache? cache = null, StoryVersion[]? versions = null, QuizItem[]? quizzes = null, MediaAsset[]? assets = null)
+        IAppCache? cache = null, StoryVersion[]? versions = null, QuizItem[]? quizzes = null, MediaAsset[]? assets = null,
+        StoryCategory[]? categoryLinks = null, ContentCategory[]? categories = null)
     {
         var uow = new Mock<IUnitOfWork>();
         uow.Setup(x => x.Repository<Story>()).Returns(repo.Object);
@@ -451,6 +477,8 @@ public sealed class StoryScopeBoundaryTests
         uow.Setup(x => x.Repository<StoryVersion>()).Returns(ReadOnlyRepo(versions ?? []).Object);
         uow.Setup(x => x.Repository<QuizItem>()).Returns(ReadOnlyRepo(quizzes ?? []).Object);
         uow.Setup(x => x.Repository<MediaAsset>()).Returns(ReadOnlyRepo(assets ?? []).Object);
+        uow.Setup(x => x.Repository<StoryCategory>()).Returns(ReadOnlyRepo(categoryLinks ?? []).Object);
+        uow.Setup(x => x.Repository<ContentCategory>()).Returns(ReadOnlyRepo(categories ?? []).Object);
         return new StoryService(uow.Object, cache: cache);
     }
 

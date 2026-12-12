@@ -13,12 +13,15 @@ internal static class MediaTestPump
     internal sealed class Clock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => _now;
+        /// <summary>Optional hook to change the reported time (or act) on a read, e.g. to expire a lease mid-operation.</summary>
+        public Func<DateTimeOffset, DateTimeOffset>? OnRead { get; set; }
+        public override DateTimeOffset GetUtcNow() => OnRead?.Invoke(_now) ?? _now;
         public void AdvanceTo(DateTime value) => _now = new DateTimeOffset(value, TimeSpan.Zero).AddMilliseconds(1);
     }
     private sealed record State(IUnitOfWork Uow, Clock Clock);
     private static readonly ConditionalWeakTable<MediaGenerationService, State> States = new();
     public static void Register(MediaGenerationService service, IUnitOfWork uow, Clock clock) => States.Add(service, new(uow, clock));
+    public static Clock ClockOf(MediaGenerationService service) => States.GetValue(service, _ => throw new InvalidOperationException("Register the test service first")).Clock;
 
     public static async Task<MediaJobProcessResult> RunPackageAsync(this MediaGenerationService service)
     {

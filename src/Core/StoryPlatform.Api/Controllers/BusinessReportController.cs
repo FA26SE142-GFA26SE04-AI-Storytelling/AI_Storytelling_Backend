@@ -31,8 +31,9 @@ public class BusinessReportController : BaseApiController
     }
 
     /// <summary>
-    /// Tổng hợp một Business Report mới cho một kỳ (trạng thái Compiling), kèm số liệu doanh thu và tài khoản chụp tại thời điểm tạo.
-    /// Kỳ tính trọn ngày theo UTC, gồm cả ngày PeriodEnd, và không được chồng lên báo cáo đã có.
+    /// Tổng hợp một Business Report mới cho một kỳ (trạng thái Compiling), kèm số liệu doanh thu, tài khoản và Creator.
+    /// Kỳ đã kết thúc thì số liệu được chốt ngay; kỳ còn chạy thì báo cáo là tạm tính (IsFinalized = false), mỗi lần đọc
+    /// tính lại cho tới khi kỳ kết thúc. Kỳ tính trọn ngày theo UTC, gồm cả ngày PeriodEnd, và không được chồng lên báo cáo đã có.
     /// </summary>
     [HttpPost("generate")]
     [HasPermission(Permissions.Admin.BusinessReportView)]
@@ -46,6 +47,7 @@ public class BusinessReportController : BaseApiController
 
     /// <summary>
     /// Publish một Business Report đang Compiling để hiển thị trên Parent Dashboard.
+    /// Kỳ chưa kết thúc trả 409; báo cáo chưa chốt (kỳ đã kết thúc) được chốt số liệu trước khi publish.
     /// </summary>
     [HttpPost("{reportId:int}/publish")]
     [HasPermission(Permissions.Admin.BusinessReportView)]
@@ -106,7 +108,8 @@ public class BusinessReportController : BaseApiController
     }
 
     /// <summary>
-    /// Administrator xem mọi Business Report, kỳ mới nhất trước, kèm số liệu doanh thu đã chụp.
+    /// Administrator xem mọi Business Report, kỳ mới nhất trước. Báo cáo đã chốt trả số liệu đã lưu; báo cáo tạm tính
+    /// tính trực tiếp; báo cáo chưa chốt mà kỳ đã kết thúc được chốt ngay khi đọc.
     /// </summary>
     [HttpGet("admin")]
     [HasPermission(Permissions.Admin.BusinessReportView)]
@@ -118,7 +121,7 @@ public class BusinessReportController : BaseApiController
     }
 
     /// <summary>
-    /// Administrator xem chi tiết một Business Report, kèm số liệu doanh thu đã chụp.
+    /// Administrator xem chi tiết một Business Report (cùng quy tắc tạm tính / chốt như danh sách).
     /// </summary>
     [HttpGet("admin/{reportId:int}")]
     [HasPermission(Permissions.Admin.BusinessReportView)]

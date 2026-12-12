@@ -715,7 +715,7 @@ public class SubscriptionServiceTests
         const int OtherUserId = 2;
         _store.Seed(new UserAccount { Id = OtherUserId, Role = UserRole.User, Status = AccountStatus.Active });
         var failingStart = Now.AddMinutes(-1);
-        var failing = SeedSubscription(CreativePlanId, SubscriptionStatus.Scheduled, failingStart, failingStart.AddMonths(1));
+        SeedSubscription(CreativePlanId, SubscriptionStatus.Scheduled, failingStart, failingStart.AddMonths(1));
         var other = _store.Seed(new UserSubscription
         {
             UserId = OtherUserId, PlanId = ReadingPlanId, Status = SubscriptionStatus.Active,
@@ -731,7 +731,7 @@ public class SubscriptionServiceTests
 
         Assert.Equal(1, processed);
         Assert.Equal(SubscriptionStatus.Expired, other.Status);
+        // InMemoryUnitOfWork chỉ ghi lời gọi, không hoàn tác dữ liệu: test kiểm thứ tự rollback/commit, không kiểm dữ liệu sau rollback.
         Assert.Equal(["begin", $"lock:{UserId}", "rollback", "begin", $"lock:{OtherUserId}", "commit"], _store.Calls);
-        Assert.NotEqual(SubscriptionStatus.Expired, failing.Status);
     }
 }

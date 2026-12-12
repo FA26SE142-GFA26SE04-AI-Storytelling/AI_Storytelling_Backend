@@ -1,4 +1,3 @@
-using StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 using StoryPlatform.Application.Features.AdminStatistics.DTOs;
 using StoryPlatform.Application.Features.AdminStatistics.Services;
 using StoryPlatform.Application.Features.BusinessReports.Services;
@@ -258,31 +257,47 @@ public class CreatorsStatsTabTests
         Id = _nextSessionId++, StoryId = storyId, ChildProfileId = 10, Status = SessionStatus.Abandoned, StartedAt = startedAt
     });
 
+    // Mỗi dòng thêm dữ liệu để khóa đang sắp xếp cho thứ hạng khác thứ tự Id (50, 51, 52).
     [Theory]
-    [InlineData(CreatorSortBy.EstimatedEarnings)]
-    [InlineData(CreatorSortBy.Views)]
-    [InlineData(CreatorSortBy.StoriesCreated)]
-    [InlineData(CreatorSortBy.Favorites)]
-    [InlineData(CreatorSortBy.ValidReads)]
-    public async Task SortBy_EachKey_OrdersDescendingThenByCreatorId(CreatorSortBy sortBy)
+    [InlineData(CreatorSortBy.EstimatedEarnings, new[] { 51, 50, 52 })]
+    [InlineData(CreatorSortBy.ValidReads, new[] { 51, 50, 52 })]
+    [InlineData(CreatorSortBy.Views, new[] { 51, 50, 52 })]
+    [InlineData(CreatorSortBy.StoriesCreated, new[] { 52, 50, 51 })]
+    [InlineData(CreatorSortBy.Favorites, new[] { 51, 50, 52 })]
+    public async Task SortBy_EachKey_OrdersDescendingByThatKey(CreatorSortBy sortBy, int[] expected)
     {
+        switch (sortBy)
+        {
+            case CreatorSortBy.EstimatedEarnings or CreatorSortBy.ValidReads:
+                Completed(101, From.AddDays(2).AddHours(1)); // thêm một lượt đọc hợp lệ cho truyện của 51
+                break;
+            case CreatorSortBy.Views:
+                Opened(101, From.AddDays(2));
+                Opened(101, From.AddDays(3));
+                break;
+            case CreatorSortBy.StoriesCreated:
+                foreach (var id in new[] { 300, 301 })
+                {
+                    _store.Seed(new Story
+                    {
+                        Id = id, AuthorUserId = 52, Scope = StoryScope.Creator, Status = StoryStatus.Draft, CreatedAt = From.AddDays(1)
+                    });
+                }
+                break;
+            case CreatorSortBy.Favorites:
+                foreach (var childId in new[] { 11, 12 })
+                {
+                    _store.Seed(new ChildProfile { Id = childId, OwnerUserId = 1, Status = ChildProfileStatus.Active });
+                    _store.Seed(new ReadingProgress { ChildProfileId = childId, StoryId = 101, IsFavorited = true });
+                }
+                break;
+        }
+
         var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery
         {
             From = From, To = To, SortBy = sortBy, SortDir = SortDirection.Desc, PageSize = 100
         });
 
-        Func<AdminCreatorStatisticsRowDto, long> key = sortBy switch
-        {
-            CreatorSortBy.EstimatedEarnings => row => row.EstimatedEarningsVnd,
-            CreatorSortBy.Views => row => row.Views,
-            CreatorSortBy.StoriesCreated => row => row.StoriesCreated,
-            CreatorSortBy.Favorites => row => row.Favorites,
-            _ => row => row.ValidReads
-        };
-        var items = result.Creators.Items;
-        Assert.Equal(3, items.Count);
-        Assert.Equal(
-            items.OrderByDescending(key).ThenBy(row => row.CreatorUserId).Select(row => row.CreatorUserId),
-            items.Select(row => row.CreatorUserId));
+        Assert.Equal(expected, result.Creators.Items.Select(row => row.CreatorUserId));
     }
 }

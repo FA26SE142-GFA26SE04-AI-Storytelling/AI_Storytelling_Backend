@@ -136,4 +136,37 @@ public class StatBucketsTests
 
     private static DateTime UtcDate(int year, int month, int day) =>
         new(year, month, day, 0, 0, 0, DateTimeKind.Utc);
+
+    // ---------- Đơn vị gộp không hợp lệ ----------
+
+    private const StatGroupBy InvalidGroupBy = (StatGroupBy)99;
+
+    [Fact]
+    public void ResolveGroupBy_UndefinedValue_IsBadRequest()
+    {
+        var window = new StatWindow(UtcDate(2026, 12, 1), UtcDate(2026, 12, 8));
+
+        var error = Assert.Throws<BadRequestException>(() => StatBuckets.ResolveGroupBy(window, InvalidGroupBy));
+
+        Assert.Equal("Đơn vị gộp không hợp lệ.", error.Message);
+    }
+
+    [Fact]
+    public void Split_UndefinedValue_IsBadRequest()
+    {
+        var window = StatBuckets.Resolve(UtcDate(2026, 12, 1), UtcDate(2026, 12, 7));
+
+        Assert.Throws<BadRequestException>(() => StatBuckets.Split(window, InvalidGroupBy));
+    }
+
+    [Theory]
+    [InlineData(StatGroupBy.Day, "day")]
+    [InlineData(StatGroupBy.Week, "week")]
+    [InlineData(StatGroupBy.Month, "month")]
+    public void ToApiString_MapsEachDefinedValue(StatGroupBy groupBy, string expected) =>
+        Assert.Equal(expected, StatBuckets.ToApiString(groupBy));
+
+    [Fact]
+    public void ToApiString_UndefinedValue_IsBadRequest() =>
+        Assert.Throws<BadRequestException>(() => StatBuckets.ToApiString(InvalidGroupBy));
 }

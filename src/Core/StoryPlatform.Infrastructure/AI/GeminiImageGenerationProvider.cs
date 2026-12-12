@@ -172,7 +172,20 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
     // Tránh tranh bị nhân đôi nhân vật hoặc đồ vật (hai chú vịt, hai chiếc diều…) khi truyện chỉ có một.
     internal const string SingleSubjectPolicy =
         "Draw every named character and every important object exactly ONCE. Never duplicate, clone, mirror or add look-alike copies of a character or object, " +
-        "and add no extra characters or animals that are not in the description. Show several of the same thing only when the description explicitly says so.";
+        "and add no extra characters or animals that are not in the description. Show several of the same thing only when the description explicitly says so. " +
+        "The picture is ONE frozen moment: show each object in only one state and each character in only one pose " +
+        "(for example an umbrella is either open or closed, never both, and a character never holds a second copy of an object it already holds).";
+
+    // Tránh lỗi cơ thể (hai tay trái, thừa tay để vừa cầm đồ vừa lau mồ hôi…).
+    internal const string AnatomyPolicy =
+        "Give every character correct, natural anatomy: exactly two arms with one left hand and one right hand, two legs and a normal number of fingers. " +
+        "Never draw extra, missing, merged or floating limbs, and never two hands on the same side. " +
+        "When a character does two things with its hands (for example holds an object and wipes its forehead), use one hand for each and add no extra hand; " +
+        "if both actions cannot fit, show only the action named in the visual beat.";
+
+    // Cả đoạn văn của cảnh chỉ để giữ bối cảnh; không được vẽ thêm khoảnh khắc khác ngoài beat (tránh một tranh có cả ô mở lẫn ô gập).
+    internal const string BeatSceneContextLabel =
+        "Full scene text, for setting and continuity ONLY. Do NOT draw any event, pose or object state from it that is not part of the visual beat above:";
 
     private static string BuildPrompt(SceneSpecification spec, ImageGenerationOptions options)
     {
@@ -180,6 +193,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         sb.AppendLine("Child-friendly storybook illustration. Avoid any unsafe content for children aged 6-12.");
         sb.AppendLine(IllustrationTextPolicy.Instruction);
         sb.AppendLine(SingleSubjectPolicy);
+        sb.AppendLine(AnatomyPolicy);
         sb.AppendLine($"People policy: {options.PersonGeneration}. Do not depict children in unsafe, sexualized, or exploitative situations.");
         sb.AppendLine("--- Story media context: preserve character appearance, style and safety across all beats ---");
         sb.AppendLine(ProviderMediaContextSerializer.Serialize(spec.MediaContext));
@@ -208,7 +222,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
                 sb.AppendLine(spec.BeatText);
                 sb.AppendLine("Specific visual focus:");
                 sb.AppendLine(spec.BeatVisualFocus);
-                sb.AppendLine("Full scene context (do not depict all moments at once):");
+                sb.AppendLine(BeatSceneContextLabel);
                 sb.AppendLine(spec.SceneText);
             }
             else sb.AppendLine(spec.VisualDescription ?? spec.SceneText);
@@ -225,6 +239,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         sb.AppendLine("--- Mandatory final image constraint ---");
         sb.AppendLine(IllustrationTextPolicy.Instruction);
         sb.AppendLine(SingleSubjectPolicy);
+        sb.AppendLine(AnatomyPolicy);
         return sb.ToString();
     }
 

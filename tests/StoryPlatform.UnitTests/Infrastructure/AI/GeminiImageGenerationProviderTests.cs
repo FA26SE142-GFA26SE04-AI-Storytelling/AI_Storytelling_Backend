@@ -150,6 +150,48 @@ public sealed class GeminiImageGenerationProviderTests
     }
 
     [Fact]
+    public async Task GenerateAsync_AsksForCorrectAnatomy_AtTheStartAndTheEnd()
+    {
+        string? capturedBody = null;
+        var json = CreateGeminiImageResponseJson(ValidPngBytes);
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        });
+
+        await CreateProvider(handler, new ImageGenerationOptions()).GenerateAsync(CreateTestSpec());
+
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var prompt = doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Assert.Contains("one left hand and one right hand", GeminiImageGenerationProvider.AnatomyPolicy);
+        Assert.Equal(2, prompt.Split(GeminiImageGenerationProvider.AnatomyPolicy).Length - 1);
+        Assert.True(prompt.LastIndexOf(GeminiImageGenerationProvider.AnatomyPolicy) > prompt.IndexOf("Mandatory final image constraint"));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_Beat_DrawsOneFrozenMomentAndKeepsTheFullSceneAsBackgroundOnly()
+    {
+        string? capturedBody = null;
+        var json = CreateGeminiImageResponseJson(ValidPngBytes);
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        });
+        var scene = new SceneSpecification(1, 2, 0, "The umbrella opens and flies. Later the fox hugs the closed umbrella.", "visual", CreateTestSpec().MediaContext, [], []);
+
+        await CreateProvider(handler, new ImageGenerationOptions()).GenerateAsync(scene.ForBeat("The umbrella opens and flies.", "The fox floats down under the open umbrella"));
+
+        using var doc = JsonDocument.Parse(capturedBody!);
+        var prompt = doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Assert.Contains("ONE frozen moment", GeminiImageGenerationProvider.SingleSubjectPolicy);
+        Assert.Contains("either open or closed, never both", GeminiImageGenerationProvider.SingleSubjectPolicy);
+        Assert.Contains(GeminiImageGenerationProvider.BeatSceneContextLabel, prompt);
+        Assert.True(prompt.IndexOf(GeminiImageGenerationProvider.BeatSceneContextLabel) < prompt.IndexOf("Later the fox hugs the closed umbrella."));
+    }
+
+    [Fact]
     public async Task GenerateAsync_CharacterPortrait_DrawsOnlyThatCharacterAndLeavesOutTheSceneText()
     {
         string? capturedBody = null;

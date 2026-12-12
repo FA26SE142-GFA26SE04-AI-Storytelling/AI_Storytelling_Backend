@@ -152,10 +152,22 @@ public class BadgeDefinitionServiceTests
         _media.Verify(m => m.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task UploadIcon_Exactly10Mb_IsAccepted()
+    {
+        var row = Seed(BadgeDefinitionStatus.Draft);
+        var content = new byte[10 * 1024 * 1024];
+        Png.CopyTo(content, 0);
+
+        await _sut.UploadIconAsync(ModeratorId, row.Id, content);
+
+        _media.Verify(m => m.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Theory]
     [InlineData(0)]
-    [InlineData(2 * 1024 * 1024 + 1)]
-    public async Task UploadIcon_EmptyOrOver2Mb_BadRequest(int size)
+    [InlineData(10 * 1024 * 1024 + 1)]
+    public async Task UploadIcon_EmptyOrOver10Mb_BadRequest(int size)
     {
         var row = Seed(BadgeDefinitionStatus.Draft);
         var content = new byte[size];
@@ -163,7 +175,7 @@ public class BadgeDefinitionServiceTests
 
         var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UploadIconAsync(ModeratorId, row.Id, content));
 
-        Assert.Equal("Ảnh huy hiệu phải nhỏ hơn 2 MB.", ex.Message);
+        Assert.Equal("Ảnh huy hiệu phải nhỏ hơn 10 MB.", ex.Message);
     }
 
     [Theory]

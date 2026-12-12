@@ -74,5 +74,7 @@ public enum NotificationType
     /// <summary>Kỳ thu nhập vừa chốt đã cộng vào số dư của Creator (Luồng 5, 5h).</summary>
     CreatorPeriodEarningCredited = 53,
     /// <summary>Một kỳ thu nhập Creator vừa được chốt (bấm tay hoặc tự động); gửi Admin để chi trả (Luồng 5, 5h).</summary>
-    CreatorEarningPeriodClosed = 54
+    CreatorEarningPeriodClosed = 54,
+    /// <summary>Bé vừa nhận một huy hiệu; gửi chủ hồ sơ (payload: childProfileId, nickname, badgeCode, badgeName).</summary>
+    ChildBadgeEarned = 55
 }

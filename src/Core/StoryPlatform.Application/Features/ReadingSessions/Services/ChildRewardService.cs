@@ -1,6 +1,9 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.Badges.Services;
+using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.Notifications.DTOs;
+using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -13,12 +16,38 @@ public class ChildRewardService : IChildRewardService
     private readonly IUnitOfWork _unitOfWork;
     private readonly TimeProvider _clock;
     private readonly IMediaStorage? _mediaStorage;
+    private readonly INotificationService? _notifications;
+    private readonly INotificationRealtimePublisher? _publisher;
+    private readonly IChildProfileAccessGuard? _guard;
+    // Thông báo đã lưu trong giao dịch của người gọi, chờ đẩy realtime sau khi commit.
+    private readonly List<(int RecipientId, NotificationDto Notice)> _pendingNotices = new();
 
-    public ChildRewardService(IUnitOfWork unitOfWork, TimeProvider clock, IMediaStorage? mediaStorage = null)
+    public ChildRewardService(IUnitOfWork unitOfWork, TimeProvider clock, IMediaStorage? mediaStorage = null,
+        INotificationService? notifications = null, INotificationRealtimePublisher? publisher = null,
+        IChildProfileAccessGuard? guard = null)
     {
         _unitOfWork = unitOfWork;
         _clock = clock;
         _mediaStorage = mediaStorage;
+        _notifications = notifications;
+        _publisher = publisher;
+        _guard = guard;
+    }
+
+    public async Task PublishBadgeNoticesAsync(CancellationToken ct = default)
+    {
+        if (_publisher is null || _pendingNotices.Count == 0) return;
+        var notices = _pendingNotices.ToList();
+        _pendingNotices.Clear();
+        foreach (var (recipientId, notice) in notices)
+            await _publisher.PublishAsync(recipientId, notice, ct);
+    }
+
+    public async Task<IReadOnlyList<ChildBadgeDto>> GetBadgesForOwnerAsync(int ownerUserId, int childProfileId, CancellationToken ct = default)
+    {
+        if (_guard is null) throw new InvalidOperationException("Thiếu IChildProfileAccessGuard.");
+        await _guard.EnsureOwnerAsync(childProfileId, ownerUserId, ct);
+        return (await GetSummaryAsync(childProfileId, ct)).Badges;
     }
 
     public async Task<RewardOutcome> OnStoryCompletedAsync(
@@ -253,8 +282,31 @@ public class ChildRewardService : IChildRewardService
                 cancellationToken: ct))
             .Where(d => progress[d.CriteriaType] >= d.Threshold)
             .OrderBy(d => d.CriteriaType).ThenBy(d => d.Threshold).ThenBy(d => d.Id)
-            .Select(d => d.Code).ToList();
-        return eligible.Count == 0 ? new List<string>() : await AwardBadgesAsync(childId, eligible, ct);
+            .ToList();
+        if (eligible.Count == 0) return new List<string>();
+        var added = await AwardBadgesAsync(childId, eligible.Select(d => d.Code), ct);
+        if (added.Count > 0)
+            await StoreEarnedNoticesAsync(childId, eligible.Where(d => added.Contains(d.Code)), ct);
+        return added;
+    }
+
+    /// <summary>Lưu thông báo "bé vừa nhận huy hiệu" cho chủ hồ sơ trong cùng giao dịch; đẩy realtime ở PublishBadgeNoticesAsync.</summary>
+    private async Task StoreEarnedNoticesAsync(int childId, IEnumerable<BadgeDefinition> earned, CancellationToken ct)
+    {
+        if (_notifications is null) return;
+        var child = await _unitOfWork.Repository<ChildProfile>().FirstOrDefaultAsync(c => c.Id == childId && !c.IsDeleted, cancellationToken: ct);
+        if (child is null) return;
+        var ownerId = child.OwnerUserId;
+        var owner = await _unitOfWork.Repository<UserAccount>().FirstOrDefaultAsync(
+            u => u.Id == ownerId && !u.IsDeleted && u.Status == AccountStatus.Active, cancellationToken: ct);
+        if (owner is null) return;
+
+        foreach (var d in earned)
+        {
+            var payload = JsonSerializer.Serialize(new { childProfileId = child.Id, nickname = child.Nickname, badgeCode = d.Code, badgeName = d.Name });
+            var notice = await _notifications.CreateStoredAsync(owner.Id, NotificationType.ChildBadgeEarned, payload, ct);
+            _pendingNotices.Add((owner.Id, notice));
+        }
     }
 
     private async Task<List<string>> AwardBadgesAsync(int childId, IEnumerable<string> wanted, CancellationToken ct)

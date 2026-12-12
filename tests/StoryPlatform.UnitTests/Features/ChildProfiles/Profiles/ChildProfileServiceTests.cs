@@ -14,7 +14,7 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.ChildProfiles.Profiles;
 
-public class ChildProfileServiceTests
+public partial class ChildProfileServiceTests
 {
     private readonly Mock<IGenericRepository<UserAccount>> _userRepo = new();
     private readonly Mock<IGenericRepository<ChildProfile>> _profileRepo = new();

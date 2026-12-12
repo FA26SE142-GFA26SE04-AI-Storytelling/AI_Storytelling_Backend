@@ -754,6 +754,7 @@ public class ChildReadingService : IChildReadingService
             var roadmap = await _recorder.RecordSessionCompletedAsync(session.Id, isRetake, ct);
             await _unitOfWork.CommitTransactionAsync(ct);
             _sessionMemory?.ClearSession(session.Id);
+            await _rewards.PublishBadgeNoticesAsync(ct);
             await RecordEventActivitySafelyAsync(childProfileId, storyId, session.Id, ct);
             return new ReadingCompletedDto
             {

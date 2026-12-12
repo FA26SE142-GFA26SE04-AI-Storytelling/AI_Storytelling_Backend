@@ -1041,6 +1041,8 @@ public class ChildReadingServiceTests
         Assert.False(result.IsRetake);
         Assert.True(result.RoadmapStepCompleted);
         Assert.Contains(_h.Telemetry, t => t.EventType == TelemetryEventType.SessionCompleted);
+        // Thông báo "bé nhận huy hiệu" chỉ đẩy realtime sau khi đã commit.
+        _rewards.Verify(r => r.PublishBadgeNoticesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

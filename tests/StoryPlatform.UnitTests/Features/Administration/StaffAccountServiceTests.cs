@@ -20,7 +20,7 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Administration;
 
-public class StaffAccountServiceTests
+public partial class StaffAccountServiceTests
 {
     private readonly Mock<IGenericRepository<UserAccount>> _userRepoMock = new();
     private readonly Mock<IGenericRepository<RefreshToken>> _refreshTokenRepoMock = new();

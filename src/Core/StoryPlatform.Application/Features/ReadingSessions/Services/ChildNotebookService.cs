@@ -67,6 +67,7 @@ public class ChildNotebookService : IChildNotebookService
                 NewLog(session.Id, TelemetryEventType.VocabularyCollected, word.Id), ct);
             reward = await _rewards.OnWordCollectedAsync(session, visibleBefore + 1, ct);
             await _unitOfWork.SaveChangesAsync(ct);
+            await _rewards.PublishBadgeNoticesAsync(ct);
         }
         else if (entry.RemovedAt != null)
         {

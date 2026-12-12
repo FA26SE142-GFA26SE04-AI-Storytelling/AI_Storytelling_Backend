@@ -43,14 +43,27 @@ public class ParentReadingFeedbackControllerTests
     private readonly Mock<IParentReadAloudRecordingService> _readAloud = new(MockBehavior.Strict);
     private readonly Mock<IParentStoryReflectionService> _reflections = new(MockBehavior.Strict);
     private readonly Mock<IParentReadingFeedbackService> _service = new(MockBehavior.Strict);
+    private readonly Mock<IChildRewardService> _rewards = new(MockBehavior.Strict);
 
-    private ParentReadingFeedbackController Controller(params Claim[] claims) => new(_service.Object, _readAloud.Object, _reflections.Object)
+    private ParentReadingFeedbackController Controller(params Claim[] claims) => new(_service.Object, _readAloud.Object, _reflections.Object, _rewards.Object)
     {
         ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test")) }
         }
     };
+
+    [Fact]
+    public async Task Badges_PassesTheCallerAsOwner()
+    {
+        var badges = new List<ChildBadgeDto> { new() { Code = "BOOKWORM", Name = "Mọt sách", Earned = true } };
+        _rewards.Setup(r => r.GetBadgesForOwnerAsync(5, 9, It.IsAny<CancellationToken>())).ReturnsAsync(badges);
+
+        var result = await Controller(new Claim(ClaimTypes.NameIdentifier, "5")).Badges(9, CancellationToken.None);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Same(badges, Assert.IsType<ApiResponse<IReadOnlyList<ChildBadgeDto>>>(ok.Value).Data);
+    }
 
     [Fact]
     public void Controller_IsOnlyForParents_AndExposesListQuizAndOverview()
@@ -62,7 +75,8 @@ public class ParentReadingFeedbackControllerTests
 
         Assert.NotNull(authorize);
         Assert.Equal("User", authorize!.GrantedRoles());
-        Assert.Equal(new[] { "DeleteReadAloudRecording", "DeleteReflectionNote", "List", "Overview", "Quiz", "ReadAloudRecordings", "Reflection" }, methods);
+        Assert.Equal(new[] { "Badges", "DeleteReadAloudRecording", "DeleteReflectionNote", "List", "Overview", "Quiz", "ReadAloudRecordings", "Reflection" }, methods);
+        Assert.Equal("{childProfileId:int}/badges", type.GetMethod("Badges")!.GetCustomAttribute<HttpGetAttribute>()!.Template);
         Assert.Equal("{childProfileId:int}/sessions/{sessionId:int}/reflection",
             type.GetMethod("Reflection")!.GetCustomAttribute<HttpGetAttribute>()!.Template);
         Assert.Equal("{childProfileId:int}/sessions/{sessionId:int}/reflection/note",

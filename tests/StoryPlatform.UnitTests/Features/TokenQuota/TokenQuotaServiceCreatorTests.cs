@@ -253,6 +253,18 @@ public class TokenQuotaServiceCreatorTests
     }
 
     [Fact]
+    public async Task ResubmissionAfterChangesRequested_WithNoRecordedResubmissionOrCredit_IsFree()
+    {
+        Item(1, status: ModerationItemStatus.ChangesRequested);
+        Item(2); // lần gửi mới không trỏ về lần bị yêu cầu sửa
+
+        await _sut.ChargeSubmissionAsync(CreatorId, 2, changesRequestedItemId: 1);
+
+        Assert.Empty(_store.Items<CreditUsage>());
+        Assert.Empty(Lots(CreditType.Submit, CreditSource.CreatorMonthly));
+    }
+
+    [Fact]
     public async Task ChargeSubmissionAsync_RunsUnderTheAccountLock()
     {
         Item(1);

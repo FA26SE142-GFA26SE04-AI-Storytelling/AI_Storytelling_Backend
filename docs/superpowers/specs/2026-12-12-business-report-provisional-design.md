@@ -180,6 +180,10 @@ Backend (xUnit, `BusinessReportServiceTests`). Dùng mốc thời gian tương �
 
 Các test hiện có (`GenerateAsync_ComputesMetricsFromStoriesAndReadingSessions`, `PublishAsync_Valid_SetsPublishedStatusAndAudits`, …) phải vẫn pass. Nếu một test cũ dựng báo cáo có kỳ chưa kết thúc rồi công bố, test đó hỏng là **do quy tắc mới**: người triển khai dừng lại và báo, không tự sửa kỳ vọng.
 
+**Quyết định 12/12/2026 (sau khi CI fail):** integration test `RevenueStatisticsApiTests.Admin_SeesPaidRevenueForThePeriod_ThenGeneratesAndPublishesTheReport` công bố một báo cáo kỳ hôm nay và kỳ vọng số liệu đã chụp không đổi. Cả hai điều này trái với quy tắc mới. Test được sửa như sau, vẫn giữ đủ các luồng nó kiểm:
+- Báo cáo kỳ hôm nay là tạm tính (`isFinalized = false`). Công bố báo cáo này trả 409. Sau khi có giao dịch mới, đọc lại báo cáo thấy doanh thu tăng (206.000).
+- Luồng công bố thành công, công bố lần hai bị 409, và phần phụ huynh xem `latest-published` chuyển sang một báo cáo của kỳ đã kết thúc (30 ngày trước, được chốt ngay khi tạo).
+
 Frontend (Vitest):
 10. Nhãn trạng thái: đủ 3 trường hợp Tạm tính / Bản nháp / Đã công bố.
 11. Báo cáo tạm tính: nút Công bố bị tắt, không hiện "so với …", có dòng "số liệu tính đến".

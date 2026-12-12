@@ -26,6 +26,15 @@ public class AdminBusinessReportDto : BusinessReportDto
     public UserAccountStatisticsDto? Accounts { get; set; }
     /// <summary>Thống kê Creator của kỳ (Luồng 5, 5e).</summary>
     public StoryPlatform.Application.Features.CreatorStatistics.DTOs.AdminCreatorStatisticsDto? Creators { get; set; }
+
+    /// <summary>Đã chốt số liệu: true thì số liệu cố định; false là tạm tính (kỳ chưa kết thúc, tính trực tiếp mỗi lần đọc).</summary>
+    public bool IsFinalized { get; set; }
+
+    /// <summary>Thời điểm chốt số liệu (UTC); null khi tạm tính.</summary>
+    public DateTime? FinalizedAt { get; set; }
+
+    /// <summary>Thời điểm của số liệu trả về (UTC): bằng FinalizedAt khi đã chốt, bằng lúc tính khi tạm tính.</summary>
+    public DateTime DataAsOf { get; set; }
 }
 
 /// <summary>

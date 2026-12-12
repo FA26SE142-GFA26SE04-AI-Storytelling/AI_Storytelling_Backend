@@ -1,5 +1,6 @@
 using StoryPlatform.UnitTests.Infrastructure.Caching;
 using System.Linq.Expressions;
+using System.Text.Json;
 using Moq;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Abstractions.Persistence;
@@ -37,6 +38,13 @@ public class BusinessReportServiceTests
         _businessReportRepository.Setup(repo => repo.ExistsAsync(
                 It.IsAny<Expression<Func<BusinessReport, bool>>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
+
+        _storyRepository.Setup(repo => repo.FindAsync(
+                It.IsAny<Expression<Func<Story, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<Story>());
+        _readingSessionRepository.Setup(repo => repo.FindAsync(
+                It.IsAny<Expression<Func<ReadingSession, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<ReadingSession>());
 
         _revenueStatistics
             .Setup(service => service.GetAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
@@ -247,6 +255,228 @@ public class BusinessReportServiceTests
 
         await sut.PublishAsync(10, 4);
 
+        Assert.Contains(BusinessReportService.LatestPublishedCacheKey, cache.RemovedKeys);
+    }
+
+    // ---------- Tạm tính / chốt ----------
+
+    private static readonly DateTime OpenPeriodStart = DateTime.UtcNow.Date.AddDays(-5);
+    private static readonly DateTime OpenPeriodEnd = DateTime.UtcNow.Date.AddDays(10);
+
+    private static string RevenueJson(long total) => JsonSerializer.Serialize(
+        new RevenueStatisticsDto { TotalRevenueVnd = total }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+
+    private void LiveRevenueIs(long total) => _revenueStatistics
+        .Setup(service => service.GetAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+        .ReturnsAsync(new RevenueStatisticsDto { TotalRevenueVnd = total, PaidTransactionCount = 3 });
+
+    private void ReportByIdIs(BusinessReport report) => _businessReportRepository
+        .Setup(repo => repo.FirstOrDefaultAsync(
+            It.IsAny<Expression<Func<BusinessReport, bool>>>(), null, It.IsAny<CancellationToken>()))
+        .ReturnsAsync(report);
+
+    private static BusinessReport OpenReport(int id, string? revenueJson = null) => new()
+    {
+        Id = id, PeriodStart = OpenPeriodStart, PeriodEnd = OpenPeriodEnd,
+        Status = ReportStatus.Compiling, RevenueSnapshotJson = revenueJson
+    };
+
+    private static BusinessReport FinalizedReport(int id, string? revenueJson) => new()
+    {
+        Id = id, PeriodStart = PeriodStart, PeriodEnd = PeriodEnd,
+        Status = ReportStatus.Compiling, FinalizedAt = new DateTime(2026, 2, 1, 0, 0, 0, DateTimeKind.Utc),
+        RevenueSnapshotJson = revenueJson
+    };
+
+    [Fact]
+    public async Task GenerateAsync_PeriodEnded_SetsFinalizedAt()
+    {
+        BusinessReport? added = null;
+        _businessReportRepository.Setup(repo => repo.AddAsync(It.IsAny<BusinessReport>(), It.IsAny<CancellationToken>()))
+            .Callback<BusinessReport, CancellationToken>((entity, _) => added = entity)
+            .ReturnsAsync((BusinessReport entity, CancellationToken _) => entity);
+
+        var result = await _sut.GenerateAsync(
+            10, new GenerateBusinessReportRequestDto { PeriodStart = PeriodStart, PeriodEnd = PeriodEnd });
+
+        Assert.NotNull(added!.FinalizedAt);
+        Assert.True(result.IsFinalized);
+        Assert.Equal(added.FinalizedAt, result.DataAsOf);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_PeriodNotEnded_LeavesFinalizedAtNull_AndReturnsProvisional()
+    {
+        BusinessReport? added = null;
+        _businessReportRepository.Setup(repo => repo.AddAsync(It.IsAny<BusinessReport>(), It.IsAny<CancellationToken>()))
+            .Callback<BusinessReport, CancellationToken>((entity, _) => added = entity)
+            .ReturnsAsync((BusinessReport entity, CancellationToken _) => entity);
+
+        var result = await _sut.GenerateAsync(
+            10, new GenerateBusinessReportRequestDto { PeriodStart = OpenPeriodStart, PeriodEnd = OpenPeriodEnd });
+
+        Assert.Null(added!.FinalizedAt);
+        Assert.False(result.IsFinalized);
+        Assert.Null(result.FinalizedAt);
+        Assert.True((DateTime.UtcNow - result.DataAsOf).Duration() < TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_PeriodEndsToday_IsProvisional()
+    {
+        BusinessReport? added = null;
+        _businessReportRepository.Setup(repo => repo.AddAsync(It.IsAny<BusinessReport>(), It.IsAny<CancellationToken>()))
+            .Callback<BusinessReport, CancellationToken>((entity, _) => added = entity)
+            .ReturnsAsync((BusinessReport entity, CancellationToken _) => entity);
+
+        await _sut.GenerateAsync(10, new GenerateBusinessReportRequestDto
+        {
+            PeriodStart = DateTime.UtcNow.Date.AddDays(-3), PeriodEnd = DateTime.UtcNow.Date
+        });
+
+        Assert.Null(added!.FinalizedAt);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_Provisional_ComputesLive_DoesNotPersist()
+    {
+        ReportByIdIs(OpenReport(5, RevenueJson(99000)));
+        LiveRevenueIs(500000);
+
+        var result = await _sut.GetByIdAsync(5);
+
+        Assert.Equal(500000, result.Revenue!.TotalRevenueVnd);
+        Assert.False(result.IsFinalized);
+        _businessReportRepository.Verify(repo => repo.Update(It.IsAny<BusinessReport>()), Times.Never);
+        _unitOfWork.Verify(work => work.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_FinalizedReport_ReturnsStoredSnapshot_IgnoresNewData()
+    {
+        var report = FinalizedReport(6, RevenueJson(99000));
+        ReportByIdIs(report);
+        LiveRevenueIs(500000);
+
+        var result = await _sut.GetByIdAsync(6);
+
+        Assert.Equal(99000, result.Revenue!.TotalRevenueVnd);
+        Assert.True(result.IsFinalized);
+        Assert.Equal(report.FinalizedAt, result.DataAsOf);
+        _revenueStatistics.Verify(service => service.GetAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_FinalizedLegacyWithoutSnapshot_ReturnsNullRevenue_NoRecompute()
+    {
+        ReportByIdIs(FinalizedReport(7, null));
+
+        var result = await _sut.GetByIdAsync(7);
+
+        Assert.Null(result.Revenue);
+        Assert.Null(result.Accounts);
+        Assert.Null(result.Creators);
+        _revenueStatistics.Verify(service => service.GetAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+        _accountStatistics.Verify(service => service.GetAsync(
+            It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_UnfinalizedAndPeriodEnded_FinalizesOnce_AndAudits()
+    {
+        var report = MakeReport(8, ReportStatus.Compiling);
+        report.RevenueSnapshotJson = RevenueJson(99000);
+        ReportByIdIs(report);
+        LiveRevenueIs(500000);
+
+        var result = await _sut.GetByIdAsync(8);
+
+        Assert.NotNull(report.FinalizedAt);
+        Assert.Contains("500000", report.RevenueSnapshotJson);
+        Assert.Equal(500000, result.Revenue!.TotalRevenueVnd);
+        Assert.True(result.IsFinalized);
+        _unitOfWork.Verify(work => work.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _auditLogWriter.Verify(writer => writer.LogAsync(
+            null, "BusinessReportFinalized", nameof(BusinessReport), 8,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ListAsync_MixedReports_ProvisionalLive_FinalizedStored()
+    {
+        var reports = new List<BusinessReport> { OpenReport(11, RevenueJson(1000)), FinalizedReport(12, RevenueJson(99000)) };
+        _businessReportRepository.Setup(repo => repo.GetPagedAsync(
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Expression<Func<BusinessReport, bool>>?>(),
+                It.IsAny<Func<IQueryable<BusinessReport>, IOrderedQueryable<BusinessReport>>?>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((reports, reports.Count));
+        LiveRevenueIs(500000);
+
+        var result = await _sut.ListAsync(1, 10);
+
+        Assert.Equal(500000, result.Items.Single(item => item.Id == 11).Revenue!.TotalRevenueVnd);
+        Assert.False(result.Items.Single(item => item.Id == 11).IsFinalized);
+        Assert.Equal(99000, result.Items.Single(item => item.Id == 12).Revenue!.TotalRevenueVnd);
+        _businessReportRepository.Verify(repo => repo.Update(It.IsAny<BusinessReport>()), Times.Never);
+        _unitOfWork.Verify(work => work.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PublishAsync_PeriodNotEnded_ThrowsConflict_NoChanges()
+    {
+        var report = OpenReport(13);
+        _businessReportRepository.Setup(repo => repo.GetByIdAsync(13, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(report);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.PublishAsync(10, 13));
+
+        Assert.Equal("Kỳ báo cáo chưa kết thúc, chưa công bố được. Báo cáo đang ở dạng tạm tính.", error.Message);
+        Assert.Equal(ReportStatus.Compiling, report.Status);
+        Assert.Null(report.PublishedAt);
+        Assert.Null(report.FinalizedAt);
+        _unitOfWork.Verify(work => work.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _auditLogWriter.Verify(writer => writer.LogAsync(
+            It.IsAny<int?>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PublishAsync_PeriodEndedNotFinalized_FinalizesThenPublishes()
+    {
+        var report = MakeReport(14, ReportStatus.Compiling);
+        _businessReportRepository.Setup(repo => repo.GetByIdAsync(14, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(report);
+        LiveRevenueIs(500000);
+
+        var result = await _sut.PublishAsync(10, 14);
+
+        Assert.NotNull(report.FinalizedAt);
+        Assert.Equal(ReportStatus.Published, report.Status);
+        Assert.True(result.IsFinalized);
+        Assert.Equal(500000, result.Revenue!.TotalRevenueVnd);
+        _auditLogWriter.Verify(writer => writer.LogAsync(
+            10, "BusinessReportFinalized", nameof(BusinessReport), 14,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _auditLogWriter.Verify(writer => writer.LogAsync(
+            10, "BusinessReportPublished", nameof(BusinessReport), 14,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_FinalizesPublishedLegacyReport_InvalidatesLatestPublishedCache()
+    {
+        var cache = new InMemoryAppCache();
+        var sut = new BusinessReportService(_unitOfWork.Object, _auditLogWriter.Object, _revenueStatistics.Object,
+            _accountStatistics.Object, cache: cache, accessPolicy: Mock.Of<IAccessPolicy>());
+        var report = MakeReport(15, ReportStatus.Published);
+        report.PublishedAt = new DateTime(2026, 1, 15);
+        ReportByIdIs(report);
+
+        await sut.GetByIdAsync(15);
+
+        Assert.NotNull(report.FinalizedAt);
         Assert.Contains(BusinessReportService.LatestPublishedCacheKey, cache.RemovedKeys);
     }
 }

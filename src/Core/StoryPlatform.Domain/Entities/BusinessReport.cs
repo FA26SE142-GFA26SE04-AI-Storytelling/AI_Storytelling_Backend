@@ -14,6 +14,9 @@ public class BusinessReport : BaseEntity
     public ReportStatus Status { get; set; } = ReportStatus.Compiling;
     public DateTime? PublishedAt { get; set; }
 
+    /// <summary>Thời điểm chốt số liệu (UTC). Null = tạm tính: kỳ chưa kết thúc, số liệu tính trực tiếp khi đọc.</summary>
+    public DateTime? FinalizedAt { get; set; }
+
     /// <summary>Số liệu doanh thu của kỳ, chụp lại lúc tạo báo cáo (JSON của RevenueStatisticsDto); null với báo cáo cũ.</summary>
     public string? RevenueSnapshotJson { get; set; }
 

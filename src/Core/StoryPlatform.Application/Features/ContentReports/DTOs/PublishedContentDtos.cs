@@ -28,6 +28,8 @@ public class PublishedContentItemDto
     public int Id { get; set; }
     public string Title { get; set; } = string.Empty;
     public string AgeBand { get; set; } = string.Empty;
+    /// <summary>Tuổi đích 6–10 của bộ truyện mẫu; null với truyện và bộ mẫu cũ.</summary>
+    public int? TargetAge { get; set; }
     public List<ReportedLabelDto> Labels { get; set; } = new();
     public DateTime? PublishedAt { get; set; }
     public int? StoryCount { get; set; }
@@ -55,6 +57,7 @@ public class PublishedRoadmapDto
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string AgeBand { get; set; } = string.Empty;
+    public int? TargetAge { get; set; }
     public List<ReportedLabelDto> Categories { get; set; } = new();
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }

@@ -398,4 +398,138 @@ public sealed class CreatorTierServiceTests : IDisposable
         Assert.Equal(2, _audit.Invocations.Count(invocation => invocation.Method.Name == nameof(IAuditLogWriter.LogAsync)
             && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated")));
     }
+
+    // ---------- Nhánh biên / lỗi ----------
+
+    [Fact]
+    public async Task EvaluateDue_NoActiveCreator_ReturnsZeroWithoutLoadingProgress()
+    {
+        SeedCreator(status: AccountStatus.Suspended);
+
+        Assert.Equal(0, await _sut.EvaluateDueAsync(Now));
+
+        _statistics.Verify(s => s.GetPartnerProgressAsync(
+            It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.Empty(_store.Calls);
+    }
+
+    [Fact]
+    public async Task EvaluateDue_CreatorDeactivatedWhileEvaluating_IsSkippedAndItsTransactionRolledBack()
+    {
+        var creator = SeedCreator();
+        _eligible.Add(CreatorId);
+        _statistics
+            .Setup(s => s.GetPartnerProgressAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyCollection<int> ids, DateTime _, CancellationToken _) =>
+            {
+                creator.Status = AccountStatus.Suspended; // bị khoá ngay sau khi worker lấy danh sách
+                return ids.ToDictionary(id => id, _ => Progress(true));
+            });
+
+        Assert.Equal(0, await _sut.EvaluateDueAsync(Now));
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+        Assert.Empty(_store.Items<CreatorTierEvaluation>());
+        Assert.Equal(["begin", $"lock:{CreatorId}", "rollback"], _store.Calls);
+    }
+
+    [Fact]
+    public async Task EvaluateDue_FailureInsideCreatorTransaction_RollsBackAndRethrows()
+    {
+        SeedCreator();
+        _statistics
+            .Setup(s => s.GetPartnerProgressAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<int, PartnerProgressDto>());
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.EvaluateDueAsync(Now));
+
+        Assert.Equal(["begin", $"lock:{CreatorId}", "rollback"], _store.Calls);
+        Assert.Empty(_store.Items<CreatorTierEvaluation>());
+    }
+
+    [Fact]
+    public async Task EnsureEvaluated_FailureBeforeAnyResultIsSaved_Rethrows()
+    {
+        SeedCreator();
+        _statistics
+            .Setup(s => s.GetPartnerProgressAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<int, PartnerProgressDto>());
+
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => _sut.EnsureEvaluatedAsync(CreatorId, Now));
+
+        Assert.Empty(_store.Items<CreatorTierEvaluation>());
+        Assert.DoesNotContain("begin", _store.Calls); // chạy trong ngữ cảnh nơi gọi, không tự mở transaction
+    }
+
+    [Fact]
+    public async Task EnsureEvaluated_FailureAfterTheMonthResultExists_ReturnsTheStoredTier()
+    {
+        SeedCreator();
+        _eligible.Add(CreatorId);
+        _audit
+            .Setup(a => a.LogAsync(null, "CreatorPartnerGranted", It.IsAny<string>(), It.IsAny<int>(),
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("audit down"));
+
+        Assert.Equal(CreatorTier.Partner, await _sut.EnsureEvaluatedAsync(CreatorId, Now));
+
+        Assert.Single(_store.Items<CreatorTierEvaluation>());
+    }
+
+    [Fact]
+    public async Task Revoke_ReasonLongerThan500Characters_IsRejected()
+    {
+        SeedCreator(tier: CreatorTier.Partner);
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.RevokeAsync(AdminId, CreatorId, new RevokePartnerTierRequestDto { Reason = new string('x', 501) }));
+
+        Assert.Equal("Lý do thu hồi tối đa 500 ký tự.", exception.Message);
+    }
+
+    [Fact]
+    public async Task Revoke_ReasonOfExactly500Characters_IsAccepted()
+    {
+        var creator = SeedCreator(tier: CreatorTier.Partner);
+
+        await _sut.RevokeAsync(AdminId, CreatorId, new RevokePartnerTierRequestDto { Reason = new string('x', 500) });
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+    }
+
+    [Fact]
+    public async Task Reevaluate_AuditFailure_RollsBackAndRethrows()
+    {
+        SeedCreator();
+        _audit
+            .Setup(a => a.LogAsync(It.IsAny<int?>(), "CreatorPartnerReevaluated", It.IsAny<string>(), It.IsAny<int>(),
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("audit down"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.ReevaluateAsync(AdminId, CreatorId));
+
+        Assert.Equal("rollback", _store.Calls[^1]);
+        Assert.DoesNotContain("commit", _store.Calls);
+    }
+
+    [Fact]
+    public async Task HandleAsync_AuthorIsNotAPartner_DoesNothing()
+    {
+        var creator = SeedCreator();
+        var story = new Story { Id = 50, AuthorUserId = CreatorId, Scope = StoryScope.Creator };
+
+        await _sut.HandleAsync(new StoryArchiveContext(story, ArchivedReason.SafetyConcern, ActorUserId: 9, Now));
+
+        Assert.Equal(CreatorTier.Standard, creator.CreatorTier);
+        Assert.Empty(_audit.Invocations);
+        Assert.Empty(_notifications.Invocations);
+    }
+
+    [Theory]
+    [InlineData(99)] // không tồn tại
+    [InlineData(AdminId)] // không phải Creator
+    public async Task GetOverview_UnknownOrNonCreatorAccount_NotFound(int userId)
+    {
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.GetOverviewAsync(userId));
+    }
 }

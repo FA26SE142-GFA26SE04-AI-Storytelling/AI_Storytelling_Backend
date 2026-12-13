@@ -74,9 +74,11 @@ public class SubscriptionService : ISubscriptionService
                     case PlanType.AddOn:
                         // Add-on hết hạn cùng chu kỳ hiện tại; gói đã hết lúc tiền về thì dùng được 1 tháng từ lúc trả.
                         var active = await GetActiveAsync(userId, now, cancellationToken);
+                        var addOnExpiresAt = active?.EndAt ?? paidAt.AddMonths(1);
                         await _tokenQuotaService.GrantAsync(
-                            userId, CreditSource.AddOn, CreditsFor(transaction, plan), active?.EndAt ?? paidAt.AddMonths(1),
+                            userId, CreditSource.AddOn, CreditsFor(transaction, plan), addOnExpiresAt,
                             transaction.Id, cancellationToken: cancellationToken);
+                        await AddUserAddOnAsync(transaction, active, now, addOnExpiresAt, cancellationToken);
                         break;
                     case PlanType.CreatorPack:
                         // Gói Creator (2f): cộng lượt AI và lượt gửi duyệt vào quota Creator, không hết hạn.
@@ -256,9 +258,40 @@ public class SubscriptionService : ISubscriptionService
         return processed;
     }
 
+    // Add-on không có lượt AI thì không có CreditLot, nên phải kiểm thêm UserAddOn để không áp hai lần.
     private async Task<bool> IsAlreadyAppliedAsync(int paymentId, CancellationToken cancellationToken) =>
         await _unitOfWork.Repository<UserSubscription>().ExistsAsync(item => item.PaymentId == paymentId, cancellationToken)
-        || await _unitOfWork.Repository<CreditLot>().ExistsAsync(lot => lot.PaymentId == paymentId, cancellationToken);
+        || await _unitOfWork.Repository<CreditLot>().ExistsAsync(lot => lot.PaymentId == paymentId, cancellationToken)
+        || await _unitOfWork.Repository<UserAddOn>().ExistsAsync(item => item.PaymentId == paymentId, cancellationToken);
+
+    /// <summary>
+    /// Ghi phần cộng thêm (hồ sơ trẻ, lượt đọc, trợ lý viết) của Add-on, lấy số đã chốt trên giao dịch.
+    /// Add-on chỉ có lượt AI thì không tạo dòng nào.
+    /// </summary>
+    private async Task AddUserAddOnAsync(
+        PaymentTransaction transaction, UserSubscription? active, DateTime now, DateTime expiresAt,
+        CancellationToken cancellationToken)
+    {
+        var childProfiles = transaction.AddOnChildProfiles ?? 0;
+        var libraryStories = transaction.AddOnLibraryStories ?? 0;
+        var writingAssist = transaction.AddOnWritingAssistPerDay ?? 0;
+        if (childProfiles + libraryStories + writingAssist <= 0)
+        {
+            return;
+        }
+
+        await _unitOfWork.Repository<UserAddOn>().AddAsync(new UserAddOn
+        {
+            UserId = transaction.PayerUserId,
+            PaymentId = transaction.Id,
+            SubscriptionId = active?.Id,
+            ChildProfiles = childProfiles,
+            LibraryStories = libraryStories,
+            WritingAssistPerDay = writingAssist,
+            StartAt = now,
+            ExpiresAt = expiresAt
+        }, cancellationToken);
+    }
 
     private async Task ApplyMonthlyPlanAsync(
         PaymentTransaction transaction, SubscriptionPlan plan, DateTime paidAt, DateTime now,
@@ -324,6 +357,25 @@ public class SubscriptionService : ISubscriptionService
             lot.ExpiresAt = started.EndAt;
             lot.UpdatedAt = now;
             lotRepo.Update(lot);
+        }
+
+        // Phần cộng thêm của Add-on còn hiệu lực cũng chuyển sang chu kỳ mới (giống lượt AI).
+        var addOnRepo = _unitOfWork.Repository<UserAddOn>();
+        var liveAddOns = await addOnRepo.FindAsync(
+            item => item.UserId == userId && item.StartAt <= now && item.ExpiresAt > now,
+            cancellationToken: cancellationToken);
+        if (liveAddOns.Count > 0)
+        {
+            // Lưu trong transaction hiện tại để chu kỳ mới có Id thật trước khi gắn khóa ngoại.
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        foreach (var addOn in liveAddOns)
+        {
+            addOn.SubscriptionId = started.Id;
+            addOn.ExpiresAt = started.EndAt;
+            addOn.UpdatedAt = now;
+            addOnRepo.Update(addOn);
         }
 
         // Các chu kỳ đã gia hạn sớm không bị mất: dời nối tiếp sau chu kỳ mới.

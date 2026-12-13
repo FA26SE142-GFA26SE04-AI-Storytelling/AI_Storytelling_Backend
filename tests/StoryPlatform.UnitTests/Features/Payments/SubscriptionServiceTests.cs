@@ -734,4 +734,154 @@ public class SubscriptionServiceTests
         Assert.Equal(["begin", $"lock:{UserId}", "rollback", "begin", $"lock:{OtherUserId}", "commit"], _store.Calls);
         Assert.NotEqual(SubscriptionStatus.Expired, failing.Status);
     }
+
+    // ---------- Gói bổ sung có quyền lợi: UserAddOn (spec 2026-12-12, mục 5.4–5.5) ----------
+
+    private IReadOnlyList<UserAddOn> AddOns => _store.Items<UserAddOn>();
+
+    private PaymentTransaction PaidAddOn(int? aiCredits = 2, int? childProfiles = 1, int? libraryStories = 0, int? writingAssist = 0)
+    {
+        var transaction = PaidTransaction(AddOnPlanId);
+        transaction.AiCredits = aiCredits;
+        transaction.AddOnChildProfiles = childProfiles;
+        transaction.AddOnLibraryStories = libraryStories;
+        transaction.AddOnWritingAssistPerDay = writingAssist;
+        return transaction;
+    }
+
+    [Fact]
+    public async Task Apply_AddOnWithChildProfiles_CreatesUserAddOn()
+    {
+        var cycleEnd = Now.AddDays(14);
+        var reading = SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, cycleEnd.AddMonths(-1), cycleEnd);
+        var transaction = PaidAddOn(childProfiles: 1, libraryStories: 20, writingAssist: 5);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        var addOn = Assert.Single(AddOns);
+        Assert.Equal((UserId, transaction.Id, (int?)reading.Id, 1, 20, 5, Now, cycleEnd),
+            (addOn.UserId, addOn.PaymentId, addOn.SubscriptionId, addOn.ChildProfiles, addOn.LibraryStories,
+                addOn.WritingAssistPerDay, addOn.StartAt, addOn.ExpiresAt));
+        Assert.Equal(2, Assert.Single(Lots).Remaining);
+    }
+
+    [Fact]
+    public async Task Apply_AddOnUsesTransactionSnapshotNotPlan()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        Plan(AddOnPlanId).AddOnChildProfiles = 3;
+        var transaction = PaidAddOn(childProfiles: 1);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        Assert.Equal(1, Assert.Single(AddOns).ChildProfiles);
+    }
+
+    [Fact]
+    public async Task Apply_AddOnAiOnly_NoUserAddOn()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        var transaction = PaidAddOn(childProfiles: 0);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        Assert.Empty(AddOns);
+        Assert.Single(Lots);
+    }
+
+    [Fact]
+    public async Task Apply_AddOnLegacyTransactionNullColumns_NoUserAddOn()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        Plan(AddOnPlanId).AddOnChildProfiles = 1;
+        var transaction = PaidAddOn(aiCredits: null, childProfiles: null, libraryStories: null, writingAssist: null);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        Assert.Empty(AddOns);
+        Assert.Equal(2, Assert.Single(Lots).Remaining);
+    }
+
+    [Fact]
+    public async Task Apply_AddOnWithoutAi_Twice_CreatesSingleUserAddOn()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        var transaction = PaidAddOn(aiCredits: 0, childProfiles: 1);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now.AddMinutes(1));
+
+        Assert.Single(AddOns);
+        Assert.Empty(Lots);
+    }
+
+    [Fact]
+    public async Task Apply_AddOnNoActiveCycle_OneMonthNullSubscription()
+    {
+        var transaction = PaidAddOn(childProfiles: 1);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        var addOn = Assert.Single(AddOns);
+        Assert.Equal(((int?)null, Now.AddMonths(1)), (addOn.SubscriptionId, addOn.ExpiresAt));
+    }
+
+    [Fact]
+    public async Task Upgrade_ReadingToCreative_MovesUserAddOn()
+    {
+        var readingEnd = Now.AddDays(10);
+        var reading = SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, readingEnd.AddMonths(-1), readingEnd);
+        var addOn = _store.Seed(new UserAddOn
+        {
+            UserId = UserId, PaymentId = 900, SubscriptionId = reading.Id, ChildProfiles = 1,
+            StartAt = Now.AddDays(-2), ExpiresAt = readingEnd
+        });
+        var expired = _store.Seed(new UserAddOn
+        {
+            UserId = UserId, PaymentId = 901, SubscriptionId = 77, ChildProfiles = 1,
+            StartAt = Now.AddDays(-40), ExpiresAt = Now.AddDays(-10)
+        });
+        var transaction = PaidTransaction(CreativePlanId);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(CreativePlanId), Now);
+
+        var creative = Subscriptions.Single(item => item.PaymentId == transaction.Id);
+        Assert.Equal(((int?)creative.Id, creative.EndAt), (addOn.SubscriptionId, addOn.ExpiresAt));
+        Assert.Equal(((int?)77, Now.AddDays(-10)), (expired.SubscriptionId, expired.ExpiresAt));
+    }
+
+    [Fact]
+    public async Task EarlyRenewal_KeepsUserAddOn()
+    {
+        var cycleEnd = Now.AddDays(10);
+        var creative = SeedSubscription(CreativePlanId, SubscriptionStatus.Active, cycleEnd.AddMonths(-1), cycleEnd);
+        var addOn = _store.Seed(new UserAddOn
+        {
+            UserId = UserId, PaymentId = 900, SubscriptionId = creative.Id, ChildProfiles = 1,
+            StartAt = Now.AddDays(-2), ExpiresAt = cycleEnd
+        });
+
+        await _sut.ApplyPaidTransactionAsync(PaidTransaction(CreativePlanId), Plan(CreativePlanId), Now);
+
+        Assert.Equal(((int?)creative.Id, cycleEnd), (addOn.SubscriptionId, addOn.ExpiresAt));
+    }
+
+    [Fact]
+    public async Task ActivateNextCycleIfLibraryExhausted_KeepsUserAddOnExpiry()
+    {
+        var current = SeedCurrentCycle(ReadingPlanId, 24);
+        var next = SeedSubscription(ReadingPlanId, SubscriptionStatus.Scheduled, current.EndAt, current.EndAt.AddMonths(1));
+        var addOn = _store.Seed(new UserAddOn
+        {
+            UserId = UserId, PaymentId = 900, SubscriptionId = current.Id, ChildProfiles = 1,
+            StartAt = Now.AddHours(-2), ExpiresAt = current.EndAt
+        });
+        var oldEnd = current.EndAt;
+
+        await _store.BeginTransactionAsync();
+        Assert.True(await _sut.ActivateNextCycleIfLibraryExhaustedAsync(UserId, Now));
+
+        Assert.Equal(SubscriptionStatus.Active, next.Status);
+        Assert.Equal(((int?)current.Id, oldEnd), (addOn.SubscriptionId, addOn.ExpiresAt));
+    }
 }

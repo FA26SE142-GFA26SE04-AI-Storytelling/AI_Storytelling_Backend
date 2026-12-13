@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -18,6 +19,8 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
         var otherCreator = await factory.AddUserAsync(UserRole.ContentCreator);
         var parent = await factory.AddUserAsync(UserRole.User);
         var now = DateTime.UtcNow;
+        // Kỳ báo cáo tính theo ngày Việt Nam như service, nếu không test sai từ 17:00 đến 24:00 UTC.
+        var today = VietnamTime.LocalDate(now);
         var (storyId, otherStoryId) = await factory.WithDbAsync(async db =>
         {
             Story Published(UserAccount author, string title) => new()
@@ -77,7 +80,7 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
             db.Add(new UserSubscription
             {
                 UserId = parent.Id, PlanId = 3, Status = SubscriptionStatus.Active,
-                StartAt = now.Date.AddDays(-1), EndAt = now.Date.AddDays(1), PaymentId = payment.Id
+                StartAt = today.AddDays(-1), EndAt = today.AddDays(1), PaymentId = payment.Id
             });
             void AddCompleted(StoryVersion version, ChildProfile reader)
             {
@@ -108,7 +111,7 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
         });
         var client = factory.ClientFor(creator);
         var day = now.AddMinutes(-10).ToString("yyyy-MM-dd");
-        var period = $"periodStart={now.AddDays(-1):yyyy-MM-dd}&periodEnd={now:yyyy-MM-dd}";
+        var period = $"periodStart={today.AddDays(-1):yyyy-MM-dd}&periodEnd={today:yyyy-MM-dd}";
 
         var reading = await AdminApi.GetDataAsync(client, $"/api/v1/CreatorStatistics/reading?{period}");
         var row = Assert.Single(reading.GetProperty("stories").EnumerateArray());
@@ -201,7 +204,9 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
             return theirs.Id;
         });
         var client = factory.ClientFor(creator);
-        var period = $"periodStart={now.AddDays(-1):yyyy-MM-dd}&periodEnd={now:yyyy-MM-dd}";
+        // Kỳ báo cáo tính theo ngày Việt Nam như service, nếu không test sai từ 17:00 đến 24:00 UTC.
+        var today = VietnamTime.LocalDate(now);
+        var period = $"periodStart={today.AddDays(-1):yyyy-MM-dd}&periodEnd={today:yyyy-MM-dd}";
 
         // creatorId / storyId trong query không có tác dụng: kết quả vẫn là của người đăng nhập.
         var content = await AdminApi.GetDataAsync(

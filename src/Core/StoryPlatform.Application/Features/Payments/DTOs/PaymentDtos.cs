@@ -19,6 +19,10 @@ public class SubscriptionPlanDto
     public string? LockedReason { get; set; }
     /// <summary>Quyền lợi của gói chu kỳ (Gói Đọc, Gói Sáng tạo); null với Add-on và Gói Creator.</summary>
     public PlanBenefitsInputDto? Benefits { get; set; }
+    /// <summary>Phần cộng thêm của Gói bổ sung; null với gói khác.</summary>
+    public AddOnBenefitsDto? AddOnBenefits { get; set; }
+    /// <summary>Ngày phần mua thêm hết hạn (= hết chu kỳ hiện tại); chỉ có với Gói bổ sung đang mua được.</summary>
+    public DateTime? AddOnExpiresAt { get; set; }
 }
 
 /// <summary>Quyền lợi của gói chu kỳ (Luồng 2, 2h).</summary>
@@ -32,6 +36,17 @@ public class PlanBenefitsInputDto
     /// <summary>Số lần đọc to mỗi tháng — chỉ lưu, chưa chặn.</summary>
     public int? ReadAloudPerMonth { get; set; }
     /// <summary>Số lần dùng trợ lý viết mỗi ngày (giờ Việt Nam).</summary>
+    public int WritingAssistPerDay { get; set; }
+}
+
+/// <summary>Phần cộng thêm của Gói bổ sung; hết hạn cùng chu kỳ gói hiện tại của phụ huynh.</summary>
+public class AddOnBenefitsDto
+{
+    /// <summary>Số hồ sơ trẻ cộng thêm (0–10).</summary>
+    public int ChildProfiles { get; set; }
+    /// <summary>Số lượt đọc thư viện cộng thêm vào hạn mức của chu kỳ (0–10.000).</summary>
+    public int LibraryStories { get; set; }
+    /// <summary>Số lượt trợ lý viết cộng thêm mỗi ngày (0–1.000).</summary>
     public int WritingAssistPerDay { get; set; }
 }
 
@@ -100,6 +115,8 @@ public class AdminSubscriptionPlanDto
     public int SubmitCredits { get; set; }
     public bool IsActive { get; set; }
     public PlanBenefitsInputDto? Benefits { get; set; }
+    /// <summary>Phần cộng thêm (chỉ Gói bổ sung); null với gói khác.</summary>
+    public AddOnBenefitsDto? AddOnBenefits { get; set; }
 }
 
 /// <summary>Admin tạo gói mới (Luồng 5, 5a). Gói Reading/Creative bắt buộc có quyền lợi.</summary>
@@ -116,6 +133,8 @@ public class CreateSubscriptionPlanRequestDto
     public int SubmitCredits { get; set; }
     public bool IsActive { get; set; } = true;
     public PlanBenefitsInputDto? Benefits { get; set; }
+    /// <summary>Phần cộng thêm — chỉ dùng cho Gói bổ sung; bỏ trống thì coi như 0.</summary>
+    public AddOnBenefitsDto? AddOnBenefits { get; set; }
 }
 
 public class UpdateSubscriptionPlanRequestDto
@@ -128,6 +147,8 @@ public class UpdateSubscriptionPlanRequestDto
     public bool IsActive { get; set; }
     /// <summary>Quyền lợi (chỉ gói Reading/Creative); bỏ trống thì giữ nguyên.</summary>
     public PlanBenefitsInputDto? Benefits { get; set; }
+    /// <summary>Phần cộng thêm (chỉ Gói bổ sung); bỏ trống thì giữ nguyên.</summary>
+    public AddOnBenefitsDto? AddOnBenefits { get; set; }
 }
 
 /// <summary>Giao dịch đã Paid nhưng chưa được áp gói, chờ Admin xử lý (UC-L2-13).</summary>

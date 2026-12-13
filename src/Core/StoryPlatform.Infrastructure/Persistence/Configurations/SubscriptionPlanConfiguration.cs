@@ -32,6 +32,11 @@ public class SubscriptionPlanConfiguration : IEntityTypeConfiguration<Subscripti
             .HasDefaultValue(PlanAudience.User)
             .IsRequired();
 
+        // Phan cong them cua Goi bo sung; goi khac giu 0.
+        builder.Property(x => x.AddOnChildProfiles).HasDefaultValue(0);
+        builder.Property(x => x.AddOnLibraryStories).HasDefaultValue(0);
+        builder.Property(x => x.AddOnWritingAssistPerDay).HasDefaultValue(0);
+
         builder.HasQueryFilter(x => !x.IsDeleted);
 
         // Luong 2 — goi Personal cu (49.000d/+50 luot) da xoa mem cung cac giao dich cua no; luot da cap van giu.

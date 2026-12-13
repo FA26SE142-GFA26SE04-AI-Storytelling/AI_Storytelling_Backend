@@ -51,6 +51,19 @@ public class CommunityStoryDto : StoryDto
     public bool HasWordHighlight { get; set; }
 }
 
+/// <summary>Truyện công khai gợi ý cho một bé theo mục "Bé thích đọc về" trong hồ sơ học tập.</summary>
+public class ChildRecommendedStoriesDto
+{
+    public int ChildProfileId { get; set; }
+
+    /// <summary>Các chủ đề yêu thích đã lưu của bé; rỗng nghĩa là bé chưa chọn chủ đề nào nên không có gợi ý.</summary>
+    public List<string> Interests { get; set; } = new();
+
+    public bool HasInterests { get; set; }
+
+    public PagedResult<CommunityStoryDto> Stories { get; set; } = new(new List<CommunityStoryDto>(), 0, 1, 10);
+}
+
 public class CreateStoryRequestDto
 {
     [Required(ErrorMessage = "Tiêu đề truyện không được để trống.")]

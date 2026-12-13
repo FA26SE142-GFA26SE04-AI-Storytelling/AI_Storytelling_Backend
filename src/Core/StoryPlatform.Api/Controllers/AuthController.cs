@@ -47,7 +47,7 @@ public class AuthController : BaseApiController
         CancellationToken cancellationToken)
     {
         await _authService.RegisterAsync(request, cancellationToken);
-        return HandleResult<object?>(null, "Đăng ký thành công. Vui lòng kiểm tra email để lấy mã xác thực trước khi đăng nhập.");
+        return HandleResult<object?>(null, "Đã tạo tài khoản. Vui lòng nhập mã xác thực đã gửi tới email để hoàn tất đăng ký.");
     }
 
     /// <summary>

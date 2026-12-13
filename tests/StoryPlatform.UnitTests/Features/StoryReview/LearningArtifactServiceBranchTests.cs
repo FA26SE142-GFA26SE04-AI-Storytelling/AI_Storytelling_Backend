@@ -16,7 +16,7 @@ using AiQuizItem = StoryPlatform.Contracts.AI.Models.QuizItemDto;
 namespace StoryPlatform.UnitTests.Features.StoryReview;
 
 /// <summary>Guard and branch coverage for LearningArtifactService (Report 5, Việc 3.2).</summary>
-public sealed class LearningArtifactServiceBranchTests
+public sealed partial class LearningArtifactServiceBranchTests
 {
     private readonly Mock<IAIStoryGenerationClient> _ai = new();
     private readonly Mock<IChildProfileAccessGuard> _guard = new();

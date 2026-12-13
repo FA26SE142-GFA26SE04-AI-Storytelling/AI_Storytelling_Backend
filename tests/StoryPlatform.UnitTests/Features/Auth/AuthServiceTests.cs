@@ -20,7 +20,7 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Auth;
 
-public class AuthServiceTests
+public partial class AuthServiceTests
 {
     private readonly Mock<IGenericRepository<RefreshToken>> _refreshTokenRepoMock = new();
     private readonly Mock<IGenericRepository<AuditLog>> _auditLogRepoMock = new();

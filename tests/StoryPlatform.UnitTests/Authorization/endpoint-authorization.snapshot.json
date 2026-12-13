@@ -1968,6 +1968,9 @@
   "StoryCommunityController.GetMyPublishedStories#GET /api/v1/creator/stories/published": [
     "ContentCreator"
   ],
+  "StoryCommunityController.GetRecommendedForChild#GET recommended": [
+    "User"
+  ],
   "StoryCommunityController.GetStories#GET ": [
     "Administrator",
     "ContentCreator",

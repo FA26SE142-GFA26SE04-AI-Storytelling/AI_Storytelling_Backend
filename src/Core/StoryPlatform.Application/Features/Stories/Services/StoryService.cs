@@ -142,6 +142,12 @@ public class StoryService : IStoryService
             includeProperties: "Author",
             cancellationToken: cancellationToken);
 
+        var dtos = await BuildCommunityDtosAsync(items, cancellationToken);
+        return new PagedResult<CommunityStoryDto>(dtos, totalCount, filter.PageIndex, filter.PageSize);
+    }
+
+    private async Task<List<CommunityStoryDto>> BuildCommunityDtosAsync(IReadOnlyList<DomainStory> items, CancellationToken cancellationToken)
+    {
         var storyIds = items.Select(story => story.Id).ToList();
         var views = (await _unitOfWork.Repository<ReadingSession>().FindAsync(
                 session => storyIds.Contains(session.StoryId), cancellationToken: cancellationToken))
@@ -177,7 +183,7 @@ public class StoryService : IStoryService
 
         var cover = await CoverResolverAsync(items, cancellationToken);
         var categories = await CategoryNamesAsync(storyIds, cancellationToken);
-        var dtos = items.Select(story =>
+        return items.Select(story =>
         {
             var dto = WithCategories(Fill(new CommunityStoryDto(), story, cover), categories);
             dto.HasQuiz = withQuiz.Contains(story.Id);
@@ -192,7 +198,79 @@ public class StoryService : IStoryService
 
             return dto;
         }).ToList();
-        return new PagedResult<CommunityStoryDto>(dtos, totalCount, filter.PageIndex, filter.PageSize);
+    }
+
+    /// <summary>
+    /// Truyện công khai hợp với mục "Bé thích đọc về" của một bé. Chỉ phụ huynh sở hữu hồ sơ gọi được; bé chưa chọn chủ đề
+    /// hoặc không có truyện khớp thì trả danh sách rỗng (không lấp bằng truyện ngẫu nhiên). Truyện thuộc danh mục
+    /// phụ huynh đã chặn cho bé (SafetyPolicyCategory = Blocked) không bao giờ được gợi ý.
+    /// </summary>
+    public async Task<ChildRecommendedStoriesDto> GetRecommendedForChildAsync(
+        int parentUserId, int childProfileId, PageRequest page, CancellationToken cancellationToken = default)
+    {
+        var child = await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(childProfileId, cancellationToken);
+        if (child == null || child.IsDeleted || child.Status == ChildProfileStatus.Deleted || child.OwnerUserId != parentUserId)
+            throw new ForbiddenException("Bạn không có quyền với hồ sơ trẻ này.");
+
+        var result = new ChildRecommendedStoriesDto
+        {
+            ChildProfileId = childProfileId,
+            Stories = new PagedResult<CommunityStoryDto>(new List<CommunityStoryDto>(), 0, page.PageIndex, page.PageSize)
+        };
+
+        var learning = await _unitOfWork.Repository<LearningProfile>().FirstOrDefaultAsync(
+            item => item.ChildProfileId == childProfileId, cancellationToken: cancellationToken);
+        if (learning == null) return result;
+
+        var topics = (await _unitOfWork.Repository<LearningProfileTopic>().FindAsync(
+                item => item.LearningProfileId == learning.Id && item.Relation == TopicRelation.FavoriteTopic,
+                cancellationToken: cancellationToken))
+            .Select(item => item.Topic.Trim()).Where(item => item.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        result.Interests = topics;
+        result.HasInterests = topics.Count > 0;
+        if (topics.Count == 0) return result;
+
+        // Chủ đề của bé là chuỗi tự do trùng tên hiển thị (hoặc mã) của danh mục nội dung; so khớp không phân biệt hoa thường.
+        var topicSet = topics.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var matchedIds = (await _unitOfWork.Repository<ContentCategory>().FindAsync(
+                category => category.IsActive, cancellationToken: cancellationToken))
+            .Where(category => topicSet.Contains(category.DisplayName.Trim()) || topicSet.Contains(category.Code.Trim()))
+            .Select(category => category.Id).ToList();
+
+        var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
+            item => item.ChildProfileId == childProfileId, cancellationToken: cancellationToken);
+        var blockedIds = policy == null
+            ? new List<int>()
+            : (await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
+                    item => item.SafetyPolicyId == policy.Id && item.Rule == PolicyRule.Blocked, cancellationToken: cancellationToken))
+                .Select(item => item.ContentCategoryId).Distinct().ToList();
+        matchedIds = matchedIds.Except(blockedIds).ToList();
+        if (matchedIds.Count == 0) return result;
+
+        var band = child.AgeBand == AgeBand.Age_6_8 ? "6-8" : "9-10";
+        var age = child.Age;
+        var links = _unitOfWork.Repository<StoryCategory>().Query();
+        Expression<Func<DomainStory, bool>> predicate = s =>
+            !s.IsDeleted && s.Scope == StoryScope.Creator && s.IsPublished && s.Status == StoryStatus.Ready
+            && s.ArchivedAt == null && s.TrashedAt == null && s.WorkspaceRemovedAt == null
+            && (age.HasValue ? s.TargetAge == age.Value || (s.TargetAge == null && s.AgeBand == band) : s.AgeBand == band)
+            && links.Any(link => link.StoryId == s.Id && matchedIds.Contains(link.ContentCategoryId))
+            && !links.Any(link => link.StoryId == s.Id && blockedIds.Contains(link.ContentCategoryId));
+
+        var (items, totalCount) = await _unitOfWork.Repository<DomainStory>().GetPagedAsync(
+            pageIndex: page.PageIndex,
+            pageSize: page.PageSize,
+            filter: predicate,
+            orderBy: query => query
+                .OrderByDescending(s => links.Count(link => link.StoryId == s.Id && matchedIds.Contains(link.ContentCategoryId)))
+                .ThenByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id),
+            includeProperties: "Author",
+            cancellationToken: cancellationToken);
+
+        result.Stories = new PagedResult<CommunityStoryDto>(
+            await BuildCommunityDtosAsync(items, cancellationToken), totalCount, page.PageIndex, page.PageSize);
+        return result;
     }
 
     /// <summary>Truyện công khai của người gọi; bỏ qua tác giả trong query string.</summary>

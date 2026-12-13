@@ -609,7 +609,8 @@ public sealed class CreatorPublicationServiceTests
         var json = JsonSerializer.Serialize(list);
         Assert.DoesNotContain("mô tả riêng", json);
         Assert.DoesNotContain("example.test", json);
-        Assert.DoesNotContain("9001", json);
+        // Id người báo cáo không được lộ; không so chuỗi con thô vì mốc thời gian (7 chữ số thập phân) thỉnh thoảng chứa "9001".
+        Assert.DoesNotMatch(@"(?<![\d.])9001(?!\d)", json);
     }
 
     [Fact]

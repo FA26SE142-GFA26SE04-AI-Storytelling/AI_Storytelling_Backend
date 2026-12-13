@@ -65,22 +65,30 @@ public sealed partial class ChildStorytellingService
         return new StorytellingWakeCheckDto(true, false, signed.Text, signed.AudioUrl);
     }
 
-    /// <summary>Đo được bao nhiêu lần bé gọi mà Tale không nhận ra. Không ghi chữ nào nghe được.</summary>
+    /// <summary>Đo được bao nhiêu lần bé gọi mà Tale không nhận ra. Không ghi chữ nào nghe được. Ghi không được thì bỏ qua:
+    /// nhật ký không được làm hỏng lượt bé gọi Tale.</summary>
     private async Task TraceWakeCheckAsync(int sessionId, string outcome, int audioBytes, long startedAt, CancellationToken ct)
     {
-        await _unitOfWork.Repository<TelemetryLog>().AddAsync(new TelemetryLog
+        try
         {
-            ReadingSessionId = sessionId,
-            EventType = TelemetryEventType.StorytellingWakeCheck,
-            EventPayload = JsonSerializer.Serialize(new
+            await _unitOfWork.Repository<TelemetryLog>().AddAsync(new TelemetryLog
             {
-                outcome,
-                audioBytes,
-                latencyMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
-            }),
-            OccurredAt = DateTime.UtcNow
-        }, ct);
-        await _unitOfWork.SaveChangesAsync(ct);
+                ReadingSessionId = sessionId,
+                EventType = TelemetryEventType.StorytellingWakeCheck,
+                EventPayload = JsonSerializer.Serialize(new
+                {
+                    outcome,
+                    audioBytes,
+                    latencyMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
+                }),
+                OccurredAt = DateTime.UtcNow
+            }, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _unitOfWork.DiscardTrackedChanges();
+        }
     }
 
     private async Task RequireHandsFreeAsync(int childProfileId, ReadingSession session, CancellationToken ct)

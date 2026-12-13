@@ -278,6 +278,31 @@ public sealed class StorytellingWakeWordTests
         AssertWakeTrace("unavailable", "Tale");
     }
 
+    [Fact]
+    public async Task TelemetryWriteFails_StillAnswersTheCall()
+    {
+        var (session, _, _) = Seed();
+        Hears("Tale ơi, vì sao bạn cáo buồn?");
+        _h.UnitOfWork.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("database unavailable"));
+
+        var result = await Check(session);
+
+        Assert.True(result is { Addressed: true, HasQuestion: true });
+    }
+
+    [Fact]
+    public async Task TelemetryWriteFails_WhenRecognizerIsDown_StillReturnsNotAddressed()
+    {
+        var (session, _, _) = Seed();
+        _wake.Setup(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new SpeechRecognitionUnavailableException());
+        _h.UnitOfWork.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("database unavailable"));
+
+        Assert.False((await Check(session)).Addressed);
+    }
+
     /// <summary>Chỉ ghi kết quả, độ dài đoạn ghi và thời gian chờ: không một chữ nào bé (hay người khác) nói.</summary>
     private void AssertWakeTrace(string outcome, string spokenWord)
     {

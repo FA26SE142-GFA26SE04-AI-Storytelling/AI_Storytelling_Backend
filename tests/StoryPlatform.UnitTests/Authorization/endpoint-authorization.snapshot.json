@@ -1971,6 +1971,9 @@
   "StoryCommunityController.GetStories#GET ": [
     "Administrator",
     "ContentCreator",
+  "StoryCommunityController.GetRecommendedForChild#GET recommended": [
+    "User"
+  ],
     "Moderator",
     "User"
   ],

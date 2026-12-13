@@ -6,6 +6,7 @@ using Moq;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.Stories.DTOs;
 using StoryPlatform.Application.Features.Stories.Services;
 using StoryPlatform.Application.Features.StoryReview.Services;
@@ -462,6 +463,140 @@ public sealed class StoryScopeBoundaryTests
             .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto());
 
         Assert.False(Assert.Single(result.Items).AuthorIsPartner);
+    }
+
+    [Fact]
+    public async Task Recommended_RanksByMatchedInterestsAndSkipsStoriesWithoutMatch()
+    {
+        var categories = new[]
+        {
+            new ContentCategory { Id = 1, Code = "ANIMAL", DisplayName = "Động vật" },
+            new ContentCategory { Id = 2, Code = "FAIRY", DisplayName = "Cổ tích" },
+            new ContentCategory { Id = 3, Code = "SPACE", DisplayName = "Vũ trụ" },
+        };
+        var links = new[]
+        {
+            new StoryCategory { StoryId = 10, ContentCategoryId = 1 },
+            new StoryCategory { StoryId = 11, ContentCategoryId = 1 }, new StoryCategory { StoryId = 11, ContentCategoryId = 2 },
+            new StoryCategory { StoryId = 12, ContentCategoryId = 3 },
+        };
+        var repo = PagedStoryRepo(
+            AgedStory(10, new DateTime(2026, 11, 3), "6-8"), AgedStory(11, new DateTime(2026, 11, 1), "6-8"),
+            AgedStory(12, new DateTime(2026, 11, 5), "6-8"));
+
+        var result = await RecommendationService(repo, links, categories, topics: ["động vật", "CỔ TÍCH"])
+            .GetRecommendedForChildAsync(5, 1, new PageRequest());
+
+        Assert.True(result.HasInterests);
+        Assert.Equal(new[] { 11, 10 }, result.Stories.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Recommended_NeverReturnsStoriesInCategoriesBlockedForTheChild()
+    {
+        var categories = new[]
+        {
+            new ContentCategory { Id = 1, Code = "ANIMAL", DisplayName = "Động vật" },
+            new ContentCategory { Id = 2, Code = "SCARY", DisplayName = "Ma quỷ" },
+        };
+        var links = new[]
+        {
+            new StoryCategory { StoryId = 10, ContentCategoryId = 1 },
+            new StoryCategory { StoryId = 11, ContentCategoryId = 1 }, new StoryCategory { StoryId = 11, ContentCategoryId = 2 },
+        };
+        var repo = PagedStoryRepo(AgedStory(10, new DateTime(2026, 11, 1), "6-8"), AgedStory(11, new DateTime(2026, 11, 2), "6-8"));
+
+        var result = await RecommendationService(repo, links, categories, topics: ["Động vật", "Ma quỷ"], blockedCategoryIds: [2])
+            .GetRecommendedForChildAsync(5, 1, new PageRequest());
+
+        Assert.Equal(new[] { 10 }, result.Stories.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Recommended_WithoutInterests_ReturnsEmptyAndFlagsIt()
+    {
+        var categories = new[] { new ContentCategory { Id = 1, Code = "ANIMAL", DisplayName = "Động vật" } };
+        var links = new[] { new StoryCategory { StoryId = 10, ContentCategoryId = 1 } };
+        var repo = PagedStoryRepo(AgedStory(10, new DateTime(2026, 11, 1), "6-8"));
+
+        var result = await RecommendationService(repo, links, categories, topics: [])
+            .GetRecommendedForChildAsync(5, 1, new PageRequest());
+
+        Assert.False(result.HasInterests);
+        Assert.Empty(result.Stories.Items);
+    }
+
+    [Fact]
+    public async Task Recommended_UsesChildAgeAndAgeBand()
+    {
+        var categories = new[] { new ContentCategory { Id = 1, Code = "ANIMAL", DisplayName = "Động vật" } };
+        var links = new[]
+        {
+            new StoryCategory { StoryId = 10, ContentCategoryId = 1 }, new StoryCategory { StoryId = 11, ContentCategoryId = 1 },
+            new StoryCategory { StoryId = 12, ContentCategoryId = 1 }, new StoryCategory { StoryId = 13, ContentCategoryId = 1 },
+        };
+        var repo = PagedStoryRepo(
+            AgedStory(10, new DateTime(2026, 11, 1), "6-8", targetAge: 7), AgedStory(11, new DateTime(2026, 11, 2), "6-8", targetAge: 8),
+            AgedStory(12, new DateTime(2026, 11, 3), "6-8"), AgedStory(13, new DateTime(2026, 11, 4), "9-10"));
+
+        var result = await RecommendationService(repo, links, categories, topics: ["Động vật"], childAge: 7)
+            .GetRecommendedForChildAsync(5, 1, new PageRequest());
+
+        Assert.Equal(new[] { 12, 10 }, result.Stories.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Recommended_RejectsParentWhoDoesNotOwnTheChild() =>
+        await Assert.ThrowsAsync<ForbiddenException>(() =>
+            RecommendationService(PagedStoryRepo(), [], [], topics: ["Động vật"])
+                .GetRecommendedForChildAsync(99, 1, new PageRequest()));
+
+    private static StoryService RecommendationService(Mock<IGenericRepository<Story>> storyRepo,
+        StoryCategory[] links, ContentCategory[] categories, string[] topics, int[]? blockedCategoryIds = null, int? childAge = null)
+    {
+        var child = new ChildProfile
+        {
+            Id = 1, OwnerUserId = 5, Status = ChildProfileStatus.Active, AgeBand = AgeBand.Age_6_8, Age = childAge
+        };
+        var learning = new LearningProfile { Id = 3, ChildProfileId = 1 };
+        var policy = new SafetyPolicy { Id = 4, ChildProfileId = 1 };
+        var childRepo = new Mock<IGenericRepository<ChildProfile>>();
+        childRepo.Setup(x => x.GetByIdAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(child);
+        var learningRepo = new Mock<IGenericRepository<LearningProfile>>();
+        learningRepo.Setup(x => x.FirstOrDefaultAsync(It.IsAny<Expression<Func<LearningProfile, bool>>>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(learning);
+        var policyRepo = new Mock<IGenericRepository<SafetyPolicy>>();
+        policyRepo.Setup(x => x.FirstOrDefaultAsync(It.IsAny<Expression<Func<SafetyPolicy, bool>>>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>())).ReturnsAsync(policy);
+        var topicRows = topics.Select(topic => new LearningProfileTopic
+            { LearningProfileId = 3, Topic = topic, Relation = TopicRelation.FavoriteTopic }).ToArray();
+        var blockedRows = (blockedCategoryIds ?? []).Select(id => new SafetyPolicyCategory
+            { SafetyPolicyId = 4, ContentCategoryId = id, Rule = PolicyRule.Blocked }).ToArray();
+
+        var uow = new Mock<IUnitOfWork>();
+        uow.Setup(x => x.Repository<Story>()).Returns(storyRepo.Object);
+        uow.Setup(x => x.Repository<ChildProfile>()).Returns(childRepo.Object);
+        uow.Setup(x => x.Repository<LearningProfile>()).Returns(learningRepo.Object);
+        uow.Setup(x => x.Repository<LearningProfileTopic>()).Returns(ReadOnlyRepo(topicRows).Object);
+        uow.Setup(x => x.Repository<SafetyPolicy>()).Returns(policyRepo.Object);
+        uow.Setup(x => x.Repository<SafetyPolicyCategory>()).Returns(ReadOnlyRepo(blockedRows).Object);
+        uow.Setup(x => x.Repository<ReadingSession>()).Returns(ReadOnlyRepo<ReadingSession>([]).Object);
+        uow.Setup(x => x.Repository<ReadingProgress>()).Returns(ReadOnlyRepo<ReadingProgress>([]).Object);
+        uow.Setup(x => x.Repository<StoryRating>()).Returns(ReadOnlyRepo<StoryRating>([]).Object);
+        uow.Setup(x => x.Repository<StoryVersion>()).Returns(ReadOnlyRepo<StoryVersion>([]).Object);
+        uow.Setup(x => x.Repository<QuizItem>()).Returns(ReadOnlyRepo<QuizItem>([]).Object);
+        uow.Setup(x => x.Repository<MediaAsset>()).Returns(ReadOnlyRepo<MediaAsset>([]).Object);
+        uow.Setup(x => x.Repository<StoryCategory>()).Returns(ReadOnlyRepo(links).Object);
+        uow.Setup(x => x.Repository<ContentCategory>()).Returns(ReadOnlyRepo(categories).Object);
+        return new StoryService(uow.Object);
+    }
+
+    private static Story AgedStory(int id, DateTime createdAt, string ageBand, int? targetAge = null)
+    {
+        var story = PublishedCreatorStory(id, 7, createdAt);
+        story.AgeBand = ageBand;
+        story.TargetAge = targetAge;
+        return story;
     }
 
     private static StoryService Service(Mock<IGenericRepository<Story>> repo,

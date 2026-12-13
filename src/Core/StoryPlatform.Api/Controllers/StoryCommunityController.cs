@@ -38,6 +38,16 @@ public class StoryCommunityController : BaseApiController
         return HandleResult(result, "Lấy thư viện cộng đồng thành công.");
     }
 
+    /// <summary>Truyện công khai hợp với mục "Bé thích đọc về" của một bé; chỉ phụ huynh sở hữu hồ sơ bé gọi được.</summary>
+    [HasPermission(Permissions.Parent.ChildProfileManage)]
+    [HttpGet("recommended")]
+    public async Task<ActionResult<ApiResponse<ChildRecommendedStoriesDto>>> GetRecommendedForChild(
+        [FromQuery] int childProfileId, [FromQuery] PageRequest page, CancellationToken cancellationToken)
+    {
+        var result = await _storyService.GetRecommendedForChildAsync(GetCurrentUserId(), childProfileId, page, cancellationToken);
+        return HandleResult(result, "Lấy truyện đề xuất cho bé thành công.");
+    }
+
     /// <summary>Truyện đang công khai của chính Creator, kèm lượt xem/yêu thích.</summary>
     [HasPermission(Permissions.Creator.CommunityManage)]
     [HttpGet("/api/v1/creator/stories/published")]

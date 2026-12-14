@@ -37,8 +37,8 @@ public class PublicVersionSnapshotTests
 
     [Fact]
     public void Snapshot_HasNoDiscussionPart() =>
-        Assert.Empty(typeof(PublicVersionSnapshot).GetProperties()
-            .Where(property => property.Name.Contains("Discussion", StringComparison.OrdinalIgnoreCase)));
+        Assert.DoesNotContain(typeof(PublicVersionSnapshot).GetProperties(),
+            property => property.Name.Contains("Discussion", StringComparison.OrdinalIgnoreCase));
 
     [Fact]
     public async Task LoadAsync_ReturnsOnlyTheRequestedVersion()

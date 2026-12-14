@@ -94,6 +94,10 @@ internal sealed class GatedImageProvider(IImageGenerationProvider inner, MediaBr
 internal sealed class GatedTtsProvider(ITtsProvider inner, MediaBranchProviderGate gate) : ITtsProvider
 {
     public string? ConfigurationFingerprint => inner.ConfigurationFingerprint;
+    public bool SupportsNarrationDirection => inner.SupportsNarrationDirection;
     public Task<GeneratedMedia> GenerateAsync(string text, CancellationToken cancellationToken = default) =>
         gate.ExecuteAsync(ct => inner.GenerateAsync(text, ct), cancellationToken);
+
+    public Task<GeneratedMedia> GenerateAsync(string text, string? narrationDirection, CancellationToken cancellationToken = default) =>
+        gate.ExecuteAsync(ct => inner.GenerateAsync(text, narrationDirection, ct), cancellationToken);
 }

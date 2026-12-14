@@ -1174,7 +1174,7 @@ public sealed class ActivityBasedEventTests
         Assert.Equal(EventAwardStatus.Revoked, aw2.Status);
         Assert.Equal(aw2.Id, revokedOnly.Id);
         Assert.Equal(countBefore + 1, _uow.Items<EventAward>().Count);
-        var returned = Assert.Single(_uow.Items<EventAward>().Where(a => a.ReallocatedFromAwardId == aw2.Id));
+        var returned = Assert.Single(_uow.Items<EventAward>(), a => a.ReallocatedFromAwardId == aw2.Id);
         Assert.Equal(EventAwardStatus.UnclaimedBudgetReturned, returned.Status);
         Assert.Null(returned.ParticipationId);
 

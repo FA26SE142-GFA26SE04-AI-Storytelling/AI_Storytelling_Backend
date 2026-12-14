@@ -2,7 +2,7 @@ namespace StoryPlatform.Infrastructure.AI;
 
 /// <summary>
 /// Options for Text-to-Speech service (Single TTS Mode: Gemini Expressive TTS).
-/// Supports gemini-2.5-flash-tts via Vertex AI multimodal audio generation.
+/// Supports gemini-3.8-flash-tts and gemini-3.8-flash-lite-tts via Vertex AI multimodal audio generation.
 /// </summary>
 public sealed class TtsServiceOptions
 {
@@ -12,8 +12,27 @@ public sealed class TtsServiceOptions
     public const string SectionName = "AI:TTS";
 
     public string Provider { get; set; } = "GeminiTTS";
-    public string Model { get; set; } = "gemini-2.5-flash-tts";
+    public string Model { get; set; } = "gemini-3.8-flash-tts";
+    public string? StorytellingReplyModel { get; set; }
     public string VoiceName { get; set; } = "Kore";
+
+    /// <summary>Giọng Google Cloud không tạo sinh đọc câu ngắn (số trang, tên truyện) khi AI tạo sinh trực tiếp bị tắt.</summary>
+    public string StorytellingPlainVoiceName { get; set; } = "vi-VN-Neural2-A";
+
+    internal TtsServiceOptions WithVoice(string voiceName)
+    {
+        var copy = (TtsServiceOptions)MemberwiseClone();
+        copy.VoiceName = voiceName;
+        copy.EnableWordTimings = false;
+        return copy;
+    }
+
+    internal TtsServiceOptions WithModel(string model)
+    {
+        var copy = (TtsServiceOptions)MemberwiseClone();
+        copy.Model = model;
+        return copy;
+    }
     public string LanguageCode { get; set; } = "vi-VN";
     public string AudioEncoding { get; set; } = "MP3";
     public double SpeakingRate { get; set; } = 1.0;

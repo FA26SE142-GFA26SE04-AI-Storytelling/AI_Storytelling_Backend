@@ -76,6 +76,7 @@ public sealed partial class ParentStoryPackageTests
         public Mock<IGrayZoneEvaluator> Moderation { get; } = new();
         public Mock<ILearningBatchService> Batches { get; } = new(MockBehavior.Strict);
         public ParentStoryPackageProcessor Worker { get; }
+        public Mock<IStorytellingPackageService> Storytelling { get; } = new();
         public int StoryId { get; private set; }
         public CreatorContentSavedDto Saved { get; private set; } = null!;
         public Fixture()
@@ -89,7 +90,7 @@ public sealed partial class ParentStoryPackageTests
                 ConsentRecordedAt = DateTime.UtcNow.AddDays(-1), ConsentPolicyVersion = 1 });
             Store.Items<LearningProfile>().AddRange([new() { Id = 1, ChildProfileId = 3, ReadingLevel = 1 }, new() { Id = 2, ChildProfileId = 4, ReadingLevel = 3 }]);
             var guard = new ChildProfileAccessGuard(Store.Uow.Object);
-            Packages = new(Store.Uow.Object, guard);
+            Packages = new(Store.Uow.Object, guard, storytelling: Storytelling.Object);
             Ai.Setup(x => x.EvaluateContentSafetyAsync(It.IsAny<EvaluateContentSafetyRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EvaluateContentSafetyResponse { IsAllowed = true, SafetyScore = 100, RiskLevel = "none", ScoreRuleVersion = ContentSafetyScoring.Version });
             Moderation.SetupGet(x => x.IsConfigured).Returns(true);

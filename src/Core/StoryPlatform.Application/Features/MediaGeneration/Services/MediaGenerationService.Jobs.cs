@@ -53,6 +53,8 @@ public sealed partial class MediaGenerationService
                 child.ParentJobId = parent.Id;
                 child.MediaContextId = context.Id;
                 child.MediaPackageRevision = revision;
+                if (operation == GenerationJobOperation.GenerateTts)
+                    child.GenerationMetadataJson = parent.GenerationMetadataJson;
                 var replacement = await _unitOfWork.Repository<MediaAsset>().FirstOrDefaultAsync(x => x.ParentStoryPackageId == null && x.StoryVersionId == state.Version.Id &&
                     x.ReplacesMediaAssetId != null && x.ReplacementResolvedAt == null && x.RequestedPackageRevision == revision,
                     cancellationToken: ct);

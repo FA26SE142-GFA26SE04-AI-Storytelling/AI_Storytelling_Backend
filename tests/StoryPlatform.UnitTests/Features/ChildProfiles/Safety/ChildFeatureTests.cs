@@ -114,6 +114,9 @@ public class ChildFeatureTests
     {
         ["ChildReadingController.ReadAloud"] = ChildFeatures.Voice,
         ["ChildReadingController.ReadAloudPractice"] = ChildFeatures.Voice,
+        // Hội thoại bằng giọng nói gửi âm thanh của trẻ lên ASR nên cần quyền Voice; bản bấm nút là core.
+        ["ChildReadingController.InteractStorytellingVoice"] = ChildFeatures.Voice,
+        ["ChildReadingController.CheckStorytellingWakeWord"] = ChildFeatures.Voice,
         ["ChildReadingController.SaveFreeAnswer"] = ChildFeatures.Voice,
         ["ChildStorySummaryController.SendRecording"] = ChildFeatures.Voice,
         ["ChildQuizController.Transcribe"] = ChildFeatures.Voice,

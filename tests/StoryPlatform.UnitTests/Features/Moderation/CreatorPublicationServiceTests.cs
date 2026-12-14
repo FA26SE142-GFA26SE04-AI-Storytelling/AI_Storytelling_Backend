@@ -113,7 +113,7 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal(old.Id, current.BaseVersionId);
         Assert.Equal(old.Content, current.Content);
         Assert.Equal(2, h.Vocabulary.Count);
-        Assert.Empty(h.Assets.Where(x => x.StoryVersionId == current.Id));
+        Assert.DoesNotContain(h.Assets, x => x.StoryVersionId == current.Id);
         await CreatorPublicationGuard.EnsureWritableAsync(h.UnitOfWork.Object, StoryId, current.Id, default);
         await Assert.ThrowsAsync<ConflictException>(() => service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = old.Id }));
     }
@@ -609,7 +609,8 @@ public sealed class CreatorPublicationServiceTests
         var json = JsonSerializer.Serialize(list);
         Assert.DoesNotContain("mô tả riêng", json);
         Assert.DoesNotContain("example.test", json);
-        Assert.DoesNotContain("9001", json);
+        // Id người báo cáo không được lộ; không so chuỗi con thô vì mốc thời gian (7 chữ số thập phân) thỉnh thoảng chứa "9001".
+        Assert.DoesNotMatch(@"(?<![\d.])9001(?!\d)", json);
     }
 
     [Fact]

@@ -125,11 +125,11 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Theory]
-    [InlineData(1, "Thỏ", null, false, 600)]      // gói phụ huynh: manifest đã chốt media
-    [InlineData(2, "Thỏ", null, true, 600)]       // đã xóa mềm
-    [InlineData(3, null, null, false, 600)]       // chưa có tên đồ vật
-    [InlineData(4, "Thỏ", null, false, null)]     // chưa gắn scene
-    public async Task HotspotBackfill_SkipsIneligibleInteractions(int variant, string? label, int? unused, bool deleted, int? sceneId)
+    [InlineData(1, "Thỏ", false, 600)]      // gói phụ huynh: manifest đã chốt media
+    [InlineData(2, "Thỏ", true, 600)]       // đã xóa mềm
+    [InlineData(3, null, false, 600)]       // chưa có tên đồ vật
+    [InlineData(4, "Thỏ", false, null)]     // chưa gắn scene
+    public async Task HotspotBackfill_SkipsIneligibleInteractions(int variant, string? label, bool deleted, int? sceneId)
     {
         var uow = Seed();
         SeedPicture(uow);

@@ -408,6 +408,9 @@
   "ChildQuizController.Transcribe#POST sessions/{sessionId:int}/transcribe": [
     "child"
   ],
+  "ChildReadingController.CheckStorytellingWakeWord#POST sessions/{sessionId:int}/storytelling/wake-check": [
+    "child"
+  ],
   "ChildReadingController.Complete#POST sessions/{sessionId:int}/complete": [
     "child"
   ],
@@ -418,6 +421,12 @@
     "child"
   ],
   "ChildReadingController.GetSignal#GET sessions/{sessionId:int}/signal": [
+    "child"
+  ],
+  "ChildReadingController.InteractStorytelling#POST sessions/{sessionId:int}/storytelling/interact": [
+    "child"
+  ],
+  "ChildReadingController.InteractStorytellingVoice#POST sessions/{sessionId:int}/storytelling/interact-voice": [
     "child"
   ],
   "ChildReadingController.LogEvent#POST sessions/{sessionId:int}/events": [
@@ -460,6 +469,9 @@
     "child"
   ],
   "ChildReadingController.SubmitListeningAttempt#POST sessions/{sessionId:int}/interactions/{interactionId:int}/attempts": [
+    "child"
+  ],
+  "ChildReadingController.UpdateStorytellingPreferences#PATCH sessions/{sessionId:int}/storytelling/preferences": [
     "child"
   ],
   "ChildRewardsController.Get#GET ": [
@@ -1127,7 +1139,35 @@
   "LearningProfileController.SetLearningProfile#PUT {childProfileId:int}": [
     "User"
   ],
+  "MediaGenerationController.AddStorytellingFact#POST storytelling/facts": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.AddStorytellingQuestion#POST storytelling/questions": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.ApproveStorytellingFact#POST storytelling/facts/{factId}/approve": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.Confirm#POST confirm": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.ConfirmStorytellingPackage#POST storytelling/confirm": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.DeleteStorytellingFact#DELETE storytelling/facts/{factId}": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.DeleteStorytellingItem#DELETE storytelling/items/{itemId}": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.GenerateStorytellingPackage#POST storytelling/generate": [
     "ContentCreator",
     "User"
   ],
@@ -1136,6 +1176,14 @@
     "User"
   ],
   "MediaGenerationController.GetProgress#GET progress": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.GetStorytellingPackage#GET storytelling": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.GetUnansweredStorytellingQuestions#GET storytelling/unanswered": [
     "ContentCreator",
     "User"
   ],
@@ -1151,7 +1199,31 @@
     "ContentCreator",
     "User"
   ],
+  "MediaGenerationController.RegenerateStorytellingItem#POST storytelling/items/{itemId}/regenerate": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.ReopenStorytellingPackage#POST storytelling/reopen": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.Retry#POST retry": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.SuggestStorytellingFacts#POST storytelling/facts/suggest": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.SuggestStorytellingQuestions#POST storytelling/questions/suggest": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.UpdateStorytellingFact#PUT storytelling/facts/{factId}": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.UpdateStorytellingItem#PUT storytelling/items/{itemId}": [
     "ContentCreator",
     "User"
   ],
@@ -1984,6 +2056,9 @@
   ],
   "StoryCommunityController.GetMyPublishedStories#GET /api/v1/creator/stories/published": [
     "ContentCreator"
+  ],
+  "StoryCommunityController.GetRecommendedForChild#GET recommended": [
+    "User"
   ],
   "StoryCommunityController.GetStories#GET ": [
     "Administrator",

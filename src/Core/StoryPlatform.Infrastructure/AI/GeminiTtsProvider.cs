@@ -18,7 +18,7 @@ namespace StoryPlatform.Infrastructure.AI;
 
 /// <summary>
 /// Gemini Multimodal Text-to-Speech provider (Single TTS Mode).
-/// Routes to Vertex AI (OAuth2 Bearer token) using gemini-2.5-flash-tts with AUDIO response modality.
+/// Routes to Vertex AI (OAuth2 Bearer token) using gemini-3.8-flash-tts with AUDIO response modality.
 /// Generates expressive natural storytelling audio without SSML dependency.
 /// </summary>
 public sealed class GeminiTtsProvider : ITtsProvider
@@ -53,7 +53,13 @@ public sealed class GeminiTtsProvider : ITtsProvider
         _httpClient.Timeout = TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 1, 600));
     }
 
-    public async Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+    public bool SupportsNarrationDirection => true;
+
+    public Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+        => GenerateAsync(exactSceneText, narrationDirection: null, cancellationToken);
+
+    public async Task<GeneratedMedia> GenerateAsync(
+        string exactSceneText, string? narrationDirection, CancellationToken cancellationToken = default)
     {
         var elapsed = Stopwatch.StartNew();
         MediaProviderDiagnostics.LogStarted(
@@ -66,7 +72,7 @@ public sealed class GeminiTtsProvider : ITtsProvider
         try
         {
             var (audio, status, reqId, retryAfter, usage) =
-                await GenerateCoreAsync(exactSceneText!, cancellationToken).ConfigureAwait(false);
+                await GenerateCoreAsync(exactSceneText!, narrationDirection, cancellationToken).ConfigureAwait(false);
             httpStatus = status;
             providerRequestId = reqId;
             retryAfterSeconds = retryAfter;
@@ -108,19 +114,38 @@ public sealed class GeminiTtsProvider : ITtsProvider
     }
 
     private async Task<(GeneratedMedia Audio, int HttpStatus, string? ProviderRequestId, double? RetryAfterSeconds, ProviderTokenUsage Usage)> GenerateCoreAsync(
-        string exactSceneText, CancellationToken cancellationToken)
+        string exactSceneText, string? narrationDirection, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(exactSceneText))
             throw new PermanentMediaGenerationException("TTS_EMPTY_TEXT");
         if (exactSceneText.Length > _options.MaxTextLength)
             throw new PermanentMediaGenerationException("TTS_TEXT_TOO_LONG");
 
-        _privacyGuard.EnsureSafeForProvider(OperationName, exactSceneText);
+        var useSpeechMetadata = _options.Model is "gemini-3.8-flash-tts" or "gemini-3.8-flash-lite-tts";
+        var prompt = useSpeechMetadata || string.IsNullOrWhiteSpace(narrationDirection)
+            ? exactSceneText
+            : $"""
+                Kể bằng tiếng Việt. Thực hiện hướng dẫn về cách kể bên dưới.
+                Chỉ phát âm nguyên văn nội dung sau dòng VĂN BẢN. Giữ nguyên từ và thứ tự.
+                Không đọc hướng dẫn, thêm lời, bỏ từ, hoặc tạo hiệu ứng âm thanh.
+
+                CÁCH KỂ
+                {narrationDirection}
+
+                VĂN BẢN
+                {exactSceneText}
+                """;
+        var styleLength = useSpeechMetadata ? narrationDirection?.Length ?? 0 : 0;
+        if (prompt.Length + styleLength > _options.MaxTextLength)
+            throw new PermanentMediaGenerationException("TTS_TEXT_TOO_LONG");
+        _privacyGuard.EnsureSafeForProvider(OperationName, prompt, useSpeechMetadata ? narrationDirection : null);
 
         if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey))
             throw new PermanentMediaGenerationException("TTS_PROVIDER_NOT_CONFIGURED");
 
-        var body = BuildRequestBody(exactSceneText, _options.VoiceName, _options.LanguageCode);
+        var body = useSpeechMetadata
+            ? BuildSpeechMetadataRequestBody(prompt, narrationDirection, _options.VoiceName, _options.LanguageCode)
+            : BuildRequestBody(prompt, _options.VoiceName, _options.LanguageCode);
         var payloadJson = JsonSerializer.Serialize(body);
         using var request = BuildRequest(payloadJson);
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -156,14 +181,24 @@ public sealed class GeminiTtsProvider : ITtsProvider
 
         var mimeType = detectedMime ?? validation.DetectedMime ?? "audio/wav";
 
-        var audio = new GeneratedMedia(bytes, mimeType, new Dictionary<string, string>
+        var metadata = new Dictionary<string, string>
         {
             ["provider"] = ProviderName,
             ["model"] = _options.Model,
             ["voice"] = _options.VoiceName,
             ["hasWordTimings"] = "false"
-        });
+        };
+        AddUsage("promptTokens", usage.PromptTokens);
+        AddUsage("outputTokens", usage.CandidatesTokens);
+        AddUsage("totalTokens", usage.TotalTokens);
+        var audio = new GeneratedMedia(bytes, mimeType, metadata);
         return (audio, httpStatus, providerRequestId, retryAfterSeconds, usage);
+
+        void AddUsage(string key, int? count)
+        {
+            if (count is { } value)
+                metadata[key] = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
     }
 
     private HttpRequestMessage BuildRequest(string payloadJson)
@@ -207,6 +242,22 @@ public sealed class GeminiTtsProvider : ITtsProvider
             }
         }
     };
+
+    private static object BuildSpeechMetadataRequestBody(string text, string? style, string voice, string languageCode)
+    {
+        object part = string.IsNullOrWhiteSpace(style)
+            ? new { text }
+            : new { text, speechMetadata = new { style } };
+        return new
+        {
+            contents = new[] { new { role = "user", parts = new[] { part } } },
+            generationConfig = new
+            {
+                responseModalities = new[] { "AUDIO" },
+                speechConfig = new { languageCode, voiceConfig = new { voice } }
+            }
+        };
+    }
 
     private static async Task<(byte[] bytes, string? mimeHint, ProviderTokenUsage usage)> ExtractFirstInlineAudioAsync(
         Stream responseBody, CancellationToken cancellationToken)

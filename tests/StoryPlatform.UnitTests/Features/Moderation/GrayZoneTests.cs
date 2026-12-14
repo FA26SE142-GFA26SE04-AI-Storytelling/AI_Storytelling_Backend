@@ -662,7 +662,7 @@ public sealed class GrayZoneTests
         Assert.NotNull(capturedPayload);
         using var doc = System.Text.Json.JsonDocument.Parse(capturedPayload!);
         var categories = doc.RootElement.GetProperty("categories").EnumerateArray().Select(x => x.GetString()).ToArray();
-        Assert.Equal(["age_band_review"], categories);
+        Assert.Equal(new string?[] { "age_band_review" }, categories);
     }
 
     [Fact]
@@ -704,6 +704,6 @@ public sealed class GrayZoneTests
         Assert.Equal(ModerationItemStatus.Blocked, item.Status);
         using var doc = System.Text.Json.JsonDocument.Parse(capturedPayload!);
         var categories = doc.RootElement.GetProperty("categories").EnumerateArray().Select(x => x.GetString()).ToArray();
-        Assert.Equal(["legacy_fallback"], categories);
+        Assert.Equal(new string?[] { "legacy_fallback" }, categories);
     }
 }

@@ -22,6 +22,17 @@ public sealed class MediaGenerationOptions
         RateLimit = new() { RequestsPerMinute = 12, BurstSize = 1 }
     };
     public MediaBranchOptions Audio { get; set; } = new();
+    public bool EnableNarrationPreview { get; set; }
+    /// <summary>Thử nghiệm: bản nghe thử dùng chỉ dẫn do Gemini viết (lỗi thì dùng luật). Chỉ có tác dụng khi bật EnableNarrationPreview.</summary>
+    public bool EnableAiNarrationDirector { get; set; }
+    public bool EnableStorytellingAudio { get; set; }
+    /// <summary>Gemini soạn sẵn lời mời / tóm tắt / giải thích / hỏi–đáp / nhân vật theo từng cảnh khi tạo gói hội thoại
+    /// (người tạo vẫn phải duyệt). Tắt hoặc lỗi thì dùng câu mẫu.</summary>
+    public bool EnableAiStorytellingResponses { get; set; }
+    public bool EnableAiIntentFallback { get; set; }
+    /// <summary>Số câu của gói kể chuyện được đọc TTS + upload cùng lúc (giới hạn 1..8). Mỗi câu mất vài giây TTS và upload,
+    /// chạy lần lượt thì gói 3–5 cảnh mất vài phút.</summary>
+    public int StorytellingAudioConcurrency { get; set; } = 4;
     public int MaxConcurrentImagesPerStory { get; set; } = 2;
     public int IllustrationPlanningConcurrency { get; set; } = 2;
     public int IllustrationsPerSceneWithInteractions { get; set; } = 1;

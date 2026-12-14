@@ -3,6 +3,7 @@ using System.Linq;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ContentGeneration.Quality;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -160,7 +161,16 @@ public sealed class ProposalService : IProposalService
             version.Content = nextContent;
             version.EditorUserId = userId;
             version.EditType = VersionEditType.AiRefined;
+            var readability = ReadabilityCalculator.Calculate(nextContent, story?.Language ?? "vi");
+            version.ReadabilityFkgl = readability.Fkgl;
+            version.ReadabilityFre = readability.Fre;
             _versionRepo.Update(version);
+            if (story is not null && version.IsCurrent)
+            {
+                // Giữ header truyện khớp với phiên bản hiện tại, giống luồng tự sửa bản thảo.
+                story.Content = nextContent;
+                _unitOfWork.Repository<Story>().Update(story);
+            }
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
     }

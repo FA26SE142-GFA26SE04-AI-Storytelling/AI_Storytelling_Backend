@@ -44,8 +44,9 @@ public static class CreatorPublicationGuard
     // Call under the story transaction lock when used before a write.
     // allowSubmittedVersion: bỏ qua riêng điều kiện "phiên bản đã nộp duyệt là bất biến" cho thay đổi chỉ trên Story (như ảnh bìa),
     // vẫn chặn khi truyện đang công khai, đang có mục duyệt/gỡ mở, bị từ chối, đã lưu trữ hoặc đã xóa.
+    // allowPublished: cho thay đổi không đụng nội dung đã công khai (gói hội thoại của truyện); mọi khóa kiểm duyệt khác vẫn giữ.
     public static async Task EnsureWritableAsync(IUnitOfWork uow, int storyId, int? versionId, CancellationToken ct, bool contentMutation = false,
-        bool allowSubmittedVersion = false)
+        bool allowSubmittedVersion = false, bool allowPublished = false)
     {
         var story = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == storyId, cancellationToken: ct)
             ?? throw new NotFoundException("Story", storyId);
@@ -59,7 +60,7 @@ public static class CreatorPublicationGuard
         if (story.TrashedAt != null)
             throw new ConflictException("STORY_IN_TRASH", "STORY_IN_TRASH");
         EnsureNotRemovedAndLocked(story);
-        if (story.IsDeleted || story.IsPublished || story.Status == StoryStatus.Rejected)
+        if (story.IsDeleted || story.IsPublished && !allowPublished || story.Status == StoryStatus.Rejected)
             throw new ConflictException("CREATOR_PUBLICATION_LOCKED");
         if (await uow.Repository<ModerationItem>().ExistsAsync(x => x.StoryId == storyId && !x.IsDeleted &&
             (x.ItemType == ModerationItemType.PublicStoryReview || x.ItemType == ModerationItemType.PublicStoryRemoval) &&

@@ -78,6 +78,8 @@ public static class DependencyInjection
     {
         services.AddScoped<ICreatorAuthoringService, CreatorAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>();
+        services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.IParentManualReadingAuthority>(sp =>
+            sp.GetRequiredService<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>());
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryTrashService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageProcessor>();
@@ -177,6 +179,10 @@ public static class DependencyInjection
         services.AddScoped<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver, StoryPlatform.Application.Features.Stories.Services.StoryCoverResolver>();
         services.AddScoped<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverService, StoryPlatform.Application.Features.Stories.Services.StoryCoverService>();
         services.AddScoped<IChildReadingService, ChildReadingService>();
+        services.AddSingleton<StorytellingTurnGuard>();
+        services.AddSingleton<StorytellingSessionMemory>();
+        services.AddScoped<IChildStorytellingService, ChildStorytellingService>();
+        services.AddScoped<IStorytellingAiConsent, StorytellingAiConsent>();
         services.AddScoped<IChildRewardService, ChildRewardService>();
         services.AddScoped<IParentReadingFeedbackService, ParentReadingFeedbackService>();
         services.AddScoped<IChildStoryProgressReader, ParentReadingFeedbackService>();
@@ -239,6 +245,7 @@ public static class DependencyInjection
         services.AddScoped<MediaGenerationService>();
         services.AddScoped<IMediaGenerationService>(provider => provider.GetRequiredService<MediaGenerationService>());
         services.AddScoped<IMediaGenerationJobProcessor>(provider => provider.GetRequiredService<MediaGenerationService>());
+        services.AddScoped<IStorytellingPackageService, StorytellingPackageService>();
 
         // Story Review
         services.AddSingleton<IProposalCache, InMemoryProposalCache>();

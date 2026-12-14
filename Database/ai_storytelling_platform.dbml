@@ -581,6 +581,8 @@ Enum TelemetryEventType {
   StoryBookmarked
   StoryFavorited
   LibrarySearched
+  StorytellingTurn
+  StorytellingAiDispatchReserved
 }
 
 Enum TokenQuotaScope {
@@ -2033,6 +2035,9 @@ Table roles {
 }
 
 Table safety_policies {
+  AiIntentConsentAt timestamptz
+  AiIntentConsentByUserId int
+  AiIntentUnderstandingEnabled boolean [not null, default: false]
   AllowInteractiveStories boolean [not null]
   ChildCreationEnabled boolean [not null]
   ChildCreationMode ChildCreationMode [not null, note: 'EF PostgreSQL type: character varying(30)']

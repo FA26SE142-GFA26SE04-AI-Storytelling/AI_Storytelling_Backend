@@ -286,7 +286,7 @@ public class EventWorkflowRegressionTests
 
         var finalized = await participation.GetLeaderboardAsync(1, includeHidden: false);
         Assert.True(finalized.ResultsFinalized);
-        Assert.Equal(4, Assert.Single(finalized.Entries.Where(x => x.MeetsThreshold)).ParticipationId);
+        Assert.Equal(4, Assert.Single(finalized.Entries, x => x.MeetsThreshold).ParticipationId);
         await Assert.ThrowsAsync<ConflictException>(() => participation.DisqualifyVoteAsync(50, 9, new() { Reason = "After finalization" }));
     }
 
@@ -318,7 +318,7 @@ public class EventWorkflowRegressionTests
 
         Assert.Equal(1, await new EventRewardService(store, audit).ProcessExpiredClaimsAsync(6, 1));
 
-        var replacement = Assert.Single(store.Items<EventAward>().Where(a => a.ReallocatedFromAwardId == 5));
+        var replacement = Assert.Single(store.Items<EventAward>(), a => a.ReallocatedFromAwardId == 5);
         Assert.Equal(4, replacement.ParticipationId);
         Assert.Equal(6, replacement.CreditGrantAmount);
         Assert.Equal(20, replacement.SubmitCreditGrantAmount);
@@ -383,7 +383,7 @@ public class EventWorkflowRegressionTests
             TrackingOrBankTxCode = "TX-999"
         });
 
-        var retry = Assert.Single(store.Items<RewardFulfillment>().Where(f => f.AttemptNo == 2));
+        var retry = Assert.Single(store.Items<RewardFulfillment>(), f => f.AttemptNo == 2);
         Assert.Equal("{\"x\":1}", retry.RecipientInfoProtectedJson);
         Assert.Equal(RewardFulfillmentStatus.Delivered, retry.Status);
     }

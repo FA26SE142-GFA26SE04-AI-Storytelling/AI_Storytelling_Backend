@@ -177,6 +177,8 @@ public partial class RoadmapLibraryService
             }
 
             step.Message = step.SkipCode == null ? null : MessageFor(step.SkipCode);
+            if (unsuitable == ChildRoadmapSkipReason.BlockedTopic && story != null)
+                step.Message = await _eligibility.DescribeBlockedTopicAsync(child, story, cancellationToken) ?? step.Message;
             plan.Steps.Add(step);
         }
 

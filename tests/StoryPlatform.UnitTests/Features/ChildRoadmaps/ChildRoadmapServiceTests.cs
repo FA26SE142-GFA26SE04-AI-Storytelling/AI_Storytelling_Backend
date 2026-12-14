@@ -125,6 +125,8 @@ public class ChildRoadmapServiceTests
         Assert.Equal("Added", result.Results.Single(x => x.ChildProfileId == Child).Outcome);
         Assert.Equal(ChildRoadmapSkipCodes.BlockedTopic,
             result.Results.Single(x => x.ChildProfileId == OtherChild).SkipCode);
+        Assert.Equal("Truyện có chủ đề Tình bạn mà bạn đã chặn với bé này.",
+            result.Results.Single(x => x.ChildProfileId == OtherChild).Message);
     }
 
     [Fact]

@@ -39,7 +39,7 @@ public sealed class GoogleAiServiceIdTokenProvider(
                 {
                     var credential = string.IsNullOrWhiteSpace(_options.GoogleCredentialsJson)
                         ? await GoogleCredential.GetApplicationDefaultAsync(cancellationToken)
-                        : GoogleCredential.FromJson(_options.GoogleCredentialsJson);
+                        : CredentialFactory.FromJson(_options.GoogleCredentialsJson, "service_account");
                     _oidcToken = await credential.GetOidcTokenAsync(
                         OidcTokenOptions.FromTargetAudience(audience), cancellationToken);
                     logger.LogInformation("AI service ID token provider initialised for audience {Audience}.", audience);

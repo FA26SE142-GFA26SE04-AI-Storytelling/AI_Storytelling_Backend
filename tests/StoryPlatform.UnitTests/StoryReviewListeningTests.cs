@@ -722,4 +722,33 @@ public sealed class StoryReviewListeningTests
             ai.Verify(x => x.GenerateListeningInteractionAsync(Moq.It.IsAny<StoryPlatform.Contracts.AI.Requests.GenerateListeningInteractionRequest>(), Moq.It.IsAny<CancellationToken>()), Moq.Times.Never);
         }
     }
+
+    [Fact]
+    public async Task ConfirmPackage_WithDirectedNarrationMode_PersistsMetadataAndRejectsConflictingReplayOrInvalidMode()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        var (service, _, _) = Build(uow);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => service.ConfirmPackageAsync(1, 1,
+            new() { VersionId = 1, OperationId = "confirm-invalid-mode-01", NarrationMode = "multi" }));
+
+        var input = new ConfirmStoryPackageRequestDto
+        {
+            VersionId = 1,
+            OperationId = "confirm-directed-mode-01",
+            NarrationMode = "directed"
+        };
+        var result = await service.ConfirmPackageAsync(1, 1, input);
+        Assert.Equal("Approved", result.Status);
+        var job = Assert.Single(uow.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        Assert.Equal(
+            StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Directed,
+            StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Read(job));
+
+        // Same OperationId with a different NarrationMode conflicts instead of replaying silently.
+        var conflict = await Assert.ThrowsAsync<ConflictException>(() => service.ConfirmPackageAsync(1, 1,
+            new() { VersionId = 1, OperationId = "confirm-directed-mode-01", NarrationMode = "standard" }));
+        Assert.Equal("PACKAGE_OPERATION_KEY_CONFLICT", conflict.Message);
+    }
 }

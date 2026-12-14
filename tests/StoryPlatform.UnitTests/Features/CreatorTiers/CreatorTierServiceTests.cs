@@ -343,9 +343,9 @@ public sealed class CreatorTierServiceTests : IDisposable
         Assert.True(oldEvaluation.IsDeleted);
         var current = Assert.Single(_store.Items<CreatorTierEvaluation>(), item => item.CreatorUserId == CreatorId && !item.IsDeleted);
         Assert.Equal((true, CreatorTier.Partner), (current.Eligible, current.TierAfter));
-        var reevaluatedAudit = Assert.Single(_audit.Invocations.Where(invocation =>
+        var reevaluatedAudit = Assert.Single(_audit.Invocations, invocation =>
             invocation.Method.Name == nameof(IAuditLogWriter.LogAsync)
-            && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated")));
+            && Equals(invocation.Arguments[1], "CreatorPartnerReevaluated"));
         var beforeState = reevaluatedAudit.Arguments[4]!;
         var previousEvaluation = beforeState.GetType().GetProperty("previousEvaluation")!.GetValue(beforeState)!;
         Assert.False((bool)previousEvaluation.GetType().GetProperty("eligible")!.GetValue(previousEvaluation)!);

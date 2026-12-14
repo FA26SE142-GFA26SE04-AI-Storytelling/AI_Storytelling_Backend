@@ -138,7 +138,7 @@ public sealed class ListeningInteractionGeneratorTests
         Assert.All(old, x => Assert.True(x.IsDeleted));
         Assert.All(uow.Items<ListeningInteractionOption>().Where(o => oldIds.Contains(o.ListeningInteractionId)), o => Assert.True(o.IsDeleted));
         Assert.False(media.IsCurrent);
-        Assert.Single(uow.Items<ListeningInteraction>().Where(x => x.Type == ListeningInteractionType.Checkpoint && !x.IsDeleted));
+        Assert.Single(uow.Items<ListeningInteraction>(), x => x.Type == ListeningInteractionType.Checkpoint && !x.IsDeleted);
         Assert.True((await generator.InspectAsync(scope, default)).Valid);
     }
 

@@ -207,6 +207,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
             if (!safety.IsAllowed || creatorSafetyScore < context.SafetyScoreThreshold)
                 throw new BadRequestException("CONTENT_SAFETY_SCORE_NOT_MET");
         }
+        else
+        {
+            // Bản sửa tay mới của Parent cần điểm an toàn riêng; để null thì bước duyệt coi là 0 và chặn mãi.
+            creatorSafetyScore = await EvaluateParentEditSafetyAsync(story, input, cancellationToken);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -1023,7 +1028,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
         int userId, int storyId, ConfirmCreatorContentRequestDto input, CancellationToken cancellationToken = default)
     {
         if (input.VersionId <= 0) throw new BadRequestException("VersionId phải lớn hơn 0.");
-        var versionId = await QueueReviewedMediaAsync(userId, storyId, true, input.VersionId, cancellationToken);
+        var narrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(input.NarrationMode);
+        var versionId = await QueueReviewedMediaAsync(userId, storyId, true, input.VersionId, cancellationToken, narrationMode: narrationMode);
         return new ConfirmCreatorContentResponseDto
         {
             StoryId = storyId,
@@ -1035,7 +1041,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
     // Content confirmation queues media only; public review remains owned by Moderator.
     private async Task<int> QueueReviewedMediaAsync(int userId, int storyId, bool creatorConfirmation,
-        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null)
+        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null, string? narrationMode = null)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
         var storyForAuthorization = await _storyRepo.FirstOrDefaultAsync(
@@ -1130,6 +1136,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 : null;
             StoryPlatform.Application.Features.MediaGeneration.Services.MediaPackageConfirmation.Invalidate(approvedVersion);
             _versionRepo.Update(approvedVersion);
+            var resolvedNarrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(narrationMode ?? package?.NarrationMode);
             await jobs.AddAsync(new StoryGenerationJob
             {
                 StoryId = storyId,
@@ -1139,6 +1146,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 RequestedByUserId = userId,
                 OperationKey = $"p5:{storyId}:{approvedVersion.Id}",
                 Operation = GenerationJobOperation.GenerateMediaPackage,
+                GenerationMetadataJson = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.WriteMetadata(null, resolvedNarrationMode),
                 Stage = JobStage.MediaPending,
                 Status = GenerationJobStatus.Pending,
                 AttemptNo = 0,
@@ -1152,7 +1160,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 await _unitOfWork.Repository<StoryAuthoringOperation>().AddAsync(new()
                 {
                     StoryId = storyId, StoryVersionId = versionId, ActorUserId = userId,
-                    OperationId = package.OperationId.Trim(), Kind = "package-confirm", RequestHash = PackageHash(storyId, versionId),
+                    OperationId = package.OperationId.Trim(), Kind = "package-confirm", RequestHash = PackageHash(storyId, versionId, resolvedNarrationMode),
                     OperationResponseJson = JsonSerializer.Serialize(new ConfirmStoryPackageResponseDto(storyId, versionId,
                         story.Status.ToString(), DateTime.UtcNow), ProposalJsonOptions)
                 }, cancellationToken);
@@ -1244,6 +1252,38 @@ public sealed partial class StoryReviewService : IStoryReviewService
         await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         if (story.OutputMode != StoryOutputMode.Learning)
             throw new ConflictException("LEARNING_ARTIFACT_NOT_ENABLED");
+    }
+
+    private async Task<decimal?> EvaluateParentEditSafetyAsync(Story story, UpdateStoryRequestDto input, CancellationToken ct)
+    {
+        var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
+            x => x.ChildProfileId == story.ChildProfileId && !x.IsDeleted, cancellationToken: ct);
+        if (policy?.SafetyScoreThreshold is null) return null;
+        var rules = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
+            x => x.SafetyPolicyId == policy.Id && !x.IsDeleted, cancellationToken: ct);
+        var categoryIds = rules.Select(x => x.ContentCategoryId).ToList();
+        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
+            x => categoryIds.Contains(x.Id) && x.IsActive && !x.IsDeleted, cancellationToken: ct);
+        List<string> Terms(PolicyRule rule) => categories
+            .Where(c => rules.Any(r => r.ContentCategoryId == c.Id && r.Rule == rule))
+            .SelectMany(c => new[] { c.Code, c.DisplayName })
+            .Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()!;
+        var safety = await _aiClient.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
+        {
+            RequestId = $"parent-edit-{story.Id}-{input.VersionId}-{Guid.NewGuid():N}",
+            AgeBand = story.AgeBand,
+            Language = story.Language,
+            BlockedTopics = Terms(PolicyRule.Blocked),
+            RestrictedTopics = Terms(PolicyRule.Restricted),
+            Story = new StoryContentDto
+            {
+                Title = input.Title,
+                Lesson = input.Lesson,
+                StorySections = [new StorySectionDto(1, string.Empty, input.Content)]
+            }
+        }, ct);
+        // Không chặn lưu: điểm được lưu lại để bước kiểm tra trước khi duyệt báo rõ cho phụ huynh.
+        return (decimal)(safety.SafetyScore ?? (safety.IsAllowed ? 100d : 0d));
     }
 
     private async Task<StoryPlatform.Application.Features.AIStoryInput.Models.AIStoryInputContextSnapshot> LoadCreatorContextAsync(Story story, CancellationToken ct)

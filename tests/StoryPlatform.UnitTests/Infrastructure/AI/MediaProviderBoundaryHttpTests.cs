@@ -242,6 +242,252 @@ public sealed class MediaProviderBoundaryHttpTests
         Assert.Equal(0, httpCalls);
     }
 
+    private static readonly StoryPlatform.Application.Features.MediaGeneration.Interfaces.NarrationDirectorRequest DirectorRequest =
+        new("Khu rừng tối om.", "Thỏ đi dạo. Khu rừng tối om.", IsFirstScene: false, IsLastScene: false);
+
+    private static (GeminiNarrationDirector Director, Func<string?> Body) NarrationDirector(
+        Func<CancellationToken, Task<HttpResponseMessage>> respond)
+    {
+        string? captured = null;
+        var handler = new CapturingHttpMessageHandler(async (req, ct) =>
+        {
+            captured = await req.Content!.ReadAsStringAsync(ct);
+            return await respond(ct);
+        });
+        var director = new GeminiNarrationDirector(
+            new HttpClient(handler),
+            Options.Create(new GeminiOptions { ApiKey = "test-key" }),
+            Options.Create(new VertexOptions { UseVertex = false }),
+            NullLogger<GeminiNarrationDirector>.Instance);
+        return (director, () => captured);
+    }
+
+    private static HttpResponseMessage GeminiText(string text) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(JsonSerializer.Serialize(new
+        {
+            candidates = new[] { new { content = new { parts = new[] { new { text } } } } }
+        }), Encoding.UTF8, "application/json")
+    };
+
+    [Fact]
+    public async Task GeminiNarrationDirector_ParsesFencedJsonPlan()
+    {
+        var (director, body) = NarrationDirector(_ => Task.FromResult(GeminiText(
+            "```json\n{\"emotion\":\"hồi hộp\",\"pace\":\"chậm\",\"pauses\":null,\"emphasis\":[\"tối om\"],\"dialogueTone\":null,\"extra\":1}\n```")));
+
+        var plan = await director.DirectAsync(DirectorRequest);
+
+        Assert.NotNull(plan);
+        Assert.Equal("hồi hộp", plan.Emotion);
+        Assert.Equal("chậm", plan.Pace);
+        Assert.Null(plan.Pauses);
+        Assert.Equal(["tối om"], plan.Emphasis!);
+        using var request = JsonDocument.Parse(Assert.IsType<string>(body()));
+        var sent = request.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Assert.Contains("SEGMENT:\nKhu rừng tối om.", sent.Replace("\r\n", "\n"));
+        Assert.Contains("JSON", sent);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("not json")]
+    [InlineData("{\"emotion\":5}")]
+    public async Task GeminiNarrationDirector_InvalidAnswerReturnsNull(string answer)
+    {
+        var (director, _) = NarrationDirector(_ => Task.FromResult(GeminiText(answer)));
+
+        Assert.Null(await director.DirectAsync(DirectorRequest));
+    }
+
+    [Fact]
+    public async Task GeminiNarrationDirector_HttpErrorReturnsNull()
+    {
+        var (director, _) = NarrationDirector(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+
+        Assert.Null(await director.DirectAsync(DirectorRequest));
+    }
+
+    [Fact]
+    public async Task GeminiNarrationDirector_HttpClientTimeoutReturnsNull()
+    {
+        var handler = new CapturingHttpMessageHandler(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return GeminiText("{}");
+        });
+        var director = new GeminiNarrationDirector(
+            new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(50) },
+            Options.Create(new GeminiOptions { ApiKey = "test-key" }),
+            Options.Create(new VertexOptions { UseVertex = false }),
+            NullLogger<GeminiNarrationDirector>.Instance);
+
+        Assert.Null(await director.DirectAsync(DirectorRequest));
+    }
+
+    [Fact]
+    public async Task GeminiNarrationDirector_PrivacyRejectionReturnsNullWithoutSending()
+    {
+        var sent = false;
+        var handler = new CapturingHttpMessageHandler((_, _) =>
+        {
+            sent = true;
+            return Task.FromResult(GeminiText("{}"));
+        });
+        var guard = new Moq.Mock<StoryPlatform.Application.Features.MediaGeneration.Interfaces.IMediaOutboundPrivacyGuard>();
+        guard.Setup(x => x.EnsureSafeForProvider(Moq.It.IsAny<string>(), Moq.It.IsAny<string?[]>()))
+            .Throws(new MediaProviderPrivacyException(MediaProviderPrivacyReason.EmailDetected));
+        var director = new GeminiNarrationDirector(
+            new HttpClient(handler),
+            Options.Create(new GeminiOptions { ApiKey = "test-key" }),
+            Options.Create(new VertexOptions { UseVertex = false }),
+            NullLogger<GeminiNarrationDirector>.Instance,
+            guard.Object);
+
+        Assert.Null(await director.DirectAsync(DirectorRequest));
+        Assert.False(sent);
+    }
+
+    [Fact]
+    public async Task GeminiNarrationDirector_CallerCancellationPropagates()
+    {
+        var (director, _) = NarrationDirector(async ct =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return GeminiText("{}");
+        });
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => director.DirectAsync(DirectorRequest, cts.Token));
+    }
+
+    private static readonly StoryPlatform.Application.Features.MediaGeneration.Interfaces.StorytellingSceneBrief AuthorBrief =
+        new(1, "Pin Vuông quyết định làm đồng hồ nhạc.", ["Pin Vuông nhìn quanh xưởng."], HasProactiveCue: true,
+            SceneTextBeforeInvite: "Invite context marker.");
+
+    private static (GeminiStorytellingResponseAuthor Author, Func<string?> Body) ResponseAuthor(
+        Func<CancellationToken, Task<HttpResponseMessage>> respond,
+        StoryPlatform.Application.Features.MediaGeneration.Interfaces.IMediaOutboundPrivacyGuard? guard = null,
+        TimeSpan? timeout = null)
+    {
+        string? captured = null;
+        var handler = new CapturingHttpMessageHandler(async (req, ct) =>
+        {
+            captured = await req.Content!.ReadAsStringAsync(ct);
+            return await respond(ct);
+        });
+        var client = new HttpClient(handler);
+        if (timeout is { } t) client.Timeout = t;
+        var author = new GeminiStorytellingResponseAuthor(
+            client,
+            Options.Create(new GeminiOptions { ApiKey = "test-key" }),
+            Options.Create(new VertexOptions { UseVertex = false }),
+            NullLogger<GeminiStorytellingResponseAuthor>.Instance,
+            guard);
+        return (author, () => captured);
+    }
+
+    [Fact]
+    public async Task GeminiStorytellingAuthor_ParsesFencedJson()
+    {
+        var (author, body) = ResponseAuthor(_ => Task.FromResult(GeminiText(
+            "```json\n{\"invite\":\"Em thích đồng hồ nhạc không?\",\"recap\":\"Pin Vuông muốn làm đồng hồ.\",\"explain\":null," +
+            "\"questions\":[{\"phrasings\":[\"Pin Vuông định làm gì?\"],\"answer\":\"Pin Vuông định làm đồng hồ nhạc.\"}]," +
+            "\"newCharacters\":[{\"name\":\"Pin Vuông\",\"aliases\":[\"Pin\"],\"intro\":\"Pin Vuông khéo tay.\"}]}\n```")));
+
+        var result = await author.AuthorAsync(AuthorBrief);
+
+        Assert.NotNull(result);
+        Assert.Equal("Em thích đồng hồ nhạc không?", result.Invite);
+        Assert.Null(result.Explain);
+        var question = Assert.Single(result.Questions);
+        Assert.Equal(["Pin Vuông định làm gì?"], question.Phrasings);
+        var character = Assert.Single(result.NewCharacters);
+        Assert.Equal(["Pin"], character.Aliases);
+        using var request = JsonDocument.Parse(Assert.IsType<string>(body()));
+        var sent = request.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!
+            .Replace("\r\n", "\n");
+        Assert.Contains("CURRENT SCENE:\nPin Vuông quyết định làm đồng hồ nhạc.", sent);
+        Assert.Contains("PRIOR SCENES:\nPin Vuông nhìn quanh xưởng.", sent);
+        Assert.Contains("INVITE CONTEXT:\nInvite context marker.", sent);
+        Assert.Contains("JSON", sent);
+    }
+
+    [Fact]
+    public async Task GeminiStorytellingAuthor_SkipsThoughtParts()
+    {
+        var (author, _) = ResponseAuthor(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                candidates = new[] { new { content = new { parts = new object[]
+                {
+                    new { text = "thinking about it", thought = true },
+                    new { text = "{\"recap\":\"Tóm tắt.\",\"questions\":[],\"newCharacters\":[]}" }
+                } } } }
+            }), Encoding.UTF8, "application/json")
+        }));
+
+        Assert.Equal("Tóm tắt.", (await author.AuthorAsync(AuthorBrief))?.Recap);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("not json")]
+    [InlineData("{\"questions\":\"x\"}")]
+    [InlineData("{\"recap\":5}")]
+    public async Task GeminiStorytellingAuthor_InvalidAnswerReturnsNull(string answer)
+    {
+        var (author, _) = ResponseAuthor(_ => Task.FromResult(GeminiText(answer)));
+
+        Assert.Null(await author.AuthorAsync(AuthorBrief));
+    }
+
+    [Fact]
+    public async Task GeminiStorytellingAuthor_HttpErrorReturnsNull()
+    {
+        var (author, _) = ResponseAuthor(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)));
+
+        Assert.Null(await author.AuthorAsync(AuthorBrief));
+    }
+
+    [Fact]
+    public async Task GeminiStorytellingAuthor_HttpClientTimeoutReturnsNull()
+    {
+        var (author, _) = ResponseAuthor(async ct =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return GeminiText("{}");
+        }, timeout: TimeSpan.FromMilliseconds(50));
+
+        Assert.Null(await author.AuthorAsync(AuthorBrief));
+    }
+
+    [Fact]
+    public async Task GeminiStorytellingAuthor_PrivacyRejectionReturnsNullWithoutSending()
+    {
+        var guard = new Moq.Mock<StoryPlatform.Application.Features.MediaGeneration.Interfaces.IMediaOutboundPrivacyGuard>();
+        guard.Setup(x => x.EnsureSafeForProvider(Moq.It.IsAny<string>(), Moq.It.IsAny<string?[]>()))
+            .Throws(new MediaProviderPrivacyException(MediaProviderPrivacyReason.EmailDetected));
+        var (author, body) = ResponseAuthor(_ => Task.FromResult(GeminiText("{}")), guard.Object);
+
+        Assert.Null(await author.AuthorAsync(AuthorBrief));
+        Assert.Null(body());
+    }
+
+    [Fact]
+    public async Task GeminiStorytellingAuthor_CallerCancellationPropagates()
+    {
+        var (author, _) = ResponseAuthor(async ct =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return GeminiText("{}");
+        });
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => author.AuthorAsync(AuthorBrief, cts.Token));
+    }
+
     private sealed class CapturingHttpMessageHandler(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler) : HttpMessageHandler
     {

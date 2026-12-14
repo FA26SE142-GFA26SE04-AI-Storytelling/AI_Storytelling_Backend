@@ -65,14 +65,13 @@ public sealed class VertexTokenProvider : IDisposable
         if (!string.IsNullOrWhiteSpace(_options.CredentialsJson))
         {
             // Never log the JSON: it contains the private key.
-            var credential = GoogleCredential.FromJson(_options.CredentialsJson).CreateScoped(scope);
+            var credential = CredentialFactory.FromJson(_options.CredentialsJson, "service_account").CreateScoped(scope);
             _logger.LogInformation("Loaded Vertex service account credentials from configuration");
             return credential;
         }
         if (!string.IsNullOrWhiteSpace(_options.CredentialsPath) && File.Exists(_options.CredentialsPath))
         {
-            using var stream = File.OpenRead(_options.CredentialsPath);
-            var credential = GoogleCredential.FromStream(stream).CreateScoped(scope);
+            var credential = CredentialFactory.FromFile(_options.CredentialsPath, "service_account").CreateScoped(scope);
             _logger.LogInformation("Loaded Vertex service account credentials from {Path}", _options.CredentialsPath);
             return credential;
         }

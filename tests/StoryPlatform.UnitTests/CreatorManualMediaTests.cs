@@ -276,4 +276,21 @@ public sealed class CreatorManualMediaTests
         store.Items<UserAccount>().Single().Status = AccountStatus.Suspended;
         await Assert.ThrowsAsync<ForbiddenException>(() => service.ConfirmAsync(1, 1, new(10, "rev1")));
     }
+
+    [Fact]
+    public async Task Confirm_DirectedNarrationMode_PersistsMetadataAndDetectsModeConflict()
+    {
+        var (store, service, _) = Setup();
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            service.ConfirmAsync(1, 1, new(10, "rev1", "auto", "multi")));
+
+        await service.ConfirmAsync(1, 1, new(10, "rev1", "choose", "directed"));
+        var job = Assert.Single(store.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        Assert.Equal("choose", CreatorMediaSelection.Mode(job));
+        Assert.Equal(NarrationModeSelection.Directed, NarrationModeSelection.Read(job));
+
+        var conflict = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.ConfirmAsync(1, 1, new(10, "rev1", "choose", "standard")));
+        Assert.Equal("MEDIA_MODE_ALREADY_SELECTED", conflict.Message);
+    }
 }

@@ -165,7 +165,7 @@ public sealed class StoryReviewServiceTests
         Assert.False(story.IsPublished);
         await Assert.ThrowsAsync<ConflictException>(() => service.ConfirmCreatorContentAsync(1, 1,
             new ConfirmCreatorContentRequestDto { VersionId = version.Id }));
-        var job = Assert.Single(store.Items<StoryGenerationJob>().Where(x => x.StoryVersionId == version.Id));
+        var job = Assert.Single(store.Items<StoryGenerationJob>(), x => x.StoryVersionId == version.Id);
         Assert.Equal(GenerationJobOperation.GenerateMediaPackage, job.Operation);
         Assert.Equal(version.Id, job.StoryVersionId);
         Assert.Equal(version.Id, job.BaseStoryVersionId);
@@ -237,6 +237,70 @@ public sealed class StoryReviewServiceTests
         Assert.Equal(current.ReadabilityFre, result.ReadabilityFre);
         Assert.NotEqual(99m, current.ReadabilityFkgl);
         Assert.NotEqual(1m, current.ReadabilityFre);
+    }
+
+    [Fact]
+    public async Task Parent_ManualEdit_StoresSafetyScore_SoThresholdCheckCanPass()
+    {
+        var store = SeedContentReview();
+        store.Seed(new SafetyPolicy { Id = 1, ChildProfileId = 1, SafetyScoreThreshold = 80m });
+        var ai = new Moq.Mock<IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        ai.Setup(x => x.EvaluateContentSafetyAsync(Moq.It.IsAny<EvaluateContentSafetyRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EvaluateContentSafetyResponse { IsAllowed = true, SafetyScore = 95 });
+        var service = Service(store, ai.Object);
+        var before = store.Items<StoryVersion>().Single();
+
+        await service.UpdateStoryAsync(1, 1, new UpdateStoryRequestDto
+        {
+            VersionId = before.Id,
+            Title = before.Title,
+            Content = "Lan gặp Minh trong rừng. Hai bạn cùng đọc sách.",
+            Lesson = before.Lesson!
+        });
+
+        var current = store.Items<StoryVersion>().Single(v => v.IsCurrent);
+        Assert.Equal(95m, current.SafetyScore);
+        var validation = await service.ValidateAsync(1, 1);
+        Assert.DoesNotContain(validation.Issues, issue => issue.Contains("Điểm an toàn"));
+    }
+
+    [Fact]
+    public async Task Parent_ManualEdit_WithoutThreshold_DoesNotCallSafetyProvider()
+    {
+        var store = SeedContentReview();
+        store.Seed(new SafetyPolicy { Id = 1, ChildProfileId = 1, SafetyScoreThreshold = null });
+        var ai = new Moq.Mock<IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        var before = store.Items<StoryVersion>().Single();
+
+        await Service(store, ai.Object).UpdateStoryAsync(1, 1, new UpdateStoryRequestDto
+        {
+            VersionId = before.Id, Title = before.Title, Content = "Nội dung mới", Lesson = before.Lesson!
+        });
+
+        Assert.Null(store.Items<StoryVersion>().Single(v => v.IsCurrent).SafetyScore);
+    }
+
+    [Fact]
+    public async Task Parent_ApplyStoryProposal_SyncsStoryHeaderAndReadability()
+    {
+        var unitOfWork = SeedContentReview();
+        var cache = new InMemoryProposalCache();
+        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache);
+        var created = await reviewService.CreateProposalAsync(1, 1, new PartialEditRequestDto
+        {
+            VersionId = 1,
+            Selection = new TextSelectionDto { Start = 0, EndExclusive = 3, Text = "Đây" },
+            Instruction = "Make simpler"
+        });
+
+        await new ProposalService(cache, unitOfWork).ApplyProposalAsync(1, 1, created.ProposalId);
+
+        var version = unitOfWork.Items<StoryVersion>().Single();
+        var story = unitOfWork.Items<Story>().Single();
+        Assert.Equal(version.Content, story.Content);
+        var expected = ReadabilityCalculator.Calculate(version.Content!, "vi");
+        Assert.Equal(expected.Fkgl, version.ReadabilityFkgl);
+        Assert.Equal(expected.Fre, version.ReadabilityFre);
     }
 
     [Fact]

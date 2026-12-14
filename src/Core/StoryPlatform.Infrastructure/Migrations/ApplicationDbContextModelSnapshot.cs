@@ -706,6 +706,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<string>("StorytellingPreferences")
+                        .HasColumnType("jsonb");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -5558,6 +5561,17 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("AiIntentConsentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("AiIntentConsentByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("AiIntentUnderstandingEnabled")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("AllowInteractiveStories")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -5641,7 +5655,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("StoryLengthTarget")
                         .HasColumnType("integer");
 
+                    b.Property<string>("StorytellingSettings")
+                        .HasColumnType("jsonb");
+
                     b.Property<DateTime?>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("VoiceAnswersEnabled")

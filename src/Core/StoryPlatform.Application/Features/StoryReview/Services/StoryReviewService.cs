@@ -207,6 +207,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
             if (!safety.IsAllowed || creatorSafetyScore < context.SafetyScoreThreshold)
                 throw new BadRequestException("CONTENT_SAFETY_SCORE_NOT_MET");
         }
+        else
+        {
+            // Bản sửa tay mới của Parent cần điểm an toàn riêng; để null thì bước duyệt coi là 0 và chặn mãi.
+            creatorSafetyScore = await EvaluateParentEditSafetyAsync(story, input, cancellationToken);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -1247,6 +1252,38 @@ public sealed partial class StoryReviewService : IStoryReviewService
         await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         if (story.OutputMode != StoryOutputMode.Learning)
             throw new ConflictException("LEARNING_ARTIFACT_NOT_ENABLED");
+    }
+
+    private async Task<decimal?> EvaluateParentEditSafetyAsync(Story story, UpdateStoryRequestDto input, CancellationToken ct)
+    {
+        var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
+            x => x.ChildProfileId == story.ChildProfileId && !x.IsDeleted, cancellationToken: ct);
+        if (policy?.SafetyScoreThreshold is null) return null;
+        var rules = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
+            x => x.SafetyPolicyId == policy.Id && !x.IsDeleted, cancellationToken: ct);
+        var categoryIds = rules.Select(x => x.ContentCategoryId).ToList();
+        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
+            x => categoryIds.Contains(x.Id) && x.IsActive && !x.IsDeleted, cancellationToken: ct);
+        List<string> Terms(PolicyRule rule) => categories
+            .Where(c => rules.Any(r => r.ContentCategoryId == c.Id && r.Rule == rule))
+            .SelectMany(c => new[] { c.Code, c.DisplayName })
+            .Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()!;
+        var safety = await _aiClient.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
+        {
+            RequestId = $"parent-edit-{story.Id}-{input.VersionId}-{Guid.NewGuid():N}",
+            AgeBand = story.AgeBand,
+            Language = story.Language,
+            BlockedTopics = Terms(PolicyRule.Blocked),
+            RestrictedTopics = Terms(PolicyRule.Restricted),
+            Story = new StoryContentDto
+            {
+                Title = input.Title,
+                Lesson = input.Lesson,
+                StorySections = [new StorySectionDto(1, string.Empty, input.Content)]
+            }
+        }, ct);
+        // Không chặn lưu: điểm được lưu lại để bước kiểm tra trước khi duyệt báo rõ cho phụ huynh.
+        return (decimal)(safety.SafetyScore ?? (safety.IsAllowed ? 100d : 0d));
     }
 
     private async Task<StoryPlatform.Application.Features.AIStoryInput.Models.AIStoryInputContextSnapshot> LoadCreatorContextAsync(Story story, CancellationToken ct)

@@ -270,7 +270,7 @@ public sealed class StorytellingTopicTests
         Assert.StartsWith("data:audio/wav;base64,", progress.ResponseAudioUrl);
         Assert.Equal(StorytellingActions.PlayApprovedResponse, progress.Action);
         Assert.Equal("Đây là trang cuối rồi em nhé.", (await Ask(story, "sắp hết chưa", page: 4)).ResponseText);
-        Assert.Contains(_h.Stories.Single(x => x.Id == story.Session.StoryId).Title, (await Ask(story, "truyện này tên là gì")).ResponseText);
+        Assert.Contains(_h.Stories.Single(x => x.Id == story.Session.StoryId).Title ?? throw new InvalidOperationException("Missing story title"), (await Ask(story, "truyện này tên là gì")).ResponseText);
         // Chỉ kể nhân vật đã xuất hiện trong phần bé nghe.
         Assert.Equal("Tới giờ mình đã gặp Cua Càng Đỏ.", (await Ask(story, "trong truyện có những ai")).ResponseText);
         // Hỏi lại thì dùng lại giọng đã tạo.

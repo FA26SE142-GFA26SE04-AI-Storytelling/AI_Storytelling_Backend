@@ -82,10 +82,10 @@ public sealed partial class MediaGenerationServiceTests
         Assert.All(requests, request => Assert.Equal(expectedMaximum, request.MaxBeats));
         Assert.All(store.Items<StoryScene>(), scene =>
         {
-            var beat = Assert.Single(store.Items<IllustrationBeat>().Where(x => x.StorySceneId == scene.Id));
+            var beat = Assert.Single(store.Items<IllustrationBeat>(), x => x.StorySceneId == scene.Id);
             Assert.Equal(0, beat.StartOffset);
             Assert.Equal(scene.SceneText.Length, beat.EndOffset);
-            Assert.Single(store.Items<MediaAsset>().Where(x => x.StorySceneId == scene.Id && x.Type == MediaType.Illustration));
+            Assert.Single(store.Items<MediaAsset>(), x => x.StorySceneId == scene.Id && x.Type == MediaType.Illustration);
         });
     }
 
@@ -121,7 +121,7 @@ public sealed partial class MediaGenerationServiceTests
         Assert.True((await Create(store, planner: planner, options: new()
             { IllustrationsPerSceneWithInteractions = 2 }).RunPackageAsync()).Success);
         Assert.All(store.Items<StoryScene>(), scene =>
-            Assert.Single(store.Items<IllustrationBeat>().Where(x => x.StorySceneId == scene.Id)));
+            Assert.Single(store.Items<IllustrationBeat>(), x => x.StorySceneId == scene.Id));
     }
 
     [Fact]

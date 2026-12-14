@@ -113,7 +113,7 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal(old.Id, current.BaseVersionId);
         Assert.Equal(old.Content, current.Content);
         Assert.Equal(2, h.Vocabulary.Count);
-        Assert.Empty(h.Assets.Where(x => x.StoryVersionId == current.Id));
+        Assert.DoesNotContain(h.Assets, x => x.StoryVersionId == current.Id);
         await CreatorPublicationGuard.EnsureWritableAsync(h.UnitOfWork.Object, StoryId, current.Id, default);
         await Assert.ThrowsAsync<ConflictException>(() => service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = old.Id }));
     }

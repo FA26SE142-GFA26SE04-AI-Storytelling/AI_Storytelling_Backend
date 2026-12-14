@@ -181,12 +181,12 @@ public sealed partial class ParentStoryPackageTests
         Assert.Equal(GenerationJobStatus.Pending, job.Status);
         var preview = await f.Packages.PreviewAsync(1, f.StoryId, p.Id, default);
         Assert.NotEmpty(preview.Scenes);
-        var readyImage = Assert.Single(preview.Media.Where(x => x.Type == "Illustration" && x.Status == "Ready"));
+        var readyImage = Assert.Single(preview.Media, x => x.Type == "Illustration" && x.Status == "Ready");
         Assert.NotNull(readyImage.SceneIndex);
         Assert.False(string.IsNullOrWhiteSpace(readyImage.Excerpt));
         Assert.Contains(readyImage.AssetId, preview.Manifest.MediaAssetIds);
         Assert.NotNull(readyImage.PreviewUrl);
-        var unfinished = Assert.Single(preview.Media.Where(x => x.Type == "Illustration" && x.Status != "Ready"));
+        var unfinished = Assert.Single(preview.Media, x => x.Type == "Illustration" && x.Status != "Ready");
         Assert.Null(unfinished.PreviewUrl);
         Assert.DoesNotContain(unfinished.AssetId, preview.Manifest.MediaAssetIds);
     }

@@ -210,9 +210,9 @@ public static class DependencyInjection
                 credPath = vertexOpts.CredentialsPath;
 
             if (credPath is not null)
-                builder.CredentialsPath = credPath;
+                builder.GoogleCredential = Google.Apis.Auth.OAuth2.CredentialFactory.FromFile(credPath, "service_account");
             else if (!string.IsNullOrWhiteSpace(vertexOpts.CredentialsJson))
-                builder.JsonCredentials = vertexOpts.CredentialsJson;
+                builder.GoogleCredential = Google.Apis.Auth.OAuth2.CredentialFactory.FromJson(vertexOpts.CredentialsJson, "service_account");
             if (!string.IsNullOrWhiteSpace(vertexOpts.ProjectId))
                 builder.QuotaProject = vertexOpts.ProjectId;
             return builder.Build();

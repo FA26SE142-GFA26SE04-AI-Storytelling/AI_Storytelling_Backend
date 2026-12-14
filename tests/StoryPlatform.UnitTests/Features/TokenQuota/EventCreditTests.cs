@@ -91,7 +91,7 @@ public class EventCreditTests
 
         Assert.True(await _service.HoldStoryCreditForRetryAsync(storyId, requestId: original.Id));
         Assert.Equal(1, lot.Remaining);
-        Assert.Equal(lot.Id, Assert.Single(_store.Items<CreditUsage>().Where(x => x.StoryId == storyId && x.RefundedAt == null)).LotId);
+        Assert.Equal(lot.Id, Assert.Single(_store.Items<CreditUsage>(), x => x.StoryId == storyId && x.RefundedAt == null).LotId);
     }
 
     [Fact]

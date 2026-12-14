@@ -182,7 +182,7 @@ public sealed class ChildListeningContentTests
         var dto = (await Content()).Scenes[1].Interaction!;
         Assert.Equal(["bác Gấu", "bụi cây"], dto.ActionItems!.Select(x => x.Name));
         Assert.Equal("cửa hang", dto.ActionTarget!.Name);
-        Assert.All(dto.ActionItems.Append(dto.ActionTarget), card =>
+        Assert.All(dto.ActionItems!.Append(dto.ActionTarget), card =>
         {
             Assert.NotNull(card.ImageUrl);
             Assert.NotNull(card.AudioUrl);

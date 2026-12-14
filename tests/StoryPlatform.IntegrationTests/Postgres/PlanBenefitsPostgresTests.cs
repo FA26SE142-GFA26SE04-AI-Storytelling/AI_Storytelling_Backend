@@ -114,6 +114,9 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
 
     private sealed class AllowAll : IChildRoadmapEligibility
     {
+        public Task<string?> DescribeBlockedTopicAsync(ChildProfile child, Story story, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(null);
+
         public Task<ChildRoadmapSkipReason?> EvaluateAsync(ChildProfile child, Story? story, CancellationToken cancellationToken = default) =>
             Task.FromResult<ChildRoadmapSkipReason?>(null);
 

@@ -1323,7 +1323,7 @@ public class PublicStoryReviewServiceTests
         Assert.Equal(["content", "cover"], StoryModerationParts.Parse(_h.Stories[0].ViolatedPartsJson));
         Assert.Equal(ModerationItemStatus.Withdrawn, _h.Items.Single(x => x.Id == 101).Status);
         using var feedback = JsonDocument.Parse(_h.Items[0].Feedback!);
-        Assert.Equal(["social_vices", "misinformation"], feedback.RootElement.GetProperty("rejectionReasons")
+        Assert.Equal(new string?[] { "social_vices", "misinformation" }, feedback.RootElement.GetProperty("rejectionReasons")
             .EnumerateArray().Select(x => x.GetString()).ToArray());
     }
 

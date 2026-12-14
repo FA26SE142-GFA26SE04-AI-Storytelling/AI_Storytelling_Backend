@@ -157,7 +157,7 @@ public sealed class ListeningInteractionAiMapperTests
     {
         var letter = Assert.Single(ListeningInteractionAiMapper.ToDrafts(S.Age6AiResponse(T.CharacterLetter), T.CharacterLetter));
         Assert.Equal(0, letter.BlankIndex);
-        Assert.NotNull(Assert.Single(letter.Options.Where(o => o.IsMatch)).ImageDescription);
+        Assert.NotNull(Assert.Single(letter.Options, o => o.IsMatch).ImageDescription);
         var who = Assert.Single(ListeningInteractionAiMapper.ToDrafts(S.Age6AiResponse(T.WhoSaidIt), T.WhoSaidIt));
         Assert.Equal(2, who.Options.Count);
         Assert.True(who.Options[0].IsMatch);

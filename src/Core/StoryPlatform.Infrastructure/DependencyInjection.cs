@@ -124,8 +124,13 @@ public static class DependencyInjection
         // AI API trên Cloud Run bật IAM: mọi client gọi AI API gửi kèm ID token Google (bỏ qua khi không cấu hình audience).
         services.AddSingleton<IAiServiceIdTokenProvider, GoogleAiServiceIdTokenProvider>();
         services.AddTransient<AiServiceIdTokenHandler>();
-        services.AddHttpClient<IAIStoryGenerationClient, AIStoryGenerationClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
-        services.AddHttpClient<IModelModerationProvider, VertexGrayZoneModerationProvider>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
+        // Ngân sách token mỗi lượt: ghi token AI API báo về cho truyện đang chạy (chỉ 2 client của Luồng 2).
+        services.AddSingleton<IStoryAiTokenRecorder, StoryAiTokenRecorder>();
+        services.AddTransient<AiTokenUsageHandler>();
+        services.AddHttpClient<IAIStoryGenerationClient, AIStoryGenerationClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
+            .AddHttpMessageHandler<AiTokenUsageHandler>();
+        services.AddHttpClient<IModelModerationProvider, VertexGrayZoneModerationProvider>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
+            .AddHttpMessageHandler<AiTokenUsageHandler>();
         services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
         services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
         services.Configure<OutlineWorkerOptions>(configuration.GetSection(OutlineWorkerOptions.SectionName));

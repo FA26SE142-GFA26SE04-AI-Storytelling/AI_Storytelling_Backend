@@ -17,6 +17,10 @@ public class CreditUsageConfiguration : IEntityTypeConfiguration<CreditUsage>
             .HasMaxLength(20)
             .IsRequired();
 
+        builder.Property(x => x.Settlement)
+            .HasConversion<string>()
+            .HasMaxLength(32);
+
         builder.HasOne(x => x.User)
             .WithMany()
             .HasForeignKey(x => x.UserId)

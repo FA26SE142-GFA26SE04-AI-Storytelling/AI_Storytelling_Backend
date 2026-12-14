@@ -46,6 +46,14 @@ public class PlanSettingsDto
     public int ImageRegenerationLimit { get; set; }
     /// <summary>Số lần sinh lại audio trong một truyện, mặc định 2.</summary>
     public int AudioRegenerationLimit { get; set; }
+    /// <summary>Ngân sách token cho mỗi lượt tạo truyện AI, mặc định 250000.</summary>
+    public int AiTokenBudgetPerCredit { get; set; }
+    /// <summary>Bỏ truyện chỉ được trả lượt khi token đã dùng dưới tỷ lệ này (%), mặc định 30.</summary>
+    public int AiCreditRefundMaxUsedPercent { get; set; }
+    /// <summary>Đơn giá (VND) cho 1 triệu token vào; 0 là chưa nhập giá.</summary>
+    public decimal AiInputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Đơn giá (VND) cho 1 triệu token ra; 0 là chưa nhập giá.</summary>
+    public decimal AiOutputPricePerMillionTokensVnd { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }
 
@@ -85,6 +93,14 @@ public class UpdatePlanSettingsRequestDto
     public int ContentRegenerationLimit { get; set; } = 2;
     public int ImageRegenerationLimit { get; set; } = 3;
     public int AudioRegenerationLimit { get; set; } = 2;
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public int? AiTokenBudgetPerCredit { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public int? AiCreditRefundMaxUsedPercent { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public decimal? AiInputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public decimal? AiOutputPricePerMillionTokensVnd { get; set; }
 }
 
 /// <summary>Số lần đã sinh lại / giới hạn của một loại trong truyện (Luồng 2, 3).</summary>

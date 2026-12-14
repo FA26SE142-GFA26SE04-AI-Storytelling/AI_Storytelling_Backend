@@ -165,7 +165,7 @@ public class AdminStatisticsSharedTests
     public static TheoryData<string, bool, bool> MissingDateCases()
     {
         var data = new TheoryData<string, bool, bool>();
-        foreach (var tab in new[] { "overview", "revenue", "creators", "learning", "aiSafety" })
+        foreach (var tab in new[] { "overview", "revenue", "creators", "learning", "aiSafety", "aiCost" })
         {
             data.Add(tab, true, false);
             data.Add(tab, false, true);
@@ -189,6 +189,7 @@ public class AdminStatisticsSharedTests
             "revenue" => sut.GetRevenueAsync(new RevenueStatsQuery { From = from, To = to }),
             "creators" => sut.GetCreatorsAsync(new CreatorsStatsQuery { From = from, To = to }),
             "learning" => sut.GetLearningAsync(new LearningStatsQuery { From = from, To = to }),
+            "aiCost" => sut.GetAiCostAsync(new AiCostStatsQuery { From = from, To = to }),
             _ => sut.GetAiSafetyAsync(new AiSafetyStatsQuery { From = from, To = to })
         };
 

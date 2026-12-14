@@ -61,4 +61,25 @@ public class PlanSettings : BaseEntity
     public int ContentRegenerationLimit { get; set; } = 2;
     public int ImageRegenerationLimit { get; set; } = 3;
     public int AudioRegenerationLimit { get; set; } = 2;
+
+    public const int DefaultAiTokenBudgetPerCredit = 250_000;
+    public const int DefaultAiCreditRefundMaxUsedPercent = 30;
+
+    /// <summary>
+    /// Ngân sách token (input + output) của một lượt tạo truyện AI. Mọi lần gọi LLM của truyện, kể cả lần lỗi, trừ vào đây;
+    /// hết ngân sách thì không được thử lại miễn phí. Ghi vào lượt lúc giữ lượt nên đổi giá trị không ảnh hưởng lượt đang giữ.
+    /// </summary>
+    public int AiTokenBudgetPerCredit { get; set; } = DefaultAiTokenBudgetPerCredit;
+
+    /// <summary>Từ chối dàn ý / bỏ dở / xoá nháp chỉ được trả lượt khi token đã dùng dưới tỷ lệ này (%) của ngân sách.</summary>
+    public int AiCreditRefundMaxUsedPercent { get; set; } = DefaultAiCreditRefundMaxUsedPercent;
+
+    /// <summary>
+    /// Đơn giá (VND) cho 1 triệu token vào của mô hình AI. 0 là chưa nhập giá. Chi phí được chụp vào từng lần gọi AI lúc ghi,
+    /// nên đổi giá không làm đổi chi phí đã ghi.
+    /// </summary>
+    public decimal AiInputPricePerMillionTokensVnd { get; set; }
+
+    /// <summary>Đơn giá (VND) cho 1 triệu token ra của mô hình AI. 0 là chưa nhập giá.</summary>
+    public decimal AiOutputPricePerMillionTokensVnd { get; set; }
 }

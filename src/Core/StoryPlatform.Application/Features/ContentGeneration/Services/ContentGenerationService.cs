@@ -367,6 +367,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             job.Id, job.StoryId, job.StoryVersionId ?? job.BaseStoryVersionId, job.Operation, job.AttemptNo);
         try
         {
+            // Token của mọi lần gọi AI API trong job này (kể cả batch học liệu chạy song song) được ghi vào truyện.
+            using var aiUsage = AiUsageContext.Begin(job.StoryId, job.Id);
             switch (job.Operation)
             {
                 case GenerationJobOperation.GenerateContent:

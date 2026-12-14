@@ -64,6 +64,10 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.ContentRegenerationLimit = request.ContentRegenerationLimit;
         settings.ImageRegenerationLimit = request.ImageRegenerationLimit;
         settings.AudioRegenerationLimit = request.AudioRegenerationLimit;
+        settings.AiTokenBudgetPerCredit = request.AiTokenBudgetPerCredit ?? settings.AiTokenBudgetPerCredit;
+        settings.AiCreditRefundMaxUsedPercent = request.AiCreditRefundMaxUsedPercent ?? settings.AiCreditRefundMaxUsedPercent;
+        settings.AiInputPricePerMillionTokensVnd = request.AiInputPricePerMillionTokensVnd ?? settings.AiInputPricePerMillionTokensVnd;
+        settings.AiOutputPricePerMillionTokensVnd = request.AiOutputPricePerMillionTokensVnd ?? settings.AiOutputPricePerMillionTokensVnd;
         settings.UpdatedAt = DateTime.UtcNow;
 
         if (isNew) await repository.AddAsync(settings, cancellationToken);
@@ -88,6 +92,10 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
 
     public const int MaxValidReadsPerStoryPerChildPerDay = 10;
     public const int MaxValidReadsPerChildPerDay = 100;
+    public const int MinAiTokenBudgetPerCredit = 10_000;
+    public const int MaxAiTokenBudgetPerCredit = 5_000_000;
+    /// <summary>Đơn giá tối đa (VND) cho 1 triệu token, chặn nhập nhầm thêm số 0.</summary>
+    public const decimal MaxAiTokenPricePerMillionVnd = 10_000_000m;
     public const int MaxValidReadsPerFamilyPerMonth = 3000;
     public const int MinPartnerWindowDays = 30;
     public const int MaxPartnerWindowDays = 365;
@@ -197,6 +205,23 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         {
             throw new BadRequestException($"Giới hạn sinh lại phải từ 0 đến {MaxRegenerationLimit} lần.");
         }
+
+        if (request.AiTokenBudgetPerCredit is < MinAiTokenBudgetPerCredit or > MaxAiTokenBudgetPerCredit)
+        {
+            throw new BadRequestException(
+                $"Ngân sách token mỗi lượt tạo truyện AI phải từ {MinAiTokenBudgetPerCredit:N0} đến {MaxAiTokenBudgetPerCredit:N0}.");
+        }
+
+        if (request.AiCreditRefundMaxUsedPercent is < 0 or > 100)
+        {
+            throw new BadRequestException("Tỷ lệ token tối đa để được trả lượt phải từ 0 đến 100%.");
+        }
+
+        if (request.AiInputPricePerMillionTokensVnd is < 0 or > MaxAiTokenPricePerMillionVnd ||
+            request.AiOutputPricePerMillionTokensVnd is < 0 or > MaxAiTokenPricePerMillionVnd)
+        {
+            throw new BadRequestException("Đơn giá token AI phải từ 0 đến 10.000.000 đồng cho mỗi 1 triệu token.");
+        }
     }
 
     private static PlanSettingsDto Map(PlanSettings settings) => new()
@@ -231,6 +256,10 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         ContentRegenerationLimit = settings.ContentRegenerationLimit,
         ImageRegenerationLimit = settings.ImageRegenerationLimit,
         AudioRegenerationLimit = settings.AudioRegenerationLimit,
+        AiTokenBudgetPerCredit = settings.AiTokenBudgetPerCredit,
+        AiCreditRefundMaxUsedPercent = settings.AiCreditRefundMaxUsedPercent,
+        AiInputPricePerMillionTokensVnd = settings.AiInputPricePerMillionTokensVnd,
+        AiOutputPricePerMillionTokensVnd = settings.AiOutputPricePerMillionTokensVnd,
         UpdatedAt = settings.UpdatedAt
     };
 }

@@ -199,6 +199,29 @@ public sealed class Wave3StoryTrashTests
         Assert.Equal(AiActivityMode.TaskOnly, committed.AiActivityMode);
     }
 
+    [Theory]
+    [InlineData(29999, true)]
+    [InlineData(30000, false)]
+    public async Task TrashUnsentDraft_SettlesBudgetedCreditByUsedTokens(int usedTokens, bool refunded)
+    {
+        // Ngân sách token mỗi lượt: bỏ nháp chưa gửi chỉ được trả lượt khi đã dùng dưới 30% ngân sách.
+        var h = new TrashTestHarness();
+        h.SeedStory(100, source: StorySource.Ai, status: StoryStatus.Draft, aiMode: AiActivityMode.FullCreation);
+        var lot = new CreditLot { Id = 1, UserId = CreatorId, Total = 5, Remaining = 2, Source = CreditSource.CreatorPack };
+        var usage = new CreditUsage { Id = 1, UserId = CreatorId, LotId = 1, Amount = 1, StoryId = 100,
+            Reason = CreditUsageReason.StoryRequest, TokenBudget = 100000 };
+        h.Uow.Add(lot);
+        h.Uow.Add(usage);
+        h.Uow.Add(new StoryAiTokenUsage { Id = 1, StoryId = 100, CreditUsageId = 1, Endpoint = "api/ai/outline",
+            HttpStatus = 200, InputTokens = usedTokens });
+
+        await h.TrashService.MoveToTrashAsync(CreatorId, 100);
+
+        Assert.Equal(refunded ? 3 : 2, lot.Remaining);
+        Assert.Equal(refunded, usage.RefundedAt != null);
+        Assert.Equal(!refunded, usage.ConsumedAt != null);
+    }
+
     [Fact]
     public async Task WithdrawnOrSubmittedStory_IsNotUnsentDraft_And_RejectedWithTrashNotEligible()
     {

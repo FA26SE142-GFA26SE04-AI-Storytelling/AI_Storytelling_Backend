@@ -95,6 +95,39 @@ public class EventCreditTests
     }
 
     [Fact]
+    public async Task TopUp_EventStory_UsesEventLotPath()
+    {
+        const int parentId = 75;
+        const int childId = 76;
+        const int storyId = 77;
+        const int eventId = 78;
+        const int activityId = 79;
+        _store.Seed(new UserAccount { Id = parentId, Role = UserRole.User, Status = AccountStatus.Active });
+        _store.Seed(new ChildProfile { Id = childId, OwnerUserId = parentId, Status = ChildProfileStatus.Active });
+        _store.Seed(new Story { Id = storyId, AuthorUserId = parentId, ChildProfileId = childId, Scope = StoryScope.Parent, Source = StorySource.Ai });
+        _store.Seed(new Event { Id = eventId, Status = EventStatus.Published, ConfigVersion = EventConfigVersion.ActivityBased });
+        _store.Seed(new EventActivity { Id = activityId, EventId = eventId, ActivityType = EventActivityType.Submission,
+            AllowedAudience = EventAudience.Parent, StartAt = DateTime.UtcNow.AddDays(-1), EndAt = DateTime.UtcNow.AddDays(1) });
+        _store.Seed(new EventParticipation { EventId = eventId, EventActivityId = activityId, UserId = parentId,
+            Status = EventParticipationStatus.Registered });
+        _store.Seed(new StoryGenerationRequest { StoryId = storyId, ContextSnapshotJson = "{\"eventId\":78}" });
+        var lot = _store.Seed(new CreditLot { UserId = parentId, Source = CreditSource.EventGrant, CreditType = CreditType.AI,
+            EventId = eventId, Total = 2, Remaining = 2, ExpiresAt = DateTime.UtcNow.AddHours(1) });
+        var story = _store.Items<Story>().Single(s => s.Id == storyId);
+        await _service.IncrementParentEventUsageAsync(parentId, childId, story, eventId);
+        foreach (var ordinary in _store.Items<CreditLot>().Where(x => x.UserId == parentId && x.Source != CreditSource.EventGrant))
+            ordinary.Remaining = 0;
+        var old = _store.Items<CreditUsage>().Single(x => x.StoryId == storyId);
+        _store.Seed(new StoryAiTokenUsage { Id = 1, StoryId = storyId, CreditUsageId = old.Id, InputTokens = old.TokenBudget!.Value });
+
+        await _service.TopUpStoryAiBudgetAsync(storyId);
+
+        Assert.NotNull(old.ConsumedAt);
+        Assert.Equal(0, lot.Remaining);
+        Assert.Equal(lot.Id, _store.Items<CreditUsage>().Single(x => x.StoryId == storyId && x.ConsumedAt == null).LotId);
+    }
+
+    [Fact]
     public async Task RetryUsesPinnedEventAndSubmissionUsesBoundEvent()
     {
         _store.Seed(new StoryGenerationRequest { StoryId = 7, ContextSnapshotJson = "{\"eventId\":1}" });

@@ -292,6 +292,19 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
+    public async Task ProcessNext_OpensAiUsageContextForJob()
+    {
+        var store = Seed();
+        var job = store.Items<StoryGenerationJob>().Single();
+        var ai = new ContextCapturingAIClient();
+
+        Assert.True(await Service(store, ai).ProcessNextAsync());
+
+        Assert.Equal((job.StoryId, (int?)job.Id), ai.Captured);
+        Assert.Null(AiUsageContext.Current);
+    }
+
+    [Fact]
     public async Task Age6LastType_HandsOffToAge7Set()
     {
         var store = SeedListening(ListeningInteractionType.WhoSaidIt);
@@ -1481,6 +1494,17 @@ public sealed class ContentGenerationServiceTests
                 ReadabilityDetails = new("VI_READABILITY_V1", 2.43m, 65.11m, 11.51m,
                     ContentReadabilityLimits.ForLevel(3, 70m), 8, ["ease"])
             };
+        }
+    }
+
+    private sealed class ContextCapturingAIClient : FakeAIClient
+    {
+        public (int StoryId, int? GenerationJobId)? Captured { get; private set; }
+
+        public override Task<GenerateStoryContentResponse> GenerateStoryContentAsync(GenerateStoryContentRequest request, CancellationToken cancellationToken = default)
+        {
+            Captured = AiUsageContext.Current;
+            return base.GenerateStoryContentAsync(request, cancellationToken);
         }
     }
 

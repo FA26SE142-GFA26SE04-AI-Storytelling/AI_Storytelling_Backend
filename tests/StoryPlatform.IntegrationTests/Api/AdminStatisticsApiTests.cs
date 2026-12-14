@@ -17,6 +17,29 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
     private const string AiSafetyUrl = BaseUrl + "/ai-safety?" + NovemberPeriod;
 
     [Fact]
+    public async Task AiCost_AdminOk_OthersForbidden()
+    {
+        const string url = BaseUrl + "/ai-cost?" + NovemberPeriod;
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync($"{url}&compare=true&scopes=Parent&scopes=Creator");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal(13, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(5, data.GetProperty("budgetUsage").GetArrayLength());
+        Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
+        Assert.Equal(250000, data.GetProperty("currentBudget").GetProperty("tokenBudgetPerCredit").GetInt32());
+
+        foreach (var role in new[] { UserRole.Moderator, UserRole.User })
+        {
+            using var other = await factory.ClientForNewUserAsync(role);
+            Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(url)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
     public async Task AiSafety_Admin_Returns200()
     {
         using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);

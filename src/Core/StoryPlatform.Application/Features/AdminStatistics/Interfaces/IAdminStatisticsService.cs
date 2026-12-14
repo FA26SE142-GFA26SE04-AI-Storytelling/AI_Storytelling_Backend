@@ -10,4 +10,5 @@ public interface IAdminStatisticsService
     Task<AiSafetyStatsTabDto> GetAiSafetyAsync(AiSafetyStatsQuery query, CancellationToken cancellationToken = default);
     Task<RevenueStatsTabDto> GetRevenueAsync(RevenueStatsQuery query, CancellationToken cancellationToken = default);
     Task<CreatorsStatsTabDto> GetCreatorsAsync(CreatorsStatsQuery query, CancellationToken cancellationToken = default);
+    Task<AiCostStatsTabDto> GetAiCostAsync(AiCostStatsQuery query, CancellationToken cancellationToken = default);
 }

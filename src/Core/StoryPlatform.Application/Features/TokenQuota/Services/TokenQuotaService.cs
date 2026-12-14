@@ -134,6 +134,8 @@ public partial class TokenQuotaService : ITokenQuotaService
             cancellationToken);
         if (alreadyCharged)
         {
+            // Lượt đang giữ có ngân sách token: hết ngân sách thì không thử lại miễn phí nữa.
+            await EnsureTokenBudgetLeftAsync(storyId, cancellationToken);
             return false;
         }
 
@@ -172,6 +174,7 @@ public partial class TokenQuotaService : ITokenQuotaService
         foreach (var usage in await FindHeldStoryUsagesAsync(unitOfWork, storyId, cancellationToken))
         {
             usage.ConsumedAt = now;
+            usage.Settlement = CreditSettlement.Completed;
             usage.UpdatedAt = now;
             unitOfWork.Repository<CreditUsage>().Update(usage);
         }
@@ -181,9 +184,13 @@ public partial class TokenQuotaService : ITokenQuotaService
     /// Trả lượt đang giữ của truyện về đúng lô đã trừ (lỗi kỹ thuật, bị guardrail chặn, từ chối dàn ý). Lượt đã trừ chính
     /// thức không bị trả. Nơi gọi phải đang mở transaction: hàm khoá theo tài khoản như lúc giữ lượt rồi lưu.
     /// </summary>
-    public static async Task ReleaseStoryCreditAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken cancellationToken)
+    public static async Task ReleaseStoryCreditAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken cancellationToken) =>
+        await RefundUsagesAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, cancellationToken), cancellationToken);
+
+    /// <summary>Trả các lượt đang giữ về đúng lô đã trừ rồi lưu; khoá theo tài khoản như lúc giữ lượt.</summary>
+    private static async Task RefundUsagesAsync(
+        IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, CancellationToken cancellationToken)
     {
-        var held = await FindHeldStoryUsagesAsync(unitOfWork, storyId, cancellationToken);
         if (held.Count == 0)
         {
             return;
@@ -208,6 +215,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             }
 
             usage.RefundedAt = now;
+            usage.Settlement = CreditSettlement.Refunded;
             usage.UpdatedAt = now;
             unitOfWork.Repository<CreditUsage>().Update(usage);
         }
@@ -245,28 +253,42 @@ public partial class TokenQuotaService : ITokenQuotaService
                     continue;
                 }
 
-                await ReleaseStoryCreditAsync(_unitOfWork, storyId, cancellationToken);
+                // Lượt có ngân sách token: dùng nhiều token thì bị trừ hẳn thay vì trả (lượt cũ vẫn được trả như trước).
+                await SettleStoryCreditAsync(_unitOfWork, storyId, (await SettingsAsync(cancellationToken)).AiCreditRefundMaxUsedPercent,
+                    cancellationToken);
+                var refunded = held.Where(usage => usage.RefundedAt != null).ToList();
                 foreach (var usage in held)
                 {
                     if (_auditLogWriter != null)
                     {
-                        await _auditLogWriter.LogAsync(
-                            null, "StoryCreditHoldReleased", nameof(CreditUsage), usage.Id,
-                            new { storyId, userId = usage.UserId, lotId = usage.LotId, heldSince = usage.CreatedAt },
-                            new { refundedAt = usage.RefundedAt, reason = "abandoned", maxHoldDays = maxHoldAge.TotalDays },
-                            cancellationToken);
+                        if (usage.RefundedAt != null)
+                        {
+                            await _auditLogWriter.LogAsync(
+                                null, "StoryCreditHoldReleased", nameof(CreditUsage), usage.Id,
+                                new { storyId, userId = usage.UserId, lotId = usage.LotId, heldSince = usage.CreatedAt },
+                                new { refundedAt = usage.RefundedAt, reason = "abandoned", maxHoldDays = maxHoldAge.TotalDays },
+                                cancellationToken);
+                        }
+                        else
+                        {
+                            await _auditLogWriter.LogAsync(
+                                null, "StoryCreditHoldSettled", nameof(CreditUsage), usage.Id,
+                                new { storyId, userId = usage.UserId, lotId = usage.LotId, heldSince = usage.CreatedAt, tokenBudget = usage.TokenBudget },
+                                new { consumedAt = usage.ConsumedAt, refunded = false, reason = "abandoned", maxHoldDays = maxHoldAge.TotalDays },
+                                cancellationToken);
+                        }
                     }
                 }
 
                 if (_notifications != null)
                 {
-                    foreach (var userId in held.Select(usage => usage.UserId).Distinct())
+                    foreach (var userId in refunded.Select(usage => usage.UserId).Distinct())
                     {
                         await _notifications.CreateAsync(
                             userId, NotificationType.StoryCreditReleased,
                             JsonSerializer.Serialize(new
                             {
-                                storyId, title = story?.Title, credits = held.Where(usage => usage.UserId == userId).Sum(usage => usage.Amount),
+                                storyId, title = story?.Title, credits = refunded.Where(usage => usage.UserId == userId).Sum(usage => usage.Amount),
                                 reason = "abandoned"
                             }),
                             cancellationToken);
@@ -340,6 +362,11 @@ public partial class TokenQuotaService : ITokenQuotaService
         lot.Remaining -= 1;
         lot.UpdatedAt = now;
         _unitOfWork.Repository<CreditLot>().Update(lot);
+        // Ngân sách token chụp lúc giữ lượt: Admin đổi cấu hình sau đó không ảnh hưởng lượt này.
+        // Truyện viết tay / có sẵn không gọi LLM theo luồng tạo truyện AI nên không có ngân sách.
+        int? tokenBudget = story is { Source: StorySource.Manual }
+            ? null
+            : (await SettingsAsync(cancellationToken)).AiTokenBudgetPerCredit;
         await _unitOfWork.Repository<CreditUsage>().AddAsync(
             new CreditUsage
             {
@@ -348,7 +375,8 @@ public partial class TokenQuotaService : ITokenQuotaService
                 Amount = 1,
                 Reason = CreditUsageReason.StoryRequest,
                 StoryId = story is { Id: > 0 } ? story.Id : null,
-                Story = story
+                Story = story,
+                TokenBudget = tokenBudget
             },
             cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);

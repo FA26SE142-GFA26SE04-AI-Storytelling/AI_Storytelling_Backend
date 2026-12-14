@@ -65,12 +65,17 @@ public sealed class GeminiLlmClient : ILlmClient
 
         using var document = JsonDocument.Parse(body);
         var root = document.RootElement;
+        var usage = root.TryGetProperty("usageMetadata", out var usageElement) ? usageElement : default;
+        // Count tokens before the output can be rejected: the provider bills either way.
+        // Thinking tokens bill as output but are absent from candidatesTokenCount.
+        LlmTokenUsage.Add(
+            GetInt32(usage, "promptTokenCount"),
+            GetInt32(usage, "candidatesTokenCount") + GetInt32(usage, "thoughtsTokenCount"));
         var content = ExtractOutputText(root)
                       ?? throw new InvalidOperationException("LLM response did not contain structured output text.");
         var modelVersion = root.TryGetProperty("modelVersion", out var modelElement)
             ? modelElement.GetString() ?? _options.Model
             : _options.Model;
-        var usage = root.TryGetProperty("usageMetadata", out var usageElement) ? usageElement : default;
 
         return new LlmGenerationResult(
             content,

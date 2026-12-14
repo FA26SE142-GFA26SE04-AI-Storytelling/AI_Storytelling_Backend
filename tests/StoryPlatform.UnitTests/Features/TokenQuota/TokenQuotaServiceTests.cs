@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Features.PlanBenefits.Services;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Time;
@@ -1098,5 +1099,410 @@ public class TokenQuotaServiceTests
         other.Status = GenerationJobStatus.Failed;
         await TokenQuotaService.ReleaseStoryCreditIfIdleAsync(_store, story.Id, default);
         Assert.Equal((2, 0), (lot.Remaining, HeldOrConsumed(story.Id)));
+    }
+    // ---------- Ngân sách token mỗi lượt tạo truyện AI ----------
+
+    private CreditUsage HeldUsage(int storyId) =>
+        _store.Items<CreditUsage>().Single(usage => usage.StoryId == storyId && usage.ConsumedAt == null && usage.RefundedAt == null);
+
+    private void SpendTokens(CreditUsage usage, int input, int output = 0) =>
+        _store.Seed(new StoryAiTokenUsage
+        {
+            Id = _store.Items<StoryAiTokenUsage>().Count + 1, StoryId = usage.StoryId!.Value, CreditUsageId = usage.Id,
+            Endpoint = "api/ai/outline", HttpStatus = 200, InputTokens = input, OutputTokens = output
+        });
+
+    /// <summary>Phụ huynh còn <paramref name="credits"/> lượt, truyện 100 đang giữ 1 lượt với ngân sách <paramref name="budget"/>.</summary>
+    private (CreditLot Lot, CreditUsage Held) HeldStory(int budget = 100000, int credits = 3)
+    {
+        SeedChild();
+        var lot = SeedLot(CreditSource.Cycle, remaining: credits, expiresAt: DateTime.UtcNow.AddDays(10));
+        var story = SeedStory();
+        _sut.IncrementUsageAsync(ChildId, story).GetAwaiter().GetResult();
+        var held = HeldUsage(story.Id);
+        held.TokenBudget = budget;
+        return (lot, held);
+    }
+
+    private TokenQuotaService BudgetSut(int budget = 250000, int percent = 30, Mock<IAuditLogWriter>? audit = null)
+    {
+        _store.Seed(new PlanSettings
+        {
+            Id = PlanSettings.SingletonId, AiTokenBudgetPerCredit = budget, AiCreditRefundMaxUsedPercent = percent
+        });
+        return new TokenQuotaService(_store, audit?.Object, planSettings: new PlanSettingsProvider(_store));
+    }
+
+    [Fact]
+    public async Task Hold_SnapshotsTokenBudgetFromPlanSettings()
+    {
+        SeedChild();
+        SeedLot(CreditSource.Cycle, remaining: 3, expiresAt: DateTime.UtcNow.AddDays(10));
+        var story = SeedStory();
+
+        await BudgetSut(budget: 300000).IncrementUsageAsync(ChildId, story);
+
+        Assert.Equal(300000, HeldUsage(story.Id).TokenBudget);
+    }
+
+    [Fact]
+    public async Task Hold_WithoutPlanSettingsProvider_UsesDefaultBudget()
+    {
+        SeedChild();
+        SeedLot(CreditSource.Cycle, remaining: 3, expiresAt: DateTime.UtcNow.AddDays(10));
+        var story = SeedStory();
+
+        await _sut.IncrementUsageAsync(ChildId, story);
+
+        Assert.Equal(PlanSettings.DefaultAiTokenBudgetPerCredit, HeldUsage(story.Id).TokenBudget);
+    }
+
+    [Fact]
+    public async Task HoldOnce_ManualStory_HasNoTokenBudget()
+    {
+        SeedChild();
+        SeedLot(CreditSource.Trial, remaining: 2);
+        var story = SeedManualStory();
+
+        await _sut.HoldStoryCreditOnceAsync(story.Id);
+
+        Assert.Null(HeldUsage(story.Id).TokenBudget);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_BudgetLeft_ReturnsFalse()
+    {
+        var (lot, held) = HeldStory(budget: 250000);
+        SpendTokens(held, 200000, 49999);
+
+        Assert.False(await _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
+        Assert.Equal(2, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_BudgetExhausted_Throws409()
+    {
+        var (_, held) = HeldStory(budget: 250000);
+        SpendTokens(held, 200000, 50000);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
+
+        Assert.Equal("AI_TOKEN_BUDGET_EXHAUSTED", error.ErrorCode);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_LegacyHold_NeverChecksBudget()
+    {
+        var (_, held) = HeldStory();
+        held.TokenBudget = null;
+        SpendTokens(held, 999999);
+
+        Assert.False(await _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
+    }
+
+    [Fact]
+    public async Task HoldForRetry_ConsumedCredit_KeepsOldBehavior()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 500000);
+        held.ConsumedAt = DateTime.UtcNow;
+
+        Assert.False(await _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
+    }
+
+    [Fact]
+    public async Task GetUsedTokens_SumsInputAndOutputOfThatCreditOnly()
+    {
+        var (_, held) = HeldStory();
+        SpendTokens(held, 1000, 200);
+        SpendTokens(held, int.MaxValue, int.MaxValue);
+        _store.Seed(new StoryAiTokenUsage { Id = 99, StoryId = held.StoryId!.Value, CreditUsageId = null, InputTokens = 5, OutputTokens = 5 });
+
+        Assert.Equal(1200L + 2L * int.MaxValue, await TokenQuotaService.GetUsedTokensAsync(_store, held.Id, default));
+    }
+
+    [Fact]
+    public async Task Settle_BelowThreshold_Refunds()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 29999);
+
+        var result = await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
+
+        Assert.Equal(new StoryCreditSettlement(1, 0), result);
+        Assert.NotNull(held.RefundedAt);
+        Assert.Null(held.ConsumedAt);
+        Assert.Equal(3, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Settle_AtThreshold_Consumes()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 30000);
+
+        var result = await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
+
+        Assert.Equal(new StoryCreditSettlement(0, 1), result);
+        Assert.NotNull(held.ConsumedAt);
+        Assert.Null(held.RefundedAt);
+        Assert.Equal(2, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Settle_Legacy_Refunds()
+    {
+        var (lot, held) = HeldStory();
+        held.TokenBudget = null;
+        SpendTokens(held, 999999);
+
+        Assert.Equal(new StoryCreditSettlement(1, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default));
+        Assert.Equal(3, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Settle_PercentZero_Consumes()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+
+        Assert.Equal(new StoryCreditSettlement(0, 1), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 0, default));
+    }
+
+    [Fact]
+    public async Task Settle_PercentHundred_RefundsUntilExhausted()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 99999);
+
+        Assert.Equal(new StoryCreditSettlement(1, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 100, default));
+    }
+
+    [Fact]
+    public async Task Settle_NothingHeld_ReturnsZero()
+    {
+        var (_, held) = HeldStory();
+        held.ConsumedAt = DateTime.UtcNow;
+
+        Assert.Equal(new StoryCreditSettlement(0, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default));
+    }
+
+    [Fact]
+    public async Task RefundMaxUsedPercent_ReadsProviderOrDefault()
+    {
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, AiCreditRefundMaxUsedPercent = 45 });
+        var services = new ServiceCollection()
+            .AddSingleton<StoryPlatform.Application.Features.PlanBenefits.Interfaces.IPlanSettingsProvider>(new PlanSettingsProvider(_store))
+            .BuildServiceProvider();
+
+        Assert.Equal(45, await TokenQuotaService.RefundMaxUsedPercentAsync(services, default));
+        Assert.Equal(30, await TokenQuotaService.RefundMaxUsedPercentAsync(null, default));
+    }
+
+    [Fact]
+    public async Task Sweep_AbandonedHoldOverThreshold_IsConsumedWithoutReleaseNotification()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 30000);
+        var (sut, audit, notifications) = SweepSut();
+
+        Assert.Equal(1, await sut.ReleaseStaleHoldsAsync(Later, MaxHoldAge));
+
+        Assert.NotNull(held.ConsumedAt);
+        Assert.Null(held.RefundedAt);
+        Assert.Equal(2, lot.Remaining);
+        notifications.Verify(n => n.CreateAsync(It.IsAny<int>(), NotificationType.StoryCreditReleased,
+            It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+        audit.Verify(a => a.LogAsync(null, "StoryCreditHoldSettled", nameof(CreditUsage), held.Id,
+            It.IsAny<object?>(), It.Is<object?>(after => after != null && after.ToString()!.Contains("refunded = False") && after.ToString()!.Contains("abandoned")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // Thống kê chi phí AI: mỗi chỗ chốt lượt tạo truyện AI ghi lại cách chốt.
+    [Fact]
+    public async Task Consume_SetsSettlementCompleted()
+    {
+        var (_, held) = HeldStory();
+
+        await TokenQuotaService.ConsumeStoryCreditAsync(_store, held.StoryId!.Value, default);
+
+        Assert.Equal(CreditSettlement.Completed, held.Settlement);
+    }
+
+    [Fact]
+    public async Task TopUp_OldUsageSettlementToppedUp_NewUsageNull()
+    {
+        var sut = BudgetSut(budget: 200000);
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 100000);
+
+        await sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value);
+
+        Assert.Equal(CreditSettlement.ToppedUp, held.Settlement);
+        Assert.Null(HeldUsage(held.StoryId!.Value).Settlement);
+    }
+
+    [Fact]
+    public async Task Settle_OverThreshold_SetsAbandonedCharged()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 30000);
+
+        await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
+
+        Assert.Equal(CreditSettlement.AbandonedCharged, held.Settlement);
+    }
+
+    [Fact]
+    public async Task Settle_BelowThreshold_SetsRefunded()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 29999);
+
+        await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
+
+        Assert.Equal(CreditSettlement.Refunded, held.Settlement);
+    }
+
+    [Fact]
+    public async Task Release_LegacyHold_SetsRefunded()
+    {
+        var (_, held) = HeldStory();
+        held.TokenBudget = null;
+
+        await TokenQuotaService.ReleaseStoryCreditAsync(_store, held.StoryId!.Value, default);
+
+        Assert.Equal(CreditSettlement.Refunded, held.Settlement);
+    }
+
+    [Fact]
+    public async Task TopUp_Exhausted_ConsumesOldAndHoldsNewWithFreshBudget()
+    {
+        var audit = new Mock<IAuditLogWriter>();
+        var sut = BudgetSut(budget: 200000, audit: audit);
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 100000);
+
+        var budget = await sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value);
+
+        Assert.NotNull(held.ConsumedAt);
+        var fresh = HeldUsage(held.StoryId!.Value);
+        Assert.NotEqual(held.Id, fresh.Id);
+        Assert.Equal(200000, fresh.TokenBudget);
+        Assert.Equal(1, lot.Remaining);
+        Assert.Equal((true, 200000, 0L, 0, false, true),
+            (budget.HasBudget, budget.BudgetTokens, budget.UsedTokens, budget.UsedPercent, budget.Exhausted, budget.RefundOnAbandon));
+        Assert.Contains("begin", _store.Calls);
+        Assert.Equal("commit", _store.Calls[^1]);
+        audit.Verify(a => a.LogAsync(It.IsAny<int?>(), "StoryAiBudgetToppedUp", nameof(CreditUsage), fresh.Id,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+
+        // Token ghi sau top-up thuộc lượt mới.
+        var recorderServices = new ServiceCollection()
+            .AddScoped<StoryPlatform.Application.Abstractions.Persistence.IUnitOfWork>(_ => _store).BuildServiceProvider();
+        await new StoryPlatform.Infrastructure.AI.StoryAiTokenRecorder(
+                recorderServices.GetRequiredService<IServiceScopeFactory>(),
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<StoryPlatform.Infrastructure.AI.StoryAiTokenRecorder>.Instance)
+            .RecordAsync(held.StoryId!.Value, null, "api/ai/story-content", 200, 10, 10);
+        Assert.Equal(fresh.Id, _store.Items<StoryAiTokenUsage>().Single(row => row.Endpoint == "api/ai/story-content").CreditUsageId);
+    }
+
+    [Fact]
+    public async Task TopUp_NotExhausted_IsNoOp()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 99999);
+
+        var budget = await _sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value);
+
+        Assert.Null(held.ConsumedAt);
+        Assert.Single(_store.Items<CreditUsage>());
+        Assert.Equal(2, lot.Remaining);
+        Assert.Equal((true, 99999L, 99, false), (budget.HasBudget, budget.UsedTokens, budget.UsedPercent, budget.Exhausted));
+    }
+
+    [Fact]
+    public async Task TopUp_Twice_HoldsOnlyOneNewCredit()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 100000);
+
+        await _sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value);
+        await _sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value);
+
+        Assert.Equal(2, _store.Items<CreditUsage>().Count);
+        Assert.Equal(1, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task TopUp_NoBudgetedHold_Throws409NotApplicable()
+    {
+        var (_, held) = HeldStory();
+        held.TokenBudget = null;
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value));
+
+        Assert.Equal("AI_TOKEN_BUDGET_NOT_APPLICABLE", error.ErrorCode);
+        Assert.Equal("rollback", _store.Calls[^1]);
+    }
+
+    [Fact]
+    public async Task TopUp_OutOfCredits_Throws409AndKeepsOldHold()
+    {
+        var (lot, held) = HeldStory(budget: 100000, credits: 1);
+        SpendTokens(held, 100000);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value));
+
+        Assert.Null(error.ErrorCode);
+        Assert.Null(held.ConsumedAt);
+        Assert.Single(_store.Items<CreditUsage>());
+        Assert.Equal(0, lot.Remaining);
+        Assert.Equal("rollback", _store.Calls[^1]);
+    }
+
+    [Theory]
+    [InlineData(GenerationJobOperation.GenerateOutline, GenerationJobStatus.Pending)]
+    [InlineData(GenerationJobOperation.RegenerateOutline, GenerationJobStatus.Processing)]
+    [InlineData(GenerationJobOperation.GenerateContent, GenerationJobStatus.Processing)]
+    [InlineData(GenerationJobOperation.GenerateQuiz, GenerationJobStatus.Pending)]
+    public async Task TopUp_WithPendingOrProcessingJob_Throws409InProgress(GenerationJobOperation operation, GenerationJobStatus status)
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 100000);
+        _store.Seed(new StoryGenerationJob { Id = 900, StoryId = held.StoryId!.Value, Operation = operation, Status = status });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.TopUpStoryAiBudgetAsync(held.StoryId!.Value));
+
+        Assert.Equal("AI_GENERATION_IN_PROGRESS", error.ErrorCode);
+        Assert.Null(held.ConsumedAt);
+        Assert.Equal(2, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task GetBudget_ReportsUsedPercentCappedAt100AndRefundOnAbandon()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 25000, 4000);
+        var sut = BudgetSut(percent: 30);
+
+        var below = await sut.GetStoryAiBudgetAsync(held.StoryId!.Value);
+        Assert.Equal((true, 100000, 29000L, 29, false, true),
+            (below.HasBudget, below.BudgetTokens, below.UsedTokens, below.UsedPercent, below.Exhausted, below.RefundOnAbandon));
+
+        SpendTokens(held, 200000);
+        var over = await sut.GetStoryAiBudgetAsync(held.StoryId!.Value);
+        Assert.Equal((229000L, 100, true, false), (over.UsedTokens, over.UsedPercent, over.Exhausted, over.RefundOnAbandon));
+    }
+
+    [Fact]
+    public async Task GetBudget_LegacyOrNoHold_HasNoBudget()
+    {
+        var (_, held) = HeldStory();
+        held.TokenBudget = null;
+
+        var budget = await _sut.GetStoryAiBudgetAsync(held.StoryId!.Value);
+
+        Assert.Equal((false, 0, 0L, 0, false, false),
+            (budget.HasBudget, budget.BudgetTokens, budget.UsedTokens, budget.UsedPercent, budget.Exhausted, budget.RefundOnAbandon));
     }
 }

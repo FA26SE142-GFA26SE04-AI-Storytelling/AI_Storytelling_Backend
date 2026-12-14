@@ -138,6 +138,88 @@ public sealed class AIExceptionHandlingMiddlewareTests
         await new AIExceptionHandlingMiddleware(_ => throw new HttpRequestException(), new RecordingLogger<AIExceptionHandlingMiddleware>()).InvokeAsync(context);
         Assert.Equal(0, context.Response.Body.Length);
     }
+
+    [Fact]
+    public async Task WritesTokenHeaders_OnSuccess()
+    {
+        var (context, starting) = TokenContext("/api/ai/outline");
+        await new AIExceptionHandlingMiddleware(async http =>
+        {
+            StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.Add(1000, 250);
+            StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.Add(200, 50);
+            await http.Response.WriteAsync("{}");
+        }, new RecordingLogger<AIExceptionHandlingMiddleware>()).InvokeAsync(context);
+        await starting.FireAsync();
+
+        Assert.Equal(200, context.Response.StatusCode);
+        Assert.Equal("1200", context.Response.Headers["X-AI-Input-Tokens"].ToString());
+        Assert.Equal("300", context.Response.Headers["X-AI-Output-Tokens"].ToString());
+    }
+
+    [Fact]
+    public async Task WritesTokenHeaders_OnUnhandledError()
+    {
+        var (context, starting) = TokenContext("/api/ai/story-content/content");
+        await new AIExceptionHandlingMiddleware(_ =>
+        {
+            StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.Add(1200, 300);
+            throw new Exception("boom");
+        }, new RecordingLogger<AIExceptionHandlingMiddleware>()).InvokeAsync(context);
+        await starting.FireAsync();
+
+        Assert.Equal(500, context.Response.StatusCode);
+        Assert.Equal("1200", context.Response.Headers["X-AI-Input-Tokens"].ToString());
+        Assert.Equal("300", context.Response.Headers["X-AI-Output-Tokens"].ToString());
+    }
+
+    [Fact]
+    public async Task WritesZeroTokenHeaders_WhenNoModelCallHappened()
+    {
+        var (context, starting) = TokenContext("/api/ai/outline");
+        await new AIExceptionHandlingMiddleware(_ => throw new TimeoutException(),
+            new RecordingLogger<AIExceptionHandlingMiddleware>()).InvokeAsync(context);
+        await starting.FireAsync();
+
+        Assert.Equal(504, context.Response.StatusCode);
+        Assert.Equal("0", context.Response.Headers["X-AI-Input-Tokens"].ToString());
+        Assert.Equal("0", context.Response.Headers["X-AI-Output-Tokens"].ToString());
+    }
+
+    [Fact]
+    public async Task OmitsTokenHeaders_OutsideAiRoutes()
+    {
+        var (context, starting) = TokenContext("/health");
+        await new AIExceptionHandlingMiddleware(http => http.Response.WriteAsync("ok"),
+            new RecordingLogger<AIExceptionHandlingMiddleware>()).InvokeAsync(context);
+        await starting.FireAsync();
+
+        Assert.False(context.Response.Headers.ContainsKey("X-AI-Input-Tokens"));
+        Assert.False(context.Response.Headers.ContainsKey("X-AI-Output-Tokens"));
+    }
+
+    private static (DefaultHttpContext Context, StartingResponseFeature Starting) TokenContext(string path)
+    {
+        var context = new DefaultHttpContext();
+        var starting = new StartingResponseFeature();
+        context.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpResponseFeature>(starting);
+        context.Response.Body = new MemoryStream();
+        context.Request.Path = path;
+        return (context, starting);
+    }
+}
+
+/// <summary>Records OnStarting callbacks so a test can run them the way the server does before the first flush.</summary>
+internal sealed class StartingResponseFeature : Microsoft.AspNetCore.Http.Features.HttpResponseFeature
+{
+    private readonly List<(Func<object, Task> Callback, object State)> _callbacks = [];
+    public override void OnStarting(Func<object, Task> callback, object state) => _callbacks.Add((callback, state));
+
+    public async Task FireAsync()
+    {
+        // The server runs OnStarting callbacks in reverse registration order.
+        for (var index = _callbacks.Count - 1; index >= 0; index--)
+            await _callbacks[index].Callback(_callbacks[index].State);
+    }
 }
 
 internal sealed class RecordingLogger<T> : ILogger<T>

@@ -33,6 +33,13 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
                 $"\"PartnerMinCompletionPercent\" BETWEEN {PlanSettingsService.MinPartnerMinCompletionPercent} AND {PlanSettingsService.MaxPartnerMinCompletionPercent} AND " +
                 $"\"PartnerMinValidReads\" BETWEEN {PlanSettingsService.MinPartnerMinValidReads} AND {PlanSettingsService.MaxPartnerMinValidReads} AND " +
                 $"\"PartnerMaxViolationRemovals\" BETWEEN {PlanSettingsService.MinPartnerMaxViolationRemovals} AND {PlanSettingsService.MaxPartnerMaxViolationRemovals}");
+            table.HasCheckConstraint("CK_plan_settings_ai_token_budget",
+                $"\"AiTokenBudgetPerCredit\" BETWEEN {PlanSettingsService.MinAiTokenBudgetPerCredit} AND {PlanSettingsService.MaxAiTokenBudgetPerCredit} AND " +
+                "\"AiCreditRefundMaxUsedPercent\" BETWEEN 0 AND 100");
+            // Ép sang số thực: SQLite (test) lưu decimal dạng TEXT nên so trực tiếp với số sẽ thành so chuỗi.
+            table.HasCheckConstraint("CK_plan_settings_ai_token_price",
+                $"CAST(\"AiInputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd} AND " +
+                $"CAST(\"AiOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd}");
         });
 
         builder.HasKey(x => x.Id);
@@ -52,6 +59,12 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
         builder.Property(x => x.PartnerMinValidReads).HasDefaultValue(PlanSettings.DefaultPartnerMinValidReads)
             .HasSentinel(PlanSettings.DefaultPartnerMinValidReads);
         builder.Property(x => x.PartnerMaxViolationRemovals).HasDefaultValue(PlanSettings.DefaultPartnerMaxViolationRemovals);
+        builder.Property(x => x.AiTokenBudgetPerCredit).HasDefaultValue(PlanSettings.DefaultAiTokenBudgetPerCredit)
+            .HasSentinel(PlanSettings.DefaultAiTokenBudgetPerCredit);
+        builder.Property(x => x.AiCreditRefundMaxUsedPercent).HasDefaultValue(PlanSettings.DefaultAiCreditRefundMaxUsedPercent)
+            .HasSentinel(PlanSettings.DefaultAiCreditRefundMaxUsedPercent);
+        builder.Property(x => x.AiInputPricePerMillionTokensVnd).HasPrecision(18, 2);
+        builder.Property(x => x.AiOutputPricePerMillionTokensVnd).HasPrecision(18, 2);
 
         // Dòng cấu hình duy nhất, giá trị mặc định theo Luồng 5 (5a).
         builder.HasData(new PlanSettings { Id = PlanSettings.SingletonId, CreatedAt = SeedCreatedAt });

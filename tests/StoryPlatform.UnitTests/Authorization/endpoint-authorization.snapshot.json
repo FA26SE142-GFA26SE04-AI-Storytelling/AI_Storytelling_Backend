@@ -47,6 +47,9 @@
   "AdminPermissionsController.UpdateRolePermissions#PUT roles/{code}/permissions": [
     "Administrator"
   ],
+  "AdminStatisticsController.AiCost#GET ai-cost": [
+    "Administrator"
+  ],
   "AdminStatisticsController.AiSafety#GET ai-safety": [
     "Administrator"
   ],
@@ -1964,6 +1967,20 @@
   ],
   "StaffAccountController.ResendInvite#POST {userId:int}/resend-invite": [
     "Administrator"
+  ],
+  "StoryAiBudgetController.Get#GET ": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
+  "StoryAiBudgetController.TopUp#POST top-up": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
   ],
   "StoryCommunityController.GetMyPublishedStories#GET /api/v1/creator/stories/published": [
     "ContentCreator"

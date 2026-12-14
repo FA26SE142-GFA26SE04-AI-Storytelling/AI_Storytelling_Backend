@@ -1588,7 +1588,14 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("RefundedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Settlement")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
                     b.Property<int?>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TokenBudget")
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("UpdatedAt")
@@ -4469,6 +4476,24 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("AiCreditRefundMaxUsedPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(30);
+
+                    b.Property<decimal>("AiInputPricePerMillionTokensVnd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("AiOutputPricePerMillionTokensVnd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int>("AiTokenBudgetPerCredit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(250000);
+
                     b.Property<int>("AudioRegenerationLimit")
                         .HasColumnType("integer");
 
@@ -4590,6 +4615,10 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.ToTable("plan_settings", null, t =>
                         {
+                            t.HasCheckConstraint("CK_plan_settings_ai_token_budget", "\"AiTokenBudgetPerCredit\" BETWEEN 10000 AND 5000000 AND \"AiCreditRefundMaxUsedPercent\" BETWEEN 0 AND 100");
+
+                            t.HasCheckConstraint("CK_plan_settings_ai_token_price", "CAST(\"AiInputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000 AND CAST(\"AiOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000");
+
                             t.HasCheckConstraint("CK_plan_settings_creator_period_close_day", "\"CreatorPeriodCloseDay\" BETWEEN 1 AND 28");
 
                             t.HasCheckConstraint("CK_plan_settings_fund_percent", "\"ReadingFundPercent\" BETWEEN 0 AND 100 AND \"CreativeFundPercent\" BETWEEN 0 AND 100");
@@ -4609,6 +4638,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 1,
+                            AiCreditRefundMaxUsedPercent = 30,
+                            AiInputPricePerMillionTokensVnd = 0m,
+                            AiOutputPricePerMillionTokensVnd = 0m,
+                            AiTokenBudgetPerCredit = 250000,
                             AudioRegenerationLimit = 2,
                             ContentRegenerationLimit = 2,
                             CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -5925,6 +5958,61 @@ namespace StoryPlatform.Infrastructure.Migrations
                         {
                             t.HasCheckConstraint("CK_Story_ScopeChild", "(\"Scope\" = 'Parent' AND ((\"ChildProfileId\" IS NOT NULL AND \"ChildProfileId\" > 0) OR (\"Source\" = 'Manual' AND \"ChildProfileId\" IS NULL AND \"CreateOperationId\" IS NOT NULL AND \"CreateOperationId\" <> ''))) OR (\"Scope\" = 'Creator' AND \"ChildProfileId\" IS NULL)");
                         });
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryAiTokenUsage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal?>("CostVnd")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("CreditUsageId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int?>("GenerationJobId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HttpStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("InputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("OutputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreditUsageId");
+
+                    b.HasIndex("GenerationJobId");
+
+                    b.HasIndex("StoryId", "CreatedAt");
+
+                    b.ToTable("story_ai_token_usages", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryAssistanceStep", b =>
@@ -9252,6 +9340,31 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("ModerationTargetVersion");
 
                     b.Navigation("SourceStory");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryAiTokenUsage", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.CreditUsage", "CreditUsage")
+                        .WithMany()
+                        .HasForeignKey("CreditUsageId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryGenerationJob", "GenerationJob")
+                        .WithMany()
+                        .HasForeignKey("GenerationJobId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CreditUsage");
+
+                    b.Navigation("GenerationJob");
+
+                    b.Navigation("Story");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryAssistanceStep", b =>

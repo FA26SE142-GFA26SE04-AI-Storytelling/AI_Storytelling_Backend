@@ -122,6 +122,11 @@ public sealed class VertexAIGeminiClient : ILlmClient
                 config: config,
                 cancellationToken: deadline.Token);
             stopwatch.Stop();
+            // Count tokens before any parse or validation can reject the output: the provider bills either way.
+            // Thinking tokens bill as output but are absent from CandidatesTokenCount.
+            LlmTokenUsage.Add(
+                response?.UsageMetadata?.PromptTokenCount ?? 0,
+                (response?.UsageMetadata?.CandidatesTokenCount ?? 0) + (response?.UsageMetadata?.ThoughtsTokenCount ?? 0));
 
             if (response?.Candidates is null || response.Candidates.Count == 0)
             {

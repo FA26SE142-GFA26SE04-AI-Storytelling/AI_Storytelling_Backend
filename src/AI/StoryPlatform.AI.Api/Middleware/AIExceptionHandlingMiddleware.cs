@@ -17,8 +17,25 @@ public sealed class AIExceptionHandlingMiddleware
         _logger = logger;
     }
 
+    /// <summary>Tổng token mô hình đã tiêu cho request, gửi về Core để trừ vào ngân sách token của truyện.</summary>
+    public const string InputTokensHeader = "X-AI-Input-Tokens";
+    public const string OutputTokensHeader = "X-AI-Output-Tokens";
+
     public async Task InvokeAsync(HttpContext context)
     {
+        if (context.Request.Path.StartsWithSegments("/api/ai", StringComparison.OrdinalIgnoreCase))
+        {
+            var usage = StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.BeginRequest();
+            // Registered before the pipeline runs so both success and error responses carry the totals,
+            // including tokens from attempts that were later rejected.
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers[InputTokensHeader] = usage.InputTokens.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                context.Response.Headers[OutputTokensHeader] = usage.OutputTokens.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                return Task.CompletedTask;
+            });
+        }
+
         try
         {
             await _next(context);

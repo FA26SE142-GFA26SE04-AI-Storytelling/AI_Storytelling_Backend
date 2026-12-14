@@ -137,6 +137,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             if (existing is null)
             {
                 await EnsureNoActiveOutlineJobAsync(storyId, cancellationToken);
+                await EnsureLatestOutlineNotHardBlockedAsync(storyId, cancellationToken);
                 // Trong transaction có khoá theo truyện nên hai yêu cầu cùng lúc không vượt giới hạn.
                 var usage = await StoryRegenerationLimits.GetUsageAsync(_unitOfWork, _planSettings, storyId, cancellationToken);
                 StoryRegenerationLimits.EnsureAvailable(usage.Outline, "dàn ý");
@@ -215,6 +216,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                 throw new ConflictException("Story không có initial outline generation thất bại để retry.");
             }
 
+            await EnsureLatestOutlineNotHardBlockedAsync(storyId, cancellationToken);
+
             await _aiActivity.AdmitStoryAsync(userId, story, AiActivityMode.FullCreation, cancellationToken);
 
             var request = await LoadAcceptedRequestAsync(storyId, cancellationToken);
@@ -238,6 +241,27 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         }, cancellationToken);
 
         return await GetCurrentAsync(userId, storyId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Job dàn ý gần nhất bị chặn vì không phù hợp với trẻ: thử lại hay sinh lại với yêu cầu cũ sẽ lại bị chặn và tốn token,
+    /// nên buộc người dùng sửa yêu cầu.
+    /// </summary>
+    private async Task EnsureLatestOutlineNotHardBlockedAsync(int storyId, CancellationToken cancellationToken)
+    {
+        var latest = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(
+                item => item.StoryId == storyId &&
+                        (item.Operation == GenerationJobOperation.GenerateOutline ||
+                         item.Operation == GenerationJobOperation.RegenerateOutline),
+                cancellationToken: cancellationToken))
+            .OrderByDescending(item => item.Id)
+            .FirstOrDefault();
+        if (latest is { Status: GenerationJobStatus.Failed, ErrorCode: "MODERATION_HARD_BLOCK" })
+        {
+            throw new ConflictException(
+                "Nội dung dàn ý bị chặn vì không phù hợp với trẻ. Hãy sửa yêu cầu (chủ đề, nhân vật, bối cảnh) và tạo yêu cầu mới.",
+                "OUTLINE_INPUT_CHANGE_REQUIRED");
+        }
     }
 
     public async Task<OutlineProgressDto> ApproveAsync(
@@ -345,8 +369,11 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                          item.Operation == GenerationJobOperation.RegenerateOutline),
                 cancellationToken: cancellationToken);
             story.Status = StoryStatus.Rejected;
-            // Từ chối dàn ý xảy ra trước khi AI sinh nội dung: trả lượt đang giữ (Luồng 2, 2d).
-            await TokenQuotaService.ReleaseStoryCreditAsync(_unitOfWork, storyId, cancellationToken);
+            // Từ chối dàn ý xảy ra trước khi AI sinh nội dung: trả lượt đang giữ (Luồng 2, 2d). Lượt có ngân sách token
+            // chỉ được trả khi đã dùng ít token; dùng nhiều thì bị trừ.
+            var refundMaxUsedPercent = (_planSettings is null ? new PlanSettings() : await _planSettings.GetAsync(cancellationToken))
+                .AiCreditRefundMaxUsedPercent;
+            await TokenQuotaService.SettleStoryCreditAsync(_unitOfWork, storyId, refundMaxUsedPercent, cancellationToken);
             if (job is not null)
             {
                 job.Stage = JobStage.OutlineRejected;
@@ -400,7 +427,11 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var claimedToken = job.ConcurrencyToken;
         try
         {
-            await GenerateAndPersistAsync(job, cancellationToken);
+            // Token của mọi lần gọi AI API trong job này được ghi vào truyện (ngân sách token mỗi lượt).
+            using (AiUsageContext.Begin(job.StoryId, job.Id))
+            {
+                await GenerateAndPersistAsync(job, cancellationToken);
+            }
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {

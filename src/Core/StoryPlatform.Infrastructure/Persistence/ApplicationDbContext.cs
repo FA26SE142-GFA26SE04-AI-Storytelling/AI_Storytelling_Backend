@@ -112,6 +112,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<CreatorBalanceEntry> CreatorBalanceEntries => Set<CreatorBalanceEntry>();
     public DbSet<PaymentReconciliationException> PaymentReconciliationExceptions => Set<PaymentReconciliationException>();
     public DbSet<CreditUsage> CreditUsages => Set<CreditUsage>();
+    public DbSet<StoryAiTokenUsage> StoryAiTokenUsages => Set<StoryAiTokenUsage>();
 
     // Storytelling Events & Reward Campaigns
     public DbSet<Event> Events => Set<Event>();

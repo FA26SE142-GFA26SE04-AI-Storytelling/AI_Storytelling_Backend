@@ -13,6 +13,8 @@ namespace StoryPlatform.Infrastructure.BackgroundServices;
 
 public sealed class OutlineJobFailureFinalizer : IOutlineJobFailureFinalizer
 {
+    private const string HardBlockCode = "MODERATION_HARD_BLOCK";
+
     private readonly IServiceScopeFactory _scopeFactory;
 
     public OutlineJobFailureFinalizer(IServiceScopeFactory scopeFactory)
@@ -90,7 +92,19 @@ public sealed class OutlineJobFailureFinalizer : IOutlineJobFailureFinalizer
             unitOfWork.Repository<StoryGenerationJob>().Update(job);
             await unitOfWork.SaveChangesAsync(cancellationToken);
             if (job.Operation == GenerationJobOperation.GenerateOutline)
-                await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
+            {
+                if (errorCode == HardBlockCode)
+                {
+                    // Dàn ý ban đầu bị chặn vì không phù hợp với trẻ: không thử lại với yêu cầu cũ được, chốt lượt ngay.
+                    await TokenQuotaService.SettleStoryCreditAsync(unitOfWork, job.StoryId,
+                        await TokenQuotaService.RefundMaxUsedPercentAsync(scope.ServiceProvider, cancellationToken), cancellationToken);
+                }
+                else if (!await TokenQuotaService.HasBudgetedHoldAsync(unitOfWork, job.StoryId, cancellationToken))
+                {
+                    // Lượt cũ (không có ngân sách token): trả lượt như trước. Lượt có ngân sách thì giữ cho các lần thử lại.
+                    await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
+                }
+            }
             await aiActivity.ReconcileStoryAiActivityAsync(storyInfo.AuthorUserId, jobInfo.StoryId, cancellationToken, failedJobId: job.Id);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
         }

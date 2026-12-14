@@ -159,4 +159,117 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
             await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
         }
     }
+
+    [Fact]
+    public async Task AdminConfiguresAiTokenPrices_DefaultUpdateOmitAndRange()
+    {
+        const string url = "/api/v1/Payment/admin/settings";
+        const string priceError = "Đơn giá token AI phải từ 0 đến 10.000.000 đồng cho mỗi 1 triệu token.";
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        var settings = await AdminApi.GetDataAsync(admin, url);
+        // Mặc định chưa nhập giá: chi phí AI để trống.
+        Assert.Equal((0m, 0m), (settings.GetProperty("aiInputPricePerMillionTokensVnd").GetDecimal(),
+            settings.GetProperty("aiOutputPricePerMillionTokensVnd").GetDecimal()));
+        var body = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(settings.GetRawText())!;
+        try
+        {
+            body["aiInputPricePerMillionTokensVnd"] = 7500m;
+            body["aiOutputPricePerMillionTokensVnd"] = 62500m;
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(url, body)).StatusCode);
+            var updated = await AdminApi.GetDataAsync(admin, url);
+            Assert.Equal((7500m, 62500m), (updated.GetProperty("aiInputPricePerMillionTokensVnd").GetDecimal(),
+                updated.GetProperty("aiOutputPricePerMillionTokensVnd").GetDecimal()));
+
+            // Client cũ không gửi hai trường giá: giữ giá đang lưu.
+            var legacy = new Dictionary<string, object?>(body);
+            legacy.Remove("aiInputPricePerMillionTokensVnd");
+            legacy.Remove("aiOutputPricePerMillionTokensVnd");
+            var legacyUpdate = await admin.PutAsJsonAsync(url, legacy);
+            Assert.Equal(HttpStatusCode.OK, legacyUpdate.StatusCode);
+            var kept = (await legacyUpdate.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data");
+            Assert.Equal((7500m, 62500m), (kept.GetProperty("aiInputPricePerMillionTokensVnd").GetDecimal(),
+                kept.GetProperty("aiOutputPricePerMillionTokensVnd").GetDecimal()));
+
+            foreach (var field in new[] { "aiInputPricePerMillionTokensVnd", "aiOutputPricePerMillionTokensVnd" })
+            {
+                foreach (var value in new[] { 0m, 10000000m })
+                {
+                    var edge = await admin.PutAsJsonAsync(url, new Dictionary<string, object?>(body) { [field] = value });
+                    Assert.Equal(HttpStatusCode.OK, edge.StatusCode);
+                }
+
+                foreach (var value in new[] { -1m, 10000000.01m })
+                {
+                    var invalid = await admin.PutAsJsonAsync(url, new Dictionary<string, object?>(body) { [field] = value });
+                    Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+                    var error = await invalid.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+                    Assert.Equal(priceError, error.GetProperty("message").GetString());
+                }
+            }
+        }
+        finally
+        {
+            body["aiInputPricePerMillionTokensVnd"] = 0m;
+            body["aiOutputPricePerMillionTokensVnd"] = 0m;
+            await admin.PutAsJsonAsync(url, body);
+        }
+    }
+
+    [Fact]
+    public async Task AdminConfiguresAiTokenBudget_DefaultsUpdateLegacyOmitAndRange()
+    {
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        var settings = await AdminApi.GetDataAsync(admin, "/api/v1/Payment/admin/settings");
+        Assert.Equal(250000, settings.GetProperty("aiTokenBudgetPerCredit").GetInt32());
+        Assert.Equal(30, settings.GetProperty("aiCreditRefundMaxUsedPercent").GetInt32());
+        var body = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(settings.GetRawText())!;
+        try
+        {
+            body["aiTokenBudgetPerCredit"] = 300000;
+            body["aiCreditRefundMaxUsedPercent"] = 25;
+            var update = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
+            Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+            var updated = (await update.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data");
+            Assert.Equal((300000, 25), (updated.GetProperty("aiTokenBudgetPerCredit").GetInt32(),
+                updated.GetProperty("aiCreditRefundMaxUsedPercent").GetInt32()));
+
+            // Client cũ không gửi hai trường mới: giữ giá trị đang lưu.
+            var legacy = new Dictionary<string, object?>(body);
+            legacy.Remove("aiTokenBudgetPerCredit");
+            legacy.Remove("aiCreditRefundMaxUsedPercent");
+            var legacyUpdate = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", legacy);
+            Assert.Equal(HttpStatusCode.OK, legacyUpdate.StatusCode);
+            var kept = (await legacyUpdate.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data");
+            Assert.Equal((300000, 25), (kept.GetProperty("aiTokenBudgetPerCredit").GetInt32(),
+                kept.GetProperty("aiCreditRefundMaxUsedPercent").GetInt32()));
+
+            foreach (var (field, value) in new (string, int)[]
+                     {
+                         ("aiTokenBudgetPerCredit", 9999), ("aiTokenBudgetPerCredit", 5000001),
+                         ("aiCreditRefundMaxUsedPercent", -1), ("aiCreditRefundMaxUsedPercent", 101)
+                     })
+            {
+                var invalid = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings",
+                    new Dictionary<string, object?>(body) { [field] = value });
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            }
+
+            foreach (var (field, value) in new (string, int)[]
+                     {
+                         ("aiTokenBudgetPerCredit", 10000), ("aiTokenBudgetPerCredit", 5000000),
+                         ("aiCreditRefundMaxUsedPercent", 0), ("aiCreditRefundMaxUsedPercent", 100)
+                     })
+            {
+                var edge = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings",
+                    new Dictionary<string, object?>(body) { [field] = value });
+                Assert.Equal(HttpStatusCode.OK, edge.StatusCode);
+            }
+        }
+        finally
+        {
+            body["aiTokenBudgetPerCredit"] = 250000;
+            body["aiCreditRefundMaxUsedPercent"] = 30;
+            await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
+        }
+    }
 }

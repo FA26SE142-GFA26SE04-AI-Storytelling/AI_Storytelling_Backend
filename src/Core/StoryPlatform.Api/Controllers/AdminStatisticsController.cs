@@ -73,6 +73,18 @@ public class AdminStatisticsController(IAdminStatisticsService adminStatistics) 
     }
 
     /// <summary>
+    /// Lấy thống kê token và chi phí AI theo kỳ, lọc theo phạm vi truyện; kèm số liệu để chỉnh ngân sách token mỗi lượt.
+    /// </summary>
+    [HttpGet("ai-cost")]
+    [HasPermission(Permissions.Admin.BusinessReportView)]
+    public async Task<ActionResult<ApiResponse<AiCostStatsTabDto>>> AiCost(
+        [FromQuery] AiCostStatsQuery query, CancellationToken ct)
+    {
+        var result = await adminStatistics.GetAiCostAsync(query, ct);
+        return HandleResult(result, "Lấy thống kê chi phí AI thành công.");
+    }
+
+    /// <summary>
     /// Lấy thống kê nhà sáng tạo theo kỳ, lọc theo cấp và trạng thái tài khoản.
     /// Hỗ trợ tìm kiếm, sắp xếp và phân trang bảng nhà sáng tạo.
     /// </summary>

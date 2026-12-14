@@ -125,6 +125,19 @@ public sealed class OutlineServiceTests
     }
 
     [Fact]
+    public async Task ProcessNext_OpensAiUsageContextForJob()
+    {
+        var unitOfWork = Seed();
+        var job = unitOfWork.Items<StoryGenerationJob>().Single();
+        var ai = new ContextCapturingAIClient();
+
+        Assert.True(await Service(unitOfWork, ai).ProcessNextAsync());
+
+        Assert.Equal((job.StoryId, (int?)job.Id), ai.Captured);
+        Assert.Null(AiUsageContext.Current);
+    }
+
+    [Fact]
     public async Task Worker_creates_only_one_current_outline_version()
     {
         var unitOfWork = Seed();
@@ -436,6 +449,22 @@ public sealed class OutlineServiceTests
                 Outline = new StoryOutlineDto("Mở đầu", "Phát triển", "Kết thúc"),
                 Metadata = new GenerationMetadataDto { ModelProvider = "test", Model = "test" }
             });
+
+        public Task<GenerateStoryResponse> GenerateStoryAsync(GenerateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<RefineStoryResponse> RefineStoryAsync(RefineStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<EvaluateStoryResponse> EvaluateStoryAsync(EvaluateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    }
+
+    private sealed class ContextCapturingAIClient : IAIStoryGenerationClient
+    {
+        private readonly FakeAIClient _inner = new();
+        public (int StoryId, int? GenerationJobId)? Captured { get; private set; }
+
+        public Task<GenerateOutlineResponse> GenerateOutlineAsync(GenerateOutlineRequest request, CancellationToken cancellationToken = default)
+        {
+            Captured = AiUsageContext.Current;
+            return _inner.GenerateOutlineAsync(request, cancellationToken);
+        }
 
         public Task<GenerateStoryResponse> GenerateStoryAsync(GenerateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<RefineStoryResponse> RefineStoryAsync(RefineStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

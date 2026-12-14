@@ -85,7 +85,9 @@ public sealed class ContentGenerationJobFailureFinalizer : IContentGenerationJob
             job.ConcurrencyToken = Guid.NewGuid().ToString("N");
             unitOfWork.Repository<StoryGenerationJob>().Update(job);
             await unitOfWork.SaveChangesAsync(cancellationToken);
-            await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
+            // Lượt có ngân sách token được giữ cho các lần thử lại; lượt cũ vẫn trả như trước.
+            if (!await TokenQuotaService.HasBudgetedHoldAsync(unitOfWork, job.StoryId, cancellationToken))
+                await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
             await aiActivity.ReconcileStoryAiActivityAsync(storyInfo.AuthorUserId, jobInfo.StoryId, cancellationToken, failedJobId: job.Id);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
         }

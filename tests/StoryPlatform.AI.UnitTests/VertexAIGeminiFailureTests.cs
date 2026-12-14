@@ -75,6 +75,52 @@ public sealed class VertexAIGeminiFailureTests
         Assert.DoesNotContain("private", body.RootElement.GetRawText());
     }
 
+    [Fact]
+    public async Task MaxTokensFinish_StillAddsUsageToRequestCounter()
+    {
+        using var transport = new Transport(HttpStatusCode.OK, """
+            {"candidates":[{"finishReason":"MAX_TOKENS","content":{"role":"model","parts":[{"text":"partial"}]}}],
+             "usageMetadata":{"promptTokenCount":800,"candidatesTokenCount":4096,"thoughtsTokenCount":100}}
+            """);
+        using var sdk = CreateSdk(transport);
+        var counter = StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.BeginRequest();
+
+        await Assert.ThrowsAsync<LlmOutputTruncatedException>(() =>
+            CreateClient(sdk).GenerateStructuredAsync("test", "story_content", Schema));
+
+        // Thinking tokens bill as output, so they count against the story's budget too.
+        Assert.Equal((800, 4196), (counter.InputTokens, counter.OutputTokens));
+    }
+
+    [Fact]
+    public async Task ResponseWithoutCandidates_StillAddsUsageToRequestCounter()
+    {
+        using var transport = new Transport(HttpStatusCode.OK, """
+            {"candidates":[],"usageMetadata":{"promptTokenCount":500,"candidatesTokenCount":0}}
+            """);
+        using var sdk = CreateSdk(transport);
+        var counter = StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.BeginRequest();
+
+        await Assert.ThrowsAnyAsync<Exception>(() => CreateClient(sdk).GenerateStructuredAsync("test", "story_outline", Schema));
+
+        Assert.Equal((500, 0), (counter.InputTokens, counter.OutputTokens));
+    }
+
+    [Fact]
+    public async Task SuccessfulCall_AddsUsageToRequestCounter()
+    {
+        using var transport = new Transport(HttpStatusCode.OK, """
+            {"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{}"}]}}],
+             "usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":120}}
+            """);
+        using var sdk = CreateSdk(transport);
+        var counter = StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.BeginRequest();
+
+        await CreateClient(sdk).GenerateStructuredAsync("test", "story_outline", Schema);
+
+        Assert.Equal((300, 120), (counter.InputTokens, counter.OutputTokens));
+    }
+
     [Theory]
     [InlineData("story_content", true)]
     [InlineData("refined_story_content", true)]

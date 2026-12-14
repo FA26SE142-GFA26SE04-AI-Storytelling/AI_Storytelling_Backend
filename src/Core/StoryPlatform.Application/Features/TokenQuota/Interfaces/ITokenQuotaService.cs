@@ -32,16 +32,44 @@ public interface ITokenQuotaService
 
     /// <summary>
     /// Thử lại sau khi job AI lỗi đã trả lượt: giữ lại 1 lượt cho truyện (409 nếu hết). Không làm gì và trả false
-    /// nếu truyện đang giữ lượt hoặc đã được trừ lượt.
+    /// nếu truyện đang giữ lượt hoặc đã được trừ lượt. Lượt đang giữ đã dùng hết ngân sách token thì 409
+    /// <c>AI_TOKEN_BUDGET_EXHAUSTED</c>.
     /// </summary>
     Task<bool> HoldStoryCreditForRetryAsync(int storyId, CancellationToken cancellationToken = default, int? requestId = null);
 
     /// <summary>
     /// Worker: trả lượt đang giữ của truyện bỏ dở — lượt giữ và truyện đều không đổi từ <paramref name="maxHoldAge"/> trở lên,
     /// truyện không còn job đang chạy / chờ kiểm duyệt và không có yêu cầu đang kiểm tra đầu vào. Báo cho người trả lượt và
-    /// ghi audit log. Quay lại làm tiếp (duyệt / sinh lại dàn ý, thử lại) sẽ giữ lại lượt. Trả số truyện đã trả lượt.
+    /// ghi audit log. Quay lại làm tiếp (duyệt / sinh lại dàn ý, thử lại) sẽ giữ lại lượt. Lượt có ngân sách token đã dùng
+    /// từ ngưỡng Admin cấu hình trở lên thì bị trừ hẳn, không báo trả lượt. Trả số truyện đã chốt lượt.
     /// </summary>
     Task<int> ReleaseStaleHoldsAsync(DateTime now, TimeSpan maxHoldAge, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Chốt lượt đang giữ của truyện bị bỏ (xoá nháp chưa gửi): lượt cũ hoặc đã dùng dưới ngưỡng token thì trả, còn lại thì trừ.
+    /// Gọi trong transaction của nơi gọi.
+    /// </summary>
+    Task<StoryCreditSettlement> SettleStoryCreditAsync(int storyId, CancellationToken cancellationToken = default);
+
+    /// <summary>Ngân sách token của lượt đang giữ của truyện. Không kiểm quyền: nơi gọi kiểm.</summary>
+    Task<StoryAiBudgetDto> GetStoryAiBudgetAsync(int storyId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Dùng thêm 1 lượt khi lượt đang giữ đã hết ngân sách token: trừ hẳn lượt cũ, giữ lượt mới với ngân sách mới.
+    /// Chưa hết ngân sách thì không làm gì. 409 <c>AI_TOKEN_BUDGET_NOT_APPLICABLE</c> nếu không giữ lượt có ngân sách,
+    /// <c>AI_GENERATION_IN_PROGRESS</c> nếu còn job dàn ý / nội dung đang chạy, hoặc hết lượt. Không kiểm quyền: nơi gọi kiểm.
+    /// </summary>
+    Task<StoryAiBudgetDto> TopUpStoryAiBudgetAsync(int storyId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see cref="GetStoryAiBudgetAsync"/> có kiểm quyền như luồng dàn ý: Creator tác giả hoặc phụ huynh sở hữu hồ sơ trẻ.
+    /// </summary>
+    Task<StoryAiBudgetDto> GetStoryAiBudgetForUserAsync(int userId, int storyId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see cref="TopUpStoryAiBudgetAsync"/> có kiểm quyền như luồng dàn ý; truyện của Creator phải chưa bị khoá hay vào thùng rác.
+    /// </summary>
+    Task<StoryAiBudgetDto> TopUpStoryAiBudgetForUserAsync(int userId, int storyId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Truyện viết tay hoặc truyện có sẵn (Source = Manual) tốn 1 lượt cho cả truyện: chuyển thể và sinh media lần đầu

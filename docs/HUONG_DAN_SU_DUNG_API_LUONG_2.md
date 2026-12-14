@@ -171,6 +171,9 @@ Nếu muốn tự sửa nội dung dàn ý theo ý muốn:
     "operationKey": "retry-outline-11-v3"
   }
   ```
+* **Khi bị từ chối (áp dụng cho cả 2.3 và 2.4):**
+  * `409` `OUTLINE_INPUT_CHANGE_REQUIRED`: lần tạo dàn ý gần nhất bị chặn vì nội dung không phù hợp với trẻ (`MODERATION_HARD_BLOCK`). Thử lại với yêu cầu cũ sẽ lại bị chặn, nên phụ huynh phải sửa chủ đề, nhân vật hoặc bối cảnh và tạo yêu cầu mới. Lỗi kỹ thuật hoặc vùng xám (`OUTLINE_GRAY_ZONE_UNRESOLVED`) vẫn thử lại được.
+  * `409` `AI_TOKEN_BUDGET_EXHAUSTED`: lượt đang giữ của truyện đã dùng hết ngân sách token. Dùng thêm 1 lượt ở mục 2.6 rồi thử lại.
 
 #### 2.5. Duyệt Dàn ý để chuyển sang sinh nội dung (BẮT BUỘC)
 Khi đã hài lòng với dàn ý hiện tại:
@@ -184,6 +187,80 @@ Khi đã hài lòng với dàn ý hiện tại:
   ```
   *(Lưu ý: `approvalKey` là chuỗi định danh duy nhất, độ dài từ 8 đến 100 ký tự).*
 * **Kết quả:** Trả về HTTP `202 Accepted`, hệ thống tự động khởi tạo tiến trình nền của **Phase 3**.
+
+#### 2.6. Lượt AI và ngân sách token của lượt (mục 2d)
+
+Mỗi truyện AI giữ **1 lượt** khi gửi yêu cầu ở Phase 1. Lượt bị trừ chính thức khi AI sinh xong nội dung đạt kiểm tra. Từ 2026-12-14, mỗi lượt kèm một **ngân sách token**, để các lần thử lại liên tục không làm nền tảng chịu chi phí AI vô hạn.
+
+**Ngân sách token**
+
+* Khi giữ lượt, hệ thống chụp lại `AiTokenBudgetPerCredit` của Admin (mặc định `250000` token) vào lượt đó. Admin đổi cấu hình sau đó không ảnh hưởng lượt đã giữ.
+* Mọi lời gọi LLM dạng văn bản cho truyện đều tính vào ngân sách, kể cả lần gọi lỗi: sinh và sinh lại dàn ý, sinh nội dung, từ vựng, quiz, tương tác lúc nghe, và kiểm duyệt vùng xám. Sinh ảnh và giọng đọc không tính.
+* Truyện viết tay (`Source = Manual`) và lượt giữ trước ngày áp dụng (`TokenBudget = null`, gọi là "lượt cũ") không có ngân sách và giữ cách xử lý cũ.
+
+**Khi nào trả, khi nào trừ lượt**
+
+| Tình huống | Lượt có ngân sách | Lượt cũ |
+| :--- | :--- | :--- |
+| AI sinh xong nội dung đạt kiểm tra | Trừ | Trừ |
+| Job dàn ý hoặc nội dung lỗi (kỹ thuật, vùng xám) | **Giữ lượt** để thử lại cùng ngân sách | Trả |
+| Dàn ý ban đầu bị `MODERATION_HARD_BLOCK` | Chốt lượt ngay (xem quy tắc chốt) | Trả |
+| Phụ huynh từ chối dàn ý | Chốt lượt | Trả |
+| Creator bỏ nháp chưa gửi vào thùng rác | Chốt lượt | Trả |
+| Lượt giữ quá lâu, hệ thống dọn | Chốt lượt | Trả |
+
+**Quy tắc chốt lượt:** nếu `token đã dùng × 100 < ngân sách × AiCreditRefundMaxUsedPercent` (mặc định 30%) thì trả lượt, ngược lại thì trừ. Ví dụ ngân sách 100000: dùng 29999 token thì trả, dùng 30000 token thì trừ.
+
+**Xem ngân sách:** `GET /api/v1/stories/{storyId}/ai-budget`
+
+```json
+{
+  "hasBudget": true,
+  "budgetTokens": 250000,
+  "usedTokens": 62500,
+  "usedPercent": 25,
+  "exhausted": false,
+  "refundOnAbandon": true
+}
+```
+
+* `usedPercent` làm tròn xuống, tối đa 100. `exhausted` là `true` khi `usedTokens >= budgetTokens`.
+* `refundOnAbandon` cho biết nếu bỏ truyện lúc này (từ chối dàn ý, xoá nháp) thì có được trả lượt không.
+* Truyện không có lượt có ngân sách đang giữ trả `hasBudget: false`, các số bằng 0.
+
+**Dùng thêm 1 lượt:** `POST /api/v1/stories/{storyId}/ai-budget/top-up` (không có body)
+
+* Chỉ dùng được khi ngân sách đã hết. Hệ thống giữ lượt mới (ngân sách mới) trước, rồi mới trừ hẳn lượt cũ, tất cả trong một transaction. Trả `200` với ngân sách mới (`usedTokens: 0`).
+* Ngân sách chưa hết: trả `200` với trạng thái hiện tại, không đổi gì.
+* `409` `AI_TOKEN_BUDGET_NOT_APPLICABLE`: truyện không có lượt có ngân sách đang giữ.
+* `409` `AI_GENERATION_IN_PROGRESS`: còn job AI của truyện đang chờ hoặc đang chạy.
+* `409` (không có mã) khi hết lượt: lượt cũ vẫn giữ nguyên.
+
+**Quyền:** phụ huynh sở hữu hồ sơ trẻ của truyện, hoặc Creator tác giả. Phụ huynh khác nhận `403`, Creator khác nhận `404`, token của trẻ nhận `403`. Truyện Creator bị khoá hoặc đã vào thùng rác thì không dùng thêm lượt được.
+
+**Cấu hình Admin:** `GET/PUT /api/v1/Payment/admin/settings`, gồm bốn trường:
+
+* `aiTokenBudgetPerCredit` (10000–5000000): ngân sách token mỗi lượt.
+* `aiCreditRefundMaxUsedPercent` (0–100): ngưỡng phần trăm để được trả lượt.
+* `aiInputPricePerMillionTokensVnd` và `aiOutputPricePerMillionTokensVnd` (0–10000000, database lưu 2 chữ số thập phân): đơn giá VND cho 1 triệu token vào / ra, dùng để tính chi phí AI. Mặc định là `0`, nghĩa là chưa nhập giá. Seed dùng giá demo `7500` / `62500`, quy đổi từ giá gemini-2.5-flash $0.30 / $2.50 theo tỷ giá 25.000. Sai khoảng giá trả `400` "Đơn giá token AI phải từ 0 đến 10.000.000 đồng cho mỗi 1 triệu token."
+
+Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Mỗi lần gọi AI được ghi chi phí theo đơn giá lúc gọi: `chi phí = token vào × giá vào / 1.000.000 + token ra × giá ra / 1.000.000`, làm tròn 4 chữ số. Đổi giá sau đó không đổi chi phí đã ghi. Khi cả hai giá bằng 0, lần gọi được ghi là "chưa có giá" (`CostVnd = null`), không tính là 0 đồng.
+
+**Thống kê chi phí AI (Admin):** `GET /api/v1/AdminStatistics/ai-cost?from=YYYY-MM-DD&to=YYYY-MM-DD`, quyền `BusinessReportView` (Administrator). Tham số giống các tab thống kê khác: `groupBy` (`day`/`week`/`month`), `compare`, và `scopes` (`Parent`, `Creator`, lặp lại được; bỏ trống là cả hai). Dùng tab này để chọn lại ngân sách và ngưỡng trả lượt:
+
+* `summary`:
+  * Token và chi phí: `totalTokens`, `failedTokenShare` (tỷ lệ token của lần gọi lỗi, HTTP ngoài 200–299), `totalCostVnd`, `uncostedTokenShare` (tỷ lệ token chưa có giá), `costToRevenueRate` (chi phí / doanh thu đã thanh toán trong kỳ, doanh thu không lọc theo phạm vi).
+  * Truyện hoàn thành: `completedStories`, `costPerCompletedStoryVnd` (chỉ tính truyện mà mọi lần gọi đều có giá), `medianTokensPerStory`, `p90TokensPerStory` (nearest-rank, cộng token của mọi lượt có ngân sách của truyện, kể cả lượt cũ đã dùng thêm).
+  * Lượt: `budgetExhausted`, `toppedUp`, `abandonedCharged`, `abandonedRefunded`.
+* `series`: mỗi mốc có `tokens`, `failedTokens`, `costVnd`.
+* Các bảng chia nhóm:
+  * `byOperationTokens` và `byOperationCost`: theo việc `outline`, `content`, `vocabulary`, `quiz`, `listening`, `grayZone`, `other`; chỉ trả nhóm khác 0.
+  * `byOutcome`: `success`, `failed`.
+  * `byScope`: chi phí theo `Parent`, `Creator`.
+  * `budgetUsage`: luôn đủ 5 dòng `lt10`, `10to30`, `30to50`, `50to100`, `exhausted`, đếm số lượt đã chốt trong kỳ theo phần trăm ngân sách đã dùng.
+* `currentBudget`: cấu hình hiện tại (`tokenBudgetPerCredit`, `refundMaxUsedPercent`, `inputPricePerMillionVnd`, `outputPricePerMillionVnd`), để so với số liệu thực tế.
+
+Hai tập dữ liệu lọc theo kỳ khác nhau. Lần gọi AI lọc theo thời điểm ghi. Lượt lọc theo thời điểm chốt (bị trừ hoặc được trả); mỗi lượt ghi cách chốt: `Completed`, `ToppedUp`, `AbandonedCharged` hoặc `Refunded`. Lượt cũ không có ngân sách thì không tính vào các số về lượt.
 
 ---
 
@@ -310,6 +387,9 @@ Sau khi dàn ý được duyệt, hệ thống nền tự động xử lý tuầ
 | **Phase 2** | Chỉnh sửa dàn ý thủ công | `PUT` | `/api/v1/stories/{storyId}/outline/versions/{versionNo}` |
 | **Phase 2** | Yêu cầu AI tạo lại dàn ý | `POST` | `/api/v1/stories/{storyId}/outline/versions/{versionNo}/regenerate` |
 | **Phase 2** | Thử lại tạo dàn ý ban đầu nếu lỗi | `POST` | `/api/v1/stories/{storyId}/outline/retry` |
+| **Phase 2** | Xem ngân sách token của lượt đang giữ | `GET` | `/api/v1/stories/{storyId}/ai-budget` |
+| **Phase 2** | Dùng thêm 1 lượt khi hết ngân sách | `POST` | `/api/v1/stories/{storyId}/ai-budget/top-up` |
+| **Admin** | Thống kê token và chi phí AI | `GET` | `/api/v1/AdminStatistics/ai-cost` |
 | **Phase 2** | **Duyệt dàn ý (Chuyển sang Phase 3)** | `POST` | `/api/v1/stories/{storyId}/outline/versions/{versionNo}/approve` |
 | **Phase 3** | Theo dõi AI sinh nội dung tuần tự | `GET` | `/api/v1/stories/{storyId}/generation/progress` |
 | **Phase 4** | Xem tổng quan gói kiểm duyệt | `GET` | `/api/v1/stories/{storyId}/review` |

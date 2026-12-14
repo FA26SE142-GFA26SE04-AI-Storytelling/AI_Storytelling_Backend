@@ -33,4 +33,13 @@ public class CreditUsage : BaseEntity
 
     /// <summary>Thời điểm lượt đang giữ được tính chính thức (AI sinh xong nội dung); null nếu còn giữ hoặc đã trả.</summary>
     public DateTime? ConsumedAt { get; set; }
+
+    /// <summary>
+    /// Ngân sách token của lượt tạo truyện AI, chụp từ <see cref="PlanSettings.AiTokenBudgetPerCredit"/> lúc giữ lượt.
+    /// null: lượt giữ trước khi có ngân sách token hoặc không thuộc luồng tạo truyện AI, giữ hành vi cũ.
+    /// </summary>
+    public int? TokenBudget { get; set; }
+
+    /// <summary>Cách lượt tạo truyện AI được chốt (trừ hay trả, vì sao). null khi chưa chốt hoặc không phải lượt tạo truyện AI.</summary>
+    public CreditSettlement? Settlement { get; set; }
 }

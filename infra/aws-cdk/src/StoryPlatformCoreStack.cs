@@ -181,9 +181,10 @@ public sealed class StoryPlatformCoreStack : Stack
 
         ApiTaskDefinition = new FargateTaskDefinition(this, "ApiTaskDefinition", new FargateTaskDefinitionProps
         {
-            // Demo sizing after CPU saturation; reduce to 256/1024 after the demo.
-            Cpu = 1024,
-            MemoryLimitMiB = 2048,
+            // 0.25 vCPU / 1 GB to save credits. CPU has hit 100% while the media worker runs;
+            // raise to 1024/2048 if requests start timing out.
+            Cpu = 256,
+            MemoryLimitMiB = 1024,
             RuntimePlatform = new RuntimePlatform
             {
                 CpuArchitecture = CpuArchitecture.ARM64,

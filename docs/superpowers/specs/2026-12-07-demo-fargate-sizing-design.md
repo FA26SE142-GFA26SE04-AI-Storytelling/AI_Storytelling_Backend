@@ -62,3 +62,14 @@ Sau demo có thể hạ lại bằng cách đổi lại hai số này rồi `cdk
 ## Tài liệu
 
 Không cần sửa RUNBOOK. Spec này là ghi chép của thay đổi.
+
+## Cập nhật 2026-12-15: hạ lại 0.25 vCPU / 1 GB
+
+Người dùng yêu cầu hạ server về 0.25 vCPU (demo đã xong, tiết kiệm credit).
+
+| File | Thay đổi |
+|---|---|
+| `infra/aws-cdk/src/StoryPlatformCoreStack.cs` | `ApiTaskDefinition`: `Cpu = 1024 → 256`, `MemoryLimitMiB = 2048 → 1024`. Thay comment demo bằng comment ngắn: 0.25 vCPU / 1 GB để tiết kiệm; từng chạm 100% CPU khi worker media chạy, nâng lên 1024/2048 nếu cần. |
+| `infra/aws-cdk/test/StoryPlatformCoreStackTests.cs` | Test sizing kỳ vọng `"Cpu" = "256"`, `"Memory" = "1024"`. |
+
+256 CPU + 1024 MiB là tổ hợp hợp lệ của Fargate. Rủi ro đã biết: CPU có thể lại chạm 100% lúc worker media chạy (xem mục Lý do). Triển khai: `cdk diff` rồi `cdk deploy --require-approval broadening`, kiểm chứng như trên. Chi phí về lại ~$0.35/ngày.

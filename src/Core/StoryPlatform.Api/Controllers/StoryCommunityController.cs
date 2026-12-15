@@ -38,6 +38,21 @@ public class StoryCommunityController : BaseApiController
         return HandleResult(result, "Lấy thư viện cộng đồng thành công.");
     }
 
+    /// <summary>
+    /// Truyện cộng đồng xem nhiều nhất cho trang giới thiệu, khách chưa đăng nhập gọi được.
+    /// Chỉ trả tên, bìa và tuổi: nội dung truyện vẫn phải đăng nhập mới xem.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpGet("showcase")]
+    public async Task<ActionResult<ApiResponse<List<CommunityShowcaseStoryDto>>>> GetShowcase(
+        [FromQuery] int pageSize = 12, CancellationToken cancellationToken = default)
+    {
+        var filter = new StoryFilterRequestDto { PageSize = Math.Clamp(pageSize, 1, 24), OrderBy = "views", IsDescending = true };
+        var page = await _storyService.GetPublishedCreatorStoriesAsync(filter, cancellationToken);
+        var result = page.Items.Select(s => new CommunityShowcaseStoryDto(s.Id, s.Title, s.CoverImageUrl, s.AgeBand, s.TargetAge)).ToList();
+        return HandleResult(result, "Lấy truyện cộng đồng nổi bật thành công.");
+    }
+
     /// <summary>Truyện công khai hợp với mục "Bé thích đọc về" của một bé; chỉ phụ huynh sở hữu hồ sơ bé gọi được.</summary>
     [HasPermission(Permissions.Parent.ChildProfileManage)]
     [HttpGet("recommended")]

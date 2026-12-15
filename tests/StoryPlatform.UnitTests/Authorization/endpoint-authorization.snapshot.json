@@ -2060,6 +2060,15 @@
   "StoryCommunityController.GetRecommendedForChild#GET recommended": [
     "User"
   ],
+  "StoryCommunityController.GetShowcase#GET showcase": [
+    "anonymous",
+    "child",
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
   "StoryCommunityController.GetStories#GET ": [
     "Administrator",
     "ContentCreator",

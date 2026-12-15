@@ -51,6 +51,9 @@ public class CommunityStoryDto : StoryDto
     public bool HasWordHighlight { get; set; }
 }
 
+/// <summary>Truyện cộng đồng cho trang giới thiệu (khách chưa đăng nhập): chỉ tên, bìa và tuổi, không có nội dung truyện.</summary>
+public sealed record CommunityShowcaseStoryDto(int Id, string Title, string? CoverImageUrl, string AgeBand, int? TargetAge);
+
 /// <summary>Truyện công khai gợi ý cho một bé theo mục "Bé thích đọc về" trong hồ sơ học tập.</summary>
 public class ChildRecommendedStoriesDto
 {

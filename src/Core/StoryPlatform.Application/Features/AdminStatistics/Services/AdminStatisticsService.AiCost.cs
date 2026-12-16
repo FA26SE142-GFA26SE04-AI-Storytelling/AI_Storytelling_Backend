@@ -7,7 +7,8 @@ namespace StoryPlatform.Application.Features.AdminStatistics.Services;
 
 /// <summary>
 /// Tab "Chi phí AI". Hai tập dữ liệu lọc theo kỳ khác nhau: lần gọi AI theo thời điểm ghi, lượt tạo truyện AI có ngân sách
-/// theo thời điểm chốt (trừ hoặc trả). Token đã dùng của một lượt là tổng mọi lần gọi gắn với lượt đó, không lọc theo kỳ.
+/// theo thời điểm chốt (trừ hoặc trả). Token đã dùng của một lượt là tổng mọi lần gọi gắn với lượt đó, không lọc theo kỳ;
+/// phần trăm ngân sách bỏ qua token của bước lỗi không do người dùng, như khi chặn thử lại.
 /// </summary>
 public partial class AdminStatisticsService
 {
@@ -79,7 +80,16 @@ public partial class AdminStatisticsService
         var usagesByStory = storyUsages.GroupBy(usage => usage.StoryId!.Value)
             .ToDictionary(group => group.Key, group => group.Select(usage => usage.Id).ToList());
 
-        var storyIds = calls.Select(row => row.StoryId).Concat(settled.Select(usage => usage.StoryId!.Value)).Distinct().ToList();
+        var failedJobs = await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(
+            job => job.Status == GenerationJobStatus.Failed
+                && (job.Operation == GenerationJobOperation.GenerateOutline
+                    || job.Operation == GenerationJobOperation.RegenerateOutline
+                    || job.Operation == GenerationJobOperation.GenerateContent)
+                && job.CompletedAt >= window.From && job.CompletedAt < window.ToExclusive,
+            cancellationToken: cancellationToken);
+
+        var storyIds = calls.Select(row => row.StoryId).Concat(settled.Select(usage => usage.StoryId!.Value))
+            .Concat(failedJobs.Select(job => job.StoryId)).Distinct().ToList();
         var stories = storyIds.Count == 0
             ? []
             : await _unitOfWork.Repository<Story>().FindAsync(story => storyIds.Contains(story.Id), cancellationToken: cancellationToken);
@@ -95,7 +105,8 @@ public partial class AdminStatisticsService
             cancellationToken: cancellationToken);
 
         long Tokens(StoryAiTokenUsage row) => (long)row.InputTokens + row.OutputTokens;
-        long UsedTokens(int usageId) => callsByUsage.TryGetValue(usageId, out var rows) ? rows.Sum(Tokens) : 0;
+        long UsedTokens(int usageId) => callsByUsage.TryGetValue(usageId, out var rows)
+            ? rows.Where(row => !row.ExcludedFromBudget).Sum(Tokens) : 0;
         bool Failed(StoryAiTokenUsage row) => row.HttpStatus is < 200 or > 299;
         DateTime SettledAt(CreditUsage usage) => usage.ConsumedAt ?? usage.RefundedAt!.Value;
 
@@ -176,14 +187,22 @@ public partial class AdminStatisticsService
             ]),
             BudgetUsage = Rows(BudgetUsageBands.Select(band => (band.Key, band.Label,
                 (decimal)windowUsages.Count(usage => BudgetBand(UsedTokens(usage.Id), usage.TokenBudget!.Value) == band.Key))).ToList()),
+            FailuresBySource = Rows(
+            [
+                ("system", "Hệ thống", FailedJobs(GenerationFailureSource.System)),
+                ("user", "Người dùng", FailedJobs(GenerationFailureSource.User)),
+                ("unknown", "Chưa rõ", FailedJobs(GenerationFailureSource.Unknown))
+            ]),
             CurrentBudget = new AiCostBudgetSettingsDto
             {
                 TokenBudgetPerCredit = settings.AiTokenBudgetPerCredit,
-                RefundMaxUsedPercent = settings.AiCreditRefundMaxUsedPercent,
                 InputPricePerMillionVnd = settings.AiInputPricePerMillionTokensVnd,
                 OutputPricePerMillionVnd = settings.AiOutputPricePerMillionTokensVnd
             }
         };
+
+        decimal FailedJobs(GenerationFailureSource source) => failedJobs.Count(job =>
+            InScope(job.StoryId) && (job.FailureSource ?? GenerationFailureSource.Unknown) == source);
 
         decimal ScopeCost(StoryScope scope) => Money(windowCalls
             .Where(row => scopeByStory.TryGetValue(row.StoryId, out var storyScope) && storyScope == scope)

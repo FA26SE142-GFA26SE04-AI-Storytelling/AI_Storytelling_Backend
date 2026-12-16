@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Application.Features.Outline.DTOs;
 
 namespace StoryPlatform.Application.Features.Outline.Interfaces;
@@ -26,4 +27,9 @@ public interface IOutlineJobFailureFinalizer
         string expectedConcurrencyToken,
         string errorCode,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Đánh dấu thất bại kèm nguồn lỗi đã xác định (xem <see cref="IBlockedContentAttributor"/>).</summary>
+    Task MarkFailedAsync(
+        int jobId, string expectedConcurrencyToken, GenerationFailure failure, CancellationToken cancellationToken = default) =>
+        MarkFailedAsync(jobId, expectedConcurrencyToken, failure.ErrorCode, cancellationToken);
 }

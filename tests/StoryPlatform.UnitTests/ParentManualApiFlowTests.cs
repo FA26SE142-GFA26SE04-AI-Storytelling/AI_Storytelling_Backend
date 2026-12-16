@@ -434,6 +434,51 @@ public sealed class ParentManualApiFlowTests
                 It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(GenerationJobStatus.Failed, false, true, false)]
+    [InlineData(GenerationJobStatus.Completed, false, false, true)]
+    [InlineData(GenerationJobStatus.Failed, true, false, true)] // Truyện đã viết xong: lượt đã trừ, không đổi gì nữa.
+    public async Task ParentTrash_SettlesHeldCreditByLatestAiStep(GenerationJobStatus status, bool alreadyConsumed, bool refunded, bool consumed)
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 94;
+        host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1, ChildProfileId = 5 });
+        var lot = new CreditLot { Id = 940, UserId = 1, Total = 3, Remaining = 2 };
+        var usage = new CreditUsage { Id = 941, UserId = 1, LotId = 940, Amount = 1, StoryId = storyId,
+            Reason = CreditUsageReason.StoryRequest, TokenBudget = 100000, ConsumedAt = alreadyConsumed ? DateTime.UtcNow.AddDays(-1) : null };
+        host.Store.Items<CreditLot>().Add(lot);
+        host.Store.Items<CreditUsage>().Add(usage);
+        host.Store.Items<StoryGenerationJob>().Add(new StoryGenerationJob { Id = 942, StoryId = storyId,
+            Operation = GenerationJobOperation.GenerateOutline, Status = status, FailureSource = GenerationFailureSource.System });
+
+        await TrashWithQuota(host).MoveAsync(1, storyId, CancellationToken.None, confirm: true);
+
+        Assert.Equal((refunded, consumed, refunded ? 3 : 2), (usage.RefundedAt != null, usage.ConsumedAt != null, lot.Remaining));
+    }
+
+    [Fact]
+    public async Task ParentTrash_Blocked_DoesNotSettleCredit()
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 95;
+        host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1, ChildProfileId = 5 });
+        host.Store.Items<StoryGenerationJob>().Add(new StoryGenerationJob { Id = 952, StoryId = storyId,
+            Operation = GenerationJobOperation.GenerateOutline, Status = GenerationJobStatus.Processing });
+        var usage = new CreditUsage { Id = 951, UserId = 1, LotId = 950, Amount = 1, StoryId = storyId,
+            Reason = CreditUsageReason.StoryRequest, TokenBudget = 100000 };
+        host.Store.Items<CreditUsage>().Add(usage);
+
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() =>
+            TrashWithQuota(host).MoveAsync(1, storyId, CancellationToken.None, confirm: true));
+
+        Assert.Equal(((DateTime?)null, (DateTime?)null), (usage.RefundedAt, usage.ConsumedAt));
+    }
+
+    private static ParentStoryTrashService TrashWithQuota(ApiHost host) => new(host.Store.Uow.Object,
+        StoryPlatform.Application.Features.AccessControl.Services.AccessPolicy.Default(host.Store.Uow.Object),
+        new Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object,
+        tokenQuota: new StoryPlatform.Application.Features.TokenQuota.Services.TokenQuotaService(host.Store.Uow.Object));
+
     [Fact]
     public async Task ParentTrash_WhenMoveIsRejected_DoesNotInterruptOrNotifyChildren()
     {

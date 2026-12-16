@@ -122,7 +122,8 @@ Tài liệu này cung cấp các bước thực thi API chuẩn từ đầu đ�
       },
       "activeOperation": null,
       "activeJobStatus": null,
-      "lastErrorCode": null
+      "lastErrorCode": null,
+      "lastErrorSource": null
     },
     "errors": null
   }
@@ -142,6 +143,7 @@ Nếu muốn tự sửa nội dung dàn ý theo ý muốn:
   }
   ```
 * *Lưu ý: Thao tác chỉnh sửa sẽ tự động tạo một phiên bản mới (`versionNo: 2`).*
+* **Sửa lại dàn ý đã duyệt:** dàn ý đã duyệt thường không sửa được nữa. Ngoại lệ: bước sinh nội dung gần nhất của dàn ý đó lỗi với `lastErrorSource: "user"` (phần dàn ý bạn tự sửa không phù hợp với trẻ), truyện chưa có nội dung và không còn job nào đang chạy. Khi đó gọi API này để tạo phiên bản mới chưa duyệt, rồi duyệt lại ở mục 2.5. Vẫn dùng lượt đang giữ. Gửi lại nội dung y nguyên trả `409` `OUTLINE_NOT_CHANGED`.
 
 #### 2.3. Yêu cầu AI tạo lại dàn ý (Regenerate - Tùy chọn)
 * **Endpoint:** `POST /api/v1/stories/{storyId}/outline/versions/{versionNo}/regenerate`
@@ -195,7 +197,7 @@ Mỗi truyện AI giữ **1 lượt** khi gửi yêu cầu ở Phase 1. Lượt 
 **Ngân sách token**
 
 * Khi giữ lượt, hệ thống chụp lại `AiTokenBudgetPerCredit` của Admin (mặc định `250000` token) vào lượt đó. Admin đổi cấu hình sau đó không ảnh hưởng lượt đã giữ.
-* Mọi lời gọi LLM dạng văn bản cho truyện đều tính vào ngân sách, kể cả lần gọi lỗi: sinh và sinh lại dàn ý, sinh nội dung, từ vựng, quiz, tương tác lúc nghe, và kiểm duyệt vùng xám. Sinh ảnh và giọng đọc không tính.
+* Mọi lời gọi LLM dạng văn bản cho truyện đều tính vào ngân sách, kể cả lần gọi lỗi: sinh và sinh lại dàn ý, sinh nội dung, từ vựng, quiz, tương tác lúc nghe, và kiểm duyệt vùng xám. Sinh ảnh và giọng đọc không tính. Khi một bước dàn ý hoặc nội dung lỗi không do người dùng, token của cả bước đó không tính vào ngân sách (vẫn tính vào chi phí).
 * Truyện viết tay (`Source = Manual`) và lượt giữ trước ngày áp dụng (`TokenBudget = null`, gọi là "lượt cũ") không có ngân sách và giữ cách xử lý cũ.
 
 **Khi nào trả, khi nào trừ lượt**
@@ -203,13 +205,24 @@ Mỗi truyện AI giữ **1 lượt** khi gửi yêu cầu ở Phase 1. Lượt 
 | Tình huống | Lượt có ngân sách | Lượt cũ |
 | :--- | :--- | :--- |
 | AI sinh xong nội dung đạt kiểm tra | Trừ | Trừ |
-| Job dàn ý hoặc nội dung lỗi (kỹ thuật, vùng xám) | **Giữ lượt** để thử lại cùng ngân sách | Trả |
-| Dàn ý ban đầu bị `MODERATION_HARD_BLOCK` | Chốt lượt ngay (xem quy tắc chốt) | Trả |
+| Job dàn ý hoặc nội dung lỗi, nguồn `system` hoặc `unknown` | **Giữ lượt** để thử lại miễn phí | Trả |
+| Job nội dung hoặc sinh lại dàn ý lỗi, nguồn `user` | **Giữ lượt**, token vẫn tính vào ngân sách | Trả |
+| Dàn ý ban đầu bị `MODERATION_HARD_BLOCK`, nguồn `user` | Trừ ngay; không cho thử lại, phải tạo yêu cầu mới | Trả |
 | Phụ huynh từ chối dàn ý | Chốt lượt | Trả |
-| Creator bỏ nháp chưa gửi vào thùng rác | Chốt lượt | Trả |
+| Creator hoặc phụ huynh đưa truyện vào thùng rác | Chốt lượt | Trả |
 | Lượt giữ quá lâu, hệ thống dọn | Chốt lượt | Trả |
 
-**Quy tắc chốt lượt:** nếu `token đã dùng × 100 < ngân sách × AiCreditRefundMaxUsedPercent` (mặc định 30%) thì trả lượt, ngược lại thì trừ. Ví dụ ngân sách 100000: dùng 29999 token thì trả, dùng 30000 token thì trừ.
+**Quy tắc chốt lượt** (từ 2026-12-15, thay ngưỡng 30% token): trả lượt khi AI chưa chạy bước dàn ý/nội dung nào, hoặc bước gần nhất lỗi mà không do người dùng. Còn lại thì trừ. Ví dụ: đã có dàn ý rồi từ chối thì trừ; dàn ý lỗi hệ thống rồi bỏ truyện thì trả.
+
+**Nguồn lỗi:** tiến độ dàn ý và nội dung trả `lastErrorSource` cạnh `lastErrorCode`: `system` (lỗi hệ thống, nhà cung cấp AI, hoặc AI tự viết ra nội dung bị chặn), `user` (phần người dùng nhập cũng bị chặn cùng loại), `unknown` (không xác định được, đối xử như `system`), `null` khi không có lỗi. Ở bước nội dung, `user` chỉ xảy ra khi dàn ý đã được sửa tay: hệ thống chỉ kiểm tra những phần khác với bản AI viết gần nhất; dàn ý do AI viết mà nội dung bị chặn thì là `unknown`. Lần gọi AI để xác định nguồn lỗi được ghi chi phí nhưng không tính vào ngân sách. Ở bước nội dung, khi AI đã sửa hết số lần mà bản cuối vẫn không an toàn, `lastErrorCode` là mã an toàn (`MODERATION_HARD_BLOCK`, `CONTENT_SAFETY_SCORE_NOT_MET` hoặc `CONTENT_SAFETY_BLOCKED`) và nguồn lỗi được xác định như trên; `CONTENT_QUALITY_NOT_MET` chỉ còn dùng khi bản cuối an toàn nhưng chưa đạt tiêu chí khác.
+
+**Tạm khoá thử lại:** 5 bước liên tiếp lỗi không do người dùng thì thử lại, sinh lại và duyệt dàn ý trả `409` `AI_RETRY_COOLDOWN` trong 60 phút kể từ lần lỗi cuối. Lượt vẫn được giữ.
+
+Truyện đã có nội dung không còn ngân sách token, nên thử lại học liệu và sửa độ dễ đọc bằng tay được tối đa 5 lần trong 60 phút mỗi truyện; lần thứ 6 cũng trả `409` `AI_RETRY_COOLDOWN`. Gửi lại cùng khoá không tính thêm.
+
+**Làm tiếp truyện đã bị trừ lượt** (đã đưa vào thùng rác hoặc để quá 7 ngày, chưa có nội dung): khi thử lại, sinh lại hoặc duyệt dàn ý, hệ thống kiểm tra tạm khoá và ngân sách cũ, rồi đưa lượt đã trừ về trạng thái đang giữ. Không trừ thêm lượt. Hết ngân sách thì dùng thêm 1 lượt như bình thường.
+
+**Trả lượt khi gói đã hết hạn:** nếu lượt được trả vì lỗi không do người dùng (bước AI gần nhất lỗi `system` hoặc `unknown`, kiểm tra đầu vào lỗi kỹ thuật hết lần thử, kiểm duyệt viên chặn) mà lô gốc đã hết hạn, hệ thống cấp 1 lượt mới (nguồn `RefundGrace`) dùng được thêm 7 ngày. Không gia hạn lần thứ hai và không áp dụng cho lượt của sự kiện. Các trường hợp trả khác cộng về lô gốc như cũ.
 
 **Xem ngân sách:** `GET /api/v1/stories/{storyId}/ai-budget`
 
@@ -220,13 +233,17 @@ Mỗi truyện AI giữ **1 lượt** khi gửi yêu cầu ở Phase 1. Lượt 
   "usedTokens": 62500,
   "usedPercent": 25,
   "exhausted": false,
-  "refundOnAbandon": true
+  "refundOnAbandon": false,
+  "refundUsableUntil": null,
+  "retryAvailableAt": null
 }
 ```
 
 * `usedPercent` làm tròn xuống, tối đa 100. `exhausted` là `true` khi `usedTokens >= budgetTokens`.
-* `refundOnAbandon` cho biết nếu bỏ truyện lúc này (từ chối dàn ý, xoá nháp) thì có được trả lượt không.
-* Truyện không có lượt có ngân sách đang giữ trả `hasBudget: false`, các số bằng 0.
+* `refundOnAbandon` cho biết nếu bỏ truyện lúc này (từ chối dàn ý, đưa vào thùng rác) thì có được trả lượt không, theo quy tắc chốt ở trên. Chỉ là `true` khi lượt trả về còn dùng được.
+* `refundUsableUntil` là hạn dùng (UTC) của lượt sau khi trả, `null` khi lượt không hết hạn hoặc không được trả.
+* `retryAvailableAt` là giờ UTC được thử lại khi đang bị tạm khoá, `null` khi không bị khoá. Có thể khác `null` cả khi `hasBudget: false` (thử lại học liệu quá 5 lần).
+* Truyện không có lượt có ngân sách đang dùng trả `hasBudget: false`, các số bằng 0. Truyện đã bị trừ lượt vì bỏ dở nhưng còn làm tiếp được thì vẫn trả ngân sách của lượt đó, với `refundOnAbandon: false`.
 
 **Dùng thêm 1 lượt:** `POST /api/v1/stories/{storyId}/ai-budget/top-up` (không có body)
 
@@ -238,15 +255,14 @@ Mỗi truyện AI giữ **1 lượt** khi gửi yêu cầu ở Phase 1. Lượt 
 
 **Quyền:** phụ huynh sở hữu hồ sơ trẻ của truyện, hoặc Creator tác giả. Phụ huynh khác nhận `403`, Creator khác nhận `404`, token của trẻ nhận `403`. Truyện Creator bị khoá hoặc đã vào thùng rác thì không dùng thêm lượt được.
 
-**Cấu hình Admin:** `GET/PUT /api/v1/Payment/admin/settings`, gồm bốn trường:
+**Cấu hình Admin:** `GET/PUT /api/v1/Payment/admin/settings`, gồm ba trường:
 
 * `aiTokenBudgetPerCredit` (10000–5000000): ngân sách token mỗi lượt.
-* `aiCreditRefundMaxUsedPercent` (0–100): ngưỡng phần trăm để được trả lượt.
 * `aiInputPricePerMillionTokensVnd` và `aiOutputPricePerMillionTokensVnd` (0–10000000, database lưu 2 chữ số thập phân): đơn giá VND cho 1 triệu token vào / ra, dùng để tính chi phí AI. Mặc định là `0`, nghĩa là chưa nhập giá. Seed dùng giá demo `7500` / `62500`, quy đổi từ giá gemini-2.5-flash $0.30 / $2.50 theo tỷ giá 25.000. Sai khoảng giá trả `400` "Đơn giá token AI phải từ 0 đến 10.000.000 đồng cho mỗi 1 triệu token."
 
-Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Mỗi lần gọi AI được ghi chi phí theo đơn giá lúc gọi: `chi phí = token vào × giá vào / 1.000.000 + token ra × giá ra / 1.000.000`, làm tròn 4 chữ số. Đổi giá sau đó không đổi chi phí đã ghi. Khi cả hai giá bằng 0, lần gọi được ghi là "chưa có giá" (`CostVnd = null`), không tính là 0 đồng.
+Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Trường cũ `aiCreditRefundMaxUsedPercent` đã bỏ; client còn gửi thì bị bỏ qua. Mỗi lần gọi AI được ghi chi phí theo đơn giá lúc gọi: `chi phí = token vào × giá vào / 1.000.000 + token ra × giá ra / 1.000.000`, làm tròn 4 chữ số. Đổi giá sau đó không đổi chi phí đã ghi. Khi cả hai giá bằng 0, lần gọi được ghi là "chưa có giá" (`CostVnd = null`), không tính là 0 đồng.
 
-**Thống kê chi phí AI (Admin):** `GET /api/v1/AdminStatistics/ai-cost?from=YYYY-MM-DD&to=YYYY-MM-DD`, quyền `BusinessReportView` (Administrator). Tham số giống các tab thống kê khác: `groupBy` (`day`/`week`/`month`), `compare`, và `scopes` (`Parent`, `Creator`, lặp lại được; bỏ trống là cả hai). Dùng tab này để chọn lại ngân sách và ngưỡng trả lượt:
+**Thống kê chi phí AI (Admin):** `GET /api/v1/AdminStatistics/ai-cost?from=YYYY-MM-DD&to=YYYY-MM-DD`, quyền `BusinessReportView` (Administrator). Tham số giống các tab thống kê khác: `groupBy` (`day`/`week`/`month`), `compare`, và `scopes` (`Parent`, `Creator`, lặp lại được; bỏ trống là cả hai). Dùng tab này để chọn lại ngân sách và xem lỗi đến từ đâu:
 
 * `summary`:
   * Token và chi phí: `totalTokens`, `failedTokenShare` (tỷ lệ token của lần gọi lỗi, HTTP ngoài 200–299), `totalCostVnd`, `uncostedTokenShare` (tỷ lệ token chưa có giá), `costToRevenueRate` (chi phí / doanh thu đã thanh toán trong kỳ, doanh thu không lọc theo phạm vi).
@@ -257,8 +273,9 @@ Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Mỗi lần g
   * `byOperationTokens` và `byOperationCost`: theo việc `outline`, `content`, `vocabulary`, `quiz`, `listening`, `grayZone`, `other`; chỉ trả nhóm khác 0.
   * `byOutcome`: `success`, `failed`.
   * `byScope`: chi phí theo `Parent`, `Creator`.
-  * `budgetUsage`: luôn đủ 5 dòng `lt10`, `10to30`, `30to50`, `50to100`, `exhausted`, đếm số lượt đã chốt trong kỳ theo phần trăm ngân sách đã dùng.
-* `currentBudget`: cấu hình hiện tại (`tokenBudgetPerCredit`, `refundMaxUsedPercent`, `inputPricePerMillionVnd`, `outputPricePerMillionVnd`), để so với số liệu thực tế.
+  * `budgetUsage`: luôn đủ 5 dòng `lt10`, `10to30`, `30to50`, `50to100`, `exhausted`, đếm số lượt đã chốt trong kỳ theo phần trăm ngân sách đã dùng (không tính token của bước lỗi không do người dùng).
+  * `failuresBySource`: luôn đủ 3 dòng `system`, `user`, `unknown`, đếm số bước dàn ý và nội dung lỗi trong kỳ.
+* `currentBudget`: cấu hình hiện tại (`tokenBudgetPerCredit`, `inputPricePerMillionVnd`, `outputPricePerMillionVnd`), để so với số liệu thực tế.
 
 Hai tập dữ liệu lọc theo kỳ khác nhau. Lần gọi AI lọc theo thời điểm ghi. Lượt lọc theo thời điểm chốt (bị trừ hoặc được trả); mỗi lượt ghi cách chốt: `Completed`, `ToppedUp`, `AbandonedCharged` hoặc `Refunded`. Lượt cũ không có ngân sách thì không tính vào các số về lượt.
 

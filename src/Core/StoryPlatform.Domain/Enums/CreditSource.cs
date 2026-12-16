@@ -18,5 +18,7 @@ public enum CreditSource
     /// <summary>Lượt tài trợ tạm thời trong phạm vi một Event (EV-12).</summary>
     EventGrant = 8,
     /// <summary>Permanent prize credits, usable outside the event that awarded them.</summary>
-    EventReward = 9
+    EventReward = 9,
+    /// <summary>Lượt trả lại vì lỗi không do người dùng khi lô gốc đã hết hạn; dùng được thêm 7 ngày, chỉ gia hạn một lần.</summary>
+    RefundGrace = 10
 }

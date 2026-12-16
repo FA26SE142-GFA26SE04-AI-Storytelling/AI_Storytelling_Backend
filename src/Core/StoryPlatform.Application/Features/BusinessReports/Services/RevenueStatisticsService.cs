@@ -91,7 +91,8 @@ public class RevenueStatisticsService : IRevenueStatisticsService
 
         // Lượt cấp và lượt dùng chỉ tính lượt AI; lượt gửi duyệt của Creator là đơn vị khác.
         var lotsGranted = await _unitOfWork.Repository<CreditLot>().FindAsync(
-            lot => lot.CreditType == CreditType.AI && lot.CreatedAt >= from && lot.CreatedAt < toExclusive,
+            // Lô RefundGrace là lượt trả lại của lô đã tính trước đó, không phải lượt cấp mới.
+            lot => lot.CreditType == CreditType.AI && lot.Source != CreditSource.RefundGrace && lot.CreatedAt >= from && lot.CreatedAt < toExclusive,
             cancellationToken: cancellationToken);
         var usages = await _unitOfWork.Repository<CreditUsage>().FindAsync(
             // Lượt AI đã trả lại (lỗi, bị chặn, từ chối dàn ý) không tính là đã dùng.

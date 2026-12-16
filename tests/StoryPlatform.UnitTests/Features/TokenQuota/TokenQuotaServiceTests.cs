@@ -1124,11 +1124,11 @@ public class TokenQuotaServiceTests
         return (lot, held);
     }
 
-    private TokenQuotaService BudgetSut(int budget = 250000, int percent = 30, Mock<IAuditLogWriter>? audit = null)
+    private TokenQuotaService BudgetSut(int budget = 250000, Mock<IAuditLogWriter>? audit = null)
     {
         _store.Seed(new PlanSettings
         {
-            Id = PlanSettings.SingletonId, AiTokenBudgetPerCredit = budget, AiCreditRefundMaxUsedPercent = percent
+            Id = PlanSettings.SingletonId, AiTokenBudgetPerCredit = budget
         });
         return new TokenQuotaService(_store, audit?.Object, planSettings: new PlanSettingsProvider(_store));
     }
@@ -1222,59 +1222,411 @@ public class TokenQuotaServiceTests
     }
 
     [Fact]
-    public async Task Settle_BelowThreshold_Refunds()
+    public async Task HoldForRetry_AfterFiveSystemFailures_Throws409CooldownAndKeepsHold()
     {
         var (lot, held) = HeldStory(budget: 100000);
-        SpendTokens(held, 29999);
+        SpendTokens(held, 100000); // Hết ngân sách cũng báo sự cố trước, không mời dùng thêm lượt.
+        for (var i = 0; i < 5; i++) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, completedAt: DateTime.UtcNow.AddMinutes(-5));
 
-        var result = await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(100));
 
-        Assert.Equal(new StoryCreditSettlement(1, 0), result);
-        Assert.NotNull(held.RefundedAt);
-        Assert.Null(held.ConsumedAt);
+        Assert.Equal("AI_RETRY_COOLDOWN", error.ErrorCode);
+        Assert.Equal(((DateTime?)null, (DateTime?)null, 2), (held.RefundedAt, held.ConsumedAt, lot.Remaining));
+    }
+
+    [Fact]
+    public async Task HoldForRetry_LegacyHold_NoCooldown()
+    {
+        var (_, held) = HeldStory();
+        held.TokenBudget = null;
+        for (var i = 0; i < 5; i++) SeedJob(GenerationJobStatus.Failed, completedAt: DateTime.UtcNow);
+
+        Assert.False(await _sut.HoldStoryCreditForRetryAsync(100));
+    }
+
+    [Theory]
+    [InlineData(4, 59, false)]
+    [InlineData(5, 59, true)]
+    [InlineData(6, 0, true)]
+    [InlineData(5, 60, false)]
+    public async Task RetryAvailableAt_FiveFailuresWithinSixtyMinutes(int failures, int minutesAgo, bool locked)
+    {
+        HeldStory();
+        var now = DateTime.UtcNow;
+        for (var i = 0; i < failures; i++)
+            SeedJob(GenerationJobStatus.Failed, i % 2 == 0 ? GenerationFailureSource.Unknown : null, completedAt: now.AddMinutes(-minutesAgo));
+
+        var available = await TokenQuotaService.RetryAvailableAtAsync(_store, 100, now, default);
+
+        Assert.Equal(locked ? now.AddMinutes(60 - minutesAgo) : null, available);
+    }
+
+    [Theory]
+    [InlineData(GenerationJobStatus.Failed, GenerationFailureSource.User, 3)]
+    [InlineData(GenerationJobStatus.Completed, null, 3)]
+    [InlineData(GenerationJobStatus.Completed, null, 0)]
+    public async Task RetryAvailableAt_UserFailureOrSuccessBreaksTheChain(GenerationJobStatus status, GenerationFailureSource? source, int failuresAfter)
+    {
+        HeldStory();
+        var now = DateTime.UtcNow;
+        for (var i = 0; i < 5; i++) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, completedAt: now);
+        SeedJob(status, source, completedAt: now);
+        for (var i = 0; i < failuresAfter; i++) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, completedAt: now);
+
+        Assert.Null(await TokenQuotaService.RetryAvailableAtAsync(_store, 100, now, default));
+    }
+
+    [Fact]
+    public async Task GetBudget_SystemFailuresDoNotExhaust_AndReportCooldown()
+    {
+        var (_, held) = HeldStory(budget: 250000);
+        SpendTokens(held, 300000);
+        _store.Items<StoryAiTokenUsage>().Single().ExcludedFromBudget = true;
+        var last = DateTime.UtcNow.AddMinutes(-10);
+        for (var i = 0; i < 5; i++) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, completedAt: last);
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+
+        Assert.Equal((0L, false, true, last.AddMinutes(60)),
+            (budget.UsedTokens, budget.Exhausted, budget.RefundOnAbandon, budget.RetryAvailableAt));
+    }
+
+    [Fact]
+    public async Task GetUsedTokens_IgnoresExcludedRows()
+    {
+        var (_, held) = HeldStory();
+        SpendTokens(held, 300000);
+        _store.Items<StoryAiTokenUsage>().Single().ExcludedFromBudget = true;
+        SpendTokens(held, 1000);
+
+        Assert.Equal(1000, await TokenQuotaService.GetUsedTokensAsync(_store, held.Id, default));
+    }
+
+    // ---------- Làm tiếp truyện sau khi lượt đã bị trừ vì bỏ dở (mục 13.2) ----------
+
+    /// <summary>Truyện 100 đã có dàn ý, bị bỏ nên lượt bị trừ.</summary>
+    private async Task<(CreditLot Lot, CreditUsage Charged)> AbandonedStoryAsync(int budget = 100000)
+    {
+        var (lot, held) = HeldStory(budget);
+        SeedJob(GenerationJobStatus.Completed);
+        await SettleAsync(held);
+        Assert.Equal(CreditSettlement.AbandonedCharged, held.Settlement);
+        return (lot, held);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_AbandonedCharged_ReopensSameCreditWithoutChargingAgain()
+    {
+        var audit = new Mock<IAuditLogWriter>();
+        var sut = new TokenQuotaService(_store, audit.Object);
+        var (lot, charged) = await AbandonedStoryAsync();
+        SpendTokens(charged, 40000);
+
+        Assert.False(await sut.HoldStoryCreditForRetryAsync(100));
+
+        Assert.Equal(((DateTime?)null, (CreditSettlement?)null, (DateTime?)null), (charged.ConsumedAt, charged.Settlement, charged.RefundedAt));
+        Assert.Single(_store.Items<CreditUsage>());
+        Assert.Equal(2, lot.Remaining);
+        Assert.Equal(40000, (await sut.GetStoryAiBudgetAsync(100)).UsedTokens);
+        audit.Verify(a => a.LogAsync(It.IsAny<int?>(), "StoryCreditHoldReopened", nameof(CreditUsage), charged.Id,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+
+        // Bước sau lỗi hệ thống thì lượt lại được trả như lượt đang giữ bình thường.
+        SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, GenerationJobOperation.GenerateContent);
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(charged));
         Assert.Equal(3, lot.Remaining);
     }
 
     [Fact]
-    public async Task Settle_AtThreshold_Consumes()
+    public async Task HoldForRetry_AbandonedChargedExhausted_Throws409ThenTopUpHoldsNewCredit()
+    {
+        var sut = BudgetSut(budget: 200000);
+        var (lot, charged) = await AbandonedStoryAsync();
+        SpendTokens(charged, 100000);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => sut.HoldStoryCreditForRetryAsync(100));
+        Assert.Equal("AI_TOKEN_BUDGET_EXHAUSTED", error.ErrorCode);
+        Assert.Equal(CreditSettlement.AbandonedCharged, charged.Settlement);
+        var budget = await sut.GetStoryAiBudgetAsync(100);
+        Assert.Equal((true, true, false), (budget.HasBudget, budget.Exhausted, budget.RefundOnAbandon));
+
+        await sut.TopUpStoryAiBudgetAsync(100);
+
+        Assert.Equal(CreditSettlement.AbandonedCharged, charged.Settlement);
+        Assert.Equal(200000, HeldUsage(100).TokenBudget);
+        Assert.Equal(1, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_AbandonedChargedInCooldown_Throws409AndStaysCharged()
+    {
+        var (_, charged) = await AbandonedStoryAsync();
+        for (var i = 0; i < 5; i++) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, completedAt: DateTime.UtcNow);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(100));
+
+        Assert.Equal("AI_RETRY_COOLDOWN", error.ErrorCode);
+        Assert.NotNull(charged.ConsumedAt);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_NewerCompletedCredit_DoesNotReopenOldCharge()
+    {
+        var (_, charged) = await AbandonedStoryAsync();
+        _store.Seed(new CreditUsage
+        {
+            Id = 900, UserId = OwnerId, StoryId = 100, LotId = charged.LotId, Amount = 1, Reason = CreditUsageReason.StoryRequest,
+            TokenBudget = 100000, ConsumedAt = DateTime.UtcNow, Settlement = CreditSettlement.Completed
+        });
+
+        Assert.False(await _sut.HoldStoryCreditForRetryAsync(100));
+
+        Assert.Equal(CreditSettlement.AbandonedCharged, charged.Settlement);
+        Assert.False((await _sut.GetStoryAiBudgetAsync(100)).HasBudget);
+    }
+
+    [Fact]
+    public async Task TopUp_StoryThatCannotContinue_IsNotApplicable()
+    {
+        var (_, charged) = await AbandonedStoryAsync();
+        SpendTokens(charged, 100000);
+        _store.Items<Story>().Single().Status = StoryStatus.Rejected;
+        Assert.Equal("AI_TOKEN_BUDGET_NOT_APPLICABLE",
+            (await Assert.ThrowsAsync<ConflictException>(() => _sut.TopUpStoryAiBudgetAsync(100))).ErrorCode);
+
+        // Dàn ý đầu bị chặn vì yêu cầu của người dùng: không thử lại được nên cũng không cho dùng thêm lượt.
+        _store.Items<Story>().Single().Status = StoryStatus.Draft;
+        SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.User).ErrorCode = "MODERATION_HARD_BLOCK";
+        Assert.Equal("AI_TOKEN_BUDGET_NOT_APPLICABLE",
+            (await Assert.ThrowsAsync<ConflictException>(() => _sut.TopUpStoryAiBudgetAsync(100))).ErrorCode);
+    }
+
+    [Fact]
+    public async Task Sweep_JustReopenedHold_IsNotSettledAgain()
+    {
+        var (_, charged) = await AbandonedStoryAsync();
+        charged.CreatedAt = DateTime.UtcNow.AddDays(-20);
+        await _sut.HoldStoryCreditForRetryAsync(100);
+        var story = _store.Items<Story>().Single();
+        (story.CreatedAt, story.UpdatedAt) = (DateTime.UtcNow.AddDays(-20), null);
+
+        Assert.Equal(0, await _sut.ReleaseStaleHoldsAsync(DateTime.UtcNow, MaxHoldAge));
+        Assert.Null(charged.ConsumedAt);
+        Assert.Equal(1, await _sut.ReleaseStaleHoldsAsync(Later, MaxHoldAge));
+    }
+
+    // ---------- Thử lại học liệu bằng tay: tối đa 5 lần trong 60 phút ----------
+
+    private void SeedArtifactRetries(int count, int minutesAgo, string kind = "learning-retry")
+    {
+        for (var i = 0; i < count; i++)
+            _store.Seed(new StoryAuthoringOperation { StoryId = 100, Kind = kind, OperationId = Guid.NewGuid().ToString("N"), CreatedAt = DateTime.UtcNow.AddMinutes(-minutesAgo) });
+    }
+
+    [Theory]
+    [InlineData(4, 0, false)]
+    [InlineData(4, 1, true)]
+    [InlineData(5, 0, true)]
+    public async Task ArtifactRetry_FiveWithinAnHour_Locks(int learning, int repairs, bool locked)
+    {
+        SeedStory();
+        SeedArtifactRetries(learning, 10);
+        SeedArtifactRetries(repairs, 10, "content-repair");
+        SeedArtifactRetries(9, 10, "manual-edit");
+        SeedArtifactRetries(9, 61);
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+
+        Assert.False(budget.HasBudget);
+        Assert.Equal(locked, budget.RetryAvailableAt is not null);
+        if (!locked)
+        {
+            await TokenQuotaService.EnsureArtifactRetryAllowedAsync(_store, 100, DateTime.UtcNow, default);
+            return;
+        }
+        Assert.Equal(50, (budget.RetryAvailableAt!.Value - DateTime.UtcNow).TotalMinutes, 0.1);
+        Assert.Equal("AI_RETRY_COOLDOWN", (await Assert.ThrowsAsync<ConflictException>(() =>
+            TokenQuotaService.EnsureArtifactRetryAllowedAsync(_store, 100, DateTime.UtcNow, default))).ErrorCode);
+    }
+
+    // ---------- Trả lượt khi gói đã hết hạn (mục 13.3) ----------
+
+    private CreditLot? GraceLot() => _store.Items<CreditLot>().SingleOrDefault(lot => lot.Source == CreditSource.RefundGrace);
+
+    [Fact]
+    public async Task Settle_SystemFailureOnExpiredLot_GrantsSevenDayCreditWithoutRevivingLeftovers()
+    {
+        var (lot, held) = HeldStory();
+        SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.Unknown);
+        lot.ExpiresAt = DateTime.UtcNow.AddDays(-1);
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
+
+        var grace = GraceLot()!;
+        Assert.Equal((OwnerId, CreditType.AI, 1, 1, (int?)null), (grace.UserId, grace.CreditType, grace.Total, grace.Remaining, grace.PaymentId));
+        Assert.Equal(7, (grace.ExpiresAt!.Value - DateTime.UtcNow).TotalDays, 0.01);
+        Assert.Equal(2, lot.Remaining);
+        Assert.Equal(CreditSettlement.Refunded, held.Settlement);
+        Assert.True(budget.RefundOnAbandon);
+        Assert.Equal(7, (budget.RefundUsableUntil!.Value - DateTime.UtcNow).TotalDays, 0.01);
+        Assert.Equal(DateTimeKind.Utc, budget.RefundUsableUntil.Value.Kind);
+
+        // Phụ huynh thấy và dùng được đúng 1 lượt; lượt thừa của gói cũ không sống lại.
+        var quota = await _sut.GetQuotaForUserAsync(OwnerId);
+        Assert.Equal((1, 1), (quota.TotalRemaining, quota.OtherCredits));
+        await _sut.IncrementUsageAsync(ChildId, SeedStory(101));
+        Assert.Equal(0, grace.Remaining);
+    }
+
+    [Theory]
+    [InlineData(CreditSource.Cycle, false)] // AI chưa chạy bước nào
+    [InlineData(CreditSource.RefundGrace, true)] // đã gia hạn một lần
+    [InlineData(CreditSource.EventGrant, true)] // lượt chỉ dùng trong sự kiện
+    public async Task Settle_ExpiredLotNotEligible_ReturnsToOriginalLotAndDoesNotPromiseRefund(CreditSource source, bool systemFailure)
+    {
+        var (lot, held) = HeldStory();
+        if (systemFailure) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System);
+        lot.Source = source;
+        lot.ExpiresAt = DateTime.UtcNow.AddMinutes(-1);
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+        await SettleAsync(held);
+
+        Assert.Single(_store.Items<CreditLot>());
+        Assert.Equal((3, false, (DateTime?)null), (lot.Remaining, budget.RefundOnAbandon, budget.RefundUsableUntil));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetBudget_LotStillValid_ReportsItsExpiry(bool expires)
+    {
+        var (lot, held) = HeldStory();
+        SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System);
+        if (!expires) lot.ExpiresAt = null;
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+        await SettleAsync(held);
+
+        Assert.True(budget.RefundOnAbandon);
+        Assert.Equal(lot.ExpiresAt, budget.RefundUsableUntil);
+        Assert.Null(GraceLot());
+        Assert.Equal(3, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task GetBudget_ChargedOnAbandon_HasNoRefundDate()
+    {
+        HeldStory();
+        SeedJob(GenerationJobStatus.Completed);
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+
+        Assert.Equal((false, (DateTime?)null), (budget.RefundOnAbandon, budget.RefundUsableUntil));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Release_ExpiredLot_ExtendsOnlyWhenAsked(bool extend)
+    {
+        var (lot, _) = HeldStory();
+        lot.ExpiresAt = DateTime.UtcNow.AddDays(-1);
+
+        await TokenQuotaService.ReleaseStoryCreditAsync(_store, 100, default, extendExpired: extend);
+
+        Assert.Equal((extend, extend ? 2 : 3), (GraceLot() is not null, lot.Remaining));
+    }
+
+    /// <summary>Job dàn ý/nội dung của truyện 100; job sau có Id lớn hơn.</summary>
+    private StoryGenerationJob SeedJob(GenerationJobStatus status, GenerationFailureSource? source = null,
+        GenerationJobOperation operation = GenerationJobOperation.GenerateOutline, DateTime? completedAt = null)
+    {
+        var job = new StoryGenerationJob
+        {
+            Id = 1000 + _store.Items<StoryGenerationJob>().Count, StoryId = 100, Operation = operation, Status = status,
+            FailureSource = source, CompletedAt = completedAt ?? DateTime.UtcNow.AddHours(-2)
+        };
+        _store.Seed(job);
+        return job;
+    }
+
+    private Task<StoryCreditSettlement> SettleAsync(CreditUsage held) =>
+        TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, default);
+
+    [Fact]
+    public async Task Settle_NoJob_Refunds()
     {
         var (lot, held) = HeldStory(budget: 100000);
-        SpendTokens(held, 30000);
 
-        var result = await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
+        Assert.NotNull(held.RefundedAt);
+        Assert.Null(held.ConsumedAt);
+        Assert.Equal(CreditSettlement.Refunded, held.Settlement);
+        Assert.Equal(3, lot.Remaining);
+    }
 
-        Assert.Equal(new StoryCreditSettlement(0, 1), result);
+    [Theory]
+    [InlineData(GenerationFailureSource.System)]
+    [InlineData(GenerationFailureSource.Unknown)]
+    [InlineData(null)]
+    public async Task Settle_LatestFailedNotByUser_Refunds(GenerationFailureSource? source)
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 99999);
+        SeedJob(GenerationJobStatus.Completed);
+        SeedJob(GenerationJobStatus.Failed, source, GenerationJobOperation.GenerateContent);
+
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
+        Assert.Equal(3, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Settle_LatestFailedByUser_Charges()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.User);
+
+        Assert.Equal(new StoryCreditSettlement(0, 1), await SettleAsync(held));
+        Assert.Equal(CreditSettlement.AbandonedCharged, held.Settlement);
+        Assert.Equal(2, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Settle_LatestCompleted_ChargesEvenWithOneToken()
+    {
+        var (lot, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 1);
+        SeedJob(GenerationJobStatus.Completed);
+
+        Assert.Equal(new StoryCreditSettlement(0, 1), await SettleAsync(held));
         Assert.NotNull(held.ConsumedAt);
         Assert.Null(held.RefundedAt);
         Assert.Equal(2, lot.Remaining);
     }
 
     [Fact]
+    public async Task Settle_IgnoresCancelledAndMediaJobs()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SeedJob(GenerationJobStatus.Completed);
+        SeedJob(GenerationJobStatus.Cancelled, operation: GenerationJobOperation.RegenerateOutline);
+        SeedJob(GenerationJobStatus.Failed, operation: GenerationJobOperation.GenerateQuiz);
+
+        Assert.Equal(new StoryCreditSettlement(0, 1), await SettleAsync(held));
+    }
+
+    [Fact]
     public async Task Settle_Legacy_Refunds()
     {
         var (lot, held) = HeldStory();
+        SeedJob(GenerationJobStatus.Completed);
         held.TokenBudget = null;
         SpendTokens(held, 999999);
 
-        Assert.Equal(new StoryCreditSettlement(1, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default));
+        Assert.Equal(new StoryCreditSettlement(1, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, default));
         Assert.Equal(3, lot.Remaining);
-    }
-
-    [Fact]
-    public async Task Settle_PercentZero_Consumes()
-    {
-        var (_, held) = HeldStory(budget: 100000);
-
-        Assert.Equal(new StoryCreditSettlement(0, 1), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 0, default));
-    }
-
-    [Fact]
-    public async Task Settle_PercentHundred_RefundsUntilExhausted()
-    {
-        var (_, held) = HeldStory(budget: 100000);
-        SpendTokens(held, 99999);
-
-        Assert.Equal(new StoryCreditSettlement(1, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 100, default));
     }
 
     [Fact]
@@ -1283,26 +1635,14 @@ public class TokenQuotaServiceTests
         var (_, held) = HeldStory();
         held.ConsumedAt = DateTime.UtcNow;
 
-        Assert.Equal(new StoryCreditSettlement(0, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default));
+        Assert.Equal(new StoryCreditSettlement(0, 0), await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, default));
     }
 
     [Fact]
-    public async Task RefundMaxUsedPercent_ReadsProviderOrDefault()
-    {
-        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, AiCreditRefundMaxUsedPercent = 45 });
-        var services = new ServiceCollection()
-            .AddSingleton<StoryPlatform.Application.Features.PlanBenefits.Interfaces.IPlanSettingsProvider>(new PlanSettingsProvider(_store))
-            .BuildServiceProvider();
-
-        Assert.Equal(45, await TokenQuotaService.RefundMaxUsedPercentAsync(services, default));
-        Assert.Equal(30, await TokenQuotaService.RefundMaxUsedPercentAsync(null, default));
-    }
-
-    [Fact]
-    public async Task Sweep_AbandonedHoldOverThreshold_IsConsumedWithoutReleaseNotification()
+    public async Task Sweep_AbandonedAfterCompletedStep_IsConsumedWithoutReleaseNotification()
     {
         var (lot, held) = HeldStory(budget: 100000);
-        SpendTokens(held, 30000);
+        SeedJob(GenerationJobStatus.Completed);
         var (sut, audit, notifications) = SweepSut();
 
         Assert.Equal(1, await sut.ReleaseStaleHoldsAsync(Later, MaxHoldAge));
@@ -1339,28 +1679,6 @@ public class TokenQuotaServiceTests
 
         Assert.Equal(CreditSettlement.ToppedUp, held.Settlement);
         Assert.Null(HeldUsage(held.StoryId!.Value).Settlement);
-    }
-
-    [Fact]
-    public async Task Settle_OverThreshold_SetsAbandonedCharged()
-    {
-        var (_, held) = HeldStory(budget: 100000);
-        SpendTokens(held, 30000);
-
-        await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
-
-        Assert.Equal(CreditSettlement.AbandonedCharged, held.Settlement);
-    }
-
-    [Fact]
-    public async Task Settle_BelowThreshold_SetsRefunded()
-    {
-        var (_, held) = HeldStory(budget: 100000);
-        SpendTokens(held, 29999);
-
-        await TokenQuotaService.SettleStoryCreditAsync(_store, held.StoryId!.Value, 30, default);
-
-        Assert.Equal(CreditSettlement.Refunded, held.Settlement);
     }
 
     [Fact]
@@ -1483,13 +1801,14 @@ public class TokenQuotaServiceTests
     {
         var (_, held) = HeldStory(budget: 100000);
         SpendTokens(held, 25000, 4000);
-        var sut = BudgetSut(percent: 30);
+        var sut = BudgetSut();
 
         var below = await sut.GetStoryAiBudgetAsync(held.StoryId!.Value);
         Assert.Equal((true, 100000, 29000L, 29, false, true),
             (below.HasBudget, below.BudgetTokens, below.UsedTokens, below.UsedPercent, below.Exhausted, below.RefundOnAbandon));
 
         SpendTokens(held, 200000);
+        SeedJob(GenerationJobStatus.Completed);
         var over = await sut.GetStoryAiBudgetAsync(held.StoryId!.Value);
         Assert.Equal((229000L, 100, true, false), (over.UsedTokens, over.UsedPercent, over.Exhausted, over.RefundOnAbandon));
     }

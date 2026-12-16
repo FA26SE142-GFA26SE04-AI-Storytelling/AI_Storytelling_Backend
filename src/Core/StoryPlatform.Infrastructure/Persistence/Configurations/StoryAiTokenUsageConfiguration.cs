@@ -20,6 +20,9 @@ public class StoryAiTokenUsageConfiguration : IEntityTypeConfiguration<StoryAiTo
         builder.Property(x => x.CostVnd)
             .HasPrecision(18, 4);
 
+        builder.Property(x => x.ExcludedFromBudget)
+            .HasDefaultValue(false);
+
         // Sổ token chỉ phục vụ ngân sách và thống kê: không được chặn việc xoá hẳn truyện, job hay lượt.
         builder.HasOne(x => x.Story)
             .WithMany()

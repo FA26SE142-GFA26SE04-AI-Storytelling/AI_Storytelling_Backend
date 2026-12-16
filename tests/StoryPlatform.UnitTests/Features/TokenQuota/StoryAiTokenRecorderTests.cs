@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -36,6 +37,21 @@ public sealed class StoryAiTokenRecorderTests
         var row = Assert.Single(_recorderStore.Items<StoryAiTokenUsage>());
         Assert.Equal((5, (int?)50, (int?)2, "api/ai/outline", 200, 1200, 300),
             (row.StoryId, row.GenerationJobId, row.CreditUsageId, row.Endpoint, row.HttpStatus, row.InputTokens, row.OutputTokens));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExcludedContext_StoresCostButFlagsRowAsOutsideBudget(bool excluded)
+    {
+        _recorderStore.Seed(new CreditUsage { Id = 2, StoryId = 5, Reason = CreditUsageReason.StoryRequest, TokenBudget = 250000 });
+        var recorder = Recorder(new PlanSettings { AiInputPricePerMillionTokensVnd = 7500m, AiOutputPricePerMillionTokensVnd = 62500m });
+
+        using (AiUsageContext.Begin(5, 50, excluded))
+            await recorder.RecordAsync(5, 50, "api/ai/moderation", 200, 2100, 850);
+
+        var row = Assert.Single(_recorderStore.Items<StoryAiTokenUsage>());
+        Assert.Equal((excluded, (int?)2, 68.8750m), (row.ExcludedFromBudget, row.CreditUsageId, row.CostVnd));
     }
 
     [Fact]

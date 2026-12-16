@@ -658,7 +658,9 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             if (request.Status == GenerationInputStatus.InputBlocked
                 || (request.Status == GenerationInputStatus.InputCheckFailed && !request.CanRetry))
             {
-                await TokenQuotaService.ReleaseStoryCreditAsync(_unitOfWork, request.StoryId, cancellationToken);
+                await TokenQuotaService.ReleaseStoryCreditAsync(_unitOfWork, request.StoryId, cancellationToken,
+                    extendExpired: request.Status == GenerationInputStatus.InputCheckFailed &&
+                        request.ReasonCode is not ("AUTHORIZATION_OR_CHILD_CHANGED" or "INPUT_CONTEXT_CHANGED"));
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);

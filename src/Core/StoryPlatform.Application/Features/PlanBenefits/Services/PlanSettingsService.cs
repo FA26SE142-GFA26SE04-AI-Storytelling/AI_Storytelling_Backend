@@ -65,7 +65,6 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.ImageRegenerationLimit = request.ImageRegenerationLimit;
         settings.AudioRegenerationLimit = request.AudioRegenerationLimit;
         settings.AiTokenBudgetPerCredit = request.AiTokenBudgetPerCredit ?? settings.AiTokenBudgetPerCredit;
-        settings.AiCreditRefundMaxUsedPercent = request.AiCreditRefundMaxUsedPercent ?? settings.AiCreditRefundMaxUsedPercent;
         settings.AiInputPricePerMillionTokensVnd = request.AiInputPricePerMillionTokensVnd ?? settings.AiInputPricePerMillionTokensVnd;
         settings.AiOutputPricePerMillionTokensVnd = request.AiOutputPricePerMillionTokensVnd ?? settings.AiOutputPricePerMillionTokensVnd;
         settings.UpdatedAt = DateTime.UtcNow;
@@ -212,11 +211,6 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
                 $"Ngân sách token mỗi lượt tạo truyện AI phải từ {MinAiTokenBudgetPerCredit:N0} đến {MaxAiTokenBudgetPerCredit:N0}.");
         }
 
-        if (request.AiCreditRefundMaxUsedPercent is < 0 or > 100)
-        {
-            throw new BadRequestException("Tỷ lệ token tối đa để được trả lượt phải từ 0 đến 100%.");
-        }
-
         if (request.AiInputPricePerMillionTokensVnd is < 0 or > MaxAiTokenPricePerMillionVnd ||
             request.AiOutputPricePerMillionTokensVnd is < 0 or > MaxAiTokenPricePerMillionVnd)
         {
@@ -257,7 +251,6 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         ImageRegenerationLimit = settings.ImageRegenerationLimit,
         AudioRegenerationLimit = settings.AudioRegenerationLimit,
         AiTokenBudgetPerCredit = settings.AiTokenBudgetPerCredit,
-        AiCreditRefundMaxUsedPercent = settings.AiCreditRefundMaxUsedPercent,
         AiInputPricePerMillionTokensVnd = settings.AiInputPricePerMillionTokensVnd,
         AiOutputPricePerMillionTokensVnd = settings.AiOutputPricePerMillionTokensVnd,
         UpdatedAt = settings.UpdatedAt

@@ -200,11 +200,13 @@ public sealed class Wave3StoryTrashTests
     }
 
     [Theory]
-    [InlineData(29999, true)]
-    [InlineData(30000, false)]
-    public async Task TrashUnsentDraft_SettlesBudgetedCreditByUsedTokens(int usedTokens, bool refunded)
+    [InlineData(null, null, true)]
+    [InlineData(GenerationJobStatus.Failed, GenerationFailureSource.System, true)]
+    [InlineData(GenerationJobStatus.Failed, GenerationFailureSource.User, false)]
+    [InlineData(GenerationJobStatus.Completed, null, false)]
+    public async Task TrashUnsentDraft_SettlesBudgetedCreditByLatestAiStep(GenerationJobStatus? status, GenerationFailureSource? source, bool refunded)
     {
-        // Ngân sách token mỗi lượt: bỏ nháp chưa gửi chỉ được trả lượt khi đã dùng dưới 30% ngân sách.
+        // Bỏ nháp chưa gửi chỉ được trả lượt khi AI chưa tạo gì hoặc bước AI gần nhất lỗi không do người dùng.
         var h = new TrashTestHarness();
         h.SeedStory(100, source: StorySource.Ai, status: StoryStatus.Draft, aiMode: AiActivityMode.FullCreation);
         var lot = new CreditLot { Id = 1, UserId = CreatorId, Total = 5, Remaining = 2, Source = CreditSource.CreatorPack };
@@ -213,7 +215,10 @@ public sealed class Wave3StoryTrashTests
         h.Uow.Add(lot);
         h.Uow.Add(usage);
         h.Uow.Add(new StoryAiTokenUsage { Id = 1, StoryId = 100, CreditUsageId = 1, Endpoint = "api/ai/outline",
-            HttpStatus = 200, InputTokens = usedTokens });
+            HttpStatus = 200, InputTokens = 5000 });
+        if (status is { } jobStatus)
+            h.Uow.Add(new StoryGenerationJob { Id = 1, StoryId = 100, Operation = GenerationJobOperation.GenerateOutline,
+                Status = jobStatus, FailureSource = source });
 
         await h.TrashService.MoveToTrashAsync(CreatorId, 100);
 

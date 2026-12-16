@@ -108,6 +108,8 @@ public class CreatorsStatsTabTests
 
     private void SeedAiCredits()
     {
+        // Lượt trả lại khi gói hết hạn không phải lượt cấp mới.
+        _store.Seed(new CreditLot { Source = CreditSource.RefundGrace, Total = 1, CreatedAt = From, CreditType = CreditType.AI });
         var lot = _store.Seed(new CreditLot
         {
             Source = CreditSource.Trial, Total = 5, CreatedAt = From, CreditType = CreditType.AI

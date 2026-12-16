@@ -587,6 +587,26 @@ public sealed partial class AIStoryInputServiceTests
         Assert.Equal("input_blocked", result.InputStatus);
     }
 
+    // Gói hết hạn trong lúc kiểm tra: lỗi kỹ thuật thì lượt được dùng thêm 7 ngày, yêu cầu bị chặn thì không (mục 13.3).
+    [Theory]
+    [InlineData(InputGuardrailDecision.Error, true)]
+    [InlineData(InputGuardrailDecision.Block, false)]
+    public async Task Final_input_check_failure_on_expired_lot_extends_only_technical_errors(InputGuardrailDecision decision, bool extended)
+    {
+        var unitOfWork = CreateEligibleUnitOfWork();
+        var lot = unitOfWork.Items<CreditLot>().Single();
+        var guardrail = new ScriptedGuardrail(_ =>
+        {
+            lot.ExpiresAt = DateTime.UtcNow.AddMinutes(-1);
+            return new InputGuardrailResult(decision, "CODE", "Lỗi", false, "v1");
+        });
+
+        await new AIStoryInputService(unitOfWork, guardrail, CreateTokenQuotaService(unitOfWork)).SubmitAsync(1, ValidRequest());
+
+        Assert.Equal(extended, unitOfWork.Items<CreditLot>().Any(item => item.Source == CreditSource.RefundGrace));
+        Assert.Equal(extended ? EligibleCredits - 1 : EligibleCredits, lot.Remaining);
+    }
+
     [Fact]
     public async Task Same_idempotency_key_and_payload_returns_existing_request()
     {

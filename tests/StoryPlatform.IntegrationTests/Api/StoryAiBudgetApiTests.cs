@@ -97,10 +97,36 @@ public sealed class StoryAiBudgetApiTests(ApiFactory factory) : IClassFixture<Ap
     public async Task Get_CreatorAuthor_ReturnsBudget()
     {
         var seeded = await CreatorStoryAsync(usedTokens: 4000);
+        await AddJobsAsync(seeded, 1, GenerationJobStatus.Completed);
 
         var data = await DataAsync(await factory.ClientFor(seeded.Owner).GetAsync(Url(seeded.Story.Id)));
 
         Assert.Equal((40, false), (data.GetProperty("usedPercent").GetInt32(), data.GetProperty("refundOnAbandon").GetBoolean()));
+    }
+
+    private Task AddJobsAsync(Seeded seeded, int count, GenerationJobStatus status) => factory.WithDbAsync(async db =>
+    {
+        for (var i = 0; i < count; i++)
+            db.Add(new StoryGenerationJob
+            {
+                StoryId = seeded.Story.Id, RequestedByUserId = seeded.Owner.Id, Operation = GenerationJobOperation.GenerateOutline,
+                Status = status, StartedAt = DateTime.UtcNow, CompletedAt = DateTime.UtcNow,
+                FailureSource = status == GenerationJobStatus.Failed ? GenerationFailureSource.System : null
+            });
+        await db.SaveChangesAsync();
+    });
+
+    [Fact]
+    public async Task Get_AfterFiveSystemFailures_ReturnsRetryTimeAndRefund()
+    {
+        var seeded = await ParentStoryAsync(usedTokens: 0);
+        await AddJobsAsync(seeded, 5, GenerationJobStatus.Failed);
+
+        var data = await DataAsync(await factory.ClientFor(seeded.Owner).GetAsync(Url(seeded.Story.Id)));
+
+        Assert.True(data.GetProperty("refundOnAbandon").GetBoolean());
+        var minutes = (data.GetProperty("retryAvailableAt").GetDateTime().ToUniversalTime() - DateTime.UtcNow).TotalMinutes;
+        Assert.InRange(minutes, 55, 60.1);
     }
 
     [Fact]

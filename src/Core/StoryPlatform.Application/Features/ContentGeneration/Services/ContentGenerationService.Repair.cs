@@ -4,6 +4,7 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Safety;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
 using StoryPlatform.Application.Features.ContentGeneration.Quality;
+using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Contracts.AI.Models;
 using StoryPlatform.Contracts.AI.Requests;
 using StoryPlatform.Contracts.AI.Responses;
@@ -56,6 +57,7 @@ public sealed partial class ContentGenerationService
                      (x.Status == GenerationJobStatus.Pending || x.Status == GenerationJobStatus.Processing), ct))
                 throw new ConflictException("GENERATION_JOB_ACTIVE");
             if (!version.OutlineApprovedAt.HasValue) throw new ConflictException("APPROVED_OUTLINE_REQUIRED");
+            await TokenQuotaService.EnsureArtifactRetryAllowedAsync(_unitOfWork, storyId, DateTime.UtcNow, ct);
             await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.FullCreation, ct);
             await _unitOfWork.Repository<StoryGenerationJob>().AddAsync(new()
             {

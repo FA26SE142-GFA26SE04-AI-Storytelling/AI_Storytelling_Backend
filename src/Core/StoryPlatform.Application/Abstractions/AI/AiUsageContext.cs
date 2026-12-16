@@ -7,18 +7,23 @@ namespace StoryPlatform.Application.Abstractions.AI;
 public static class AiUsageContext
 {
     private static readonly AsyncLocal<(int StoryId, int? GenerationJobId)?> CurrentValue = new();
+    private static readonly AsyncLocal<bool> ExcludedValue = new();
 
     public static (int StoryId, int? GenerationJobId)? Current => CurrentValue.Value;
 
+    /// <summary>Token trong ngữ cảnh này vẫn được ghi chi phí nhưng không trừ vào ngân sách của người dùng.</summary>
+    public static bool ExcludedFromBudget => ExcludedValue.Value;
+
     /// <summary>Mở ngữ cảnh. Dispose khôi phục ngữ cảnh trước đó, nên gọi lồng nhau vẫn đúng.</summary>
-    public static IDisposable Begin(int storyId, int? generationJobId)
+    public static IDisposable Begin(int storyId, int? generationJobId, bool excludedFromBudget = false)
     {
-        var previous = CurrentValue.Value;
+        var scope = new Scope(CurrentValue.Value, ExcludedValue.Value);
         CurrentValue.Value = (storyId, generationJobId);
-        return new Scope(previous);
+        ExcludedValue.Value = excludedFromBudget;
+        return scope;
     }
 
-    private sealed class Scope((int StoryId, int? GenerationJobId)? previous) : IDisposable
+    private sealed class Scope((int StoryId, int? GenerationJobId)? previous, bool previousExcluded) : IDisposable
     {
         private bool _disposed;
 
@@ -27,6 +32,7 @@ public static class AiUsageContext
             if (_disposed) return;
             _disposed = true;
             CurrentValue.Value = previous;
+            ExcludedValue.Value = previousExcluded;
         }
     }
 }

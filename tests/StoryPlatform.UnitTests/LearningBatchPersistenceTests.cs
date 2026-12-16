@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using System.Reflection;
 using Moq;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.ContentGeneration.Interfaces;
 using StoryPlatform.Infrastructure.Persistence.Repositories;
@@ -64,6 +65,20 @@ public sealed class LearningBatchPersistenceTests
         Assert.Null(jobs.Single(x => x.Id == 2).ErrorCode);
         Assert.Equal(legacyStatus, jobs.Single(x => x.Id == 3).Status);
         Assert.Equal("DISCUSSION_GENERATION_FAILED", jobs.Single(x => x.Id == 3).ErrorCode);
+
+        // Giới hạn 5 lần thử lại học liệu trong 60 phút: lần 2 đến 5 được, lần 6 bị khoá, gửi lại khoá cũ không tính.
+        async Task<bool> RetryAgain(string key)
+        {
+            db.ChangeTracker.Clear();
+            await db.StoryGenerationJobs.Where(x => x.Id == 2).ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, GenerationJobStatus.Failed));
+            await db.StoryGenerationJobs.Where(x => x.Id == 3).ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, GenerationJobStatus.Failed));
+            return await (Task<bool>)retry.Invoke(service, [1, 1, key, CancellationToken.None])!;
+        }
+        for (var attempt = 2; attempt <= 5; attempt++) Assert.True(await RetryAgain($"retry-learning-{attempt}"));
+        var error = await Assert.ThrowsAsync<ConflictException>(() => RetryAgain("retry-learning-6"));
+        Assert.Equal("AI_RETRY_COOLDOWN", error.ErrorCode);
+        Assert.True(await RetryAgain("retry-learning-5"));
+        Assert.Equal(5, await db.Set<StoryAuthoringOperation>().CountAsync());
     }
 
     [Fact]

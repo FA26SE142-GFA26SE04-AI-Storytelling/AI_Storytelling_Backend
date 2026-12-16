@@ -276,7 +276,7 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             // Moderator chặn: truyện không đi tiếp, trả lượt AI đang giữ. Truyện đã được trừ lượt (chặn bản sinh lại)
             // không bị ảnh hưởng.
             if (!clear)
-                await TokenQuotaService.ReleaseStoryCreditAsync(uow, story.Id, ct);
+                await TokenQuotaService.ReleaseStoryCreditAsync(uow, story.Id, ct, extendExpired: story.Source == StorySource.Ai);
             uow.Repository<ModerationItem>().Update(item); uow.Repository<StoryVersion>().Update(version);
             await audit.LogAsync(userId, "GrayZone" + request.Decision, nameof(ModerationItem), id, null,
                 new { versionId = version.Id, reason = request.Reason.Trim() }, ct);

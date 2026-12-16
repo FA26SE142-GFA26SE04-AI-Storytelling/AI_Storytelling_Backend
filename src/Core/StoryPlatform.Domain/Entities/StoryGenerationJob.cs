@@ -42,6 +42,10 @@ public class StoryGenerationJob : BaseEntity
     public GuardrailResult? GuardrailResult { get; set; }
     public string? FallbackMessage { get; set; }
     public string? ErrorCode { get; set; }
+    /// <summary>Lỗi do ai, chỉ có ở job dàn ý/nội dung thất bại; null (job cũ) thì coi như lỗi hệ thống.</summary>
+    public GenerationFailureSource? FailureSource { get; set; }
+    /// <summary>Mã loại vi phạm khi nội dung bị chặn, cách nhau bằng dấu phẩy. Không lưu nội dung bị chặn.</summary>
+    public string? FailureCategories { get; set; }
     public string? GenerationMetadataJson { get; set; }
     public DateTime StartedAt { get; set; }
     public DateTime? CompletedAt { get; set; }

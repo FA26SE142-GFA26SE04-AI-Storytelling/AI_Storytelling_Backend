@@ -1,5 +1,7 @@
 # Ngân sách token cho mỗi lượt tạo truyện AI
 
+> **Cập nhật 2026-12-15:** quyết định Q3 (trả lượt khi dùng dưới 30% ngân sách) đã được thay bằng quy tắc theo nguồn lỗi. Xem `2026-12-15-credit-settlement-by-failure-source-design.md`.
+
 Ngày: 2026-12-13. Trạng thái: chờ duyệt. Các quyết định nghiệp vụ ở mục 3 đã được người dùng chốt trong cuộc trao đổi ngày 2026-12-13.
 
 ## 1. Lý do

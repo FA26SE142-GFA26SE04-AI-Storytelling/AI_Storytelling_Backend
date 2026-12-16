@@ -223,6 +223,7 @@ public static class DependencyInjection
         services.AddScoped<ISubscriptionService, SubscriptionService>();
         services.AddScoped<IPaymentReconciliationService, PaymentReconciliationService>();
         services.AddSingleton<IInputGuardrail, RuleBasedInputGuardrail>();
+        services.AddScoped<StoryPlatform.Application.Features.GenerationFailures.IBlockedContentAttributor, StoryPlatform.Application.Features.GenerationFailures.BlockedContentAttributor>();
         services.AddScoped<OutlineService>();
         services.AddScoped<IOutlineService>(provider => provider.GetRequiredService<OutlineService>());
         services.AddScoped<IOutlineJobProcessor>(provider => provider.GetRequiredService<OutlineService>());

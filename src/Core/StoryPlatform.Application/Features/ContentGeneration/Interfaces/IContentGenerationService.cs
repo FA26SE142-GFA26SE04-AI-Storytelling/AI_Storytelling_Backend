@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Application.Features.ContentGeneration.DTOs;
 
 namespace StoryPlatform.Application.Features.ContentGeneration.Interfaces;
@@ -20,6 +21,11 @@ public interface IContentGenerationJobProcessor
 public interface IContentGenerationJobFailureFinalizer
 {
     Task MarkFailedAsync(int jobId, string expectedConcurrencyToken, string errorCode, CancellationToken cancellationToken = default);
+
+    /// <summary>Đánh dấu thất bại kèm nguồn lỗi đã xác định (xem <see cref="IBlockedContentAttributor"/>).</summary>
+    Task MarkFailedAsync(
+        int jobId, string expectedConcurrencyToken, GenerationFailure failure, CancellationToken cancellationToken = default) =>
+        MarkFailedAsync(jobId, expectedConcurrencyToken, failure.ErrorCode, cancellationToken);
 }
 
 public interface IContentGenerationJobLease

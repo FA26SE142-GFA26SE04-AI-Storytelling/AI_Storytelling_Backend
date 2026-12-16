@@ -179,6 +179,93 @@ public sealed class OutlineServiceTests
         Assert.Null(versions[1].Content);
     }
 
+    // ---------- Mở lại dàn ý đã duyệt khi phần người dùng sửa làm nội dung bị chặn (mục 13.1) ----------
+
+    private static EditOutlineRequestDto OutlineEdit(string opening = "Mở đầu mới") => new()
+    {
+        Title = "Tiêu đề mới", Opening = opening, Development = "Phát triển mới", Ending = "Kết thúc mới"
+    };
+
+    /// <summary>Dàn ý người dùng sửa (phiên bản 2) đã duyệt, job nội dung của nó đã kết thúc theo tham số.</summary>
+    private static async Task<(FakeUnitOfWork Store, OutlineService Service)> ApprovedEditAsync(
+        GenerationJobStatus status = GenerationJobStatus.Failed, GenerationFailureSource? source = GenerationFailureSource.User)
+    {
+        var unitOfWork = Seed();
+        var service = Service(unitOfWork);
+        await service.ProcessNextAsync();
+        await service.EditAsync(1, 1, 1, OutlineEdit());
+        await service.ApproveAsync(1, 1, 2, new ApproveOutlineRequestDto { ApprovalKey = "approve-0001" });
+        var job = unitOfWork.Items<StoryGenerationJob>().Single(item => item.Operation == GenerationJobOperation.GenerateContent);
+        job.Status = status;
+        job.FailureSource = source;
+        job.ErrorCode = status == GenerationJobStatus.Failed ? "MODERATION_HARD_BLOCK" : null;
+        return (unitOfWork, service);
+    }
+
+    [Fact]
+    public async Task Edit_ApprovedOutlineBlockedByUserEdit_ReopensAndCanBeApprovedAgain()
+    {
+        var (store, service) = await ApprovedEditAsync();
+
+        var reopened = await service.EditAsync(1, 1, 2, OutlineEdit("Mở đầu đã sửa"));
+
+        Assert.Equal((3, "HumanEdited", (DateTime?)null), (reopened.VersionNo, reopened.EditType, reopened.OutlineApprovedAt));
+        Assert.Equal(3, Assert.Single(store.Items<StoryVersion>(), item => item.IsCurrent).VersionNo);
+
+        var progress = await service.ApproveAsync(1, 1, 3, new ApproveOutlineRequestDto { ApprovalKey = "approve-0002" });
+
+        Assert.NotNull(progress.CurrentVersion!.OutlineApprovedAt);
+        Assert.Equal(2, store.Items<StoryGenerationJob>().Count(item => item.Operation == GenerationJobOperation.GenerateContent));
+    }
+
+    [Fact]
+    public async Task Edit_ReopenWithoutAnyChange_Throws409()
+    {
+        var (store, service) = await ApprovedEditAsync();
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.EditAsync(1, 1, 2, OutlineEdit(" Mở đầu mới ")));
+
+        Assert.Equal("OUTLINE_NOT_CHANGED", error.ErrorCode);
+        Assert.Equal(2, store.Items<StoryVersion>().Count);
+    }
+
+    [Theory]
+    [InlineData(GenerationJobStatus.Failed, GenerationFailureSource.System)]
+    [InlineData(GenerationJobStatus.Failed, GenerationFailureSource.Unknown)]
+    [InlineData(GenerationJobStatus.Failed, null)]
+    [InlineData(GenerationJobStatus.Processing, null)]
+    [InlineData(GenerationJobStatus.WaitingForModeration, null)]
+    public async Task Edit_ApprovedOutlineNotBlockedByUser_StaysLocked(GenerationJobStatus status, GenerationFailureSource? source)
+    {
+        var (store, service) = await ApprovedEditAsync(status, source);
+
+        await Assert.ThrowsAsync<ConflictException>(() => service.EditAsync(1, 1, 2, OutlineEdit("Mở đầu đã sửa")));
+
+        Assert.Equal(2, store.Items<StoryVersion>().Count);
+    }
+
+    [Fact]
+    public async Task Edit_RetryAlreadyRunningAfterUserFailure_StaysLocked()
+    {
+        var (store, service) = await ApprovedEditAsync();
+        store.Seed(new StoryGenerationJob
+        {
+            Id = 900, StoryId = 1, Operation = GenerationJobOperation.GenerateContent, Status = GenerationJobStatus.Pending,
+            BaseStoryVersionId = store.Items<StoryVersion>().Single(item => item.IsCurrent).Id
+        });
+
+        await Assert.ThrowsAsync<ConflictException>(() => service.EditAsync(1, 1, 2, OutlineEdit("Mở đầu đã sửa")));
+    }
+
+    [Fact]
+    public async Task Edit_OutlineThatAlreadyHasContent_StaysLocked()
+    {
+        var (store, service) = await ApprovedEditAsync();
+        store.Items<StoryVersion>().Single(item => item.IsCurrent).Content = "{}";
+
+        await Assert.ThrowsAsync<ConflictException>(() => service.EditAsync(1, 1, 2, OutlineEdit("Mở đầu đã sửa")));
+    }
+
     [Fact]
     public async Task Approval_without_supervision_relationship_throws_forbidden()
     {

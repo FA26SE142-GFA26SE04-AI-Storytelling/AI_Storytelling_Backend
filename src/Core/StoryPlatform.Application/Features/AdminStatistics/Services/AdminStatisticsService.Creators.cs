@@ -27,7 +27,8 @@ public partial class AdminStatisticsService
         var creators = Filter(current.Overview);
         var (lots, used, _, lotSources) = await LoadAiCreditsAsync(
             previous?.From ?? window.From, window.ToExclusive, [], cancellationToken);
-        var grantedByDay = CreditTotalsByDay(lots, lot => lot.CreatedAt, lot => lot.Total);
+        // Lô RefundGrace là lượt trả lại của lô đã tính trước đó, không phải lượt cấp mới.
+        var grantedByDay = CreditTotalsByDay(lots.Where(lot => lot.Source != CreditSource.RefundGrace), lot => lot.CreatedAt, lot => lot.Total);
         var usedByDay = CreditTotalsByDay(used, usage => usage.CreatedAt, usage => usage.Amount);
         var currentSummary = Summarize(creators, current.Overview.CreatorFundVnd, window);
         var activityByDay = ActivityByDay(current, creators);

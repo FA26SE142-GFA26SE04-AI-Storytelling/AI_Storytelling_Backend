@@ -6,6 +6,7 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Contracts.AI.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.TokenQuota.Services;
 
 namespace StoryPlatform.Application.Features.ContentGeneration.Services;
 
@@ -37,6 +38,7 @@ public sealed partial class ContentGenerationService
                 x.Operation != GenerationJobOperation.GrayZoneCheck &&
                 (x.Status == GenerationJobStatus.Processing || x.Status == GenerationJobStatus.Pending), ct))
                 throw new ConflictException("LEARNING_JOB_ACTIVE");
+            await TokenQuotaService.EnsureArtifactRetryAllowedAsync(_unitOfWork, storyId, DateTime.UtcNow, ct);
             var failed = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.StoryVersionId == version.Id &&
                 (x.Operation == GenerationJobOperation.GenerateVocabulary || x.Operation == GenerationJobOperation.GenerateQuiz ||
                  x.Operation == GenerationJobOperation.GenerateListeningInteraction) &&

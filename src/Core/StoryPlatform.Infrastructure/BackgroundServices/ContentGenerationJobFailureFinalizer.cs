@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.AiActivity.Services;
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Application.Features.ContentGeneration.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Application.Features.TokenQuota.Services;
@@ -26,8 +27,12 @@ public sealed class ContentGenerationJobFailureFinalizer : IContentGenerationJob
             .ExecuteUpdateAsync(setters => setters.SetProperty(x => x.LeaseExpiresAt, now.Add(lease)), ct) == 1;
     }
 
+    public Task MarkFailedAsync(
+        int jobId, string expectedConcurrencyToken, string errorCode, CancellationToken cancellationToken = default) =>
+        MarkFailedAsync(jobId, expectedConcurrencyToken, GenerationFailure.FromCode(errorCode), cancellationToken);
+
     public async Task MarkFailedAsync(
-        int jobId, string expectedConcurrencyToken, string errorCode, CancellationToken cancellationToken = default)
+        int jobId, string expectedConcurrencyToken, GenerationFailure failure, CancellationToken cancellationToken = default)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
         var unitOfWork = scope.ServiceProvider.GetService<IUnitOfWork>();
@@ -40,7 +45,9 @@ public sealed class ContentGenerationJobFailureFinalizer : IContentGenerationJob
             if (job is null) return;
             job.Status = GenerationJobStatus.Failed;
             job.Stage = JobStage.ContentFailed;
-            job.ErrorCode = errorCode;
+            job.ErrorCode = failure.ErrorCode;
+            job.FailureSource = failure.Source;
+            job.FailureCategories = failure.StoredCategories();
             job.FallbackMessage = "Không thể hoàn tất gói nội dung. Hệ thống đã giữ lại các phần hoàn thành trước đó.";
             job.CompletedAt = DateTime.UtcNow;
             job.LeaseExpiresAt = null;
@@ -78,16 +85,21 @@ public sealed class ContentGenerationJobFailureFinalizer : IContentGenerationJob
             unitOfWork.Repository<StoryGenerationJob>().Update(job); // Preserve the observed concurrency token.
             job.Status = GenerationJobStatus.Failed;
             job.Stage = JobStage.ContentFailed;
-            job.ErrorCode = errorCode;
+            job.ErrorCode = failure.ErrorCode;
+            job.FailureSource = failure.Source;
+            job.FailureCategories = failure.StoredCategories();
             job.FallbackMessage = "Không thể hoàn tất gói nội dung. Hệ thống đã giữ lại các phần hoàn thành trước đó.";
             job.CompletedAt = DateTime.UtcNow;
             job.LeaseExpiresAt = null;
             job.ConcurrencyToken = Guid.NewGuid().ToString("N");
             unitOfWork.Repository<StoryGenerationJob>().Update(job);
             await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (failure.Source != GenerationFailureSource.User)
+                await TokenQuotaService.ExcludeJobTokensFromBudgetAsync(unitOfWork, job.Id, cancellationToken);
             // Lượt có ngân sách token được giữ cho các lần thử lại; lượt cũ vẫn trả như trước.
             if (!await TokenQuotaService.HasBudgetedHoldAsync(unitOfWork, job.StoryId, cancellationToken))
-                await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
+                await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken,
+                        extendExpired: failure.Source != GenerationFailureSource.User);
             await aiActivity.ReconcileStoryAiActivityAsync(storyInfo.AuthorUserId, jobInfo.StoryId, cancellationToken, failedJobId: job.Id);
             await unitOfWork.CommitTransactionAsync(cancellationToken);
         }

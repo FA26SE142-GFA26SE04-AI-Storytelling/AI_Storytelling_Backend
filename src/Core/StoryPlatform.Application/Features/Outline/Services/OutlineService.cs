@@ -7,6 +7,7 @@ using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AiActivity.Services;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Application.Features.Outline.DTOs;
 using StoryPlatform.Application.Features.Outline.Guardrails;
 using StoryPlatform.Application.Features.Outline.Interfaces;
@@ -35,6 +36,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
     private readonly ITokenQuotaService? _tokenQuota;
 
     private readonly IPlanSettingsProvider? _planSettings;
+    private readonly IBlockedContentAttributor? _attributor;
 
     public OutlineService(
         IUnitOfWork unitOfWork,
@@ -42,8 +44,9 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         IOutlineReviewGuardrail guardrail,
         IOutlineJobFailureFinalizer failureFinalizer, IGrayZoneEvaluator? moderation = null,
         ITokenQuotaService? tokenQuota = null, IPlanSettingsProvider? planSettings = null,
-        IAccountAiActivityService? aiActivity = null)
+        IAccountAiActivityService? aiActivity = null, IBlockedContentAttributor? attributor = null)
     {
+        _attributor = attributor;
         _tokenQuota = tokenQuota;
         _planSettings = planSettings;
         _unitOfWork = unitOfWork;
@@ -93,7 +96,16 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             EnsureReviewState(story);
             var current = await LoadCurrentVersionAsync(storyId, versionNo, cancellationToken);
-            EnsureOutlineNotApproved(current);
+            if (await CanReopenApprovedOutlineAsync(storyId, current, cancellationToken))
+            {
+                if (IsSameOutline(current, input))
+                    throw new ConflictException(
+                        "Dàn ý chưa có thay đổi nào. Hãy sửa phần chưa phù hợp rồi lưu lại.", "OUTLINE_NOT_CHANGED");
+            }
+            else
+            {
+                EnsureOutlineNotApproved(current);
+            }
             await EnsureNoActiveOutlineJobAsync(storyId, cancellationToken);
             var context = await LoadAcceptedContextAsync(storyId, cancellationToken);
             var safety = _guardrail.Validate(
@@ -243,9 +255,21 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         return await GetCurrentAsync(userId, storyId, cancellationToken);
     }
 
+    private async Task<bool> WasPreviousOutlineBlockedAsync(StoryGenerationJob job, CancellationToken cancellationToken)
+    {
+        var previous = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(
+                item => item.StoryId == job.StoryId && item.Id < job.Id &&
+                        (item.Operation == GenerationJobOperation.GenerateOutline ||
+                         item.Operation == GenerationJobOperation.RegenerateOutline),
+                cancellationToken: cancellationToken))
+            .OrderByDescending(item => item.Id)
+            .FirstOrDefault();
+        return previous?.Status == GenerationJobStatus.Failed && GenerationFailureClassifier.NeedsAttribution(previous.ErrorCode);
+    }
+
     /// <summary>
-    /// Job dàn ý gần nhất bị chặn vì không phù hợp với trẻ: thử lại hay sinh lại với yêu cầu cũ sẽ lại bị chặn và tốn token,
-    /// nên buộc người dùng sửa yêu cầu.
+    /// Job dàn ý gần nhất bị chặn vì chính yêu cầu của người dùng không phù hợp với trẻ: thử lại với yêu cầu cũ sẽ lại bị chặn và
+    /// tốn token, nên buộc sửa yêu cầu. AI tự viết lệch thì được thử lại.
     /// </summary>
     private async Task EnsureLatestOutlineNotHardBlockedAsync(int storyId, CancellationToken cancellationToken)
     {
@@ -256,7 +280,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                 cancellationToken: cancellationToken))
             .OrderByDescending(item => item.Id)
             .FirstOrDefault();
-        if (latest is { Status: GenerationJobStatus.Failed, ErrorCode: "MODERATION_HARD_BLOCK" })
+        if (latest is { Status: GenerationJobStatus.Failed, ErrorCode: "MODERATION_HARD_BLOCK", FailureSource: GenerationFailureSource.User })
         {
             throw new ConflictException(
                 "Nội dung dàn ý bị chặn vì không phù hợp với trẻ. Hãy sửa yêu cầu (chủ đề, nhân vật, bối cảnh) và tạo yêu cầu mới.",
@@ -369,11 +393,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                          item.Operation == GenerationJobOperation.RegenerateOutline),
                 cancellationToken: cancellationToken);
             story.Status = StoryStatus.Rejected;
-            // Từ chối dàn ý xảy ra trước khi AI sinh nội dung: trả lượt đang giữ (Luồng 2, 2d). Lượt có ngân sách token
-            // chỉ được trả khi đã dùng ít token; dùng nhiều thì bị trừ.
-            var refundMaxUsedPercent = (_planSettings is null ? new PlanSettings() : await _planSettings.GetAsync(cancellationToken))
-                .AiCreditRefundMaxUsedPercent;
-            await TokenQuotaService.SettleStoryCreditAsync(_unitOfWork, storyId, refundMaxUsedPercent, cancellationToken);
+            // AI đã tạo được dàn ý nên từ chối thì bị trừ lượt; chỉ trả khi lần sinh lại gần nhất lỗi do hệ thống.
+            await TokenQuotaService.SettleStoryCreditAsync(_unitOfWork, storyId, cancellationToken);
             if (job is not null)
             {
                 job.Stage = JobStage.OutlineRejected;
@@ -436,11 +457,17 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             Console.Error.WriteLine($"[OutlineJob {job.Id} Error] {exception}");
-            await _failureFinalizer.MarkFailedAsync(
-                job.Id,
-                claimedToken,
-                PublicErrorCode(exception),
-                CancellationToken.None);
+            var errorCode = PublicErrorCode(exception);
+            if (_attributor is not null && GenerationFailureClassifier.NeedsAttribution(errorCode))
+            {
+                var failure = await _attributor.AttributeAsync(
+                    job, errorCode, GenerationFailure.CategoriesOf(exception), cancellationToken);
+                await _failureFinalizer.MarkFailedAsync(job.Id, claimedToken, failure, CancellationToken.None);
+            }
+            else
+            {
+                await _failureFinalizer.MarkFailedAsync(job.Id, claimedToken, errorCode, CancellationToken.None);
+            }
         }
 
         return true;
@@ -495,6 +522,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             VocabularyLevel = context.VocabularyLevel,
             Language = context.Language,
             Source = "ai",
+            // Lần trước bị chặn vì an toàn: yêu cầu AI viết thận trọng ngay từ lần gọi đầu.
+            StrongSafetyGuidance = await WasPreviousOutlineBlockedAsync(job, cancellationToken),
             Interests = context.Interests,
             ComprehensionGoal = context.ComprehensionGoal,
             StoryParameters = new StoryParametersDto
@@ -537,8 +566,10 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                     PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes).ToArray())
                 { ReadingLevel = context.ReadingLevel }, cancellationToken);
                 if (assessment.Zone == ModerationZone.Safe) break;
-                if (assessment.Zone == ModerationZone.HardBlock) throw new InvalidOperationException("MODERATION_HARD_BLOCK");
-                if (safetyAttempt == 1) throw new InvalidOperationException("OUTLINE_GRAY_ZONE_UNRESOLVED");
+                if (assessment.Zone == ModerationZone.HardBlock)
+                    throw GenerationFailure.WithCategories(new InvalidOperationException("MODERATION_HARD_BLOCK"), assessment.Findings.Select(x => x.Category));
+                if (safetyAttempt == 1)
+                    throw GenerationFailure.WithCategories(new InvalidOperationException("OUTLINE_GRAY_ZONE_UNRESOLVED"), assessment.Findings.Select(x => x.Category));
                 var saferRequest = aiRequest with
                 {
                     RequestId = $"outline-job-{job.Id}-safety-retry",
@@ -751,6 +782,28 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             throw new ConflictException("Outline đã duyệt và bàn giao; không thể chỉnh sửa trong Phase 2.");
     }
 
+    /// <summary>
+    /// Dàn ý đã duyệt được mở lại để sửa khi nội dung viết từ chính nó bị chặn vì phần người dùng đã sửa; thử lại y nguyên sẽ
+    /// lại bị chặn. Lỗi khác thì không mở lại vì thử lại là đủ.
+    /// </summary>
+    private async Task<bool> CanReopenApprovedOutlineAsync(int storyId, StoryVersion version, CancellationToken cancellationToken)
+    {
+        if (!version.OutlineApprovedAt.HasValue || version.Content is not null) return false;
+        var jobs = await JobsAsync(storyId, cancellationToken);
+        if (jobs.Any(job => job.Status is GenerationJobStatus.Pending or GenerationJobStatus.Processing or
+                GenerationJobStatus.WaitingForModeration)) return false;
+        return jobs.Where(job => job.Operation == GenerationJobOperation.GenerateContent && job.BaseStoryVersionId == version.Id)
+            .OrderByDescending(job => job.Id).FirstOrDefault() is
+            { Status: GenerationJobStatus.Failed, FailureSource: GenerationFailureSource.User };
+    }
+
+    private static bool IsSameOutline(StoryVersion version, EditOutlineRequestDto input)
+    {
+        static bool Same(string? saved, string? sent) => string.Equals(saved?.Trim(), sent?.Trim(), StringComparison.Ordinal);
+        return Same(version.Title, input.Title) && Same(version.OutlineOpening, input.Opening) &&
+               Same(version.OutlineDevelopment, input.Development) && Same(version.OutlineEnding, input.Ending);
+    }
+
     private static void EnsureReviewState(Story story)
     {
         if (story.Source != StorySource.Ai || story.Status != StoryStatus.OutlineReview)
@@ -818,6 +871,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             ActiveOperation = active is null ? null : ToSnake(active.Operation.ToString()),
             ActiveJobStatus = active is null ? null : ToSnake(active.Status.ToString()),
             LastErrorCode = lastErrorCode,
+            LastErrorSource = GenerationFailure.ApiSource(lastErrorCode, latest?.FailureSource),
             Regeneration = regeneration is null ? null : RegenerationCounterDto.From(regeneration)
         };
     }
@@ -846,7 +900,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
 
     private static void RotateToken(StoryGenerationJob job) => job.ConcurrencyToken = Guid.NewGuid().ToString("N");
 
-    private static IReadOnlyList<string> PolicyTerms(
+    internal static IReadOnlyList<string> PolicyTerms(
         IReadOnlyList<string>? terms,
         IReadOnlyList<string> fallbackCodes) => terms is { Count: > 0 } ? terms : fallbackCodes;
 

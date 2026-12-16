@@ -27,4 +27,7 @@ public class StoryAiTokenUsage : BaseEntity
     /// Chi phí (VND) của lần gọi, tính theo đơn giá trong <see cref="PlanSettings"/> lúc ghi. null khi chưa có giá.
     /// </summary>
     public decimal? CostVnd { get; set; }
+
+    /// <summary>Token của job lỗi không do người dùng: không tính vào ngân sách của lượt, vẫn tính vào thống kê chi phí.</summary>
+    public bool ExcludedFromBudget { get; set; }
 }

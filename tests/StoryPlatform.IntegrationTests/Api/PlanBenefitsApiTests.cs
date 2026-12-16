@@ -221,32 +221,30 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
         var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
         var settings = await AdminApi.GetDataAsync(admin, "/api/v1/Payment/admin/settings");
         Assert.Equal(250000, settings.GetProperty("aiTokenBudgetPerCredit").GetInt32());
-        Assert.Equal(30, settings.GetProperty("aiCreditRefundMaxUsedPercent").GetInt32());
+        Assert.False(settings.TryGetProperty("aiCreditRefundMaxUsedPercent", out _));
         var body = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(settings.GetRawText())!;
         try
         {
             body["aiTokenBudgetPerCredit"] = 300000;
-            body["aiCreditRefundMaxUsedPercent"] = 25;
+            // Client cũ còn gửi ngưỡng trả lượt đã bỏ, kể cả giá trị trước đây không hợp lệ: bỏ qua, vẫn lưu được.
+            body["aiCreditRefundMaxUsedPercent"] = 101;
             var update = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
             Assert.Equal(HttpStatusCode.OK, update.StatusCode);
             var updated = (await update.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data");
-            Assert.Equal((300000, 25), (updated.GetProperty("aiTokenBudgetPerCredit").GetInt32(),
-                updated.GetProperty("aiCreditRefundMaxUsedPercent").GetInt32()));
+            Assert.Equal(300000, updated.GetProperty("aiTokenBudgetPerCredit").GetInt32());
+            Assert.False(updated.TryGetProperty("aiCreditRefundMaxUsedPercent", out _));
 
-            // Client cũ không gửi hai trường mới: giữ giá trị đang lưu.
+            // Client cũ không gửi trường mới: giữ giá trị đang lưu.
             var legacy = new Dictionary<string, object?>(body);
             legacy.Remove("aiTokenBudgetPerCredit");
-            legacy.Remove("aiCreditRefundMaxUsedPercent");
             var legacyUpdate = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", legacy);
             Assert.Equal(HttpStatusCode.OK, legacyUpdate.StatusCode);
             var kept = (await legacyUpdate.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>()).GetProperty("data");
-            Assert.Equal((300000, 25), (kept.GetProperty("aiTokenBudgetPerCredit").GetInt32(),
-                kept.GetProperty("aiCreditRefundMaxUsedPercent").GetInt32()));
+            Assert.Equal(300000, kept.GetProperty("aiTokenBudgetPerCredit").GetInt32());
 
             foreach (var (field, value) in new (string, int)[]
                      {
-                         ("aiTokenBudgetPerCredit", 9999), ("aiTokenBudgetPerCredit", 5000001),
-                         ("aiCreditRefundMaxUsedPercent", -1), ("aiCreditRefundMaxUsedPercent", 101)
+                         ("aiTokenBudgetPerCredit", 9999), ("aiTokenBudgetPerCredit", 5000001)
                      })
             {
                 var invalid = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings",
@@ -256,8 +254,7 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
 
             foreach (var (field, value) in new (string, int)[]
                      {
-                         ("aiTokenBudgetPerCredit", 10000), ("aiTokenBudgetPerCredit", 5000000),
-                         ("aiCreditRefundMaxUsedPercent", 0), ("aiCreditRefundMaxUsedPercent", 100)
+                         ("aiTokenBudgetPerCredit", 10000), ("aiTokenBudgetPerCredit", 5000000)
                      })
             {
                 var edge = await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings",
@@ -268,7 +265,7 @@ public sealed class PlanBenefitsApiTests(ApiFactory factory) : IClassFixture<Api
         finally
         {
             body["aiTokenBudgetPerCredit"] = 250000;
-            body["aiCreditRefundMaxUsedPercent"] = 30;
+            body.Remove("aiCreditRefundMaxUsedPercent");
             await admin.PutAsJsonAsync("/api/v1/Payment/admin/settings", body);
         }
     }

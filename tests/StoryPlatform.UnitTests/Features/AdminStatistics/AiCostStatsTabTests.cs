@@ -173,6 +173,43 @@ public class AiCostStatsTabTests
     }
 
     [Fact]
+    public async Task BudgetUsage_IgnoresExcludedTokens_ButTotalsKeepThem()
+    {
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 260000, 0, status: 502, cost: 26m, creditUsageId: usage.Id);
+        _store.Items<StoryAiTokenUsage>().Single().ExcludedFromBudget = true;
+        Row(1, 10000, 0, cost: 1m, creditUsageId: usage.Id);
+
+        var result = await GetStats();
+
+        Assert.Equal(1m, result.BudgetUsage.Single(row => row.Key == "lt10").Value);
+        Assert.Equal(0m, result.Summary["budgetExhausted"].Value);
+        Assert.Equal((270000m, 270000m, 27m), (result.Summary["totalTokens"].Value,
+            result.Summary["medianTokensPerStory"].Value, result.Summary["totalCostVnd"].Value));
+    }
+
+    [Fact]
+    public async Task FailuresBySource_CountsWritingJobsInWindow()
+    {
+        AddStory(1);
+        AddStory(2, StoryScope.Creator);
+        FailedJob(1, GenerationFailureSource.System);
+        FailedJob(2, GenerationFailureSource.System, GenerationJobOperation.GenerateContent);
+        FailedJob(1, GenerationFailureSource.User, GenerationJobOperation.RegenerateOutline);
+        FailedJob(1, null);
+        FailedJob(1, GenerationFailureSource.System, at: Day.AddDays(-1));
+        FailedJob(1, GenerationFailureSource.System, at: Day.AddDays(1));
+        FailedJob(1, GenerationFailureSource.System, GenerationJobOperation.GenerateQuiz);
+        FailedJob(1, GenerationFailureSource.System, status: GenerationJobStatus.Completed);
+
+        Assert.Equal([("system", "Hệ thống", 2m), ("user", "Người dùng", 1m), ("unknown", "Chưa rõ", 1m)],
+            (await GetStats()).FailuresBySource.Select(row => (row.Key, row.Label, row.Value)));
+        Assert.Equal([1m, 0m, 0m],
+            (await GetStats(scopes: [StoryScope.Creator])).FailuresBySource.Select(row => row.Value));
+    }
+
+    [Fact]
     public async Task Abandoned_Counts()
     {
         AddStory(1);
@@ -256,14 +293,14 @@ public class AiCostStatsTabTests
     {
         _store.Seed(new PlanSettings
         {
-            Id = PlanSettings.SingletonId, AiTokenBudgetPerCredit = 300000, AiCreditRefundMaxUsedPercent = 25,
+            Id = PlanSettings.SingletonId, AiTokenBudgetPerCredit = 300000,
             AiInputPricePerMillionTokensVnd = 7500m, AiOutputPricePerMillionTokensVnd = 62500m
         });
 
         var budget = (await GetStats(withSettings: true)).CurrentBudget;
 
-        Assert.Equal((300000, 25, 7500m, 62500m),
-            (budget.TokenBudgetPerCredit, budget.RefundMaxUsedPercent, budget.InputPricePerMillionVnd, budget.OutputPricePerMillionVnd));
+        Assert.Equal((300000, 7500m, 62500m),
+            (budget.TokenBudgetPerCredit, budget.InputPricePerMillionVnd, budget.OutputPricePerMillionVnd));
     }
 
     private Task<AiCostStatsTabDto> GetStats(bool compare = false, List<StoryScope>? scopes = null, bool withSettings = false) =>
@@ -273,6 +310,14 @@ public class AiCostStatsTabTests
 
     private void AddStory(int id, StoryScope scope = StoryScope.Parent) =>
         _store.Seed(new Story { Id = id, CreatedAt = Day.AddDays(-5), Source = StorySource.Ai, Scope = scope });
+
+    private void FailedJob(int storyId, GenerationFailureSource? source,
+        GenerationJobOperation operation = GenerationJobOperation.GenerateOutline, DateTime? at = null,
+        GenerationJobStatus status = GenerationJobStatus.Failed) =>
+        _store.Seed(new StoryGenerationJob
+        {
+            Id = _nextId++, StoryId = storyId, Operation = operation, Status = status, FailureSource = source, CompletedAt = at ?? At
+        });
 
     private void Row(int storyId, int input, int output, int status = 200, decimal? cost = null, int? creditUsageId = null,
         string endpoint = "api/ai/outline", DateTime? at = null) =>

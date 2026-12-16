@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.CreatorAuthoring.Services;
+using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -18,7 +19,7 @@ namespace StoryPlatform.Application.Features.ParentAuthoring;
 public sealed class ParentStoryTrashService(
     IUnitOfWork uow, IAccessPolicy access, IAuditLogWriter audit, TimeProvider? clock = null,
     IReadingSessionInterruptService? interrupt = null, IRealtimeActivityPublisher? realtime = null,
-    IStoryCoverResolver? covers = null)
+    IStoryCoverResolver? covers = null, ITokenQuotaService? tokenQuota = null)
 {
     private const string TrashKind = "ParentStory";
     /// <summary>Chủ đề/hành động SignalR gửi tới bé khi truyện của bé bị phụ huynh chuyển vào thùng rác.</summary>
@@ -82,6 +83,9 @@ public sealed class ParentStoryTrashService(
             story.RestoreDeadlineAt = deadline;
             story.AiActivityMode = AiActivityMode.None;
             story.AiActivityStartedAt = null;
+            // Chốt lượt đang giữ ngay thay vì chờ job dọn lượt quá hạn. Lượt đã trừ chính thức không đổi.
+            if (tokenQuota is not null)
+                await tokenQuota.SettleStoryCreditAsync(storyId, ct);
             // Ngắt phiên đọc đang mở cùng giao dịch với việc chuyển vào thùng rác: cả hai cùng lưu hoặc cùng hủy.
             if (interrupt is not null)
                 affectedChildren.UnionWith(await interrupt.InterruptStoryForChildrenAsync(storyId, ct));

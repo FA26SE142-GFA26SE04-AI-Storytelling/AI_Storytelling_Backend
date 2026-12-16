@@ -27,6 +27,9 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
         var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
         Assert.Equal(13, data.GetProperty("summary").EnumerateObject().Count());
         Assert.Equal(5, data.GetProperty("budgetUsage").GetArrayLength());
+        Assert.Equal(["system", "user", "unknown"],
+            data.GetProperty("failuresBySource").EnumerateArray().Select(row => row.GetProperty("key").GetString()));
+        Assert.False(data.GetProperty("currentBudget").TryGetProperty("refundMaxUsedPercent", out _));
         Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
         Assert.Equal(250000, data.GetProperty("currentBudget").GetProperty("tokenBudgetPerCredit").GetInt32());
 

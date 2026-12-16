@@ -45,6 +45,16 @@ public class TokenQuotaServiceCreatorTests
             PreviousItemId = previousItemId, IsResubmission = previousItemId != null
         });
 
+    [Fact]
+    public async Task CreatorQuota_CountsRefundGraceCredits()
+    {
+        Lot(CreditType.AI, CreditSource.RefundGrace, 1, DateTime.UtcNow.AddDays(3));
+
+        var quota = await _sut.GetCreatorQuotaAsync(CreatorId);
+
+        Assert.Equal((1, 3), (quota.AiCredits.OtherRemaining, quota.AiCredits.TotalRemaining));
+    }
+
     // ---------- Hạn mức tháng ----------
 
     [Fact]

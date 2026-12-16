@@ -138,14 +138,14 @@ public sealed class CreatorStoryTrashService(
 
             if (trashKind == StoryTrashKind.UnsentDraft)
             {
-                // Ngân sách token mỗi lượt: chỉ trả lượt khi đã dùng ít token; lượt cũ vẫn được trả như trước.
+                // Chỉ trả lượt khi AI chưa tạo gì hoặc bước gần nhất lỗi do hệ thống; lượt cũ vẫn được trả như trước.
                 if (tokenQuota is not null)
                 {
                     await tokenQuota.SettleStoryCreditAsync(storyId, ct);
                 }
                 else if (uow.Repository<CreditUsage>() is not null && uow.Repository<CreditLot>() is not null)
                 {
-                    await TokenQuotaService.SettleStoryCreditAsync(uow, storyId, new PlanSettings().AiCreditRefundMaxUsedPercent, ct);
+                    await TokenQuotaService.SettleStoryCreditAsync(uow, storyId, ct);
                 }
             }
 

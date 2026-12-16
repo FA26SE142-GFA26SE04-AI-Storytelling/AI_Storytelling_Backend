@@ -23,6 +23,8 @@ public class AiCostStatsTabDto : AdminStatisticsBaseDto
     public List<StatBreakdownRowDto> ByScope { get; set; } = [];
     /// <summary>Số lượt đã chốt trong kỳ theo phần trăm ngân sách đã dùng: lt10, 10to30, 30to50, 50to100, exhausted.</summary>
     public List<StatBreakdownRowDto> BudgetUsage { get; set; } = [];
+    /// <summary>Số bước dàn ý/nội dung lỗi trong kỳ theo nguồn lỗi; luôn đủ 3 dòng system, user, unknown.</summary>
+    public List<StatBreakdownRowDto> FailuresBySource { get; set; } = [];
     public AiCostBudgetSettingsDto CurrentBudget { get; set; } = new();
 }
 
@@ -30,7 +32,6 @@ public class AiCostStatsTabDto : AdminStatisticsBaseDto
 public class AiCostBudgetSettingsDto
 {
     public int TokenBudgetPerCredit { get; set; }
-    public int RefundMaxUsedPercent { get; set; }
     public decimal InputPricePerMillionVnd { get; set; }
     public decimal OutputPricePerMillionVnd { get; set; }
 }

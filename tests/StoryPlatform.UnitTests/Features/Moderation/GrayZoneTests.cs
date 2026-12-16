@@ -616,9 +616,19 @@ public sealed class GrayZoneTests
             RowVersion = 12
         };
         h.Items.Add(item);
+        var lot = new CreditLot { Id = 5, UserId = story.AuthorUserId, Source = CreditSource.CreatorMonthly, Total = 1, ExpiresAt = DateTime.UtcNow.AddDays(-1) };
+        h.CreditLots.Add(lot);
+        h.CreditUsages.Add(new CreditUsage
+        {
+            Id = 6, UserId = story.AuthorUserId, LotId = 5, StoryId = story.Id, Amount = 1, Reason = CreditUsageReason.StoryRequest, TokenBudget = 250000
+        });
+        story.Source = StorySource.Ai;
 
         await service.DecideAsync(PublicStoryReviewHarness.ModeratorId, item.Id, new(decision, "Đã kiểm tra", 12), default);
 
+        // Moderator chặn khi gói đã hết hạn: lượt trả lại dùng được thêm 7 ngày.
+        Assert.Equal(decision == "Block", h.CreditLots.Any(x => x.Source == CreditSource.RefundGrace && x.Remaining == 1));
+        Assert.Equal(0, lot.Remaining);
         Assert.Equal(expectedStatus, job.Status);
         Assert.Equal(expectedErrorCode, job.ErrorCode);
         if (decision == "Clear") Assert.Equal(0, job.AttemptNo);

@@ -10,7 +10,8 @@ namespace StoryPlatform.Application.Features.TokenQuota.Services;
 
 /// <summary>
 /// Ngân sách token mỗi lượt tạo truyện AI: mọi lần gọi LLM của truyện (kể cả lần lỗi) trừ vào ngân sách của lượt đang giữ.
-/// Hết ngân sách thì chặn thử lại miễn phí; bỏ truyện chỉ được trả lượt khi đã dùng ít token.
+/// Hết ngân sách thì chặn thử lại miễn phí. Bỏ truyện được trả lượt khi AI chưa tạo gì hoặc bước AI gần nhất lỗi không do
+/// người dùng; còn lại thì trừ.
 /// Lượt có <see cref="CreditUsage.TokenBudget"/> = null (giữ trước khi có ngân sách) giữ đúng hành vi cũ.
 /// </summary>
 public partial class TokenQuotaService
@@ -18,6 +19,23 @@ public partial class TokenQuotaService
     public const string TokenBudgetExhaustedCode = "AI_TOKEN_BUDGET_EXHAUSTED";
     public const string TokenBudgetNotApplicableCode = "AI_TOKEN_BUDGET_NOT_APPLICABLE";
     public const string GenerationInProgressCode = "AI_GENERATION_IN_PROGRESS";
+    public const string RetryCooldownCode = "AI_RETRY_COOLDOWN";
+
+    /// <summary>Số job lỗi liên tiếp không do người dùng để tạm khoá thử lại, tránh tốn tiền AI khi hệ thống đang hỏng.</summary>
+    public const int MaxConsecutiveSystemFailures = 5;
+    public static readonly TimeSpan RetryCooldown = TimeSpan.FromMinutes(60);
+
+    /// <summary>Thời gian dùng thêm của lượt trả lại khi lô gốc đã hết hạn và lỗi không do người dùng.</summary>
+    public static readonly TimeSpan RefundGracePeriod = TimeSpan.FromDays(7);
+
+    /// <summary>Số lần thử lại học liệu hoặc sửa độ dễ đọc bằng tay trong <see cref="RetryCooldown"/> của một truyện đã có nội dung.</summary>
+    public const int MaxArtifactRetries = 5;
+
+    private const string ArtifactRetryCooldownMessage =
+        "Bạn đã thử lại phần này nhiều lần. Truyện vẫn được giữ, hãy thử lại sau ít phút.";
+
+    private const string RetryCooldownMessage =
+        "Hệ thống AI đang gặp sự cố. Lượt của bạn vẫn được giữ, hãy thử lại sau ít phút.";
 
     private const string TokenBudgetExhaustedMessage =
         "Truyện này đã dùng hết lượt AI cho lần tạo này. Hãy dùng thêm 1 lượt để tiếp tục thử lại.";
@@ -26,40 +44,132 @@ public partial class TokenQuotaService
     private const string GenerationInProgressMessage =
         "AI đang tạo truyện này. Hãy chờ lần tạo hiện tại xong rồi thử lại.";
 
-    /// <summary>Tổng token (input + output) đã ghi cho lượt <paramref name="creditUsageId"/>.</summary>
+    /// <summary>
+    /// Tổng token (input + output) tính vào ngân sách của lượt <paramref name="creditUsageId"/>; bỏ qua token của job lỗi
+    /// không do người dùng.
+    /// </summary>
     public static async Task<long> GetUsedTokensAsync(IUnitOfWork unitOfWork, int creditUsageId, CancellationToken ct) =>
         (await unitOfWork.Repository<StoryAiTokenUsage>().FindAsync(
-            row => row.CreditUsageId == creditUsageId, cancellationToken: ct))
+            row => row.CreditUsageId == creditUsageId && !row.ExcludedFromBudget, cancellationToken: ct))
         .Sum(row => (long)row.InputTokens + row.OutputTokens);
 
-    /// <summary>Tỷ lệ token tối đa (%) để được trả lượt, cho các nơi chỉ có scope DI (finalizer). Không có cấu hình thì dùng mặc định.</summary>
-    public static async Task<int> RefundMaxUsedPercentAsync(IServiceProvider? services, CancellationToken ct)
+    /// <summary>Job lỗi không do người dùng: token của job không tính vào ngân sách của lượt. Lưu cùng transaction của nơi gọi.</summary>
+    public static async Task ExcludeJobTokensFromBudgetAsync(IUnitOfWork unitOfWork, int jobId, CancellationToken ct)
     {
-        var provider = services?.GetService(typeof(IPlanSettingsProvider)) as IPlanSettingsProvider;
-        return (provider is null ? new PlanSettings() : await provider.GetAsync(ct)).AiCreditRefundMaxUsedPercent;
+        var rows = unitOfWork.Repository<StoryAiTokenUsage>();
+        var spent = await rows.FindAsync(row => row.GenerationJobId == jobId && !row.ExcludedFromBudget, cancellationToken: ct);
+        if (spent.Count == 0) return;
+        foreach (var row in spent)
+        {
+            row.ExcludedFromBudget = true;
+            rows.Update(row);
+        }
+
+        await unitOfWork.SaveChangesAsync(ct);
     }
 
     /// <summary>
-    /// Chốt các lượt đang giữ của truyện bị bỏ (từ chối dàn ý, bỏ dở, xoá nháp): lượt cũ hoặc đã dùng dưới
-    /// <paramref name="refundMaxUsedPercent"/>% ngân sách thì trả về lô, còn lại thì trừ. Nơi gọi phải đang mở transaction,
-    /// như <see cref="ReleaseStoryCreditAsync(IUnitOfWork, int, CancellationToken)"/>.
+    /// Trừ ngay các lượt đang giữ có ngân sách của truyện (yêu cầu của người dùng không phù hợp với trẻ). Lượt cũ không ngân sách
+    /// vẫn được trả như trước. Nơi gọi phải đang mở transaction.
+    /// </summary>
+    public static async Task<StoryCreditSettlement> ChargeStoryCreditAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
+        await SettleHeldAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct),
+            () => Task.FromResult(AbandonOutcome.Charge), ct);
+
+    /// <summary>
+    /// Chốt các lượt đang giữ của truyện bị bỏ (từ chối dàn ý, bỏ dở, đưa vào thùng rác): lượt cũ, hoặc truyện được trả theo
+    /// <see cref="AbandonOutcomeAsync"/>, thì trả về lô; còn lại thì trừ. Nơi gọi phải đang mở transaction, như <see cref="ReleaseStoryCreditAsync(IUnitOfWork, int, CancellationToken)"/>.
     /// </summary>
     public static async Task<StoryCreditSettlement> SettleStoryCreditAsync(
-        IUnitOfWork unitOfWork, int storyId, int refundMaxUsedPercent, CancellationToken ct)
+        IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
+        await SettleHeldAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct),
+            () => AbandonOutcomeAsync(unitOfWork, storyId, ct), ct);
+
+    /// <summary>Cách chốt lượt khi bỏ truyện: trừ, trả về lô gốc, hoặc trả và gia hạn nếu lô gốc đã hết hạn.</summary>
+    private enum AbandonOutcome { Charge, Refund, RefundExtendExpired }
+
+    /// <summary>
+    /// Bỏ truyện lúc này thì lượt được chốt thế nào: trả khi AI chưa chạy lần nào, hoặc job dàn ý/nội dung gần nhất lỗi không do
+    /// người dùng (job cũ chưa có nguồn lỗi cũng được trả); chỉ trường hợp lỗi mới được gia hạn.
+    /// </summary>
+    private static async Task<AbandonOutcome> AbandonOutcomeAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
+        (await FindStoryWritingJobsAsync(unitOfWork, storyId, ct)).FirstOrDefault() is not { } latest
+            ? AbandonOutcome.Refund
+            : IsSystemFailure(latest) ? AbandonOutcome.RefundExtendExpired : AbandonOutcome.Charge;
+
+    /// <summary>Lượt trả lại có còn dùng được không và đến khi nào (null: không hết hạn).</summary>
+    private async Task<(bool Usable, DateTime? Until)> RefundPreviewAsync(CreditUsage held, DateTime now, CancellationToken ct)
     {
-        var held = await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct);
+        if (held.ConsumedAt is not null) return (false, null);
+        var outcome = await AbandonOutcomeAsync(_unitOfWork, held.StoryId!.Value, ct);
+        if (outcome == AbandonOutcome.Charge) return (false, null);
+        var lot = await _unitOfWork.Repository<CreditLot>().GetByIdAsync(held.LotId, ct);
+        if (lot is null || !IsExpired(lot, now))
+            return (true, lot?.ExpiresAt is { } expiresAt ? DateTime.SpecifyKind(expiresAt, DateTimeKind.Utc) : null);
+        return outcome == AbandonOutcome.RefundExtendExpired && CanExtend(lot) ? (true, now + RefundGracePeriod) : (false, null);
+    }
+
+    /// <summary>
+    /// Thời điểm được thử lại khi <see cref="MaxConsecutiveSystemFailures"/> job gần nhất đều lỗi không do người dùng;
+    /// null khi không bị khoá.
+    /// </summary>
+    public static async Task<DateTime?> RetryAvailableAtAsync(IUnitOfWork unitOfWork, int storyId, DateTime now, CancellationToken ct)
+    {
+        var jobs = await FindStoryWritingJobsAsync(unitOfWork, storyId, ct);
+        if (jobs.TakeWhile(IsSystemFailure).Count() < MaxConsecutiveSystemFailures || jobs[0].CompletedAt is not { } failedAt)
+            return null;
+        // Ghi rõ UTC để client không hiểu nhầm thành giờ địa phương.
+        var availableAt = DateTime.SpecifyKind(failedAt, DateTimeKind.Utc) + RetryCooldown;
+        return now < availableAt ? availableAt : null;
+    }
+
+    /// <summary>
+    /// Thời điểm được thử lại học liệu khi truyện đã thử lại bằng tay <see cref="MaxArtifactRetries"/> lần trong
+    /// <see cref="RetryCooldown"/>; null khi không bị khoá. Bước này không trừ lượt nên phải có giới hạn riêng.
+    /// </summary>
+    private static async Task<DateTime?> ArtifactRetryAvailableAtAsync(IUnitOfWork unitOfWork, int storyId, DateTime now, CancellationToken ct)
+    {
+        var since = now - RetryCooldown;
+        var recent = (await unitOfWork.Repository<StoryAuthoringOperation>().FindAsync(
+                item => item.StoryId == storyId && item.CreatedAt > since &&
+                        (item.Kind == "learning-retry" || item.Kind == "content-repair"), cancellationToken: ct))
+            .OrderByDescending(item => item.CreatedAt).ToArray();
+        return recent.Length < MaxArtifactRetries
+            ? null
+            : DateTime.SpecifyKind(recent[MaxArtifactRetries - 1].CreatedAt, DateTimeKind.Utc) + RetryCooldown;
+    }
+
+    /// <summary>409 khi truyện đã thử lại học liệu quá số lần cho phép. Nơi gọi đã khoá truyện và đã loại yêu cầu trùng khoá.</summary>
+    public static async Task EnsureArtifactRetryAllowedAsync(IUnitOfWork unitOfWork, int storyId, DateTime now, CancellationToken ct)
+    {
+        if (await ArtifactRetryAvailableAtAsync(unitOfWork, storyId, now, ct) is not null)
+            throw new ConflictException(ArtifactRetryCooldownMessage, RetryCooldownCode);
+    }
+
+    private static bool IsSystemFailure(StoryGenerationJob job) =>
+        job.Status == GenerationJobStatus.Failed && job.FailureSource != GenerationFailureSource.User;
+
+    /// <summary>Các job dàn ý và nội dung của truyện, mới nhất trước, bỏ job đã huỷ.</summary>
+    private static async Task<IReadOnlyList<StoryGenerationJob>> FindStoryWritingJobsAsync(
+        IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
+        (await unitOfWork.Repository<StoryGenerationJob>().FindAsync(
+            job => job.StoryId == storyId && job.Status != GenerationJobStatus.Cancelled &&
+                   (job.Operation == GenerationJobOperation.GenerateOutline ||
+                    job.Operation == GenerationJobOperation.RegenerateOutline ||
+                    job.Operation == GenerationJobOperation.GenerateContent),
+            cancellationToken: ct))
+        .OrderByDescending(job => job.Id).ToArray();
+
+    /// <summary>Lượt không ngân sách luôn được trả; lượt có ngân sách theo <paramref name="outcomeOf"/>.</summary>
+    private static async Task<StoryCreditSettlement> SettleHeldAsync(
+        IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, Func<Task<AbandonOutcome>> outcomeOf, CancellationToken ct)
+    {
         if (held.Count == 0) return new StoryCreditSettlement(0, 0);
 
-        var refund = new List<CreditUsage>();
-        var consume = new List<CreditUsage>();
-        foreach (var usage in held)
-        {
-            if (usage.TokenBudget is not int budget ||
-                IsRefundable(await GetUsedTokensAsync(unitOfWork, usage.Id, ct), budget, refundMaxUsedPercent))
-                refund.Add(usage);
-            else
-                consume.Add(usage);
-        }
+        var outcome = await outcomeOf();
+        var refundAll = outcome != AbandonOutcome.Charge;
+        var refund = held.Where(usage => refundAll || usage.TokenBudget is null).ToList();
+        var consume = held.Except(refund).ToList();
 
         var now = DateTime.UtcNow;
         foreach (var usage in consume)
@@ -70,7 +180,7 @@ public partial class TokenQuotaService
             unitOfWork.Repository<CreditUsage>().Update(usage);
         }
 
-        if (refund.Count > 0) await RefundUsagesAsync(unitOfWork, refund, ct);
+        if (refund.Count > 0) await RefundUsagesAsync(unitOfWork, refund, ct, outcome == AbandonOutcome.RefundExtendExpired);
         else await unitOfWork.SaveChangesAsync(ct);
         return new StoryCreditSettlement(refund.Count, consume.Count);
     }
@@ -83,14 +193,14 @@ public partial class TokenQuotaService
         await FindBudgetedHoldAsync(unitOfWork, storyId, ct) is not null;
 
     public async Task<StoryCreditSettlement> SettleStoryCreditAsync(int storyId, CancellationToken ct = default) =>
-        await SettleStoryCreditAsync(_unitOfWork, storyId, (await SettingsAsync(ct)).AiCreditRefundMaxUsedPercent, ct);
+        await SettleStoryCreditAsync(_unitOfWork, storyId, ct);
 
     public async Task<StoryAiBudgetDto> GetStoryAiBudgetAsync(int storyId, CancellationToken ct = default)
     {
-        var held = await FindBudgetedHoldAsync(_unitOfWork, storyId, ct);
-        return held is null
-            ? new StoryAiBudgetDto()
-            : BudgetOf(held, await GetUsedTokensAsync(_unitOfWork, held.Id, ct), (await SettingsAsync(ct)).AiCreditRefundMaxUsedPercent);
+        var current = await FindCurrentBudgetedAsync(storyId, ct);
+        return current is null
+            ? new StoryAiBudgetDto { RetryAvailableAt = await ArtifactRetryAvailableAtAsync(_unitOfWork, storyId, DateTime.UtcNow, ct) }
+            : await BudgetOfAsync(current, await GetUsedTokensAsync(_unitOfWork, current.Id, ct), ct);
     }
 
     public async Task<StoryAiBudgetDto> TopUpStoryAiBudgetAsync(int storyId, CancellationToken ct = default)
@@ -98,7 +208,6 @@ public partial class TokenQuotaService
         var story = await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, ct)
                     ?? throw new NotFoundException("Truyện", storyId);
         var userId = await PayerOfAsync(story, ct);
-        var settings = await SettingsAsync(ct);
 
         await _unitOfWork.BeginTransactionAsync(ct);
         try
@@ -106,14 +215,14 @@ public partial class TokenQuotaService
             // Cùng khoá với giữ lượt khi thử lại: hai lần bấm cùng lúc chỉ dùng thêm 1 lượt.
             await _unitOfWork.AcquireTransactionLockAsync(userId, ct);
             await _unitOfWork.AcquireTransactionLockAsync(storyId, ct);
-            var old = await FindBudgetedHoldAsync(_unitOfWork, storyId, ct)
+            var old = await FindCurrentBudgetedAsync(storyId, ct)
                       ?? throw new ConflictException(TokenBudgetNotApplicableMessage, TokenBudgetNotApplicableCode);
             var used = await GetUsedTokensAsync(_unitOfWork, old.Id, ct);
             if (used < old.TokenBudget!.Value)
             {
                 // Chưa hết ngân sách (hoặc lần bấm trước vừa dùng thêm lượt): không làm gì.
                 await _unitOfWork.RollbackTransactionAsync(ct);
-                return BudgetOf(old, used, settings.AiCreditRefundMaxUsedPercent);
+                return await BudgetOfAsync(old, used, ct);
             }
 
             // Token của job đang chạy sẽ rơi sang lượt mới nếu dùng thêm lượt lúc này.
@@ -138,12 +247,16 @@ public partial class TokenQuotaService
                 userId, story, story.Scope == StoryScope.Creator ? CreatorOutOfAiCreditsMessage : OutOfCreditsMessage,
                 ct, parentEventId, fallbackWhenEventClosed: true);
 
-            var now = DateTime.UtcNow;
-            old.ConsumedAt = now;
-            old.Settlement = CreditSettlement.ToppedUp;
-            old.UpdatedAt = now;
-            _unitOfWork.Repository<CreditUsage>().Update(old);
-            await _unitOfWork.SaveChangesAsync(ct);
+            // Lượt cũ đã bị trừ vì bỏ dở thì giữ nguyên cách chốt, chỉ giữ thêm lượt mới.
+            if (old.ConsumedAt is null)
+            {
+                var now = DateTime.UtcNow;
+                old.ConsumedAt = now;
+                old.Settlement = CreditSettlement.ToppedUp;
+                old.UpdatedAt = now;
+                _unitOfWork.Repository<CreditUsage>().Update(old);
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
 
             var fresh = await FindBudgetedHoldAsync(_unitOfWork, storyId, ct)
                         ?? throw new InvalidOperationException("AI_TOKEN_BUDGET_TOPUP_LOST");
@@ -156,8 +269,9 @@ public partial class TokenQuotaService
                     ct);
             }
 
+            var topped = await BudgetOfAsync(fresh, 0, ct);
             await _unitOfWork.CommitTransactionAsync(ct);
-            return BudgetOf(fresh, 0, settings.AiCreditRefundMaxUsedPercent);
+            return topped;
         }
         catch
         {
@@ -198,13 +312,48 @@ public partial class TokenQuotaService
     }
 
     /// <summary>
-    /// Thử lại khi truyện đang giữ lượt có ngân sách: 409 nếu đã dùng hết ngân sách. Lượt cũ (không ngân sách) không bị chặn.
+    /// Thử lại khi truyện có lượt có ngân sách: 409 nếu hệ thống đang lỗi liên tiếp hoặc đã dùng hết ngân sách. Lượt đã bị trừ vì
+    /// bỏ dở được đưa về đang giữ để làm tiếp, không trừ thêm. Lượt cũ (không ngân sách) không bị chặn.
     /// </summary>
-    private async Task EnsureTokenBudgetLeftAsync(int storyId, CancellationToken ct)
+    private async Task EnsureRetryAllowedAsync(int storyId, CancellationToken ct)
     {
-        var held = await FindBudgetedHoldAsync(_unitOfWork, storyId, ct);
-        if (held is not null && await GetUsedTokensAsync(_unitOfWork, held.Id, ct) >= held.TokenBudget!.Value)
+        var current = await FindCurrentBudgetedAsync(storyId, ct);
+        if (current is null) return;
+        if (await RetryAvailableAtAsync(_unitOfWork, storyId, DateTime.UtcNow, ct) is not null)
+            throw new ConflictException(RetryCooldownMessage, RetryCooldownCode);
+        if (await GetUsedTokensAsync(_unitOfWork, current.Id, ct) >= current.TokenBudget!.Value)
             throw new ConflictException(TokenBudgetExhaustedMessage, TokenBudgetExhaustedCode);
+        if (current.ConsumedAt is not { } chargedAt) return;
+
+        current.ConsumedAt = null;
+        current.Settlement = null;
+        current.UpdatedAt = DateTime.UtcNow;
+        _unitOfWork.Repository<CreditUsage>().Update(current);
+        await _unitOfWork.SaveChangesAsync(ct);
+        if (_auditLogWriter != null)
+            await _auditLogWriter.LogAsync(
+                current.UserId, "StoryCreditHoldReopened", nameof(CreditUsage), current.Id,
+                new { storyId, consumedAt = chargedAt, settlement = nameof(CreditSettlement.AbandonedCharged) },
+                new { storyId, reopenedAt = current.UpdatedAt }, ct);
+    }
+
+    /// <summary>
+    /// Lượt có ngân sách mà truyện đang dùng: lượt đang giữ, hoặc lượt gần nhất đã bị trừ vì bỏ dở nếu truyện còn làm tiếp được.
+    /// Truyện đã có nội dung, đã bị từ chối hoặc bị chặn vì yêu cầu của người dùng thì không có.
+    /// </summary>
+    private async Task<CreditUsage?> FindCurrentBudgetedAsync(int storyId, CancellationToken ct)
+    {
+        if (await FindBudgetedHoldAsync(_unitOfWork, storyId, ct) is { } held) return held;
+        var latest = (await _unitOfWork.Repository<CreditUsage>().FindAsync(
+                usage => usage.StoryId == storyId && usage.Reason == CreditUsageReason.StoryRequest && usage.RefundedAt == null,
+                cancellationToken: ct))
+            .OrderByDescending(usage => usage.Id).FirstOrDefault();
+        if (latest is not { Settlement: CreditSettlement.AbandonedCharged, TokenBudget: not null }) return null;
+        if (await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, ct) is not
+            { Status: StoryStatus.Draft or StoryStatus.OutlineReview }) return null;
+        return (await FindStoryWritingJobsAsync(_unitOfWork, storyId, ct)).FirstOrDefault() is
+            { Operation: GenerationJobOperation.GenerateOutline, Status: GenerationJobStatus.Failed, FailureSource: GenerationFailureSource.User }
+            ? null : latest;
     }
 
     /// <summary>Lượt đang giữ mới nhất của truyện có ngân sách token; null nếu không có.</summary>
@@ -214,13 +363,11 @@ public partial class TokenQuotaService
         .OrderByDescending(usage => usage.Id)
         .FirstOrDefault();
 
-    /// <summary>Trả lượt khi <c>used * 100 &lt; budget * percent</c>, so sánh bằng long để không lệch do làm tròn.</summary>
-    private static bool IsRefundable(long used, int budget, int refundMaxUsedPercent) =>
-        used * 100 < (long)budget * refundMaxUsedPercent;
-
-    private static StoryAiBudgetDto BudgetOf(CreditUsage held, long used, int refundMaxUsedPercent)
+    private async Task<StoryAiBudgetDto> BudgetOfAsync(CreditUsage held, long used, CancellationToken ct)
     {
         var budget = held.TokenBudget!.Value;
+        var now = DateTime.UtcNow;
+        var (refundable, usableUntil) = await RefundPreviewAsync(held, now, ct);
         return new StoryAiBudgetDto
         {
             HasBudget = true,
@@ -228,7 +375,9 @@ public partial class TokenQuotaService
             UsedTokens = used,
             UsedPercent = budget <= 0 ? 100 : (int)Math.Min(100, used * 100 / budget),
             Exhausted = used >= budget,
-            RefundOnAbandon = IsRefundable(used, budget, refundMaxUsedPercent)
+            RefundOnAbandon = refundable,
+            RefundUsableUntil = usableUntil,
+            RetryAvailableAt = await RetryAvailableAtAsync(_unitOfWork, held.StoryId!.Value, now, ct)
         };
     }
 }

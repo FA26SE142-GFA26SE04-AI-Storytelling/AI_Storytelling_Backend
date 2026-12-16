@@ -47,6 +47,7 @@ public sealed class StoryAiTokenRecorder(IServiceScopeFactory scopes, ILogger<St
                 HttpStatus = httpStatus,
                 InputTokens = inputTokens,
                 OutputTokens = outputTokens,
+                ExcludedFromBudget = AiUsageContext.ExcludedFromBudget,
                 CostVnd = ComputeCostVnd(inputTokens, outputTokens,
                     settings.AiInputPricePerMillionTokensVnd, settings.AiOutputPricePerMillionTokensVnd)
             }, cancellationToken);

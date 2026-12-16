@@ -48,8 +48,6 @@ public class PlanSettingsDto
     public int AudioRegenerationLimit { get; set; }
     /// <summary>Ngân sách token cho mỗi lượt tạo truyện AI, mặc định 250000.</summary>
     public int AiTokenBudgetPerCredit { get; set; }
-    /// <summary>Bỏ truyện chỉ được trả lượt khi token đã dùng dưới tỷ lệ này (%), mặc định 30.</summary>
-    public int AiCreditRefundMaxUsedPercent { get; set; }
     /// <summary>Đơn giá (VND) cho 1 triệu token vào; 0 là chưa nhập giá.</summary>
     public decimal AiInputPricePerMillionTokensVnd { get; set; }
     /// <summary>Đơn giá (VND) cho 1 triệu token ra; 0 là chưa nhập giá.</summary>
@@ -95,8 +93,6 @@ public class UpdatePlanSettingsRequestDto
     public int AudioRegenerationLimit { get; set; } = 2;
     /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
     public int? AiTokenBudgetPerCredit { get; set; }
-    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
-    public int? AiCreditRefundMaxUsedPercent { get; set; }
     /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
     public decimal? AiInputPricePerMillionTokensVnd { get; set; }
     /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>

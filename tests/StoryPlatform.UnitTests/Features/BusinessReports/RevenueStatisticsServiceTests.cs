@@ -208,6 +208,7 @@ public class RevenueStatisticsServiceTests
         Lot(CreditSource.AdminAdjust, 3, PeriodEnd.AddHours(22));
         Lot(CreditSource.Cycle, 4, PeriodStart.AddDays(-1));
         Lot(CreditSource.Cycle, 4, PeriodEnd.AddDays(1));
+        Lot(CreditSource.RefundGrace, 1, MidPeriod); // Lượt trả lại, đã tính ở lô gốc.
         Usage(1, CreditUsageReason.StoryRequest, MidPeriod);
         Usage(1, CreditUsageReason.StoryRequest, PeriodEnd.AddHours(23));
         Usage(2, CreditUsageReason.AdminDeduction, MidPeriod);

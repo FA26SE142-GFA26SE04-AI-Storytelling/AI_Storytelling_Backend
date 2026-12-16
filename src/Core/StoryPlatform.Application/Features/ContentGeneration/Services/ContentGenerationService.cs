@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.Services;
@@ -50,6 +51,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
     private readonly ILogger<ContentGenerationService> _logger;
     private readonly IAccountAiActivityService _aiActivity;
     private readonly ITokenQuotaService? _tokenQuota;
+    private readonly IBlockedContentAttributor? _attributor;
 
     public ContentGenerationService(
         IUnitOfWork unitOfWork,
@@ -63,8 +65,9 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         ILogger<ContentGenerationService>? logger = null,
         ListeningInteractionGenerator? listeningGenerator = null, IContentGenerationJobLease? leaseRenewer = null,
         ITokenQuotaService? tokenQuota = null,
-        IAccountAiActivityService? aiActivity = null)
+        IAccountAiActivityService? aiActivity = null, IBlockedContentAttributor? attributor = null)
     {
+        _attributor = attributor;
         _tokenQuota = tokenQuota;
         _unitOfWork = unitOfWork;
         _aiClient = aiClient;
@@ -153,6 +156,9 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             catch (JsonException) { }
         }
 
+        var lastErrorCode = active is null && !waiting && !isComplete
+            ? failed?.ErrorCode ?? (listeningIncomplete ? ListeningMediaRecovery.IncompleteCode : null) : null;
+
         return new ContentGenerationProgressDto
         {
             ElapsedSeconds = contentJob is null || contentJob.Status == GenerationJobStatus.Pending ? null
@@ -197,8 +203,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                     savedListening.Count(x => x.Type == job.ListeningInteractionType && x.TargetAge ==
                         (receipt?.TargetAge is > 0 ? receipt.TargetAge : (int?)null)));
             }).ToArray(),
-            LastErrorCode = active is null && !waiting && !isComplete
-                ? failed?.ErrorCode ?? (listeningIncomplete ? ListeningMediaRecovery.IncompleteCode : null) : null,
+            LastErrorCode = lastErrorCode,
+            LastErrorSource = GenerationFailure.ApiSource(lastErrorCode, failed?.FailureSource),
             QualityFailure = isComplete ? null : qualityFailure,
             StableStoryVersionId = stable?.Id
         };
@@ -402,7 +408,17 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 job.Id, job.StoryId, job.StoryVersionId ?? job.BaseStoryVersionId, job.Operation, job.AttemptNo,
                 IsCode(errorCode) ? errorCode : "UNCLASSIFIED_ERROR", validationCode,
                 exception.Data["LearningItemIndex"] is int index ? index : null, exception.GetType().Name);
-            await _failureFinalizer.MarkFailedAsync(job.Id, claimedToken, errorCode, CancellationToken.None);
+            if (_attributor is not null && job.Operation == GenerationJobOperation.GenerateContent &&
+                GenerationFailureClassifier.NeedsAttribution(errorCode))
+            {
+                var failure = await _attributor.AttributeAsync(
+                    job, errorCode, GenerationFailure.CategoriesOf(exception), cancellationToken);
+                await _failureFinalizer.MarkFailedAsync(job.Id, claimedToken, failure, CancellationToken.None);
+            }
+            else
+            {
+                await _failureFinalizer.MarkFailedAsync(job.Id, claimedToken, errorCode, CancellationToken.None);
+            }
         }
         return true;
     }
@@ -611,10 +627,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             }
 
             if (!quality.Safety.Passed && !quality.Safety.CanRefine)
-                throw new InvalidOperationException(
-                    string.IsNullOrWhiteSpace(quality.Safety.ReasonCode)
-                        ? "CONTENT_SAFETY_BLOCKED"
-                        : quality.Safety.ReasonCode);
+                throw UnsafeContent(quality.Safety, moderationResult);
             if (refinement >= _maxRefinementAttempts || quality.RefinementReasons.Count == 0)
             {
                 var failedGates = new[] { quality.Length, quality.Readability, quality.Safety, quality.OutlineConsistency, quality.VocabularyCompliance }
@@ -623,6 +636,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                     jobId, handoff.Job.StoryId, refinement, measuredWords,
                     string.Join(',', failedGates.Select(x => x.ReasonCode)),
                     string.Join(" | ", failedGates.SelectMany(x => x.Violations)));
+                // Bản cuối vẫn không an toàn: báo đúng mã an toàn để xác định lỗi do yêu cầu của người dùng hay do AI.
+                if (!quality.Safety.Passed) throw UnsafeContent(quality.Safety, moderationResult);
                 throw new InvalidOperationException("CONTENT_QUALITY_NOT_MET");
             }
 
@@ -632,6 +647,16 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             metadata = refined.Metadata;
         }
     }
+
+    /// <summary>
+    /// Lỗi của bản viết không an toàn, kèm loại vi phạm nếu kiểm duyệt vùng xám là nơi chặn. AI chấm an toàn có thể tự đặt mã lý do;
+    /// mã lạ được quy về <c>CONTENT_SAFETY_BLOCKED</c> để không bị xếp nhầm thành lỗi hệ thống.
+    /// </summary>
+    private static InvalidOperationException UnsafeContent(ContentQualityGate safety, GrayZoneAssessment? moderation) =>
+        GenerationFailure.WithCategories(
+            new InvalidOperationException(GenerationFailureClassifier.NeedsAttribution(safety.ReasonCode)
+                ? safety.ReasonCode : "CONTENT_SAFETY_BLOCKED"),
+            moderation?.Findings.Select(x => x.Category) ?? []);
 
     private int RemainingCallBudget(Stopwatch timer, int maximumSeconds)
     {

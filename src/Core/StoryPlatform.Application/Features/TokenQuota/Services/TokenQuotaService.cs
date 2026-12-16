@@ -134,8 +134,9 @@ public partial class TokenQuotaService : ITokenQuotaService
             cancellationToken);
         if (alreadyCharged)
         {
-            // Lượt đang giữ có ngân sách token: hết ngân sách thì không thử lại miễn phí nữa.
-            await EnsureTokenBudgetLeftAsync(storyId, cancellationToken);
+            // Lượt có ngân sách token: hệ thống lỗi liên tiếp hoặc hết ngân sách thì không thử lại miễn phí; lượt đã trừ vì bỏ dở
+            // được đưa về đang giữ.
+            await EnsureRetryAllowedAsync(storyId, cancellationToken);
             return false;
         }
 
@@ -184,12 +185,20 @@ public partial class TokenQuotaService : ITokenQuotaService
     /// Trả lượt đang giữ của truyện về đúng lô đã trừ (lỗi kỹ thuật, bị guardrail chặn, từ chối dàn ý). Lượt đã trừ chính
     /// thức không bị trả. Nơi gọi phải đang mở transaction: hàm khoá theo tài khoản như lúc giữ lượt rồi lưu.
     /// </summary>
-    public static async Task ReleaseStoryCreditAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken cancellationToken) =>
-        await RefundUsagesAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, cancellationToken), cancellationToken);
+    /// <param name="extendExpired">Lỗi không do người dùng: lô gốc đã hết hạn thì lượt trả lại dùng được thêm <see cref="RefundGracePeriod"/>.</param>
+    public static async Task ReleaseStoryCreditAsync(
+        IUnitOfWork unitOfWork, int storyId, CancellationToken cancellationToken, bool extendExpired = false) =>
+        await RefundUsagesAsync(
+            unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, cancellationToken), cancellationToken, extendExpired);
+
+    private static bool IsExpired(CreditLot lot, DateTime now) => lot.ExpiresAt <= now;
+
+    /// <summary>Chỉ gia hạn một lần; lượt của sự kiện chỉ dùng trong sự kiện nên không gia hạn.</summary>
+    private static bool CanExtend(CreditLot lot) => lot.Source is not (CreditSource.RefundGrace or CreditSource.EventGrant);
 
     /// <summary>Trả các lượt đang giữ về đúng lô đã trừ rồi lưu; khoá theo tài khoản như lúc giữ lượt.</summary>
     private static async Task RefundUsagesAsync(
-        IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, CancellationToken cancellationToken)
+        IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, CancellationToken cancellationToken, bool extendExpired = false)
     {
         if (held.Count == 0)
         {
@@ -206,7 +215,16 @@ public partial class TokenQuotaService : ITokenQuotaService
         foreach (var usage in held)
         {
             var lot = await lots.GetByIdAsync(usage.LotId, cancellationToken);
-            if (lot != null)
+            if (lot != null && extendExpired && IsExpired(lot, now) && CanExtend(lot))
+            {
+                // Lô riêng thay vì gia hạn lô gốc: các lượt thừa đã hết hạn của lô gốc không được sống lại.
+                await lots.AddAsync(new CreditLot
+                {
+                    UserId = lot.UserId, CreditType = lot.CreditType, Source = CreditSource.RefundGrace,
+                    Total = usage.Amount, Remaining = usage.Amount, ExpiresAt = now + RefundGracePeriod
+                }, cancellationToken);
+            }
+            else if (lot != null)
             {
                 // Lô đã hết hạn thì lượt trả về cũng hết hạn theo, như hoàn lượt gửi duyệt.
                 lot.Remaining += usage.Amount;
@@ -228,7 +246,7 @@ public partial class TokenQuotaService : ITokenQuotaService
         var cutoff = now - maxHoldAge;
         var storyIds = (await _unitOfWork.Repository<CreditUsage>().FindAsync(
                 usage => usage.Reason == CreditUsageReason.StoryRequest && usage.StoryId != null
-                         && usage.ConsumedAt == null && usage.RefundedAt == null && usage.CreatedAt <= cutoff,
+                         && usage.ConsumedAt == null && usage.RefundedAt == null && (usage.UpdatedAt ?? usage.CreatedAt) <= cutoff,
                 cancellationToken: cancellationToken))
             .Select(usage => usage.StoryId!.Value)
             .Distinct()
@@ -245,7 +263,7 @@ public partial class TokenQuotaService : ITokenQuotaService
                 await _unitOfWork.AcquireTransactionLockAsync(storyId, cancellationToken);
                 var held = await FindHeldStoryUsagesAsync(_unitOfWork, storyId, cancellationToken);
                 var story = await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, cancellationToken);
-                if (held.Count == 0 || held.Any(usage => usage.CreatedAt > cutoff)
+                if (held.Count == 0 || held.Any(usage => (usage.UpdatedAt ?? usage.CreatedAt) > cutoff)
                     || story is not null && (story.UpdatedAt ?? story.CreatedAt) > cutoff
                     || await IsStoryBusyAsync(storyId, cancellationToken))
                 {
@@ -253,9 +271,8 @@ public partial class TokenQuotaService : ITokenQuotaService
                     continue;
                 }
 
-                // Lượt có ngân sách token: dùng nhiều token thì bị trừ hẳn thay vì trả (lượt cũ vẫn được trả như trước).
-                await SettleStoryCreditAsync(_unitOfWork, storyId, (await SettingsAsync(cancellationToken)).AiCreditRefundMaxUsedPercent,
-                    cancellationToken);
+                // Lượt có ngân sách token: AI đã tạo được gì đó thì bị trừ hẳn thay vì trả (lượt cũ vẫn được trả như trước).
+                await SettleStoryCreditAsync(_unitOfWork, storyId, cancellationToken);
                 var refunded = held.Where(usage => usage.RefundedAt != null).ToList();
                 foreach (var usage in held)
                 {
@@ -628,7 +645,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             TrialCredits = Remaining(CreditSource.Trial),
             CycleCredits = Remaining(CreditSource.Cycle),
             AddOnCredits = Remaining(CreditSource.AddOn),
-            OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust),
+            OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust) + Remaining(CreditSource.RefundGrace),
             TotalRemaining = lots.Sum(lot => lot.Remaining)
         };
     }

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.AiActivity.Services;
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Application.Features.Outline.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Application.Features.TokenQuota.Services;
@@ -22,10 +23,17 @@ public sealed class OutlineJobFailureFinalizer : IOutlineJobFailureFinalizer
         _scopeFactory = scopeFactory;
     }
 
-    public async Task MarkFailedAsync(
+    public Task MarkFailedAsync(
         int jobId,
         string expectedConcurrencyToken,
         string errorCode,
+        CancellationToken cancellationToken = default) =>
+        MarkFailedAsync(jobId, expectedConcurrencyToken, GenerationFailure.FromCode(errorCode), cancellationToken);
+
+    public async Task MarkFailedAsync(
+        int jobId,
+        string expectedConcurrencyToken,
+        GenerationFailure failure,
         CancellationToken cancellationToken = default)
     {
         await using var scope = _scopeFactory.CreateAsyncScope();
@@ -41,7 +49,9 @@ public sealed class OutlineJobFailureFinalizer : IOutlineJobFailureFinalizer
             if (job is null) return;
             job.Status = GenerationJobStatus.Failed;
             job.Stage = JobStage.OutlineFailed;
-            job.ErrorCode = errorCode;
+            job.ErrorCode = failure.ErrorCode;
+            job.FailureSource = failure.Source;
+            job.FailureCategories = failure.StoredCategories();
             job.FallbackMessage = "Không thể tạo outline an toàn. Vui lòng thử lại hoặc điều chỉnh input.";
             job.CompletedAt = DateTime.UtcNow;
             job.LeaseExpiresAt = null;
@@ -84,25 +94,29 @@ public sealed class OutlineJobFailureFinalizer : IOutlineJobFailureFinalizer
             unitOfWork.Repository<StoryGenerationJob>().Update(job); // Preserve the observed concurrency token.
             job.Status = GenerationJobStatus.Failed;
             job.Stage = JobStage.OutlineFailed;
-            job.ErrorCode = errorCode;
+            job.ErrorCode = failure.ErrorCode;
+            job.FailureSource = failure.Source;
+            job.FailureCategories = failure.StoredCategories();
             job.FallbackMessage = "Không thể tạo outline an toàn. Vui lòng thử lại hoặc điều chỉnh input.";
             job.CompletedAt = DateTime.UtcNow;
             job.LeaseExpiresAt = null;
             job.ConcurrencyToken = Guid.NewGuid().ToString("N");
             unitOfWork.Repository<StoryGenerationJob>().Update(job);
             await unitOfWork.SaveChangesAsync(cancellationToken);
+            if (failure.Source != GenerationFailureSource.User)
+                await TokenQuotaService.ExcludeJobTokensFromBudgetAsync(unitOfWork, job.Id, cancellationToken);
             if (job.Operation == GenerationJobOperation.GenerateOutline)
             {
-                if (errorCode == HardBlockCode)
+                if (failure is { ErrorCode: HardBlockCode, Source: GenerationFailureSource.User })
                 {
-                    // Dàn ý ban đầu bị chặn vì không phù hợp với trẻ: không thử lại với yêu cầu cũ được, chốt lượt ngay.
-                    await TokenQuotaService.SettleStoryCreditAsync(unitOfWork, job.StoryId,
-                        await TokenQuotaService.RefundMaxUsedPercentAsync(scope.ServiceProvider, cancellationToken), cancellationToken);
+                    // Dàn ý ban đầu bị chặn vì chính yêu cầu của người dùng: không thử lại với yêu cầu cũ được, trừ lượt ngay.
+                    await TokenQuotaService.ChargeStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
                 }
                 else if (!await TokenQuotaService.HasBudgetedHoldAsync(unitOfWork, job.StoryId, cancellationToken))
                 {
                     // Lượt cũ (không có ngân sách token): trả lượt như trước. Lượt có ngân sách thì giữ cho các lần thử lại.
-                    await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken);
+                    await TokenQuotaService.ReleaseStoryCreditAsync(unitOfWork, job.StoryId, cancellationToken,
+                        extendExpired: failure.Source != GenerationFailureSource.User);
                 }
             }
             await aiActivity.ReconcileStoryAiActivityAsync(storyInfo.AuthorUserId, jobInfo.StoryId, cancellationToken, failedJobId: job.Id);

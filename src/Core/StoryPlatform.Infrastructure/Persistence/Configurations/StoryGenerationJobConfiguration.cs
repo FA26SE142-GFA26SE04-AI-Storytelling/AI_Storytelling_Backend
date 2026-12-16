@@ -51,6 +51,8 @@ public class StoryGenerationJobConfiguration : IEntityTypeConfiguration<StoryGen
             .HasColumnType("text");
 
         builder.Property(x => x.ErrorCode).HasMaxLength(100);
+        builder.Property(x => x.FailureSource).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.FailureCategories).HasMaxLength(200);
         builder.Property(x => x.GenerationMetadataJson).HasColumnType("jsonb");
 
         builder.HasOne(x => x.Story)

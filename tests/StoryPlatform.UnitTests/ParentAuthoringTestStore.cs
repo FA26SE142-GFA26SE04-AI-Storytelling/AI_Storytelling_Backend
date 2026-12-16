@@ -34,7 +34,7 @@ namespace StoryPlatform.UnitTests;
             Register<AuthoringGuideCatalog>(); Register<AuthoringGuideCatalogVersion>();
             Register<AuthoringGuideItem>(); Register<AuthoringGuidePlaceholder>();
             Register<MediaAssetGenerationTask>();
-            Register<ListeningInteraction>(); Register<ListeningInteractionOption>();
+            Register<ListeningInteraction>(); Register<ListeningInteractionOption>(); Register<CreditLot>(); Register<CreditUsage>();
             Uow.Setup(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>())).Returns<CancellationToken>(async ct => {
                 await _transaction.WaitAsync(ct);
                 try

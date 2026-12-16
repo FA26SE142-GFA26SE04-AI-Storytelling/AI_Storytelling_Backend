@@ -71,7 +71,9 @@ public class PlanSettings : BaseEntity
     /// </summary>
     public int AiTokenBudgetPerCredit { get; set; } = DefaultAiTokenBudgetPerCredit;
 
-    /// <summary>Từ chối dàn ý / bỏ dở / xoá nháp chỉ được trả lượt khi token đã dùng dưới tỷ lệ này (%) của ngân sách.</summary>
+    /// <summary>
+    /// Không còn dùng: việc trả lượt khi bỏ truyện nay theo nguồn lỗi của bước AI gần nhất. Giữ cột để không xoá dữ liệu.
+    /// </summary>
     public int AiCreditRefundMaxUsedPercent { get; set; } = DefaultAiCreditRefundMaxUsedPercent;
 
     /// <summary>

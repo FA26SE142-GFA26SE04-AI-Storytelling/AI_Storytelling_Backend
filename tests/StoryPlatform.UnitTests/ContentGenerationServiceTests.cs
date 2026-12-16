@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.ContentGeneration.DTOs;
 using StoryPlatform.Application.Features.ContentGeneration.Quality;
 using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.ExistingStories.Interfaces;
+using StoryPlatform.Application.Features.GenerationFailures;
 using StoryPlatform.Contracts.AI.Models;
 using StoryPlatform.Contracts.AI.Requests;
 using StoryPlatform.Contracts.AI.Responses;
@@ -1119,6 +1120,30 @@ public sealed class ContentGenerationServiceTests
         Assert.Equal(GenerationJobOperation.GenerateVocabulary, PendingJob(store).Operation);
     }
 
+    [Theory]
+    [InlineData(GenerationFailureSource.System, "system")]
+    [InlineData(GenerationFailureSource.User, "user")]
+    public async Task Blocked_content_records_attributed_source_and_never_becomes_current(GenerationFailureSource source, string expected)
+    {
+        var store = Seed();
+        var attributor = new Moq.Mock<IBlockedContentAttributor>();
+        attributor.Setup(x => x.AttributeAsync(Moq.It.IsAny<StoryGenerationJob>(), "CONTENT_SAFETY_BLOCKED",
+                Moq.It.IsAny<IReadOnlyList<string>>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult(new GenerationFailure("CONTENT_SAFETY_BLOCKED", source, [])));
+        var service = new ContentGenerationService(store, new FakeAIClient(blockSafety: true), new PassingQualityEvaluator(),
+            new FakeFailureFinalizer(store), new RecordingHandoffService(store), new ContentGenerationOptions(), attributor: attributor.Object);
+
+        Assert.True(await service.ProcessNextAsync());
+
+        Assert.Equal(source, store.Items<StoryGenerationJob>().Single().FailureSource);
+        var progress = await service.GetProgressAsync(1, 1);
+        Assert.Equal(("CONTENT_SAFETY_BLOCKED", expected), (progress.LastErrorCode, progress.LastErrorSource));
+        Assert.DoesNotContain(store.Items<StoryVersion>(), version => version.IsCurrent && version.Content != null);
+        // Job cũ chưa có nguồn lỗi.
+        store.Items<StoryGenerationJob>().Single().FailureSource = null;
+        Assert.Equal("unknown", (await service.GetProgressAsync(1, 1)).LastErrorSource);
+    }
+
     [Fact]
     public async Task Semantic_hard_safety_rejection_stops_before_vocabulary()
     {
@@ -1370,7 +1395,116 @@ public sealed class ContentGenerationServiceTests
         Assert.True(await service.ProcessNextAsync());
         Assert.Empty(handoff.Calls);
         Assert.Equal(GenerationJobStatus.Failed, store.Items<StoryGenerationJob>().Single().Status);
+        Assert.Equal("MODERATION_HARD_BLOCK", store.Items<StoryGenerationJob>().Single().ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Exhausted_refinement_with_gray_zone_block_attributes_the_violation(bool alsoFailsReadability)
+    {
+        var store = Seed();
+        var attributor = new RecordingAttributor();
+        var evaluator = new StoryPlatform.Application.Features.Moderation.GrayZoneEvaluator(new()
+        { Provider = "test-only", WarningThreshold = 30, BlockThreshold = 70, MaximumRiskScore = 100 }, [new HardBlockTestProvider()], Features.Moderation.RubricTestData.Source());
+        var workflow = new StoryPlatform.Application.Features.Moderation.Services.GrayZoneWorkflowService(store,
+            new Moq.Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object);
+        IContentQualityEvaluator quality = alsoFailsReadability ? new AlwaysFailReadabilityQualityEvaluator() : new PassingQualityEvaluator();
+        var ai = new FakeAIClient();
+        var service = new ContentGenerationService(store, ai, quality, new FakeFailureFinalizer(store), new RecordingHandoffService(store),
+            new ContentGenerationOptions { MaxContentRefinementAttempts = 1 }, moderation: evaluator, grayZone: workflow, attributor: attributor);
+
+        Assert.True(await service.ProcessNextAsync());
+
+        Assert.Contains("refine", ai.Calls);
+        var call = Assert.Single(attributor.Calls);
+        Assert.Equal("MODERATION_HARD_BLOCK", call.ErrorCode);
+        Assert.Equal(["violence"], call.Categories);
+        AssertBlockedByUser(store, "MODERATION_HARD_BLOCK");
+    }
+
+    [Theory]
+    [InlineData(true, true, 75d, "CONTENT_SAFETY_ALLOWED", "CONTENT_SAFETY_SCORE_NOT_MET")]
+    [InlineData(false, true, 95d, "CONTENT_SAFETY_BLOCKED", "CONTENT_SAFETY_BLOCKED")]
+    [InlineData(false, true, 95d, "VIOLENT_SCENE", "CONTENT_SAFETY_BLOCKED")]
+    [InlineData(false, false, 95d, "VIOLENT_SCENE", "CONTENT_SAFETY_BLOCKED")]
+    [InlineData(false, true, 95d, "Có cảnh bạo lực", "CONTENT_SAFETY_BLOCKED")]
+    public async Task Unsafe_final_draft_fails_with_attributable_safety_code(
+        bool allowed, bool canRefine, double score, string aiReason, string expected)
+    {
+        var store = Seed(safetyScoreThreshold: 90m);
+        var attributor = new RecordingAttributor();
+        var ai = new FakeAIClient
+        {
+            Safety = _ => new EvaluateContentSafetyResponse
+            {
+                IsAllowed = allowed, CanRefine = canRefine, SafetyScore = score, ReasonCode = aiReason, Violations = ["Chưa an toàn."]
+            }
+        };
+
+        Assert.True(await AttributedService(store, ai, new PassingQualityEvaluator(), attributor).ProcessNextAsync());
+
+        Assert.Equal(canRefine, ai.Calls.Contains("refine"));
+        var call = Assert.Single(attributor.Calls);
+        Assert.Equal(expected, call.ErrorCode);
+        Assert.Empty(call.Categories);
+        AssertBlockedByUser(store, expected);
+    }
+
+    [Fact]
+    public async Task Exhausted_refinement_of_safe_draft_stays_a_system_quality_failure()
+    {
+        var store = Seed();
+        var attributor = new RecordingAttributor();
+
+        Assert.True(await AttributedService(store, new FakeAIClient(), new AlwaysFailReadabilityQualityEvaluator(), attributor).ProcessNextAsync());
+
+        Assert.Empty(attributor.Calls);
         Assert.Equal("CONTENT_QUALITY_NOT_MET", store.Items<StoryGenerationJob>().Single().ErrorCode);
+    }
+
+    [Fact]
+    public async Task Unsafe_first_draft_repaired_by_ai_continues_without_attribution()
+    {
+        var store = Seed();
+        var attributor = new RecordingAttributor();
+        var ai = new FakeAIClient
+        {
+            Safety = call => new EvaluateContentSafetyResponse
+            {
+                IsAllowed = call > 1, CanRefine = true, SafetyScore = 95, Violations = call > 1 ? [] : ["Chưa an toàn."],
+                ReasonCode = call > 1 ? "CONTENT_SAFETY_ALLOWED" : "CONTENT_SAFETY_BLOCKED"
+            }
+        };
+
+        Assert.True(await AttributedService(store, ai, new PassingQualityEvaluator(), attributor).ProcessNextAsync());
+
+        Assert.Empty(attributor.Calls);
+        Assert.Contains(store.Items<StoryVersion>(), version => version.IsCurrent && version.Content != null);
+    }
+
+    private static ContentGenerationService AttributedService(
+        FakeUnitOfWork store, IAIStoryGenerationClient ai, IContentQualityEvaluator quality, IBlockedContentAttributor attributor) =>
+        new(store, ai, quality, new FakeFailureFinalizer(store), new RecordingHandoffService(store),
+            new ContentGenerationOptions { MaxContentRefinementAttempts = 1 }, attributor: attributor);
+
+    private static void AssertBlockedByUser(FakeUnitOfWork store, string errorCode)
+    {
+        var job = store.Items<StoryGenerationJob>().Single();
+        Assert.Equal((GenerationJobStatus.Failed, errorCode, (GenerationFailureSource?)GenerationFailureSource.User),
+            (job.Status, job.ErrorCode, job.FailureSource));
+        Assert.DoesNotContain(store.Items<StoryVersion>(), version => version.IsCurrent && version.Content != null);
+    }
+
+    private sealed class RecordingAttributor : IBlockedContentAttributor
+    {
+        public List<(string ErrorCode, IReadOnlyList<string> Categories)> Calls { get; } = [];
+        public Task<GenerationFailure> AttributeAsync(
+            StoryGenerationJob job, string errorCode, IReadOnlyList<string> blockedCategories, CancellationToken cancellationToken)
+        {
+            Calls.Add((errorCode, blockedCategories));
+            return Task.FromResult(new GenerationFailure(errorCode, GenerationFailureSource.User, blockedCategories));
+        }
     }
 
     private static ContentGenerationService Service(FakeUnitOfWork store, IAIStoryGenerationClient ai) =>
@@ -1586,9 +1720,13 @@ public sealed class ContentGenerationServiceTests
                     ? ListeningTestStory.Age7AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType))
                     : ListeningTestStory.Age6AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType))));
         }
+        /// <summary>Kết quả chấm an toàn theo lần gọi (từ 1); null thì dùng tham số của constructor.</summary>
+        public Func<int, EvaluateContentSafetyResponse>? Safety { get; init; }
         public Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default)
         {
             Calls.Add("safety");
+            if (Safety is not null)
+                return Task.FromResult(Safety(Calls.Count(call => call == "safety")) with { RequestId = request.RequestId });
             return Task.FromResult(new EvaluateContentSafetyResponse
             {
                 RequestId = request.RequestId,
@@ -1637,6 +1775,12 @@ public sealed class ContentGenerationServiceTests
 
     private sealed class FakeFailureFinalizer(FakeUnitOfWork store) : IContentGenerationJobFailureFinalizer
     {
+        public Task MarkFailedAsync(int jobId, string expectedConcurrencyToken, GenerationFailure failure, CancellationToken cancellationToken = default)
+        {
+            store.Items<StoryGenerationJob>().Single(item => item.Id == jobId).FailureSource = failure.Source;
+            return MarkFailedAsync(jobId, expectedConcurrencyToken, failure.ErrorCode, cancellationToken);
+        }
+
         public Task MarkFailedAsync(int jobId, string expectedConcurrencyToken, string errorCode, CancellationToken cancellationToken = default)
         {
             var job = store.Items<StoryGenerationJob>().Single(item => item.Id == jobId);

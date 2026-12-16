@@ -366,10 +366,11 @@ public sealed class StoryTrashExpirationService(
             }
 
             var reqRepo = uow.Repository<StoryGenerationRequest>();
+            IReadOnlyList<StoryGenerationRequest> requests = [];
             if (reqRepo is not null)
             {
-                var reqs = await reqRepo.FindAsync(r => r.StoryId == storyId, cancellationToken: ct);
-                foreach (var req in reqs)
+                requests = await reqRepo.FindAsync(r => r.StoryId == storyId, cancellationToken: ct);
+                foreach (var req in requests)
                 {
                     req.HandoffJobId = null;
                     reqRepo.Update(req);
@@ -452,7 +453,11 @@ public sealed class StoryTrashExpirationService(
             }
 
             await DeleteWhereAsync<StoryGenerationJob>(j => j.StoryId == storyId, ct);
-            await DeleteWhereAsync<StoryGenerationRequest>(r => r.StoryId == storyId, ct);
+            // Xóa đúng các bản ghi đã gỡ HandoffJobId ở trên: đọc lại sẽ ra bản sao trùng khóa với bản EF đang theo dõi.
+            if (requests.Count > 0)
+            {
+                reqRepo!.DeleteRange(requests);
+            }
             await DeleteWhereAsync<StoryCategory>(c => c.StoryId == storyId, ct);
 
             if (versionRepo is not null && versions.Count > 0)

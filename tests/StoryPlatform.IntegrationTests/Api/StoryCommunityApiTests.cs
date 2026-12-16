@@ -38,6 +38,25 @@ public sealed class StoryCommunityApiTests(ApiFactory factory) : IClassFixture<A
     }
 
     [Fact]
+    public async Task Showcase_IsOpenToGuests_WithoutStoryContent()
+    {
+        var creator = await factory.AddUserAsync(UserRole.ContentCreator);
+        var parent = await factory.AddUserAsync(UserRole.User);
+        await SeedTwoStoriesAsync(creator, parent);
+        var guest = factory.CreateClient();
+
+        var items = (await AdminApi.GetDataAsync(guest, "/api/v1/Story/community/showcase?pageSize=24")).EnumerateArray().ToList();
+
+        Assert.NotEmpty(items);
+        // Khách chỉ thấy tên, bìa, tuổi: không có nội dung, mô tả hay tác giả.
+        Assert.All(items, item => Assert.Equal(
+            new[] { "ageBand", "coverImageUrl", "id", "targetAge", "title" },
+            item.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)));
+        // Danh sách đầy đủ của thư viện vẫn phải đăng nhập.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync("/api/v1/Story/community")).StatusCode);
+    }
+
+    [Fact]
     public async Task Creator_SeesOnlyOwnPublishedStories_WithCounts()
     {
         var creator = await factory.AddUserAsync(UserRole.ContentCreator);

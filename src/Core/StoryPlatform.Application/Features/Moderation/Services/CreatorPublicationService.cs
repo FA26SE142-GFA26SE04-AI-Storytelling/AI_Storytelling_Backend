@@ -23,8 +23,9 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     IGrayZoneEvaluator? moderation = null, INotificationService? notifications = null,
     INotificationRealtimePublisher? publisher = null, ILogger<CreatorPublicationService>? logger = null,
     IEventIntegrationHooks? eventHooks = null, IAccessPolicy? accessPolicy = null,
-    IRealtimeActivityPublisher? activityPublisher = null) : ICreatorPublicationService
+    IRealtimeActivityPublisher? activityPublisher = null, TimeProvider? clock = null) : ICreatorPublicationService
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
     public async Task<CreatorPublicationStatus> GetStatusAsync(int userId, int storyId, CancellationToken ct = default)
     {
@@ -139,7 +140,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             : null;
 
         var hasSavedInput = await HasSavedInputAsync(story, ct);
-        var utcNow = DateTime.UtcNow;
+        var utcNow = _clock.GetUtcNow().UtcDateTime;
         var isTrashed = story.TrashedAt.HasValue;
         var canRestoreFromTrash = isTrashed
             && story.WorkspaceRemovedAt == null

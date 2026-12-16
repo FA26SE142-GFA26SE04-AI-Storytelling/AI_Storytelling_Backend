@@ -60,7 +60,7 @@ public sealed class Wave3StoryTrashTests
             Uow.Add(new UserAccount { Id = OtherCreatorId, Username = "creator2", FullName = "Creator 2", Role = UserRole.ContentCreator, Status = AccountStatus.Active });
             TrashService = new CreatorStoryTrashService(Uow, Audit.Object, clock: Clock);
             ExpirationService = new StoryTrashExpirationService(Uow, MediaStorage.Object, Audit.Object, NullLogger<StoryTrashExpirationService>.Instance);
-            PublicationService = new CreatorPublicationService(Uow, Queue.Object, Audit.Object);
+            PublicationService = new CreatorPublicationService(Uow, Queue.Object, Audit.Object, clock: Clock);
             AuthoringService = new CreatorAuthoringService(
                 Uow,
                 new CreatorAuthoringOptions(),

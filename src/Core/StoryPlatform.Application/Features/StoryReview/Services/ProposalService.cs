@@ -48,6 +48,8 @@ public sealed class ProposalService : IProposalService
             CreatorPublicationGuard.EnsureActiveAndUnlocked(targetStory);
             if (targetStory.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
         }
+        else if (!await ChildOwnership.IsOwnerAsync(_unitOfWork, targetStory?.ChildProfileId, userId, cancellationToken))
+            throw new ForbiddenException("Bạn không có quyền sửa truyện này.");
         var proposal = await _cache.GetAsync(proposalId);
         EnsureProposalAccess(proposal, userId, storyId);
         if (targetStory?.Scope == StoryScope.Creator && !await _versionRepo.ExistsAsync(
@@ -71,6 +73,7 @@ public sealed class ProposalService : IProposalService
                 else
                     await CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, proposal.StoryVersionId, async () =>
                     {
+                        await EnsureEditableAsync(proposal, cancellationToken);
                         await ApplyStoryProposalAsync(userId, proposal, cancellationToken);
                         return true;
                     }, cancellationToken);
@@ -78,6 +81,7 @@ public sealed class ProposalService : IProposalService
             case "vocabulary":
                 await CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, proposal.StoryVersionId, async () =>
                 {
+                    await EnsureEditableAsync(proposal, cancellationToken);
                     await ApplyVocabularyProposalAsync(proposal, cancellationToken);
                     return true;
                 }, cancellationToken);
@@ -85,6 +89,7 @@ public sealed class ProposalService : IProposalService
             case "quiz":
                 await CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, proposal.StoryVersionId, async () =>
                 {
+                    await EnsureEditableAsync(proposal, cancellationToken);
                     await ApplyQuizProposalAsync(proposal, cancellationToken);
                     return true;
                 }, cancellationToken);
@@ -124,6 +129,17 @@ public sealed class ProposalService : IProposalService
         };
     }
 
+    /// <summary>Gọi khi đã giữ khoá truyện: chỉ sửa bản hiện hành của truyện đang chờ duyệt nội dung.</summary>
+    private async Task EnsureEditableAsync(AIProposalDto proposal, CancellationToken cancellationToken)
+    {
+        if (!await _unitOfWork.Repository<Story>().ExistsAsync(
+                x => x.Id == proposal.StoryId && x.Status == StoryStatus.ContentReview, cancellationToken))
+            throw new ConflictException("INVALID_STORY_STATUS");
+        if (!await _versionRepo.ExistsAsync(
+                x => x.Id == proposal.StoryVersionId && x.StoryId == proposal.StoryId && x.IsCurrent, cancellationToken))
+            throw new ConflictException("STALE_PROPOSAL_VERSION");
+    }
+
     private async Task ApplyStoryProposalAsync(int userId, AIProposalDto proposal, CancellationToken cancellationToken)
     {
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == proposal.StoryVersionId, cancellationToken: cancellationToken)
@@ -158,6 +174,8 @@ public sealed class ProposalService : IProposalService
                 { VersionId = version.Id, Title = version.Title, Content = nextContent, Lesson = version.Lesson ?? string.Empty }, cancellationToken);
                 return;
             }
+            // Học liệu giữ lại, câu trích dời theo chỗ sửa; mục dính tới đoạn vừa sửa sẽ bị đánh dấu cần xem lại.
+            await new ContentShift(version.Content ?? string.Empty, nextContent).RebindInPlaceAsync(_unitOfWork, version.Id, cancellationToken);
             version.Content = nextContent;
             version.EditorUserId = userId;
             version.EditType = VersionEditType.AiRefined;

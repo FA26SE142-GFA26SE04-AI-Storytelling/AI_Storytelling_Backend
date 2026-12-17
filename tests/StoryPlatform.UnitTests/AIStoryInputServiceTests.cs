@@ -32,13 +32,13 @@ public sealed partial class AIStoryInputServiceTests
     }
 
     [Theory]
-    [InlineData("Heo Mít chia bánh cho Chuột Tin. Mít nói: “Mình chia bánh cho bạn nhé.”", null, null, new string[0])]
-    [InlineData("Heo Mít chia bánh cho Chuột Tin.", null, null, new[] { "NO_QUOTED_DIALOGUE" })]
-    [InlineData("một chú heo chia bánh cho bạn.", null, null, new[] { "NO_NAMED_CHARACTER", "NO_QUOTED_DIALOGUE" })]
-    [InlineData("một chú heo chia bánh cho bạn. \"Cảm ơn nhé\"", "specified", "Mít", new string[0])]
-    [InlineData("một chú heo chia bánh cho bạn.", "ai_suggested", null, new[] { "NO_NAMED_CHARACTER", "NO_QUOTED_DIALOGUE" })]
+    [InlineData("Làm vỡ chiếc bình và dám nhận lỗi.", null, null, new string[0])]
+    [InlineData("Chia bánh. Mít nói: “Mình chia bánh cho bạn nhé.”", null, null, new[] { "TOPIC_HAS_DIALOGUE" })]
+    [InlineData("Chia bánh \"cho bạn\"", "ai_suggested", null, new[] { "TOPIC_HAS_DIALOGUE" })]
+    [InlineData("Chia bánh cho bạn.", "specified", "Mít", new[] { "NOT_ENOUGH_CHARACTERS" })]
+    [InlineData("Chia bánh cho bạn.", "ai_suggested", null, new string[0])]
     [InlineData("", null, null, new string[0])]
-    public void GetInputWarnings_ReportsMissingDialogueAndNamedCharacter(string topic, string? mode, string? character, string[] expected)
+    public void GetInputWarnings_ReportsFieldSeparationProblems(string topic, string? mode, string? character, string[] expected)
     {
         var service = new AIStoryInputService(CreateEligibleUnitOfWork(), new RuleBasedInputGuardrail(), CreateTokenQuotaService(CreateEligibleUnitOfWork()));
         var warnings = service.GetInputWarnings(new() { Topic = topic, CharacterMode = mode, Characters = character is null ? null : [character] });
@@ -46,10 +46,86 @@ public sealed partial class AIStoryInputServiceTests
     }
 
     [Fact]
-    public void GetInputWarnings_SkipsReadingMediaOnlyStories()
+    public async Task SuggestElements_Parent_ReturnsEditableTextAndAsksForEnoughCharacters()
+    {
+        var store = CreateEligibleUnitOfWork();
+        var ai = new Moq.Mock<StoryPlatform.Application.Abstractions.AI.IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        StoryPlatform.Contracts.AI.Requests.SuggestStoryElementsRequest? sent = null;
+        ai.Setup(x => x.SuggestStoryElementsAsync(Moq.It.IsAny<StoryPlatform.Contracts.AI.Requests.SuggestStoryElementsRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .Callback<StoryPlatform.Contracts.AI.Requests.SuggestStoryElementsRequest, CancellationToken>((r, _) => sent = r)
+            .Returns(Task.FromResult(new StoryPlatform.Contracts.AI.Responses.SuggestStoryElementsResponse
+            {
+                Characters = [new("Na", "cô bé chăm chỉ"), new("Tin", "cậu bé vui vẻ")],
+                Setting = "Khu vườn sau nhà"
+            }));
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store), aiClient: ai.Object);
+
+        var result = await service.SuggestElementsAsync(1, new()
+        {
+            ChildProfileId = 1, Topic = "Làm vỡ chiếc bình", Lesson = "Dám nhận lỗi", Fields = ["characters", "setting"]
+        }, creator: false);
+
+        Assert.Equal(["Na – cô bé chăm chỉ", "Tin – cậu bé vui vẻ"], result.Characters.Select(x => x.Text));
+        Assert.Equal("Khu vườn sau nhà", result.Setting);
+        Assert.Equal(2, sent!.MinimumCharacters);
+        Assert.Equal(10, sent.MaximumCharacters);
+    }
+
+    [Fact]
+    public async Task SuggestElements_PreservesUpstreamTimeoutForTheForm()
+    {
+        var store = CreateEligibleUnitOfWork();
+        var ai = new Moq.Mock<StoryPlatform.Application.Abstractions.AI.IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        ai.Setup(x => x.SuggestStoryElementsAsync(Moq.It.IsAny<StoryPlatform.Contracts.AI.Requests.SuggestStoryElementsRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .Returns(Task.FromException<StoryPlatform.Contracts.AI.Responses.SuggestStoryElementsResponse>(
+                new StoryPlatform.Application.Abstractions.AI.AIServiceRequestException(504, "AI_TIMEOUT", "AI generation timed out.")));
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store), aiClient: ai.Object);
+
+        var error = await Assert.ThrowsAnyAsync<StoryPlatform.Application.Common.Exceptions.AppException>(() => service.SuggestElementsAsync(1, new()
+        {
+            ChildProfileId = 1, Topic = "Bé tập chào hỏi", Lesson = "Lễ phép", Fields = ["setting"]
+        }, creator: false));
+
+        Assert.Equal(504, error.StatusCode);
+        Assert.Equal("AI_TIMEOUT", error.ErrorCode);
+        Assert.Contains("Hãy bấm Gợi ý để thử lại hoặc tự nhập", error.Message);
+    }
+
+    [Fact]
+    public async Task SuggestElements_RejectsDialogueInTopic_WithoutCallingAi()
+    {
+        var store = CreateEligibleUnitOfWork();
+        var ai = new Moq.Mock<StoryPlatform.Application.Abstractions.AI.IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store), aiClient: ai.Object);
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.BadRequestException>(() => service.SuggestElementsAsync(1, new()
+        {
+            ChildProfileId = 1, Topic = "Mít nói “xin lỗi”", Lesson = "Dám nhận lỗi", Fields = ["characters"]
+        }, creator: false));
+    }
+
+    [Fact]
+    public void GetInputWarnings_ReadingMediaOnly_AllowsSingleCharacter()
     {
         var service = new AIStoryInputService(CreateEligibleUnitOfWork(), new RuleBasedInputGuardrail(), CreateTokenQuotaService(CreateEligibleUnitOfWork()));
-        Assert.Empty(service.GetInputWarnings(new() { Topic = "một chú heo chia bánh.", OutputMode = "reading_media_only" }));
+        Assert.Empty(service.GetInputWarnings(new() { Topic = "Chia bánh.", CharacterMode = "specified", Characters = ["Mít"], OutputMode = "reading_media_only" }));
+    }
+
+    [Theory]
+    [InlineData("Chia bánh. Mít nói: “Cho bạn nè.”", new[] { "Mít", "Tin" }, "learning")]
+    [InlineData("Chia bánh cho bạn.", new[] { "Mít" }, "learning")]
+    public async Task Submit_RejectsCrossFieldInput(string topic, string[] characters, string mode)
+    {
+        var store = CreateEligibleUnitOfWork();
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store));
+        var baseline = ValidRequest(topic: topic, outputMode: mode);
+        var request = new SubmitAIStoryInputRequestDto
+        {
+            ChildProfileId = baseline.ChildProfileId, IdempotencyKey = baseline.IdempotencyKey, GenerationMode = baseline.GenerationMode,
+            OutputMode = baseline.OutputMode, Topic = topic, Lesson = baseline.Lesson, VocabularyLevel = baseline.VocabularyLevel,
+            CharacterMode = "specified", Characters = characters, SettingMode = "ai_suggested", TargetLength = baseline.TargetLength
+        };
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.BadRequestException>(() => service.SubmitAsync(1, request));
+        Assert.Empty(store.Items<Story>());
     }
 
     [Fact]

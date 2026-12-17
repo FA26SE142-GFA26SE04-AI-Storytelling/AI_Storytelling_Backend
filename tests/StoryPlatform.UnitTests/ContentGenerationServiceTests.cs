@@ -44,6 +44,8 @@ public sealed class ContentGenerationServiceTests
         Assert.DoesNotContain("refine", ai.Calls);
         Assert.Equal(mode == StoryOutputMode.Learning ? 6 : 0, ai.LastContentRequest!.Constraints.MinimumParagraphs);
         Assert.Equal(mode == StoryOutputMode.Learning ? 8 : 0, ai.LastContentRequest.Constraints.MaximumParagraphs);
+        // Chỉ truyện học tập mới bắt buộc lời thoại (tương tác lúc nghe cần câu nói của nhân vật).
+        Assert.Equal(mode == StoryOutputMode.Learning, ai.LastContentRequest.Constraints.RequiresDialogue);
     }
 
     [Fact]
@@ -57,6 +59,10 @@ public sealed class ContentGenerationServiceTests
         await service.ProcessNextAsync();
         Assert.Equal(new[] { 6, 6 }, quality.ParagraphCounts);
         Assert.Equal(6, ai.LastRefinement!.Constraints.MinimumParagraphs);
+        Assert.True(ai.LastRefinement.Constraints.RequiresDialogue);
+        // Sửa lại vẫn mang theo các ô đã duyệt để giữ đúng nhân vật/bối cảnh.
+        Assert.NotNull(ai.LastRefinement.StoryParameters);
+        Assert.False(string.IsNullOrWhiteSpace(ai.LastRefinement.StoryParameters!.Topic));
         Assert.Single(ai.Calls, x => x == "refine");
         Assert.Equal(6, new StoryPlatform.Application.Features.MediaGeneration.Services.StoryBlockParser()
             .Parse(store.Items<StoryVersion>().Single(x => x.IsCurrent).Content!).Count);

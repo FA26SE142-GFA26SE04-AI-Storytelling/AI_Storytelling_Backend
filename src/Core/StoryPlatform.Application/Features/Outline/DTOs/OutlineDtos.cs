@@ -16,6 +16,34 @@ public sealed class OutlineProgressDto
     public string? LastErrorSource { get; init; }
     /// <summary>Số lần sinh lại dàn ý đã dùng / giới hạn của truyện; frontend khoá nút khi Remaining = 0.</summary>
     public StoryPlatform.Application.Features.PlanBenefits.DTOs.RegenerationCounterDto? Regeneration { get; init; }
+    /// <summary>Nhân vật/bối cảnh đang dùng để viết truyện; sửa được ở bước dàn ý.</summary>
+    public StoryElementsDto? StoryElements { get; init; }
+}
+
+public sealed class StoryElementsDto
+{
+    public IReadOnlyList<string> Characters { get; init; } = [];
+    public string? Setting { get; init; }
+    /// <summary>Đã sửa ở bước dàn ý (bản gốc vẫn lưu trong lịch sử sửa).</summary>
+    public bool Edited { get; init; }
+    /// <summary>Dàn ý hiện tại được viết trước lần sửa gần nhất: phải viết lại hoặc sửa dàn ý trước khi duyệt.</summary>
+    public bool NeedsOutlineRefresh { get; init; }
+    /// <summary>Số nhân vật tối thiểu khi đã nhập: 2 với truyện học tập (cần lời thoại), 0 với truyện chỉ đọc/nghe.</summary>
+    public int MinimumCharacters { get; init; }
+}
+
+/// <summary>Sửa ô Nhân vật/Bối cảnh ở bước dàn ý; mỗi ô vẫn chỉ một vai trò như lúc gửi ý tưởng.</summary>
+public sealed class UpdateStoryElementsRequestDto
+{
+    /// <summary>Phiên bản dàn ý đang xem (phải là bản hiện tại).</summary>
+    [Range(1, int.MaxValue)]
+    public int VersionNo { get; init; }
+
+    [MaxLength(10, ErrorMessage = "Tối đa 10 nhân vật.")]
+    public IReadOnlyList<string> Characters { get; init; } = [];
+
+    [StringLength(300, ErrorMessage = "Bối cảnh tối đa 300 ký tự.")]
+    public string? Setting { get; init; }
 }
 
 public sealed class OutlineVersionDto

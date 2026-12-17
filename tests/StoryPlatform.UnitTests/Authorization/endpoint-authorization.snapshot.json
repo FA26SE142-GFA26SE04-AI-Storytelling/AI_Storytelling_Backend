@@ -14,6 +14,9 @@
   "AIStoryInputController.Submit#POST requests": [
     "User"
   ],
+  "AIStoryInputController.SuggestElements#POST suggest-elements": [
+    "User"
+  ],
   "AdminAuditLogController.Get#GET {auditLogId:int}": [
     "Administrator"
   ],
@@ -602,6 +605,9 @@
     "ContentCreator"
   ],
   "CreatorAIStoryInputController.Submit#POST requests": [
+    "ContentCreator"
+  ],
+  "CreatorAIStoryInputController.SuggestElements#POST suggest-elements": [
     "ContentCreator"
   ],
   "CreatorAccountController.Deactivate#POST {creatorUserId:int}/deactivate": [
@@ -1414,6 +1420,13 @@
     "User"
   ],
   "OutlineController.RetryInitial#POST retry": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
+  "OutlineController.UpdateStoryElements#PUT story-elements": [
     "Administrator",
     "ContentCreator",
     "CreatorApplicant",

@@ -106,6 +106,18 @@ public sealed class GeminiMediaContextExtractor : IMediaContextExtractor
         sb.AppendLine("CONTENT:");
         sb.AppendLine(request.Content);
         sb.AppendLine();
+        if (request.AuthorCharacters is { Count: > 0 } authored)
+        {
+            sb.AppendLine("AUTHOR'S CHARACTERS (authoritative, one per line as 'name – description'):");
+            foreach (var character in authored) sb.AppendLine("- " + character);
+            sb.AppendLine("Use these names exactly. Base each character's look on the author's description; invent only details the description does not give.");
+            sb.AppendLine();
+        }
+        if (!string.IsNullOrWhiteSpace(request.AuthorSetting))
+        {
+            sb.AppendLine("AUTHOR'S SETTING (place and time for all backgrounds): " + request.AuthorSetting);
+            sb.AppendLine();
+        }
         sb.AppendLine("Write a fixed visual design so every illustration of this story looks like the same book.");
         sb.AppendLine("characterList: one line per character or important recurring object, 'Name: age, gender, skin tone, hair style and color, eye color, exact outfit with colors, signature accessories'. Invent concrete details when the story does not give them, and keep them consistent with the story.");
         sb.AppendLine("visualStyleGuidance: ONE art style only (medium, line work, shading, color palette, lighting, level of detail), the same for all pages.");

@@ -93,6 +93,20 @@ internal static class GenerationSchemas
         }
         """);
 
+    public static JsonElement StoryElementSuggestion => Parse("""
+        {
+          "type":"object",
+          "properties":{
+            "characters":{"type":"array","items":{"type":"object","properties":{
+              "name":{"type":"string"},"description":{"type":"string"}},
+              "required":["name","description"],"additionalProperties":false}},
+            "setting":{"type":"string"}
+          },
+          "required":["characters","setting"],
+          "additionalProperties":false
+        }
+        """);
+
     public static JsonElement ContentSafety => Parse("""
         {
           "type":"object",

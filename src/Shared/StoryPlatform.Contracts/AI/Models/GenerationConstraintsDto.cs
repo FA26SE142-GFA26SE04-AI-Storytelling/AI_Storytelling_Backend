@@ -6,6 +6,8 @@ public sealed record GenerationConstraintsDto
     public int MinimumWords { get; init; }
     public int MinimumParagraphs { get; init; }
     public int MaximumParagraphs { get; init; }
+    /// <summary>Truyện học tập có tương tác lúc nghe: bắt buộc có lời thoại của nhân vật (RolePlay/WhoSaidIt/AlternateReading).</summary>
+    public bool RequiresDialogue { get; init; }
     public int MaximumWords { get; init; } = 1200;
     public IReadOnlyList<string> BlockedTopics { get; init; } = [];
     public IReadOnlyList<string> RestrictedTopics { get; init; } = [];

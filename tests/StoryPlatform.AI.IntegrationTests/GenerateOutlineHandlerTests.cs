@@ -30,6 +30,45 @@ public sealed class GenerateOutlineHandlerTests
     }
 
     [Fact]
+    public async Task Outline_prompt_states_field_roles_and_plans_dialogue_for_learning()
+    {
+        var llmClient = new StubLlmClient();
+        var request = ValidRequest() with
+        {
+            StoryParameters = (ValidRequest().StoryParameters ?? new StoryParametersDto()) with { Characters = ["Mít – cậu bé tò mò", "Na – cô bé chăm chỉ"] },
+            Constraints = ValidRequest().Constraints with { RequiresDialogue = true }
+        };
+
+        await CreateHandler(llmClient).HandleAsync(request);
+
+        Assert.Contains("Input field roles", llmClient.LastPrompt);
+        Assert.Contains("Never take character names, speakers, dialogue lines or places from topic", llmClient.LastPrompt);
+        Assert.Contains("Use exactly these 2 names as written", llmClient.LastPrompt);
+        Assert.Contains("two named characters talk to each other", llmClient.LastPrompt);
+
+        var readingClient = new StubLlmClient();
+        await CreateHandler(readingClient).HandleAsync(ValidRequest());
+        Assert.Contains("dialogue: optional", readingClient.LastPrompt);
+        Assert.DoesNotContain("two named characters talk to each other", readingClient.LastPrompt);
+    }
+
+    [Fact]
+    public async Task Outline_prompt_gives_the_part_of_dropped_characters_to_listed_ones()
+    {
+        var llmClient = new StubLlmClient();
+        await CreateHandler(llmClient).HandleAsync(ValidRequest() with
+        {
+            PreviousOutline = new StoryOutlineDto("Cáo Nhỏ gặp Mít", "Hai bạn chơi", "Hai bạn vui"),
+            StoryParameters = (ValidRequest().StoryParameters ?? new StoryParametersDto()) with
+            { Characters = ["Mít", "Na"], ExcludedCharacters = ["Cáo Nhỏ"] }
+        });
+
+        Assert.Contains("give that part to a listed character or leave it out", llmClient.LastPrompt);
+        Assert.Contains("removed by the author: Cáo Nhỏ.", llmClient.LastPrompt);
+        Assert.Contains("do not bring back characters of the previous outline", llmClient.LastPrompt);
+    }
+
+    [Fact]
     public async Task Handle_BlocksTopicBeforeCallingLlm()
     {
         var llmClient = new StubLlmClient();

@@ -34,6 +34,10 @@ public sealed class StoryContentGenerationController : ControllerBase
     public Task<GenerateQuizResponse> GenerateQuiz([FromBody] GenerateQuizRequest request,
         [FromServices] GenerateQuizHandler handler, CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);
 
+    [HttpPost("suggest-elements")]
+    public Task<SuggestStoryElementsResponse> SuggestElements([FromBody] SuggestStoryElementsRequest request,
+        [FromServices] SuggestStoryElementsHandler handler, CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);
+
     [HttpPost("content/safety")]
     public Task<EvaluateContentSafetyResponse> EvaluateContentSafety([FromBody] EvaluateContentSafetyRequest request,
         [FromServices] EvaluateContentSafetyHandler handler, CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);

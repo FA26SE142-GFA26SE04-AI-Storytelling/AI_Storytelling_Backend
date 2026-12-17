@@ -203,13 +203,34 @@ public class CreatorPayoutService : ICreatorPayoutService
             }
         }
 
+        await PublishPayoutAccountUpdatedAsync(creator.Id, cancellationToken);
         return ToDto(account, holdUntil);
+    }
+
+    /// <summary>Creator vừa lưu thông tin nhận tiền: báo vai trò Administrator tải lại Danh sách chi và số đếm "chờ chi".</summary>
+    private async Task PublishPayoutAccountUpdatedAsync(int creatorUserId, CancellationToken cancellationToken)
+    {
+        if (_activityPublisher == null)
+        {
+            return;
+        }
+
+        string[] adminRoles = [RoleCodes.Administrator];
+        await TryPublishAsync(() => _activityPublisher.PublishToRolesAsync(adminRoles,
+            new RealtimeActivityEvent(RealtimeTopics.CreatorPayouts, "payout_account_updated", creatorUserId, null, null, creatorUserId),
+            cancellationToken), "creator_payouts");
+        await TryPublishAsync(() => _activityPublisher.PublishToRolesAsync(adminRoles,
+            new RealtimeActivityEvent(RealtimeTopics.AdminTodo, "creator_payout_account_updated", creatorUserId, null, null, creatorUserId),
+            cancellationToken), "admin_todo");
     }
 
     public Task<IReadOnlyList<CreatorPayoutDueDto>> GetDueAsync(CancellationToken cancellationToken = default) =>
         ListDueAsync(cancellationToken);
 
-    /// <summary>Quy tắc "chờ chi" dùng chung cho Danh sách chi và thông báo chốt kỳ, để hai con số luôn khớp.</summary>
+    /// <summary>
+    /// Quy tắc "chờ chi" dùng chung cho Danh sách chi và thông báo chốt kỳ, để hai con số luôn khớp. Creator chưa nhập
+    /// thông tin nhận tiền vẫn được liệt kê (HasPayoutAccount = false, xếp sau) để Admin theo dõi; chỉ dòng có tài khoản chi được.
+    /// </summary>
     private async Task<IReadOnlyList<CreatorPayoutDueDto>> ListDueAsync(CancellationToken cancellationToken)
     {
         var balances = (await _unitOfWork.Repository<CreatorBalanceEntry>().GetAllAsync(cancellationToken))
@@ -231,27 +252,30 @@ public class CreatorPayoutService : ICreatorPayoutService
                         && user.Status == AccountStatus.Active && !user.IsDeleted,
                 cancellationToken: cancellationToken))
             .ToDictionary(user => user.Id);
-        var accounts = await _unitOfWork.Repository<CreatorPayoutAccount>().FindAsync(
-            account => dueIds.Contains(account.CreatorUserId), cancellationToken: cancellationToken);
+        var accounts = (await _unitOfWork.Repository<CreatorPayoutAccount>().FindAsync(
+                account => dueIds.Contains(account.CreatorUserId), cancellationToken: cancellationToken))
+            .ToDictionary(account => account.CreatorUserId);
 
-        return accounts
-            .Where(account => creators.ContainsKey(account.CreatorUserId))
-            .Select(account =>
+        return creators.Values
+            .Select(creator =>
             {
-                var creator = creators[account.CreatorUserId];
+                var account = accounts.GetValueOrDefault(creator.Id);
                 return new CreatorPayoutDueDto
                 {
                     CreatorUserId = creator.Id,
                     Username = creator.Username,
                     FullName = creator.FullName,
                     BalanceVnd = balances[creator.Id],
-                    BankName = account.BankName,
-                    AccountNumber = account.AccountNumber,
-                    AccountHolderName = account.AccountHolderName,
-                    HoldUntil = GetHoldUntil(account, settings, now)
+                    HasPayoutAccount = account != null,
+                    BankName = account?.BankName,
+                    AccountNumber = account?.AccountNumber,
+                    AccountHolderName = account?.AccountHolderName,
+                    HoldUntil = account == null ? null : GetHoldUntil(account, settings, now)
                 };
             })
-            .OrderByDescending(row => row.BalanceVnd).ThenBy(row => row.CreatorUserId)
+            .OrderByDescending(row => row.HasPayoutAccount)
+            .ThenByDescending(row => row.BalanceVnd)
+            .ThenBy(row => row.CreatorUserId)
             .ToList();
     }
 
@@ -557,7 +581,8 @@ public class CreatorPayoutService : ICreatorPayoutService
 
             // Lưu thông báo trong cùng transaction; chỉ đẩy real-time sau khi commit để không báo cho lần chốt bị rollback.
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-            var notices = await StorePeriodClosedNoticesAsync(period, credited, adminUserId, now, cancellationToken);
+            var (notices, remindedCreatorIds) =
+                await StorePeriodClosedNoticesAsync(period, credited, adminUserId, now, cancellationToken);
 
             if (adminUserId != null)
             {
@@ -574,8 +599,8 @@ public class CreatorPayoutService : ICreatorPayoutService
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
             await PublishPayoutsChangedAsync(
-                notices, credited.Select(row => row.CreatorUserId).ToList(), "period_closed", "creator_period_closed", period.Id,
-                adminUserId, cancellationToken);
+                notices, credited.Select(row => row.CreatorUserId).Union(remindedCreatorIds).ToList(), "period_closed",
+                "creator_period_closed", period.Id, adminUserId, cancellationToken);
             return (period, credited.Count);
         }
         catch
@@ -587,20 +612,22 @@ public class CreatorPayoutService : ICreatorPayoutService
     }
 
     /// <summary>
-    /// Lưu (chưa đẩy) thông báo chốt kỳ: một cho mỗi Creator được cộng tiền, một cho mỗi Admin đang hoạt động
-    /// (trừ người vừa bấm). Gọi trong transaction chốt kỳ, sau khi các dòng PeriodEarning đã được lưu.
+    /// Lưu (chưa đẩy) thông báo chốt kỳ: một cho mỗi Creator được cộng tiền, một lời nhắc cho mỗi Creator có số dư mà chưa
+    /// nhập thông tin nhận tiền, một cho mỗi Admin đang hoạt động (trừ người vừa bấm). Gọi trong transaction chốt kỳ, sau
+    /// khi các dòng PeriodEarning đã được lưu. Trả kèm id các Creator được nhắc để báo họ tải lại.
     /// </summary>
-    private async Task<List<(int RecipientId, NotificationDto Notice)>> StorePeriodClosedNoticesAsync(
-        CreatorEarningPeriod period, IReadOnlyList<CreatorPeriodEarningDto> credited, int? adminUserId, DateTime now,
-        CancellationToken cancellationToken)
+    private async Task<(List<(int RecipientId, NotificationDto Notice)> Notices, List<int> RemindedCreatorIds)>
+        StorePeriodClosedNoticesAsync(
+            CreatorEarningPeriod period, IReadOnlyList<CreatorPeriodEarningDto> credited, int? adminUserId, DateTime now,
+            CancellationToken cancellationToken)
     {
         var notices = new List<(int RecipientId, NotificationDto Notice)>();
         var periodStart = period.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var periodEnd = period.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var minimum = (await GetSettingsAsync(cancellationToken)).MinimumPayoutVnd;
 
         if (credited.Count > 0)
         {
-            var minimum = (await GetSettingsAsync(cancellationToken)).MinimumPayoutVnd;
             var creatorIds = credited.Select(row => row.CreatorUserId).ToList();
             var balances = (await _unitOfWork.Repository<CreatorBalanceEntry>().FindAsync(
                     entry => creatorIds.Contains(entry.CreatorUserId), cancellationToken: cancellationToken))
@@ -627,9 +654,11 @@ public class CreatorPayoutService : ICreatorPayoutService
             }
         }
 
+        var reminded = await StoreAccountRequiredNoticesAsync(period.Id, periodStart, periodEnd, minimum, notices, cancellationToken);
+
         if (!await _accessPolicy.RoleHoldsAsync(RoleCodes.Administrator, Permissions.Admin.CreatorPayoutManage, cancellationToken))
         {
-            return notices;
+            return (notices, reminded);
         }
 
         var admins = await _unitOfWork.Repository<UserAccount>().FindAsync(
@@ -638,10 +667,12 @@ public class CreatorPayoutService : ICreatorPayoutService
             cancellationToken: cancellationToken);
         if (admins.Count == 0)
         {
-            return notices;
+            return (notices, reminded);
         }
 
         var due = await ListDueAsync(cancellationToken);
+        var payable = due.Where(row => row.HasPayoutAccount).ToList();
+        var missingAccount = due.Where(row => !row.HasPayoutAccount).ToList();
         string? closedByName = null;
         if (adminUserId != null)
         {
@@ -652,7 +683,8 @@ public class CreatorPayoutService : ICreatorPayoutService
         var adminPayload = JsonSerializer.Serialize(new
         {
             periodId = period.Id, periodStart, periodEnd, distributedVnd = period.DistributedVnd,
-            creditedCreators = credited.Count, dueCreators = due.Count, dueTotalVnd = due.Sum(row => row.BalanceVnd),
+            creditedCreators = credited.Count, dueCreators = payable.Count, dueTotalVnd = payable.Sum(row => row.BalanceVnd),
+            missingAccountCreators = missingAccount.Count, missingAccountTotalVnd = missingAccount.Sum(row => row.BalanceVnd),
             closedBy = adminUserId == null ? "Auto" : "Admin", closedByUserId = adminUserId, closedByName
         });
         foreach (var admin in admins)
@@ -661,7 +693,56 @@ public class CreatorPayoutService : ICreatorPayoutService
                 admin.Id, NotificationType.CreatorEarningPeriodClosed, adminPayload, cancellationToken)));
         }
 
-        return notices;
+        return (notices, reminded);
+    }
+
+    /// <summary>
+    /// Lưu một lời nhắc CreatorPayoutAccountRequired cho mỗi Creator đang hoạt động có số dư &gt; 0 mà chưa nhập thông tin
+    /// nhận tiền, không phụ thuộc mức chi tối thiểu hay việc kỳ này có được cộng tiền. Trả id các Creator được nhắc.
+    /// </summary>
+    private async Task<List<int>> StoreAccountRequiredNoticesAsync(
+        int periodId, string periodStart, string periodEnd, long minimum,
+        List<(int RecipientId, NotificationDto Notice)> notices, CancellationToken cancellationToken)
+    {
+        var positive = (await _unitOfWork.Repository<CreatorBalanceEntry>().GetAllAsync(cancellationToken))
+            .GroupBy(entry => entry.CreatorUserId)
+            .Select(group => (CreatorUserId: group.Key, Balance: group.Sum(entry => entry.AmountVnd)))
+            .Where(pair => pair.Balance > 0)
+            .ToDictionary(pair => pair.CreatorUserId, pair => pair.Balance);
+        if (positive.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = positive.Keys.ToList();
+        var withAccount = (await _unitOfWork.Repository<CreatorPayoutAccount>().FindAsync(
+                account => ids.Contains(account.CreatorUserId), cancellationToken: cancellationToken))
+            .Select(account => account.CreatorUserId)
+            .ToHashSet();
+        var missingIds = ids.Where(id => !withAccount.Contains(id)).ToList();
+        if (missingIds.Count == 0)
+        {
+            return [];
+        }
+
+        var creators = (await _unitOfWork.Repository<UserAccount>().FindAsync(
+                user => missingIds.Contains(user.Id) && user.Role == UserRole.ContentCreator
+                        && user.Status == AccountStatus.Active && !user.IsDeleted,
+                cancellationToken: cancellationToken))
+            .Select(user => user.Id)
+            .OrderBy(id => id)
+            .ToList();
+        foreach (var creatorId in creators)
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                periodId, periodStart, periodEnd, balanceVnd = positive[creatorId], minimumPayoutVnd = minimum
+            });
+            notices.Add((creatorId, await _notificationService.CreateStoredAsync(
+                creatorId, NotificationType.CreatorPayoutAccountRequired, payload, cancellationToken)));
+        }
+
+        return creators;
     }
 
     /// <summary>

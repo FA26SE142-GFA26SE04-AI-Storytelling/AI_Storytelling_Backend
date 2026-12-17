@@ -21,13 +21,16 @@ public sealed class CreatorPayoutApiTests(ApiFactory factory) : IClassFixture<Ap
         var creatorClient = factory.ClientFor(creator);
         var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
 
-        // Chưa nhập thông tin nhận tiền: có lời nhắc, chưa có trong danh sách chi.
+        // Chưa nhập thông tin nhận tiền: có lời nhắc; Admin vẫn thấy trong danh sách chi nhưng được đánh dấu thiếu tài khoản.
         var mine = await AdminApi.GetDataAsync(creatorClient, "/api/v1/creator-payouts/me");
         Assert.Equal(655_000, mine.GetProperty("balanceVnd").GetInt64());
         Assert.False(mine.GetProperty("hasPayoutAccount").GetBoolean());
         Assert.False(string.IsNullOrEmpty(mine.GetProperty("reminder").GetString()));
-        Assert.DoesNotContain((await AdminApi.GetDataAsync(admin, "/api/v1/admin/creator-payouts/due")).EnumerateArray(),
-            row => row.GetProperty("creatorUserId").GetInt32() == creator.Id);
+        var missing = (await AdminApi.GetDataAsync(admin, "/api/v1/admin/creator-payouts/due")).EnumerateArray()
+            .Single(row => row.GetProperty("creatorUserId").GetInt32() == creator.Id);
+        Assert.False(missing.GetProperty("hasPayoutAccount").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, missing.GetProperty("bankName").ValueKind);
+        Assert.Equal(JsonValueKind.Null, missing.GetProperty("accountNumber").ValueKind);
 
         Assert.Equal(HttpStatusCode.BadRequest, (await creatorClient.PutAsJsonAsync("/api/v1/creator-payouts/me/account",
             new { bankName = "Vietcombank", accountNumber = "12ab", accountHolderName = "LE VAN A" })).StatusCode);
@@ -38,6 +41,7 @@ public sealed class CreatorPayoutApiTests(ApiFactory factory) : IClassFixture<Ap
         var due = (await AdminApi.GetDataAsync(admin, "/api/v1/admin/creator-payouts/due")).EnumerateArray()
             .Single(row => row.GetProperty("creatorUserId").GetInt32() == creator.Id);
         Assert.Equal(655_000, due.GetProperty("balanceVnd").GetInt64());
+        Assert.True(due.GetProperty("hasPayoutAccount").GetBoolean());
         Assert.Equal("0011000012345", due.GetProperty("accountNumber").GetString());
 
         var today = DateTime.UtcNow.AddHours(7).ToString("yyyy-MM-dd");

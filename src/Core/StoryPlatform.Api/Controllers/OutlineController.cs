@@ -53,6 +53,15 @@ public sealed class OutlineController : ControllerBase
         return Ok(ApiResponse<OutlineVersionDto>.Ok(result, "Đã tạo phiên bản outline chỉnh sửa mới."));
     }
 
+    /// <summary>Sửa Nhân vật/Bối cảnh ở bước dàn ý; sau đó phải viết lại (hoặc sửa) dàn ý rồi mới duyệt.</summary>
+    [HttpPut("story-elements")]
+    public async Task<ActionResult<ApiResponse<OutlineProgressDto>>> UpdateStoryElements(
+        int storyId, [FromBody] UpdateStoryElementsRequestDto input, CancellationToken cancellationToken)
+    {
+        var result = await _service.UpdateStoryElementsAsync(CurrentUserId(), storyId, input, cancellationToken);
+        return Ok(ApiResponse<OutlineProgressDto>.Ok(result, "Đã lưu nhân vật và bối cảnh. Hãy viết lại dàn ý trước khi duyệt."));
+    }
+
     [HttpPost("versions/{versionNo:int}/regenerate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<OutlineProgressDto>>> Regenerate(

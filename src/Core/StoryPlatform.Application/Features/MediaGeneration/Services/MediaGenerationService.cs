@@ -701,18 +701,37 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
     // Best effort: any failure other than cancellation or a privacy block falls back to the generic style (previous behavior).
     private async Task<ExtractedMediaContext?> ExtractVisualGuideAsync(
-        string title, string content, string? lesson, CancellationToken cancellationToken)
+        string title, string content, string? lesson, AuthoredElements authored, CancellationToken cancellationToken)
     {
         if (_contextExtractor is null) return null;
         try
         {
             return await _contextExtractor.ExtractAsync(
-                new MediaContextBuildRequest(0, title, content, lesson, null, null, null, null, null), cancellationToken);
+                new MediaContextBuildRequest(0, title, content, lesson, null, null, null, null, null,
+                    AuthorCharacters: authored.Characters, AuthorSetting: authored.Setting), cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException and not MediaProviderPrivacyException)
         {
             _logger.LogWarning("Visual guide extraction failed ErrorType={ErrorType}; using generic style", ex.GetType().Name);
             return null;
+        }
+    }
+
+    private sealed record AuthoredElements(IReadOnlyList<string>? Characters, string? Setting);
+
+    private static AuthoredElements AuthoredElementsOf(string? acceptedInputJson)
+    {
+        if (string.IsNullOrWhiteSpace(acceptedInputJson)) return new(null, null);
+        try
+        {
+            var input = JsonSerializer.Deserialize<StoryPlatform.Application.Features.AIStoryInput.Models.AcceptedAIStoryInputSnapshot>(
+                acceptedInputJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            return new(input?.Characters is { Count: > 0 } list ? list : null, string.IsNullOrWhiteSpace(input?.Setting) ? null : input.Setting);
+        }
+        catch (JsonException)
+        {
+            // Truyện không qua ô nhập (ví dụ truyện có sẵn) có snapshot khác dạng: vẽ theo nội dung truyện như cũ.
+            return new(null, null);
         }
     }
 
@@ -724,7 +743,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         if (existing is not null) return existing;
 
         // One character/style guide per story version, stored in the context so every image reuses the same look.
-        var guide = await ExtractVisualGuideAsync(state.Version.Title, state.Version.Content!, state.Version.Lesson, cancellationToken);
+        // Nhân vật/bối cảnh đã duyệt (kể cả khi sửa ở bước dàn ý) là chuẩn cho tranh: tên và mô tả của tác giả.
+        var authored = AuthoredElementsOf(request?.AcceptedInputJson);
+        var guide = await ExtractVisualGuideAsync(state.Version.Title, state.Version.Content!, state.Version.Lesson, authored, cancellationToken);
         var context = new MediaContext
         {
             StoryVersionId = state.Version.Id,
@@ -735,7 +756,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineDevelopment : null,
                 state.Story.Source == StorySource.Ai ? state.Version.OutlineEnding : null,
                 request?.AcceptedInputJson, request?.ContextSnapshotJson,
-                guide?.CharacterList, guide?.VisualStyleGuidance)
+                guide?.CharacterList, guide?.VisualStyleGuidance, authored.Characters, authored.Setting)
                 )
         };
         await AssertHandoffFreshAsync(state.Job.Id, state.Job.ConcurrencyToken, state.Version.Id, cancellationToken);

@@ -412,6 +412,48 @@ public sealed class MediaPayloadLoggingAndPrivacyTests
         }
     }
 
+    [Fact]
+    public void Media_context_uses_authored_characters_and_setting_and_keeps_extracted_guide_first()
+    {
+        var authored = new[] { "Mít – cậu bé tò mò", "Na – cô bé chăm chỉ" };
+        var projector = new ProviderMediaContextProjector();
+
+        var fromInput = projector.Project(new MediaContextBuilder().Build(new MediaContextBuildRequest(
+            10, "Mít và Na", "Mít và Na tưới cây.", "Chia sẻ", null, null, null, null, null,
+            AuthorCharacters: authored, AuthorSetting: " Sân trường buổi sáng ")));
+        Assert.Equal("Mít – cậu bé tò mò\nNa – cô bé chăm chỉ", fromInput.VisualDesign.Characters);
+        Assert.Equal("Sân trường buổi sáng", fromInput.VisualDesign.Setting);
+
+        var withGuide = projector.Project(new MediaContextBuilder().Build(new MediaContextBuildRequest(
+            10, "Mít và Na", "Mít và Na tưới cây.", "Chia sẻ", null, null, null, null, null,
+            CharacterGuide: "Mít: 7 tuổi, áo xanh", AuthorCharacters: authored, AuthorSetting: "Sân trường")));
+        Assert.Equal("Mít: 7 tuổi, áo xanh", withGuide.VisualDesign.Characters);
+        Assert.Equal("Sân trường", withGuide.VisualDesign.Setting);
+        // Bối cảnh nằm trong ngữ cảnh gửi cho bộ tạo ảnh.
+        using var sent = JsonDocument.Parse(ProviderMediaContextSerializer.Serialize(withGuide));
+        Assert.Equal("Sân trường", sent.RootElement.GetProperty("visualDesign").GetProperty("setting").GetString());
+    }
+
+    [Fact]
+    public async Task Visual_guide_extraction_is_grounded_on_authored_characters_and_setting()
+    {
+        var handler = new CapturingHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+        var extractor = new GeminiMediaContextExtractor(new HttpClient(handler),
+            Options.Create(new GeminiOptions { ApiKey = "test-key", TimeoutSeconds = 30 }),
+            Options.Create(new VertexOptions { UseVertex = false }),
+            new CapturingLogger<GeminiMediaContextExtractor>());
+
+        await extractor.ExtractAsync(new MediaContextBuildRequest(0, "Mít và Na", "Mít và Na tưới cây.", "Chia sẻ",
+            null, null, null, null, null, AuthorCharacters: ["Mít – cậu bé tò mò"], AuthorSetting: "Sân trường"));
+
+        var body = Assert.Single(handler.Requests).Body;
+        using var doc = JsonDocument.Parse(body!);
+        var prompt = doc.RootElement.GetProperty("contents")[0].GetProperty("parts")[0].GetProperty("text").GetString()!;
+        Assert.Contains("AUTHOR'S CHARACTERS", prompt);
+        Assert.Contains("- Mít – cậu bé tò mò", prompt);
+        Assert.Contains("AUTHOR'S SETTING (place and time for all backgrounds): Sân trường", prompt);
+    }
+
     private sealed class CapturingLogger<T> : ILogger<T>
     {
         public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];

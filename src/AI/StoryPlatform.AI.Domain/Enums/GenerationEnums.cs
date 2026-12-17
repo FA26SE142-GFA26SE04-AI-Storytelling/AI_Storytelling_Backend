@@ -55,5 +55,6 @@ public enum PromptType
     ListeningCompareTable = 36,
     ListeningProblemPlan = 37,
     ListeningConsequenceChain = 38,
-    ListeningParallelTracks = 39
+    ListeningParallelTracks = 39,
+    StoryElementSuggestion = 40
 }

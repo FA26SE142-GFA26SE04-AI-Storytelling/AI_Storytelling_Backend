@@ -58,9 +58,10 @@ public sealed class CreatorReviewConcurrencyTests
         Assert.Contains("STALE_STORY_VERSION", conflict.Message);
         Assert.Empty(db.Read<StoryGenerationJob>());
         Assert.Equal(version.VersionId, db.Read<StoryVersion>().Single(x => x.IsCurrent).Id);
-        // The new version deliberately lacks learning artifacts. A stale confirm must be 409, not validation's 400.
-        Assert.False((await Service(confirm).ValidateAsync(1, 1)).CanConfirmContent);
-        await PrepareArtifacts(db, version.VersionId);
+        // Learning artifacts are carried to the edited version (the edit only appends text), so a confirm
+        // against the new version succeeds; the stale confirm above still had to be 409.
+        Assert.Equal(5, db.Read<StoryVocabulary>().Count(x => x.StoryVersionId == version.VersionId));
+        Assert.True((await Service(confirm).ValidateAsync(1, 1)).CanConfirmContent);
         await using var retry = new Session(db);
         await Service(retry).ConfirmCreatorContentAsync(1, 1, new() { VersionId = version.VersionId });
         Assert.Equal(version.VersionId, Assert.Single(db.Read<StoryGenerationJob>()).StoryVersionId);
@@ -241,14 +242,6 @@ public sealed class CreatorReviewConcurrencyTests
         foreach (var x in source.Items<StoryVocabulary>()) db.Seed(x);
         foreach (var x in source.Items<QuizItem>()) db.Seed(x);
         return db;
-    }
-    private static async Task PrepareArtifacts(Database db, int versionId)
-    {
-        await using var session = new Session(db);
-        await session.BeginTransactionAsync(); await session.AcquireTransactionLockAsync(1);
-        foreach (var x in db.Read<StoryVocabulary>()) { x.Id = 0; x.StoryVersionId = versionId; await session.Repository<StoryVocabulary>().AddAsync(x); }
-        foreach (var x in db.Read<QuizItem>()) { x.Id = 0; x.StoryVersionId = versionId; await session.Repository<QuizItem>().AddAsync(x); }
-        await session.CommitTransactionAsync();
     }
     private sealed class SafetyGate
     {

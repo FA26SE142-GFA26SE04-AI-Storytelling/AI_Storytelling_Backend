@@ -138,6 +138,40 @@ public sealed class AIStoryInputWarningsRequestDto
 
 public sealed record AIStoryInputWarningDto(string Code, string Message);
 
+/// <summary>Yêu cầu gợi ý cho ô Nhân vật/Bối cảnh còn trống, dựa trên Ý tưởng và Bài học đã nhập.</summary>
+public sealed class SuggestStoryElementsRequestDto
+{
+    [Required(ErrorMessage = "Hãy nhập ý tưởng trước khi gợi ý.")]
+    [StringLength(5000, MinimumLength = 2, ErrorMessage = "Hãy nhập ý tưởng trước khi gợi ý.")]
+    public string Topic { get; init; } = string.Empty;
+
+    [Required(ErrorMessage = "Hãy nhập bài học trước khi gợi ý.")]
+    [StringLength(500, MinimumLength = 2, ErrorMessage = "Hãy nhập bài học trước khi gợi ý.")]
+    public string Lesson { get; init; } = string.Empty;
+
+    [StringLength(50)]
+    public string? Genre { get; init; }
+
+    /// <summary>"characters" và/hoặc "setting".</summary>
+    public IReadOnlyList<string> Fields { get; init; } = [];
+
+    public IReadOnlyList<string> ExistingCharacters { get; init; } = [];
+
+    public string OutputMode { get; init; } = "learning";
+
+    /// <summary>Phụ huynh: hồ sơ bé dùng để lấy độ tuổi và chính sách an toàn.</summary>
+    public int ChildProfileId { get; init; }
+
+    /// <summary>Creator: nhóm tuổi độc giả.</summary>
+    public string? AgeBand { get; init; }
+
+    public int ReadingLevel { get; init; } = 2;
+}
+
+public sealed record SuggestedStoryCharacterDto(string Name, string Description, string Text);
+
+public sealed record StoryElementSuggestionDto(IReadOnlyList<SuggestedStoryCharacterDto> Characters, string? Setting);
+
 public sealed class AIStoryInputProgressDto
 {
     public int StoryId { get; init; }

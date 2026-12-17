@@ -50,6 +50,7 @@ public sealed partial class StoryReviewService
         if (input.ExtensionData is { Count: > 0 } || input.Options?.Any(o => o.ExtensionData is { Count: > 0 }) == true)
             throw new BadRequestException("FIELD_NOT_EDITABLE");
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
+        EnsureContentEditable(story);
         if (version.Id != input.VersionId) throw new ConflictException("STALE_STORY_VERSION");
         var interactionRepo = _unitOfWork.Repository<ListeningInteraction>();
         var optionRepo = _unitOfWork.Repository<ListeningInteractionOption>();
@@ -357,6 +358,7 @@ public sealed partial class StoryReviewService
         int userId, int storyId, ListeningInteractionType type, CancellationToken cancellationToken = default, int? targetAge = null)
     {
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
+        EnsureContentEditable(story);
         if (story.Source != StorySource.Ai) throw new ConflictException("LISTENING_NOT_SUPPORTED");
         var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge);
         if (ages.Count == 0 || targetAge.HasValue && !ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(targetAge.Value)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
@@ -401,6 +403,7 @@ public sealed partial class StoryReviewService
             !Enum.TryParse<ListeningInteractionType>(proposal.ArtifactType[ListeningArtifactPrefix.Length..], out var type))
             throw new BadRequestException("Loại đề xuất này chưa được hỗ trợ.");
         var (story, version) = await LoadListeningTargetAsync(userId, proposal.StoryId, cancellationToken);
+        EnsureContentEditable(story);
         if (version.Id != proposal.StoryVersionId) throw new ConflictException("STALE_PROPOSAL_VERSION");
         var drafts = proposal.SuggestedContent is JsonElement element && element.TryGetProperty("items", out var items)
             ? items.Deserialize<ListeningInteractionDraft[]>(ListeningProposalJsonOptions) ?? []

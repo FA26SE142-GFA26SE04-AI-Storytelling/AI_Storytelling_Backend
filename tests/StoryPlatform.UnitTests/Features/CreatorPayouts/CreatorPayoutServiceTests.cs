@@ -254,22 +254,31 @@ public sealed class CreatorPayoutServiceTests
         _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, MinimumPayoutVnd = minimum });
 
     [Fact]
-    public async Task GetDue_DefaultMinimum_ListsOnlyActiveCreatorsWithBalanceFrom200kAndPayoutAccount()
+    public async Task GetDue_DefaultMinimum_ListsActiveCreatorsFrom200k_FlagsMissingAccount()
     {
         SeedCreator(CreatorA, 655_000);                                       // AC1
-        SeedCreator(CreatorB, 300_000, withAccount: false);                   // AC4: chưa nhập thông tin
+        SeedCreator(CreatorB, 300_000, withAccount: false);                   // AC4: chưa nhập thông tin, vẫn liệt kê
         SeedCreator(CreatorC, 78_600);                                        // AC2: dưới mức chi mặc định
         SeedCreator(5, 500_000, status: AccountStatus.Suspended);             // bị vô hiệu hoá
         SeedCreator(6, 200_000);                                              // đúng mức tối thiểu
 
         var due = await _sut.GetDueAsync();
 
-        Assert.Equal([CreatorA, 6], due.Select(row => row.CreatorUserId));
+        // Dòng có tài khoản trước (số dư giảm dần), dòng thiếu tài khoản sau.
+        Assert.Equal([CreatorA, 6, CreatorB], due.Select(row => row.CreatorUserId));
         var a = due[0];
+        Assert.True(a.HasPayoutAccount);
         Assert.Equal(655_000, a.BalanceVnd);
         Assert.Equal("Vietcombank", a.BankName);
         Assert.Equal("001100000002", a.AccountNumber);
         Assert.Equal("CREATOR 2", a.AccountHolderName);
+        var b = due[2];
+        Assert.False(b.HasPayoutAccount);
+        Assert.Equal(300_000, b.BalanceVnd);
+        Assert.Null(b.BankName);
+        Assert.Null(b.AccountNumber);
+        Assert.Null(b.AccountHolderName);
+        Assert.Null(b.HoldUntil);
     }
 
     [Fact]
@@ -936,9 +945,114 @@ public sealed class CreatorPayoutServiceTests
 
         var payload = StoredFor(7, NotificationType.CreatorEarningPeriodClosed);
         var due = await service.GetDueAsync();
-        Assert.Equal(due.Count, payload.GetProperty("dueCreators").GetInt32());
+        Assert.Equal(due.Count(row => row.HasPayoutAccount), payload.GetProperty("dueCreators").GetInt32());
         Assert.Equal(1, payload.GetProperty("dueCreators").GetInt32());
         Assert.Equal(69_000, payload.GetProperty("dueTotalVnd").GetInt64());
+        Assert.Equal(due.Count(row => !row.HasPayoutAccount), payload.GetProperty("missingAccountCreators").GetInt32());
+        Assert.Equal(1, payload.GetProperty("missingAccountCreators").GetInt32());
+        Assert.Equal(20_000, payload.GetProperty("missingAccountTotalVnd").GetInt64());
+    }
+
+    // ---- Nhắc bổ sung thông tin nhận tiền (spec 2026-12-17-creator-payout-missing-account-design.md) ----
+
+    [Fact]
+    public async Task CloseNow_CreatorWithoutAccount_GetsAccountRequiredNotice()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0, withAccount: false);
+        SetupEarnings((CreatorA, 28, 69_000));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(CreatorA, NotificationType.CreatorPayoutAccountRequired);
+        Assert.True(payload.GetProperty("periodId").GetInt32() > 0);
+        Assert.Equal("2026-11-01", payload.GetProperty("periodStart").GetString());
+        Assert.Equal("2026-11-26", payload.GetProperty("periodEnd").GetString());
+        Assert.Equal(69_000, payload.GetProperty("balanceVnd").GetInt64());
+        Assert.Equal(0, payload.GetProperty("minimumPayoutVnd").GetInt64());
+        Assert.Equal("MissingPayoutAccount",
+            StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited).GetProperty("payoutStatus").GetString());
+        _realtime.Verify(r => r.PublishAsync(CreatorA, It.IsAny<NotificationDto>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task CloseNow_CarryOverBalanceWithoutAccount_GetsReminder_NotCredited()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 0);
+        SeedCreator(CreatorB, 7_169, withAccount: false);
+        SetupEarnings((CreatorA, 28, 69_000), (CreatorB, 0, 0));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        Assert.Equal(7_169, StoredFor(CreatorB, NotificationType.CreatorPayoutAccountRequired).GetProperty("balanceVnd").GetInt64());
+        Assert.DoesNotContain(_stored, n => n.Recipient == CreatorB && n.Type == NotificationType.CreatorPeriodEarningCredited);
+        _activity.Verify(a => a.PublishToUserAsync(CreatorB,
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == "period_closed"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CloseNow_BelowMinimumWithoutAccount_StillReminded()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(200_000);
+        SeedCreator(CreatorA, 0, withAccount: false);
+        SetupEarnings((CreatorA, 3, 5_000));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var payload = StoredFor(CreatorA, NotificationType.CreatorPayoutAccountRequired);
+        Assert.Equal(5_000, payload.GetProperty("balanceVnd").GetInt64());
+        Assert.Equal(200_000, payload.GetProperty("minimumPayoutVnd").GetInt64());
+    }
+
+    [Fact]
+    public async Task CloseNow_NoReminder_ForCreatorWithAccount_ZeroBalance_Suspended_Deleted()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(0);
+        SeedCreator(CreatorA, 10_000);                                        // đã có tài khoản
+        SeedCreator(CreatorB, 0, withAccount: false);                         // số dư 0
+        SeedCreator(CreatorC, 10_000, withAccount: false, status: AccountStatus.Suspended);
+        SeedCreator(5, 10_000, withAccount: false);
+        _store.Items<UserAccount>().Single(user => user.Id == 5).IsDeleted = true;
+        SetupEarnings();
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        Assert.DoesNotContain(_stored, n => n.Type == NotificationType.CreatorPayoutAccountRequired);
+    }
+
+    [Fact]
+    public async Task UpdatePayoutAccount_PublishesCreatorPayoutsAndAdminTodoToAdmins()
+    {
+        SeedCreator(CreatorA, 7_169, withAccount: false);
+        var service = WithPublishers();
+
+        await service.UpdatePayoutAccountAsync(CreatorA, AccountUpdate());
+
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "creator_payouts" && e.Action == "payout_account_updated" && e.EntityId == CreatorA),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _activity.Verify(a => a.PublishToRolesAsync(It.Is<IEnumerable<string>>(roles => roles.Contains("Administrator")),
+            It.Is<RealtimeActivityEvent>(e => e.Topic == "admin_todo" && e.Action == "creator_payout_account_updated"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task UpdatePayoutAccount_PublisherThrows_AccountStillSaved()
+    {
+        SeedCreator(CreatorA, 7_169, withAccount: false);
+        _activity.Setup(a => a.PublishToRolesAsync(It.IsAny<IEnumerable<string>>(), It.IsAny<RealtimeActivityEvent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+
+        var result = await WithPublishers().UpdatePayoutAccountAsync(CreatorA, AccountUpdate());
+
+        Assert.Equal("Vietcombank", result.BankName);
+        Assert.Single(_store.Items<CreatorPayoutAccount>());
     }
 
     [Fact]
@@ -1008,6 +1122,8 @@ public sealed class CreatorPayoutServiceTests
         _stored.Clear();
         _realtime.Invocations.Clear();
         _activity.Invocations.Clear();
+
+        SeedCreator(CreatorB, 7_169, withAccount: false);                     // có số dư, thiếu tài khoản: vẫn không được nhắc
 
         await Assert.ThrowsAsync<ConflictException>(() => service.CloseNowAsync(AdminId, CloseAt.AddMinutes(30)));
 

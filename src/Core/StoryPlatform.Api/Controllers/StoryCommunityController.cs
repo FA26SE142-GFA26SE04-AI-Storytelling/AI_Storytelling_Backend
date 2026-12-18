@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.OutputCaching;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
@@ -8,6 +9,7 @@ using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Application.Features.Stories.DTOs;
 using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Api.Authorization;
+using StoryPlatform.Api.Extensions;
 using StoryPlatform.Application.Features.AccessControl;
 
 namespace StoryPlatform.Api.Controllers;
@@ -40,9 +42,10 @@ public class StoryCommunityController : BaseApiController
 
     /// <summary>
     /// Truyện cộng đồng xem nhiều nhất cho trang giới thiệu, khách chưa đăng nhập gọi được.
-    /// Chỉ trả tên, bìa và tuổi: nội dung truyện vẫn phải đăng nhập mới xem.
+    /// Chỉ trả tên, bìa và tuổi: nội dung truyện vẫn phải đăng nhập mới xem. Cache 60 giây trong RAM (khách chưa đăng nhập).
     /// </summary>
     [AllowAnonymous]
+    [OutputCache(PolicyName = OutputCachePolicies.CommunityShowcase)]
     [HttpGet("showcase")]
     public async Task<ActionResult<ApiResponse<List<CommunityShowcaseStoryDto>>>> GetShowcase(
         [FromQuery] int pageSize = 12, CancellationToken cancellationToken = default)

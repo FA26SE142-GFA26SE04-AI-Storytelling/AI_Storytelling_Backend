@@ -10,6 +10,8 @@ public sealed class OutlineWorkerOptions
 {
     public const string SectionName = "AI:OutlineWorker";
     public int IdleDelaySeconds { get; set; } = 2;
+    /// <summary>Khi rảnh, thời gian nghỉ tăng dần tới mức này; lưu job mới thì worker được đánh thức ngay.</summary>
+    public int MaxIdleDelaySeconds { get; set; } = 30;
     public int ErrorDelaySeconds { get; set; } = 5;
 }
 
@@ -18,29 +20,39 @@ public sealed class OutlineGenerationWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<OutlineGenerationWorker> _logger;
     private readonly OutlineWorkerOptions _options;
+    private readonly GenerationJobWakeSignal _wake;
 
     public OutlineGenerationWorker(
         IServiceScopeFactory scopeFactory,
         ILogger<OutlineGenerationWorker> logger,
-        IOptions<OutlineWorkerOptions> options)
+        IOptions<OutlineWorkerOptions> options,
+        GenerationJobWakeSignal wake)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _options = options.Value;
+        _wake = wake;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var backoff = new IdleBackoff(_options.IdleDelaySeconds, _options.MaxIdleDelaySeconds);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                var seen = _wake.Version; // đọc trước khi quét để không lỡ job lưu trong lúc quét
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var processor = scope.ServiceProvider.GetRequiredService<IOutlineJobProcessor>();
                 var processed = await processor.ProcessNextAsync(stoppingToken);
-                if (!processed)
+                if (processed)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(_options.IdleDelaySeconds, 1, 30)), stoppingToken);
+                    backoff.Reset();
+                }
+                else
+                {
+                    await _wake.WaitAsync(seen, backoff.Next(), stoppingToken);
+                    if (_wake.Version != seen) backoff.Reset();
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -64,12 +64,16 @@ public static class DependencyInjection
 
         services.AddRedisCache(configuration);
 
-        services.AddDbContext<ApplicationDbContext>(options =>
+        // Lưu StoryGenerationJob xong thì đánh thức worker ngay, để worker được nghỉ lâu khi rảnh mà job mới không phải chờ.
+        services.AddSingleton<GenerationJobWakeSignal>();
+        services.AddSingleton<GenerationJobWakeInterceptor>();
+        services.AddDbContext<ApplicationDbContext>((provider, options) =>
         {
             if (!string.IsNullOrEmpty(connectionString))
             {
                 options.UseNpgsql(connectionString, b => b.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName));
             }
+            options.AddInterceptors(provider.GetRequiredService<GenerationJobWakeInterceptor>());
         });
 
         // Đăng ký Generic Repository và Unit of Work

@@ -107,6 +107,64 @@ public class AiCostStatsTabTests
     }
 
     [Fact]
+    public async Task TokensPerStory_IncludesRowsRecordedAfterSettlement()
+    {
+        // Học liệu sinh sau khi chốt lượt: vẫn là token của truyện, nhưng không thuộc ngân sách lượt.
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, creditUsageId: usage.Id);
+        Row(1, 6000, 0, endpoint: "api/ai/story-content/quiz");
+
+        var result = await GetStats();
+
+        Assert.Equal((10000m, 10000m), (result.Summary["medianTokensPerStory"].Value, result.Summary["p90TokensPerStory"].Value));
+        Assert.Equal(1m, result.BudgetUsage.Single(row => row.Key == "lt10").Value);
+    }
+
+    [Fact]
+    public async Task CostPerStory_IncludesRowsRecordedAfterSettlement()
+    {
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, cost: 4m, creditUsageId: usage.Id);
+        Row(1, 6000, 0, cost: 6m, endpoint: "api/ai/story-content/quiz");
+
+        var result = await GetStats();
+
+        Assert.Equal(10m, result.Summary["costPerCompletedStoryVnd"].Value);
+    }
+
+    [Fact]
+    public async Task CostPerStory_SkipsStoryWhoseLateRowIsUncosted()
+    {
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, cost: 4m, creditUsageId: usage.Id);
+        Row(1, 6000, 0, cost: null, endpoint: "api/ai/story-content/quiz");
+
+        var result = await GetStats();
+
+        Assert.Equal(0m, result.Summary["costPerCompletedStoryVnd"].Value);
+        Assert.Equal(10000m, result.Summary["medianTokensPerStory"].Value);
+    }
+
+    [Fact]
+    public async Task TokensPerStory_IgnoresOtherStoriesAndStorylessRows()
+    {
+        AddStory(1);
+        AddStory(2);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, creditUsageId: usage.Id);
+        Row(2, 9000, 0);
+        Row(null, 7000, 0, endpoint: "api/ai/creator-assistance");
+
+        var result = await GetStats();
+
+        Assert.Equal(1m, result.Summary["completedStories"].Value);
+        Assert.Equal((4000m, 4000m), (result.Summary["medianTokensPerStory"].Value, result.Summary["p90TokensPerStory"].Value));
+    }
+
+    [Fact]
     public async Task SingleStory_MedianEqualsP90()
     {
         AddStory(1);

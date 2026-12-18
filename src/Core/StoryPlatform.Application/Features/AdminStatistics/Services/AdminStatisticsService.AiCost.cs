@@ -64,26 +64,25 @@ public partial class AdminStatisticsService
                     || (usage.RefundedAt >= span.From && usage.RefundedAt < span.ToExclusive)),
             cancellationToken: cancellationToken);
 
-        // Truyện hoàn thành: token tính trên mọi lượt có ngân sách của truyện, kể cả lượt cũ đã dùng thêm.
+        // Truyện hoàn thành: token tính trên mọi dòng của truyện (mọi lượt, kể cả học liệu sinh sau khi chốt lượt
+        // và lần gọi lỗi), vì đó là chi phí thật của truyện. Ngân sách lượt vẫn chỉ tính dòng gắn lượt (callsByUsage).
         // Truyện đã xóa hẳn: lượt và dòng token còn lại với StoryId = null. Lượt đó chỉ được đếm theo cách chốt,
         // không đưa vào các số liệu theo truyện; dòng token vẫn tính vào tổng token và chi phí.
         var completedStoryIds = settled.Where(usage => usage.Settlement == CreditSettlement.Completed && usage.StoryId != null)
             .Select(usage => usage.StoryId!.Value).Distinct().ToList();
-        var storyUsages = completedStoryIds.Count == 0
+        var storyCalls = completedStoryIds.Count == 0
             ? []
-            : await _unitOfWork.Repository<CreditUsage>().FindAsync(
-                usage => usage.Reason == CreditUsageReason.StoryRequest && usage.TokenBudget != null
-                    && usage.StoryId != null && completedStoryIds.Contains(usage.StoryId.Value),
+            : await _unitOfWork.Repository<StoryAiTokenUsage>().FindAsync(
+                row => row.StoryId != null && completedStoryIds.Contains(row.StoryId.Value),
                 cancellationToken: cancellationToken);
-        var usageIds = settled.Select(usage => usage.Id).Concat(storyUsages.Select(usage => usage.Id)).Distinct().ToList();
+        var callsByStory = storyCalls.GroupBy(row => row.StoryId!.Value).ToDictionary(group => group.Key, group => group.ToList());
+        var usageIds = settled.Select(usage => usage.Id).ToList();
         var usageCalls = usageIds.Count == 0
             ? []
             : await _unitOfWork.Repository<StoryAiTokenUsage>().FindAsync(
                 row => row.CreditUsageId != null && usageIds.Contains(row.CreditUsageId.Value),
                 cancellationToken: cancellationToken);
         var callsByUsage = usageCalls.GroupBy(row => row.CreditUsageId!.Value).ToDictionary(group => group.Key, group => group.ToList());
-        var usagesByStory = storyUsages.GroupBy(usage => usage.StoryId!.Value)
-            .ToDictionary(group => group.Key, group => group.Select(usage => usage.Id).ToList());
 
         var failedJobs = await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(
             job => job.Status == GenerationJobStatus.Failed
@@ -136,9 +135,7 @@ public partial class AdminStatisticsService
             var measurable = usages.Where(usage => usage.StoryId != null).ToList();
             var completed = measurable.Where(usage => usage.Settlement == CreditSettlement.Completed)
                 .Select(usage => usage.StoryId!.Value).Distinct()
-                .Select(storyId => usagesByStory.TryGetValue(storyId, out var ids)
-                    ? ids.SelectMany(id => callsByUsage.TryGetValue(id, out var list) ? list : []).ToList()
-                    : [])
+                .Select(storyId => callsByStory.TryGetValue(storyId, out var list) ? list : [])
                 .ToList();
             var storyTokens = completed.Select(list => list.Sum(Tokens)).OrderBy(tokens => tokens).ToList();
             var costedStories = completed.Where(list => list.All(row => row.CostVnd != null)).ToList();

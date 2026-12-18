@@ -2994,7 +2994,7 @@ Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLoca
 <a id="controller-story"></a>
 ### Story — 9 route
 
-GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`.
+GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`.
 
 | Method + route | Mapping |
 |---|---|
@@ -3012,7 +3012,7 @@ GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PU
 #### GET /api/v1/Story
 
 - Action/chức năng: **GetStories** — Lấy danh sách câu chuyện có hỗ trợ bộ lọc và phân trang. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs#L25).
-- Quyền: AllowAnonymous
+- Quyền: (User) `Parent.StoryAuthor`; chỉ truyện của chính người gọi, truyện người khác trả 404; danh sách không trả `Content`.
 - Request: **query** filter: [StoryFilterRequestDto](#dto-storyfilterrequestdto).
 - Response: ApiResponse.data: [PagedResult&lt;StoryDto&gt;](#dto-pagedresult). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStories](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L15); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx#L58); [readingService.ts](../../AI_Storytelling_Frontend/src/app/services/readingService.ts#L68)
@@ -3050,7 +3050,7 @@ GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PU
 #### GET /api/v1/Story/{id}
 
 - Action/chức năng: **GetStoryById** — Lấy chi tiết câu chuyện theo ID. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs#L38).
-- Quyền: AllowAnonymous
+- Quyền: (User) `Parent.StoryAuthor`; chỉ truyện của chính người gọi, truyện người khác trả 404.
 - Request: **path** id: `int`; bắt buộc.
 - Response: ApiResponse.data: [StoryDto](#dto-storydto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStoryById](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L24); nơi dùng: [LibraryWorkspace.tsx](../../AI_Storytelling_Frontend/src/app/features/library/LibraryWorkspace.tsx#L44); [ModerationDialogs.tsx](../../AI_Storytelling_Frontend/src/app/features/library/ModerationDialogs.tsx#L76)

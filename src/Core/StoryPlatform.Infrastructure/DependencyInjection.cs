@@ -391,6 +391,8 @@ public static class DependencyInjection
             services.AddSingleton(s3Options);
             services.AddSingleton<Amazon.S3.IAmazonS3>(_ =>
                 new Amazon.S3.AmazonS3Client(Amazon.RegionEndpoint.GetBySystemName(s3Options.Region)));
+            // Singleton: the CloudFront key is imported once and signed URLs are reused within their 10-minute window.
+            services.AddSingleton<CloudFrontUrlSigner>();
             services.AddScoped<S3MediaStorage>();
             services.AddScoped<IMediaStorage>(provider => provider.GetRequiredService<S3MediaStorage>());
         }

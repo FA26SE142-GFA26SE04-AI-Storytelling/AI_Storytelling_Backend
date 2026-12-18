@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using StoryPlatform.Domain.Entities;
@@ -51,31 +50,35 @@ public sealed class IdleBackoffTests
 
 public sealed class GenerationJobWakeSignalTests
 {
+    // Thời gian chờ rất dài: lệnh chờ xong là nhờ Notify, không phải hết giờ. Không đo đồng hồ để máy CI chậm không làm
+    // test fail; HangGuard chỉ để test không treo nếu đánh thức hỏng thật.
+    private static readonly TimeSpan NeverTimesOut = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+
     [Fact]
     public async Task Wait_returns_early_when_notified()
     {
         var signal = new GenerationJobWakeSignal();
         var seen = signal.Version;
-        var watch = Stopwatch.StartNew();
 
-        var wait = signal.WaitAsync(seen, TimeSpan.FromSeconds(5), CancellationToken.None);
-        _ = Task.Run(async () => { await Task.Delay(30); signal.Notify(); });
-        await wait;
+        var wait = signal.WaitAsync(seen, NeverTimesOut, CancellationToken.None);
+        Assert.False(wait.IsCompleted);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1));
+        signal.Notify();
+
+        await wait.WaitAsync(HangGuard);
     }
 
     [Fact]
-    public async Task Notify_before_wait_is_not_lost()
+    public void Notify_before_wait_is_not_lost()
     {
         var signal = new GenerationJobWakeSignal();
         var seen = signal.Version;
         signal.Notify();
-        var watch = Stopwatch.StartNew();
 
-        await signal.WaitAsync(seen, TimeSpan.FromSeconds(5), CancellationToken.None);
+        var wait = signal.WaitAsync(seen, NeverTimesOut, CancellationToken.None);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1));
+        Assert.True(wait.IsCompletedSuccessfully);
     }
 
     [Fact]
@@ -84,13 +87,12 @@ public sealed class GenerationJobWakeSignalTests
         var signal = new GenerationJobWakeSignal();
         var seen = signal.Version;
         var waits = Enumerable.Range(0, 3)
-            .Select(_ => signal.WaitAsync(seen, TimeSpan.FromSeconds(5), CancellationToken.None)).ToArray();
-        var watch = Stopwatch.StartNew();
+            .Select(_ => signal.WaitAsync(seen, NeverTimesOut, CancellationToken.None)).ToArray();
+        Assert.All(waits, wait => Assert.False(wait.IsCompleted));
 
         signal.Notify();
-        await Task.WhenAll(waits);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1));
+        await Task.WhenAll(waits).WaitAsync(HangGuard);
     }
 
     [Fact]

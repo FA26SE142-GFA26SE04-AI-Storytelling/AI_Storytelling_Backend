@@ -2107,21 +2107,9 @@
     "User"
   ],
   "StoryController.GetStories#GET ": [
-    "anonymous",
-    "child",
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "StoryController.GetStoryById#GET {id:int}": [
-    "anonymous",
-    "child",
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "StoryController.PublishStory#PATCH {id:int}/publish": [

@@ -93,7 +93,8 @@ public sealed class ParentManualApiFlowTests
         var readPath = $"/api/v1/child/manual-stories/{grantId}/package";
         Assert.Equal(Body, Text(await host.SendAsync(HttpMethod.Get, readPath, null, host.Child, HttpStatusCode.OK)));
         await host.SendAsync(HttpMethod.Get, readPath, null, host.OtherChild, HttpStatusCode.NotFound);
-        await host.SendAsync(HttpMethod.Get, $"/api/v1/Story/{id}", null, null, HttpStatusCode.NotFound);
+        await host.SendAsync(HttpMethod.Get, $"/api/v1/Story/{id}", null, null, HttpStatusCode.Unauthorized);
+        await host.SendAsync(HttpMethod.Get, $"/api/v1/Story/{id}", null, host.Parent, HttpStatusCode.NotFound);
 
         var readOnly = await host.SendAsync(HttpMethod.Get, path, null, host.Parent, HttpStatusCode.OK);
         Assert.True(readOnly.GetProperty("isReadOnly").GetBoolean());

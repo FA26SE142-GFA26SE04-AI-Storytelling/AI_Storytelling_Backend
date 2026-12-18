@@ -6,11 +6,21 @@ namespace StoryPlatform.Application.Features.RoadmapTemplates;
 
 internal static class RoadmapNeedsUpdate
 {
+    // Truyện mất hẳn: admin cần thay trong lộ trình mẫu. Tạm thời chưa đọc được thì không tính.
     public static bool IsRetired(Story? story) =>
         story == null
         || story.IsDeleted
         || story.Status == StoryStatus.Rejected
-        || story.ArchivedAt != null;
+        || story.ArchivedAt != null
+        || (story.Scope == StoryScope.Creator && story.ModerationOutcome == StoryModerationOutcome.RemoveAndLock);
+
+    // Bé nhận được truyện này ngay lúc này không (cùng điều kiện với bước thêm truyện cho bé).
+    public static bool IsReadableNow(Story? story) =>
+        story != null
+        && !story.IsDeleted
+        && story.Status == StoryStatus.Ready
+        && story.ArchivedAt == null
+        && (story.Scope != StoryScope.Creator || story.IsPublished);
 
     public static async Task<Dictionary<int, List<int>>> RetiredStoriesByRoadmapAsync(
         IUnitOfWork unitOfWork,

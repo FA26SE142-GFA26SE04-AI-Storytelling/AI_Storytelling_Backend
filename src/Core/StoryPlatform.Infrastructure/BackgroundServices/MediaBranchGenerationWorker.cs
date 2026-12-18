@@ -8,7 +8,7 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Infrastructure.BackgroundServices;
 
 public abstract class MediaBranchGenerationWorker(IServiceScopeFactory scopes, MediaGenerationOptions options,
-    ILogger logger, MediaType type) : BackgroundService
+    ILogger logger, MediaType type, GenerationJobWakeSignal wake) : BackgroundService
 {
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -19,15 +19,27 @@ public abstract class MediaBranchGenerationWorker(IServiceScopeFactory scopes, M
 
     private async Task RunAsync(CancellationToken ct)
     {
+        // Mỗi luồng có thời gian nghỉ riêng: rảnh thì nghỉ tăng dần, lưu job mới thì được đánh thức ngay.
+        var backoff = new IdleBackoff(options.IdleDelaySeconds, options.MaxIdleDelaySeconds);
         while (!ct.IsCancellationRequested)
         {
             try
             {
+                var seen = wake.Version; // đọc trước khi quét để không lỡ job lưu trong lúc quét
                 await using var scope = scopes.CreateAsyncScope();
                 var processor = scope.ServiceProvider.GetRequiredService<IMediaGenerationJobProcessor>();
                 var result = await processor.ProcessBranchNextAsync(type, ct);
-                if (!result.JobFound || !result.Success)
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(options.IdleDelaySeconds, 1, 30)), ct);
+                if (!result.JobFound)
+                {
+                    await wake.WaitAsync(seen, backoff.Next(), ct);
+                    if (wake.Version != seen) backoff.Reset();
+                }
+                else
+                {
+                    backoff.Reset();
+                    if (!result.Success)
+                        await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(options.IdleDelaySeconds, 1, 30)), ct);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (Exception ex)
@@ -39,8 +51,10 @@ public abstract class MediaBranchGenerationWorker(IServiceScopeFactory scopes, M
     }
 }
 
-public sealed class ImageGenerationWorker(IServiceScopeFactory scopes, MediaGenerationOptions options, ILogger<ImageGenerationWorker> logger)
-    : MediaBranchGenerationWorker(scopes, options, logger, MediaType.Illustration);
+public sealed class ImageGenerationWorker(IServiceScopeFactory scopes, MediaGenerationOptions options, ILogger<ImageGenerationWorker> logger,
+    GenerationJobWakeSignal wake)
+    : MediaBranchGenerationWorker(scopes, options, logger, MediaType.Illustration, wake);
 
-public sealed class TtsGenerationWorker(IServiceScopeFactory scopes, MediaGenerationOptions options, ILogger<TtsGenerationWorker> logger)
-    : MediaBranchGenerationWorker(scopes, options, logger, MediaType.TtsAudio);
+public sealed class TtsGenerationWorker(IServiceScopeFactory scopes, MediaGenerationOptions options, ILogger<TtsGenerationWorker> logger,
+    GenerationJobWakeSignal wake)
+    : MediaBranchGenerationWorker(scopes, options, logger, MediaType.TtsAudio, wake);

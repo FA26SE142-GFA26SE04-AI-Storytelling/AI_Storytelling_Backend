@@ -12,15 +12,21 @@ public sealed class MediaGenerationWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<MediaGenerationWorker> _logger;
     private readonly MediaGenerationOptions _options;
+    private readonly GenerationJobWakeSignal _wake;
+    private readonly TimeProvider _clock;
 
     public MediaGenerationWorker(
         IServiceScopeFactory scopeFactory,
         ILogger<MediaGenerationWorker> logger,
-        MediaGenerationOptions options)
+        MediaGenerationOptions options,
+        GenerationJobWakeSignal wake,
+        TimeProvider clock)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _options = options;
+        _wake = wake;
+        _clock = clock;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -31,10 +37,14 @@ public sealed class MediaGenerationWorker : BackgroundService
             return;
         }
 
+        var backoff = new IdleBackoff(_options.IdleDelaySeconds, _options.MaxIdleDelaySeconds);
+        var backfills = new BackfillSchedule(
+            TimeSpan.FromSeconds(Math.Max(0, _options.BackfillIntervalSeconds)), _clock.GetUtcNow());
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                var seen = _wake.Version; // đọc trước khi quét để không lỡ job lưu trong lúc quét
                 // IMPORTANT: Scope is created INSIDE the loop to prevent cross-iteration state leakage.
                 // If this worker were registered as Singleton, this would be incorrect and could cause bugs.
                 // The scoped service resolution here ensures fresh DbContext per iteration.
@@ -44,28 +54,36 @@ public sealed class MediaGenerationWorker : BackgroundService
                 {
                     var processor = scope.ServiceProvider.GetRequiredService<IMediaGenerationJobProcessor>();
                     result = await processor.ProcessNextAsync(stoppingToken);
+                    // Tạo bù chỉ chạy khi rảnh; hết việc thì đợi BackfillIntervalSeconds mới kiểm lại.
+                    var runBackfills = !result.JobFound && backfills.ShouldRun(_clock.GetUtcNow());
                     // Rảnh thì tạo bù audio câu hướng dẫn cho truyện cũ, mỗi vòng một câu.
-                    if (!result.JobFound)
+                    if (runBackfills)
                         backfilled = await processor.BackfillListeningInstructionAudioAsync(stoppingToken);
                     // Rảnh nữa thì tạo giọng đọc cho câu đố sau truyện, mỗi vòng một đoạn.
-                    if (!result.JobFound && !backfilled)
+                    if (runBackfills && !backfilled)
                         backfilled = await processor.BackfillQuizAudioAsync(stoppingToken);
                     // Rảnh nữa thì định vị bù khung đồ vật (sửa tên, lần lỗi trước, truyện cũ).
-                    if (!result.JobFound && !backfilled)
+                    if (runBackfills && !backfilled)
                         backfilled = await processor.BackfillListeningHotspotsAsync(stoppingToken);
                     // Cuối cùng: bù mốc từng chữ cho audio Gemini cũ (chỉ khi bật căn mốc bằng STT).
-                    if (!result.JobFound && !backfilled)
+                    if (runBackfills && !backfilled)
                         backfilled = await processor.BackfillWordTimingsAsync(stoppingToken);
+                    if (runBackfills) backfills.Completed(_clock.GetUtcNow(), backfilled);
                 }
                 if (!result.JobFound && !backfilled)
                 {
-                    await Task.Delay(
-                        TimeSpan.FromSeconds(Math.Clamp(_options.IdleDelaySeconds, 1, 30)), stoppingToken);
+                    await _wake.WaitAsync(seen, backoff.Next(), stoppingToken);
+                    if (_wake.Version != seen) backoff.Reset();
                 }
                 else if (!result.Success)
                 {
                     // Retry schedules belong to individual jobs, not the global coordinator loop.
+                    backoff.Reset();
                     await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(_options.IdleDelaySeconds, 1, 30)), stoppingToken);
+                }
+                else
+                {
+                    backoff.Reset();
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -78,5 +96,21 @@ public sealed class MediaGenerationWorker : BackgroundService
                 await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
             }
         }
+    }
+}
+
+/// <summary>
+/// When the media worker runs its backfill chain: right away at start, again at once while it keeps finding work,
+/// and only after <c>interval</c> once a run found nothing (most candidates are then cooling down).
+/// </summary>
+public sealed class BackfillSchedule(TimeSpan interval, DateTimeOffset start)
+{
+    private DateTimeOffset _nextRunAt = start;
+
+    public bool ShouldRun(DateTimeOffset now) => now >= _nextRunAt;
+
+    public void Completed(DateTimeOffset now, bool didWork)
+    {
+        if (!didWork) _nextRunAt = now + interval;
     }
 }

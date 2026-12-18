@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.ChildProfiles.Learning.DTOs;
 using StoryPlatform.Application.Features.ChildProfiles.Learning.Interfaces;
+using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Api.Authorization;
 using StoryPlatform.Application.Features.AccessControl;
 
@@ -50,6 +51,14 @@ public class LearningProfileController : BaseApiController
 
         return HandleResult(result, "Tạo Learning Profile thành công.");
     }
+
+    /// <summary>
+    /// Danh sách kỹ năng mục tiêu đọc hiểu theo tuổi (cùng danh mục kỹ năng của lộ trình), gom theo lĩnh vực.
+    /// </summary>
+    [HttpGet("target-skills")]
+    [HasPermission(Permissions.Parent.ChildProfileManage)]
+    public ActionResult<ApiResponse<RoadmapSkillCatalogDto>> GetTargetSkills([FromQuery] int age) =>
+        HandleResult(_learningProfileService.GetTargetSkillCatalog(age), "Lấy danh sách kỹ năng mục tiêu thành công.");
 
     /// <summary>
     /// Lấy Learning Profile hiện tại của hồ sơ trẻ.

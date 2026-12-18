@@ -16,6 +16,7 @@ public class LearningProfileServiceTests
 {
     private readonly Mock<IGenericRepository<LearningProfile>> _profileRepo = new();
     private readonly Mock<IGenericRepository<LearningProfileTopic>> _topicRepo = new();
+    private readonly Mock<IGenericRepository<LearningProfileSkill>> _skillRepo = new();
     private readonly Mock<IGenericRepository<ChildProfile>> _childRepo = new();
     private readonly Mock<IGenericRepository<ChildProfileVersionHistory>> _historyRepo = new();
     private readonly Mock<IUnitOfWork> _unitOfWork = new();
@@ -26,6 +27,11 @@ public class LearningProfileServiceTests
     {
         _unitOfWork.Setup(u => u.Repository<LearningProfile>()).Returns(_profileRepo.Object);
         _unitOfWork.Setup(u => u.Repository<LearningProfileTopic>()).Returns(_topicRepo.Object);
+        _unitOfWork.Setup(u => u.Repository<LearningProfileSkill>()).Returns(_skillRepo.Object);
+        _skillRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<LearningProfileSkill, bool>>>(), null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<LearningProfileSkill>());
         _unitOfWork.Setup(u => u.Repository<ChildProfile>()).Returns(_childRepo.Object);
         _unitOfWork.Setup(u => u.Repository<ChildProfileVersionHistory>()).Returns(_historyRepo.Object);
         SetupChild(AgeBand.Age_6_8, ChildProfileStatus.Draft);
@@ -178,8 +184,10 @@ public class LearningProfileServiceTests
         AllowSupervision();
         SetupChild(ageBand, ChildProfileStatus.Draft);
         SetupNoProfile(out var added);
+        var request = ValidRequest();
+        request.TargetSkillCodes = new List<string>();
 
-        var result = await _sut.SetLearningProfileAsync(1, 2, ValidRequest());
+        var result = await _sut.SetLearningProfileAsync(1, 2, request);
 
         Assert.Equal(expected, added()!.ReadingMode);
         Assert.Equal(expected.ToString(), result.ReadingMode);
@@ -242,9 +250,13 @@ public class LearningProfileServiceTests
             Id = 5,
             ChildProfileId = 1,
             ReadingLevel = request.ReadingLevel,
-            ComprehensionGoal = request.ComprehensionGoal?.Trim(),
+            ComprehensionGoal = "Rèn kỹ năng: Hiểu chi tiết",
             ReadingMode = ReadingMode.ListenFirst
         };
+        _skillRepo.Setup(repository => repository.FindAsync(
+                It.IsAny<Expression<Func<LearningProfileSkill, bool>>>(), null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<LearningProfileSkill> { new() { LearningProfileId = 5, SkillCode = "DetailRecall" } });
         _profileRepo.Setup(repository => repository.FirstOrDefaultAsync(
                 It.IsAny<Expression<Func<LearningProfile, bool>>>(), null,
                 It.IsAny<CancellationToken>()))
@@ -285,6 +297,121 @@ public class LearningProfileServiceTests
             It.IsAny<ChildProfileVersionHistory>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task SetLearningProfileAsync_TargetSkills_StoresSkillsInCatalogOrderAndBuildsGoal()
+    {
+        AllowSupervision();
+        SetupNoProfile(out var added);
+        var request = ValidRequest();
+        request.TargetSkillCodes = new List<string> { "Prediction", " DetailRecall " };
+
+        var result = await _sut.SetLearningProfileAsync(1, 2, request);
+
+        Assert.Equal("Rèn kỹ năng: Hiểu chi tiết, Dự đoán", added()!.ComprehensionGoal);
+        Assert.Equal(new[] { "DetailRecall", "Prediction" }, result.TargetSkills.Select(s => s.Code));
+        Assert.Equal("Nhận thức và ghi nhớ", result.TargetSkills[0].DomainName);
+        _skillRepo.Verify(r => r.AddAsync(
+            It.Is<LearningProfileSkill>(s => s.LearningProfile == added() && s.SkillCode == "DetailRecall"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _skillRepo.Verify(r => r.AddAsync(It.IsAny<LearningProfileSkill>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task SetLearningProfileAsync_NoTargetSkills_ClearsGoalAndOldSkills()
+    {
+        AllowSupervision();
+        var profile = new LearningProfile { Id = 5, ChildProfileId = 1, ReadingLevel = 2, ComprehensionGoal = "Mục tiêu cũ" };
+        _profileRepo.Setup(r => r.FirstOrDefaultAsync(
+                It.IsAny<Expression<Func<LearningProfile, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(profile);
+        _topicRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<LearningProfileTopic, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(new List<LearningProfileTopic>());
+        var oldSkills = new List<LearningProfileSkill> { new() { Id = 3, LearningProfileId = 5, SkillCode = "Prediction" } };
+        _skillRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<LearningProfileSkill, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(oldSkills);
+        var request = ValidRequest();
+        request.TargetSkillCodes = new List<string>();
+
+        var result = await _sut.SetLearningProfileAsync(1, 2, request);
+
+        Assert.Null(profile.ComprehensionGoal);
+        Assert.Empty(result.TargetSkills);
+        _skillRepo.Verify(r => r.DeleteRange(oldSkills), Times.Once);
+        _skillRepo.Verify(r => r.AddAsync(It.IsAny<LearningProfileSkill>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("Unknown")]
+    [InlineData("DetailRecall,DetailRecall")]
+    [InlineData("DetailRecall,DialogueMemory,Pronunciation,Prediction")]
+    [InlineData("Logic")]
+    public async Task SetLearningProfileAsync_InvalidTargetSkills_ThrowsBadRequestWithoutSaving(string codes)
+    {
+        AllowSupervision();
+        var request = ValidRequest();
+        request.TargetSkillCodes = codes.Split(',').ToList();
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetLearningProfileAsync(1, 2, request));
+
+        _unitOfWork.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SetLearningProfileAsync_ChildWithoutAge_RejectsTargetSkills()
+    {
+        AllowSupervision();
+        SetupChild(AgeBand.Age_6_8, ChildProfileStatus.Draft, age: null);
+
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetLearningProfileAsync(1, 2, ValidRequest()));
+
+        Assert.Equal("Hồ sơ chưa có tuổi cụ thể nên chưa chọn được kỹ năng mục tiêu.", ex.Message);
+    }
+
+    [Fact]
+    public async Task GetLearningProfileAsync_ReturnsTargetSkillsInCatalogOrder()
+    {
+        AllowSupervision();
+        var profile = new LearningProfile { Id = 5, ChildProfileId = 1, ReadingLevel = 3 };
+        _profileRepo.Setup(r => r.FirstOrDefaultAsync(
+                It.IsAny<Expression<Func<LearningProfile, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(profile);
+        _topicRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<LearningProfileTopic, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(new List<LearningProfileTopic>());
+        _skillRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<LearningProfileSkill, bool>>>(), null,
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<LearningProfileSkill>
+            {
+                new() { LearningProfileId = 5, SkillCode = "Prediction" },
+                new() { LearningProfileId = 5, SkillCode = "Retired" },
+                new() { LearningProfileId = 5, SkillCode = "DetailRecall" }
+            });
+
+        var result = await _sut.GetLearningProfileAsync(1, 2);
+
+        Assert.Equal(new[] { "DetailRecall", "Prediction" }, result.TargetSkills.Select(s => s.Code));
+    }
+
+    [Fact]
+    public void GetTargetSkillCatalog_ReturnsSkillsOfAgeGroupedByDomain()
+    {
+        var catalog = _sut.GetTargetSkillCatalog(6);
+
+        Assert.Equal(6, catalog.Age);
+        Assert.Equal(5, catalog.Domains.Sum(domain => domain.Skills.Count));
+        Assert.Contains(catalog.Domains, domain => domain.Code == "Cognition"
+            && domain.Skills.Any(skill => skill.Code == "DetailRecall" && skill.Name == "Hiểu chi tiết"));
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(11)]
+    public void GetTargetSkillCatalog_AgeOutOfRange_ThrowsBadRequest(int age) =>
+        Assert.Throws<BadRequestException>(() => _sut.GetTargetSkillCatalog(age));
+
     private void AllowSupervision()
     {
         _guard.Setup(g => g.EnsureOwnerAsync(
@@ -294,11 +421,12 @@ public class LearningProfileServiceTests
             .ReturnsAsync(new ChildProfile { Id = 1, OwnerUserId = 2 });
     }
 
-    private void SetupChild(AgeBand ageBand, ChildProfileStatus status) => _childRepo
+    private void SetupChild(AgeBand ageBand, ChildProfileStatus status, int? age = 6) => _childRepo
         .Setup(repository => repository.GetByIdAsync(1, It.IsAny<CancellationToken>()))
         .ReturnsAsync(new ChildProfile
         {
-            Id = 1, OwnerUserId = 2, AgeBand = ageBand, Status = status
+            Id = 1, OwnerUserId = 2, AgeBand = ageBand, Status = status,
+            Age = age
         });
 
     private void SetupNoProfile(out Func<LearningProfile?> added)
@@ -318,7 +446,7 @@ public class LearningProfileServiceTests
     private static SetLearningProfileRequestDto ValidRequest() => new()
     {
         ReadingLevel = 2,
-        ComprehensionGoal = "Hiểu ý chính",
+        TargetSkillCodes = new List<string> { "DetailRecall" },
         Topics = new List<SetLearningProfileTopicRequestDto>
         {
             new() { Topic = " Động vật ", Relation = TopicRelation.FavoriteTopic }

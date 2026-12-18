@@ -4,6 +4,8 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Learning.DTOs;
 using StoryPlatform.Application.Features.ChildProfiles.Learning.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.RoadmapTemplates;
+using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -11,6 +13,9 @@ namespace StoryPlatform.Application.Features.ChildProfiles.Learning.Services;
 
 public class LearningProfileService : ILearningProfileService
 {
+    /// <summary>Số kỹ năng mục tiêu đọc hiểu tối đa cho một bé.</summary>
+    public const int MaxTargetSkills = 3;
+
     private readonly IUnitOfWork _unitOfWork;
     private readonly IChildProfileAccessGuard _accessGuard;
 
@@ -32,8 +37,12 @@ public class LearningProfileService : ILearningProfileService
             .GetByIdAsync(childProfileId, cancellationToken)
             ?? throw new NotFoundException("Hồ sơ trẻ", childProfileId);
 
+        var skills = ResolveTargetSkills(request.TargetSkillCodes, child.Age);
+        var goal = BuildGoal(skills);
+
         var profileRepo = _unitOfWork.Repository<LearningProfile>();
         var topicRepo = _unitOfWork.Repository<LearningProfileTopic>();
+        var skillRepo = _unitOfWork.Repository<LearningProfileSkill>();
         var profile = await profileRepo.FirstOrDefaultAsync(
             value => value.ChildProfileId == childProfileId,
             cancellationToken: cancellationToken);
@@ -45,7 +54,7 @@ public class LearningProfileService : ILearningProfileService
             {
                 ChildProfileId = childProfileId,
                 ReadingLevel = request.ReadingLevel,
-                ComprehensionGoal = request.ComprehensionGoal?.Trim(),
+                ComprehensionGoal = goal,
                 ReadingMode = request.ReadingMode ?? ReadingModeDefaults.ForAgeBand(child.AgeBand)
             };
             await profileRepo.AddAsync(profile, cancellationToken);
@@ -55,12 +64,16 @@ public class LearningProfileService : ILearningProfileService
             var existingTopics = await topicRepo.FindAsync(
                 value => value.LearningProfileId == profile.Id,
                 cancellationToken: cancellationToken);
+            var existingSkills = await skillRepo.FindAsync(
+                value => value.LearningProfileId == profile.Id,
+                cancellationToken: cancellationToken);
             previousConfig = SerializeConfig(
                 profile.ReadingLevel, profile.ReadingMode, profile.ComprehensionGoal,
+                existingSkills.Select(value => value.SkillCode),
                 existingTopics.Select(value => (value.Topic, value.Relation)));
 
             profile.ReadingLevel = request.ReadingLevel;
-            profile.ComprehensionGoal = request.ComprehensionGoal?.Trim();
+            profile.ComprehensionGoal = goal;
             if (request.ReadingMode.HasValue)
             {
                 profile.ReadingMode = request.ReadingMode.Value;
@@ -73,6 +86,20 @@ public class LearningProfileService : ILearningProfileService
             {
                 topicRepo.DeleteRange(existingTopics);
             }
+
+            if (existingSkills.Count > 0)
+            {
+                skillRepo.DeleteRange(existingSkills);
+            }
+        }
+
+        foreach (var skill in skills)
+        {
+            await skillRepo.AddAsync(new LearningProfileSkill
+            {
+                LearningProfile = profile,
+                SkillCode = skill.Code
+            }, cancellationToken);
         }
 
         foreach (var topic in request.Topics)
@@ -87,6 +114,7 @@ public class LearningProfileService : ILearningProfileService
 
         var newConfig = SerializeConfig(
             profile.ReadingLevel, profile.ReadingMode, profile.ComprehensionGoal,
+            skills.Select(value => value.Code),
             request.Topics.Select(value => (value.Topic.Trim(), value.Relation)));
 
         if (previousConfig != null
@@ -115,6 +143,7 @@ public class LearningProfileService : ILearningProfileService
             ReadingLevel = profile.ReadingLevel,
             ReadingMode = profile.ReadingMode.ToString(),
             ComprehensionGoal = profile.ComprehensionGoal,
+            TargetSkills = skills.Select(ToSkillDto).ToList(),
             Topics = request.Topics.Select(value => new LearningProfileTopicDto
             {
                 Topic = value.Topic.Trim(),
@@ -137,6 +166,9 @@ public class LearningProfileService : ILearningProfileService
 
         var topics = await _unitOfWork.Repository<LearningProfileTopic>().FindAsync(
             value => value.LearningProfileId == profile.Id, cancellationToken: cancellationToken);
+        var skillCodes = (await _unitOfWork.Repository<LearningProfileSkill>().FindAsync(
+            value => value.LearningProfileId == profile.Id, cancellationToken: cancellationToken))
+            .Select(value => value.SkillCode).ToHashSet();
 
         return new LearningProfileDto
         {
@@ -145,6 +177,8 @@ public class LearningProfileService : ILearningProfileService
             ReadingLevel = profile.ReadingLevel,
             ReadingMode = profile.ReadingMode.ToString(),
             ComprehensionGoal = profile.ComprehensionGoal,
+            // Theo thứ tự danh mục; mã không còn trong danh mục bị bỏ.
+            TargetSkills = RoadmapSkillCatalog.All.Where(skill => skillCodes.Contains(skill.Code)).Select(ToSkillDto).ToList(),
             Topics = topics.Select(t => new LearningProfileTopicDto { Topic = t.Topic, Relation = t.Relation.ToString() }).ToList()
         };
     }
@@ -170,8 +204,26 @@ public class LearningProfileService : ILearningProfileService
             topicRepo.DeleteRange(topics);
         }
 
+        var skillRepo = _unitOfWork.Repository<LearningProfileSkill>();
+        var skills = await skillRepo.FindAsync(
+            value => value.LearningProfileId == profile.Id, cancellationToken: cancellationToken);
+        if (skills.Count > 0)
+        {
+            skillRepo.DeleteRange(skills);
+        }
+
         profileRepo.Delete(profile);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    public RoadmapSkillCatalogDto GetTargetSkillCatalog(int age)
+    {
+        if (age < RoadmapSkillCatalog.MinAge || age > RoadmapSkillCatalog.MaxAge)
+        {
+            throw new BadRequestException("Tuổi phải từ 6 đến 10.");
+        }
+
+        return RoadmapSkillDtos.Catalog(age);
     }
 
     private static void ValidateRequest(SetLearningProfileRequestDto request)
@@ -181,9 +233,21 @@ public class LearningProfileService : ILearningProfileService
             throw new BadRequestException("Reading level phải từ 1 đến 5.");
         }
 
-        if (request.ComprehensionGoal?.Trim().Length > 500)
+        request.TargetSkillCodes ??= new List<string>();
+        var codes = request.TargetSkillCodes.Select(code => code?.Trim() ?? string.Empty).ToList();
+        if (codes.Distinct().Count() != codes.Count)
         {
-            throw new BadRequestException("Mục tiêu đọc hiểu tối đa 500 ký tự.");
+            throw new BadRequestException("Kỹ năng mục tiêu bị trùng.");
+        }
+
+        if (codes.Count > MaxTargetSkills)
+        {
+            throw new BadRequestException($"Chỉ chọn tối đa {MaxTargetSkills} kỹ năng mục tiêu.");
+        }
+
+        if (codes.Any(code => RoadmapSkillCatalog.Find(code) is null))
+        {
+            throw new BadRequestException("Kỹ năng mục tiêu không hợp lệ.");
         }
 
         if (request.ReadingMode.HasValue && !Enum.IsDefined(request.ReadingMode.Value))
@@ -206,14 +270,50 @@ public class LearningProfileService : ILearningProfileService
         }
     }
 
+    /// <summary>Kỹ năng phải đúng tuổi hiện tại của bé; trả theo thứ tự danh mục.</summary>
+    private static List<RoadmapSkill> ResolveTargetSkills(IEnumerable<string> codes, int? childAge)
+    {
+        var requested = codes.Select(code => code.Trim()).ToHashSet();
+        if (requested.Count == 0)
+        {
+            return new List<RoadmapSkill>();
+        }
+
+        if (childAge is null)
+        {
+            throw new BadRequestException("Hồ sơ chưa có tuổi cụ thể nên chưa chọn được kỹ năng mục tiêu.");
+        }
+
+        var skills = RoadmapSkillCatalog.All.Where(skill => requested.Contains(skill.Code)).ToList();
+        if (skills.Any(skill => skill.Age != childAge))
+        {
+            throw new BadRequestException("Kỹ năng mục tiêu phải thuộc đúng độ tuổi của bé.");
+        }
+
+        return skills;
+    }
+
+    private static string? BuildGoal(IReadOnlyCollection<RoadmapSkill> skills) =>
+        skills.Count == 0 ? null : "Rèn kỹ năng: " + string.Join(", ", skills.Select(skill => skill.Name));
+
+    private static LearningProfileSkillDto ToSkillDto(RoadmapSkill skill) => new()
+    {
+        Code = skill.Code,
+        Name = skill.Name,
+        Domain = skill.Domain.ToString(),
+        DomainName = RoadmapSkillCatalog.DomainName(skill.Domain)
+    };
+
     private static string SerializeConfig(
         int readingLevel, ReadingMode readingMode, string? comprehensionGoal,
+        IEnumerable<string> skillCodes,
         IEnumerable<(string Topic, TopicRelation Relation)> topics) =>
         JsonSerializer.Serialize(new
         {
             readingLevel,
             readingMode = readingMode.ToString(),
             comprehensionGoal,
+            skillCodes = skillCodes.Order(StringComparer.Ordinal).ToList(),
             topics = topics
                 .OrderBy(value => value.Relation)
                 .ThenBy(value => value.Topic, StringComparer.Ordinal)

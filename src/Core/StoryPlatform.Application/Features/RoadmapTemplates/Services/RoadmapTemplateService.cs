@@ -426,17 +426,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             throw new BadRequestException("Tuổi phải từ 6 đến 10.");
         }
 
-        var skills = RoadmapSkillCatalog.ForAge(age);
-        return new RoadmapSkillCatalogDto
-        {
-            Age = age,
-            Domains = RoadmapSkillCatalog.DomainsForAge(age).Select(domain =>
-            {
-                var dto = RoadmapSkillDtos.Domain(domain);
-                dto.Skills = skills.Where(skill => skill.Domain == domain).Select(RoadmapSkillDtos.From).ToList();
-                return dto;
-            }).ToList()
-        };
+        return RoadmapSkillDtos.Catalog(age);
     }
 
     /// <summary>Soạn bộ truyện mẫu: Moderator; Administrator chỉ khi không còn Moderator hoạt động (Luồng 5).</summary>

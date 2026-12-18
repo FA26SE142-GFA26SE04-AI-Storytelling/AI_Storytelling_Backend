@@ -1136,6 +1136,9 @@
   "LearningProfileController.GetLearningProfile#GET {childProfileId:int}": [
     "User"
   ],
+  "LearningProfileController.GetTargetSkills#GET target-skills": [
+    "User"
+  ],
   "LearningProfileController.SetLearningProfile#PUT {childProfileId:int}": [
     "User"
   ],

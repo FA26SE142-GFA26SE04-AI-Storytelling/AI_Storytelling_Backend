@@ -174,7 +174,7 @@ Contract: [Auth](#controller-auth).
 
 1. GET /ChildProfile/mine hoặc POST /ChildProfile tạo Draft; giữ data.id.
 2. GET /ContentCategory lấy ID/preset.
-3. PUT /LearningProfile/{childId}: readingLevel 1–5, readingMode, comprehensionGoal, topics.
+3. PUT /LearningProfile/{childId}: readingLevel 1–5, readingMode, targetSkillCodes (tối đa 3 kỹ năng mục tiêu đúng tuổi bé, lấy từ GET /LearningProfile/target-skills?age=), topics.
 4. PUT /SafetyPolicy/{childId}: policy/danh mục; Owner ghi nhận consent theo điều khoản.
 5. PATCH /ChildProfile/{childId}/activate. Thiếu learning/policy/consent thì bổ sung, không giả lập Active.
 6. Đọc lại profile/learning/policy/quota trước sinh truyện.
@@ -5934,7 +5934,8 @@ Nguồn: [LearningProfileDtos.cs](../src/Core/StoryPlatform.Application/Features
 | `childProfileId` | `int` | Không | — |
 | `readingLevel` | `int` | Không | — |
 | `readingMode` | `string` | Không | default `string.Empty` |
-| `comprehensionGoal` | `string?` | Có | — |
+| `comprehensionGoal` | `string?` | Có | Backend tự dựng từ tên kỹ năng mục tiêu ("Rèn kỹ năng: …"); null khi chưa chọn |
+| `targetSkills` | List&lt;LearningProfileSkillDto&gt; (`code`, `name`, `domain`, `domainName`) | Không | default `new()`; theo thứ tự danh mục kỹ năng |
 | `topics` | [List&lt;LearningProfileTopicDto&gt;](#dto-learningprofiletopicdto) | Không | default `new()` |
 
 <a id="dto-learningprofiletopicdto"></a>
@@ -7588,7 +7589,7 @@ Nguồn: [LearningProfileDtos.cs](../src/Core/StoryPlatform.Application/Features
 |---|---|---|---|
 | `readingLevel` | `int` | Không | `[Range(1, 5, ErrorMessage = "Reading level phải từ 1 đến 5.")]` |
 | `readingMode` | [ReadingMode?](#dto-readingmode) | Có | `[JsonConverter(typeof(JsonStringEnumConverter))]`; null: tạo mới dùng mặc định theo tuổi; cập nhật giữ nguyên. |
-| `comprehensionGoal` | `string?` | Có | `[StringLength(500, ErrorMessage = "Mục tiêu đọc hiểu tối đa 500 ký tự.")]` |
+| `targetSkillCodes` | `List<string>` | Không | default `new()`; tối đa 3, không trùng, mã thuộc `RoadmapSkillCatalog` đúng tuổi của bé (400: "Chỉ chọn tối đa 3 kỹ năng mục tiêu.", "Kỹ năng mục tiêu bị trùng.", "Kỹ năng mục tiêu không hợp lệ.", "Kỹ năng mục tiêu phải thuộc đúng độ tuổi của bé.", "Hồ sơ chưa có tuổi cụ thể nên chưa chọn được kỹ năng mục tiêu.") |
 | `topics` | [List&lt;SetLearningProfileTopicRequestDto&gt;](#dto-setlearningprofiletopicrequestdto) | Không | default `new()` |
 
 Ví dụ JSON minh họa shape request:
@@ -7597,7 +7598,7 @@ Ví dụ JSON minh họa shape request:
 {
   "readingLevel": 2,
   "readingMode": "ListenFirst",
-  "comprehensionGoal": null,
+  "targetSkillCodes": ["DetailRecall"],
   "topics": []
 }
 ~~~

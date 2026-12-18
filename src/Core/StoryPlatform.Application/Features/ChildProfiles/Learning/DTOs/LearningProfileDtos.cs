@@ -10,8 +10,18 @@ public class LearningProfileDto
     public int ChildProfileId { get; set; }
     public int ReadingLevel { get; set; }
     public string ReadingMode { get; set; } = string.Empty;
+    /// <summary>Chuỗi mô tả mục tiêu, tự dựng từ tên các kỹ năng đã chọn (dùng làm ngữ cảnh cho AI).</summary>
     public string? ComprehensionGoal { get; set; }
+    public List<LearningProfileSkillDto> TargetSkills { get; set; } = new();
     public List<LearningProfileTopicDto> Topics { get; set; } = new();
+}
+
+public class LearningProfileSkillDto
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Domain { get; set; } = string.Empty;
+    public string DomainName { get; set; } = string.Empty;
 }
 
 public class LearningProfileTopicDto
@@ -29,8 +39,8 @@ public class SetLearningProfileRequestDto
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ReadingMode? ReadingMode { get; set; }
 
-    [StringLength(500, ErrorMessage = "Mục tiêu đọc hiểu tối đa 500 ký tự.")]
-    public string? ComprehensionGoal { get; set; }
+    /// <summary>Mã kỹ năng mục tiêu (tối đa 3), phải thuộc kỹ năng của lộ trình theo đúng tuổi của bé.</summary>
+    public List<string> TargetSkillCodes { get; set; } = new();
 
     public List<SetLearningProfileTopicRequestDto> Topics { get; set; } = new();
 }

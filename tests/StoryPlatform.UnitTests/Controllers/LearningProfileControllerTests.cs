@@ -34,7 +34,7 @@ public class LearningProfileControllerTests
     private static SetLearningProfileRequestDto ValidRequest() => new()
     {
         ReadingLevel = 3,
-        ComprehensionGoal = "Đọc hiểu cơ bản",
+        TargetSkillCodes = new List<string> { "DetailRecall" },
         Topics = new List<SetLearningProfileTopicRequestDto>
         {
             new() { Topic = "Động vật", Relation = TopicRelation.FavoriteTopic }

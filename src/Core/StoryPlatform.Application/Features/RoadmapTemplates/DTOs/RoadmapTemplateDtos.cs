@@ -56,6 +56,22 @@ public static class RoadmapSkillDtos
 
     public static RoadmapDomainDto? DomainOrNull(SkillDomain? domain) => domain is { } value ? Domain(value) : null;
 
+    /// <summary>Danh mục kỹ năng của một tuổi (6–10), gom theo lĩnh vực.</summary>
+    public static RoadmapSkillCatalogDto Catalog(int age)
+    {
+        var skills = RoadmapSkillCatalog.ForAge(age);
+        return new RoadmapSkillCatalogDto
+        {
+            Age = age,
+            Domains = RoadmapSkillCatalog.DomainsForAge(age).Select(domain =>
+            {
+                var dto = Domain(domain);
+                dto.Skills = skills.Where(skill => skill.Domain == domain).Select(From).ToList();
+                return dto;
+            }).ToList()
+        };
+    }
+
     /// <summary>Kỹ năng theo thứ tự danh mục; mã không còn trong danh mục bị bỏ.</summary>
     public static List<RoadmapSkillDto> ForCodes(IEnumerable<string> codes)
     {

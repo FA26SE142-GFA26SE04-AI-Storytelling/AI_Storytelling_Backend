@@ -11,13 +11,13 @@ namespace StoryPlatform.IntegrationTests;
 /// </summary>
 public sealed class AiTokenUsageHandlerTests
 {
-    private sealed record Recorded(int StoryId, int? JobId, string Endpoint, int Status, int Input, int Output);
+    private sealed record Recorded(int? StoryId, int? JobId, string Endpoint, int Status, int Input, int Output);
 
     private sealed class FakeRecorder(bool fail = false) : IStoryAiTokenRecorder
     {
         public List<Recorded> Calls { get; } = [];
 
-        public Task RecordAsync(int storyId, int? generationJobId, string endpoint, int httpStatus,
+        public Task RecordAsync(int? storyId, int? generationJobId, string endpoint, int httpStatus,
             int inputTokens, int outputTokens, CancellationToken cancellationToken = default)
         {
             if (fail) throw new InvalidOperationException("db down");
@@ -74,11 +74,12 @@ public sealed class AiTokenUsageHandlerTests
     }
 
     [Fact]
-    public async Task SkipsRecording_WithoutContext()
+    public async Task NoUsageContext_RecordsStorylessRow()
     {
+        // Lời gọi ngoài job tạo truyện (Gợi ý, hỗ trợ viết...) vẫn tốn token: ghi dòng không gắn truyện.
         var recorder = new FakeRecorder();
-        await SendAsync(recorder, HttpStatusCode.OK, "1500", "400");
-        Assert.Empty(recorder.Calls);
+        await SendAsync(recorder, HttpStatusCode.OK, "100", "50", "/api/ai/creator-assistance");
+        Assert.Equal(new Recorded(null, null, "api/ai/creator-assistance", 200, 100, 50), Assert.Single(recorder.Calls));
     }
 
     [Theory]

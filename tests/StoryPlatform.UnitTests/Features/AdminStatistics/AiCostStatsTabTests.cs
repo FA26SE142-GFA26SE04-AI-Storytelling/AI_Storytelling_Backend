@@ -237,7 +237,9 @@ public class AiCostStatsTabTests
     [InlineData("api/ai/story-content/listening", "listening")]
     [InlineData("api/ai/story-content/listening/snapshot", "listening")]
     [InlineData("api/ai/moderation/gray-zone/evaluate", "grayZone")]
-    [InlineData("api/ai/outline-expansion", "other")]
+    [InlineData("api/ai/outline-expansion", "assistance")]
+    [InlineData("api/ai/creator-assistance", "assistance")]
+    [InlineData("api/ai/story-content/suggest-elements", "assistance")]
     [InlineData("api/ai/unknown", "other")]
     public void AiOperationOf_Map(string endpoint, string expected) =>
         Assert.Equal(expected, AdminStatisticsService.AiOperationOf(endpoint));
@@ -336,6 +338,35 @@ public class AiCostStatsTabTests
         Assert.Equal(1m, result.Summary["abandonedCharged"].Value);
     }
 
+    [Fact]
+    public async Task StorylessRows_CountInTotalsAndByOperation_NotInScopeCost()
+    {
+        AddStory(1);
+        Row(1, 1000, 0, cost: 10m);
+        Row(null, 300, 200, cost: 5m, endpoint: "api/ai/creator-assistance");
+
+        var result = await GetStats();
+
+        Assert.Equal(1500m, result.Summary["totalTokens"].Value);
+        Assert.Equal(15m, result.Summary["totalCostVnd"].Value);
+        Assert.Contains(result.ByOperationTokens, row => row.Key == "assistance" && row.Label == "Hỗ trợ viết" && row.Value == 500m);
+        Assert.Equal([("Parent", 10m), ("Creator", 0m)], result.ByScope.Select(row => (row.Key, row.Value)));
+        Assert.Equal(15m, Assert.Single(result.Series).Values["costVnd"]);
+    }
+
+    [Fact]
+    public async Task StorylessRows_AreLeftOutWhenFilteringByScope()
+    {
+        AddStory(1);
+        Row(1, 1000, 0);
+        Row(null, 300, 200, endpoint: "api/ai/creator-assistance");
+
+        var result = await GetStats(scopes: [StoryScope.Parent]);
+
+        Assert.Equal(1000m, result.Summary["totalTokens"].Value);
+        Assert.DoesNotContain(result.ByOperationTokens, row => row.Key == "assistance");
+    }
+
     private Task<AiCostStatsTabDto> GetStats(bool compare = false, List<StoryScope>? scopes = null, bool withSettings = false) =>
         new AdminStatisticsService(_store, new CreatorStatisticsService(_store, new RevenueStatisticsService(_store)),
                 withSettings ? new PlanSettingsProvider(_store) : null)
@@ -352,7 +383,7 @@ public class AiCostStatsTabTests
             Id = _nextId++, StoryId = storyId, Operation = operation, Status = status, FailureSource = source, CompletedAt = at ?? At
         });
 
-    private void Row(int storyId, int input, int output, int status = 200, decimal? cost = null, int? creditUsageId = null,
+    private void Row(int? storyId, int input, int output, int status = 200, decimal? cost = null, int? creditUsageId = null,
         string endpoint = "api/ai/outline", DateTime? at = null) =>
         _store.Seed(new StoryAiTokenUsage
         {

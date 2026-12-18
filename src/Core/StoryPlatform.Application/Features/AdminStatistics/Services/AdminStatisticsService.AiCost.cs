@@ -15,7 +15,7 @@ public partial class AdminStatisticsService
     private static readonly (string Key, string Label)[] AiOperations =
     [
         ("outline", "Dàn ý"), ("content", "Nội dung"), ("vocabulary", "Từ vựng"), ("quiz", "Câu hỏi"),
-        ("listening", "Tương tác nghe"), ("grayZone", "Kiểm duyệt vùng xám"), ("other", "Khác")
+        ("listening", "Tương tác nghe"), ("grayZone", "Kiểm duyệt vùng xám"), ("assistance", "Hỗ trợ viết"), ("other", "Khác")
     ];
 
     private static readonly (string Key, string Label)[] BudgetUsageBands =
@@ -30,6 +30,9 @@ public partial class AdminStatisticsService
         var path = endpoint.Trim('/').ToLowerInvariant();
         bool Under(string prefix) => path == prefix || path.StartsWith(prefix + "/", StringComparison.Ordinal);
 
+        // Hỗ trợ viết ngoài job tạo truyện; xét trước để "outline-expansion" không lẫn với dàn ý.
+        if (Under("api/ai/creator-assistance") || Under("api/ai/outline-expansion") || Under("api/ai/story-content/suggest-elements"))
+            return "assistance";
         if (Under("api/ai/outline")) return "outline";
         if (Under("api/ai/story-content/content") || Under("api/ai/story") || Under("api/ai/refine") || Under("api/ai/evaluate"))
             return "content";
@@ -62,8 +65,8 @@ public partial class AdminStatisticsService
             cancellationToken: cancellationToken);
 
         // Truyện hoàn thành: token tính trên mọi lượt có ngân sách của truyện, kể cả lượt cũ đã dùng thêm.
-        // Truyện đã xóa hẳn: lượt còn lại với StoryId = null, còn token của truyện bị xóa theo truyện. Lượt đó chỉ được đếm
-        // theo cách chốt, không đưa vào các số liệu cần token.
+        // Truyện đã xóa hẳn: lượt và dòng token còn lại với StoryId = null. Lượt đó chỉ được đếm theo cách chốt,
+        // không đưa vào các số liệu theo truyện; dòng token vẫn tính vào tổng token và chi phí.
         var completedStoryIds = settled.Where(usage => usage.Settlement == CreditSettlement.Completed && usage.StoryId != null)
             .Select(usage => usage.StoryId!.Value).Distinct().ToList();
         var storyUsages = completedStoryIds.Count == 0
@@ -90,13 +93,14 @@ public partial class AdminStatisticsService
                 && job.CompletedAt >= window.From && job.CompletedAt < window.ToExclusive,
             cancellationToken: cancellationToken);
 
-        var storyIds = calls.Select(row => row.StoryId).Concat(settled.Where(usage => usage.StoryId != null).Select(usage => usage.StoryId!.Value))
+        var storyIds = calls.Where(row => row.StoryId != null).Select(row => row.StoryId!.Value).Concat(settled.Where(usage => usage.StoryId != null).Select(usage => usage.StoryId!.Value))
             .Concat(failedJobs.Select(job => job.StoryId)).Distinct().ToList();
         var stories = storyIds.Count == 0
             ? []
             : await _unitOfWork.Repository<Story>().FindAsync(story => storyIds.Contains(story.Id), cancellationToken: cancellationToken);
         var scopeByStory = stories.ToDictionary(story => story.Id, story => story.Scope);
         var scopes = query.Scopes;
+        // Dòng/lượt không gắn truyện (lời gọi ngoài truyện, truyện đã xoá) không biết phạm vi: chỉ tính khi không lọc phạm vi.
         bool InScope(int? storyId) => scopes.Count == 0
             || (storyId is { } id && scopeByStory.TryGetValue(id, out var scope) && scopes.Contains(scope));
 
@@ -208,7 +212,7 @@ public partial class AdminStatisticsService
             InScope(job.StoryId) && (job.FailureSource ?? GenerationFailureSource.Unknown) == source);
 
         decimal ScopeCost(StoryScope scope) => Money(windowCalls
-            .Where(row => scopeByStory.TryGetValue(row.StoryId, out var storyScope) && storyScope == scope)
+            .Where(row => row.StoryId is { } id && scopeByStory.TryGetValue(id, out var storyScope) && storyScope == scope)
             .Sum(row => row.CostVnd ?? 0m));
     }
 

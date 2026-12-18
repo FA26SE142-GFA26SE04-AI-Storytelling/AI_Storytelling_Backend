@@ -135,8 +135,10 @@ public static class DependencyInjection
             .AddHttpMessageHandler<AiTokenUsageHandler>();
         services.AddHttpClient<IModelModerationProvider, VertexGrayZoneModerationProvider>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
             .AddHttpMessageHandler<AiTokenUsageHandler>();
-        services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
-        services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
+        services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
+            .AddHttpMessageHandler<AiTokenUsageHandler>();
+        services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
+            .AddHttpMessageHandler<AiTokenUsageHandler>();
         services.Configure<OutlineWorkerOptions>(configuration.GetSection(OutlineWorkerOptions.SectionName));
         services.AddSingleton<IOutlineJobFailureFinalizer, OutlineJobFailureFinalizer>();
         services.AddHostedService<OutlineGenerationWorker>();

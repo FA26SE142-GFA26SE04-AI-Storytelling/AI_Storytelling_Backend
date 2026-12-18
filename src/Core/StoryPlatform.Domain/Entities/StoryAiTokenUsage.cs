@@ -1,12 +1,16 @@
 namespace StoryPlatform.Domain.Entities;
 
 /// <summary>
-/// Token của một lần Core gọi AI API cho truyện (Luồng 2), kể cả lần lỗi. Tổng các dòng gắn với một lượt đang giữ
+/// Token của một lần Core gọi AI API, kể cả lần lỗi. Tổng các dòng gắn với một lượt đang giữ
 /// là phần đã dùng của ngân sách token của lượt đó (<see cref="CreditUsage.TokenBudget"/>).
 /// </summary>
 public class StoryAiTokenUsage : BaseEntity
 {
-    public int StoryId { get; set; }
+    /// <summary>
+    /// Truyện của lời gọi. null khi lời gọi không gắn truyện (Gợi ý, hỗ trợ viết, mở rộng dàn ý...) hoặc truyện đã bị xóa hẳn;
+    /// dòng đó vẫn tính vào chi phí nhưng không thuộc lượt nào.
+    /// </summary>
+    public int? StoryId { get; set; }
     public virtual Story? Story { get; set; }
 
     public int? GenerationJobId { get; set; }

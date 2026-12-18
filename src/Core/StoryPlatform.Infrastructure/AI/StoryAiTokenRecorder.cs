@@ -22,7 +22,7 @@ public sealed class StoryAiTokenRecorder(IServiceScopeFactory scopes, ILogger<St
             4, MidpointRounding.AwayFromZero);
     }
 
-    public async Task RecordAsync(int storyId, int? generationJobId, string endpoint, int httpStatus,
+    public async Task RecordAsync(int? storyId, int? generationJobId, string endpoint, int httpStatus,
         int inputTokens, int outputTokens, CancellationToken cancellationToken = default)
     {
         try
@@ -33,8 +33,9 @@ public sealed class StoryAiTokenRecorder(IServiceScopeFactory scopes, ILogger<St
             // Chụp chi phí theo đơn giá lúc ghi: đổi giá sau này không làm đổi chi phí đã ghi.
             var planSettings = scope.ServiceProvider.GetService<IPlanSettingsProvider>();
             var settings = planSettings is null ? new PlanSettings() : await planSettings.GetAsync(cancellationToken);
-            var held = (await unitOfWork.Repository<CreditUsage>().FindAsync(usage =>
-                    usage.StoryId == storyId && usage.Reason == CreditUsageReason.StoryRequest &&
+            // Lời gọi không gắn truyện không thuộc lượt nào: không tìm lượt (lượt của truyện đã xoá cũng có StoryId = null).
+            var held = storyId is not { } id ? null : (await unitOfWork.Repository<CreditUsage>().FindAsync(usage =>
+                    usage.StoryId == id && usage.Reason == CreditUsageReason.StoryRequest &&
                     usage.ConsumedAt == null && usage.RefundedAt == null, cancellationToken: cancellationToken))
                 .OrderByDescending(usage => usage.Id)
                 .FirstOrDefault();
@@ -47,7 +48,7 @@ public sealed class StoryAiTokenRecorder(IServiceScopeFactory scopes, ILogger<St
                 HttpStatus = httpStatus,
                 InputTokens = inputTokens,
                 OutputTokens = outputTokens,
-                ExcludedFromBudget = AiUsageContext.ExcludedFromBudget,
+                ExcludedFromBudget = storyId is not null && AiUsageContext.ExcludedFromBudget,
                 CostVnd = ComputeCostVnd(inputTokens, outputTokens,
                     settings.AiInputPricePerMillionTokensVnd, settings.AiOutputPricePerMillionTokensVnd)
             }, cancellationToken);

@@ -6,6 +6,7 @@ namespace StoryPlatform.Application.Abstractions.AI;
 /// </summary>
 public interface IStoryAiTokenRecorder
 {
-    Task RecordAsync(int storyId, int? generationJobId, string endpoint, int httpStatus,
+    /// <param name="storyId">null khi lời gọi không gắn truyện: ghi vào chi phí, không gắn lượt nào.</param>
+    Task RecordAsync(int? storyId, int? generationJobId, string endpoint, int httpStatus,
         int inputTokens, int outputTokens, CancellationToken cancellationToken = default);
 }

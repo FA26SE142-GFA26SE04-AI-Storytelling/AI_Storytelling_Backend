@@ -5,7 +5,8 @@ using StoryPlatform.Application.Abstractions.AI;
 namespace StoryPlatform.Infrastructure.AI;
 
 /// <summary>
-/// Đọc số token AI API báo về qua header (kể cả phản hồi lỗi) và ghi vào truyện đang chạy trong <see cref="AiUsageContext"/>.
+/// Đọc số token AI API báo về qua header (kể cả phản hồi lỗi) và ghi vào truyện đang chạy trong <see cref="AiUsageContext"/>;
+/// ngoài ngữ cảnh truyện thì ghi dòng không gắn truyện để chi phí AI không bị thiếu.
 /// Không bao giờ làm hỏng lời gọi AI: lỗi ghi chỉ log cảnh báo.
 /// </summary>
 public sealed class AiTokenUsageHandler(IStoryAiTokenRecorder recorder, ILogger<AiTokenUsageHandler> logger) : DelegatingHandler
@@ -17,8 +18,7 @@ public sealed class AiTokenUsageHandler(IStoryAiTokenRecorder recorder, ILogger<
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var response = await base.SendAsync(request, cancellationToken);
-        if (AiUsageContext.Current is not { } context) return response;
-
+        var context = AiUsageContext.Current;
         var input = ReadTokens(response, InputTokensHeader);
         var output = ReadTokens(response, OutputTokensHeader);
         if (input + output <= 0) return response;
@@ -27,13 +27,13 @@ public sealed class AiTokenUsageHandler(IStoryAiTokenRecorder recorder, ILogger<
         if (endpoint.Length > MaxEndpointLength) endpoint = endpoint[..MaxEndpointLength];
         try
         {
-            await recorder.RecordAsync(context.StoryId, context.GenerationJobId, endpoint, (int)response.StatusCode,
+            await recorder.RecordAsync(context?.StoryId, context?.GenerationJobId, endpoint, (int)response.StatusCode,
                 input, output, CancellationToken.None);
         }
         catch (Exception exception)
         {
             logger.LogWarning("AI_TOKEN_RECORD_FAILED StoryId={StoryId} JobId={JobId} ExceptionType={ExceptionType}",
-                context.StoryId, context.GenerationJobId, exception.GetType().Name);
+                context?.StoryId, context?.GenerationJobId, exception.GetType().Name);
         }
 
         return response;

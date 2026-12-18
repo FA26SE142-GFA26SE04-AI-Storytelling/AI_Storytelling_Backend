@@ -6021,7 +6021,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("OutputTokens")
                         .HasColumnType("integer");
 
-                    b.Property<int>("StoryId")
+                    b.Property<int?>("StoryId")
                         .HasColumnType("integer");
 
                     b.Property<DateTime?>("UpdatedAt")
@@ -9388,8 +9388,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
                         .WithMany()
                         .HasForeignKey("StoryId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("CreditUsage");
 

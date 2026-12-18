@@ -84,6 +84,10 @@ no ingress rule, so the task's (changing) public IP cannot be reached directly; 
 the public hostname instead (`curl https://api.taletale.site/health`). See "Cloudflare Tunnel"
 below for setup and troubleshooting.
 
+**`/health` is liveness only** (since 2026-12-18): it runs no health check and makes no outbound call, so
+it answers 200 `Healthy` whenever the process is up. The Google/Vertex reachability check
+(`media_services`) runs only on `/healthz`, which returns 503 when that check is degraded.
+
 **Database migrations are applied automatically** by the container itself at startup
 (`Program.cs` calls `ApplicationDbContext.Database.Migrate()`), not by CI — GitHub-hosted runners
 cannot reach RDS (`PRIVATE_ISOLATED` subnet), but the ECS task already can via a security-group

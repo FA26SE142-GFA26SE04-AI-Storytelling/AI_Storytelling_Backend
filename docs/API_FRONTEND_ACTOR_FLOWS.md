@@ -2994,7 +2994,7 @@ Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLoca
 <a id="controller-story"></a>
 ### Story — 9 route
 
-GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`.
+GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`. `GET /Story/community/showcase` (trang giới thiệu, không cần đăng nhập) được cache 60 giây trong RAM của server khi gọi không kèm token, nên kết quả có thể chậm tối đa 60 giây (từ 2026-12-18).
 
 | Method + route | Mapping |
 |---|---|

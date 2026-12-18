@@ -303,6 +303,39 @@ public class AiCostStatsTabTests
             (budget.TokenBudgetPerCredit, budget.InputPricePerMillionVnd, budget.OutputPricePerMillionVnd));
     }
 
+    [Fact]
+    public async Task PurgedStoryUsages_CountOnlyAsSettlements_AndDoNotBreakStats()
+    {
+        // Xóa hẳn truyện giữ lịch sử lượt nhưng đặt StoryId = null; các dòng token của truyện bị xóa theo.
+        AddStory(1);
+        var kept = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, creditUsageId: kept.Id);
+        Usage(2, 250000, CreditSettlement.Completed).StoryId = null;
+        Usage(3, 250000, CreditSettlement.AbandonedCharged).StoryId = null;
+        Usage(4, 250000, CreditSettlement.Refunded).StoryId = null;
+
+        var result = await GetStats();
+
+        Assert.Equal(1m, result.Summary["completedStories"].Value);
+        Assert.Equal((4000m, 4000m), (result.Summary["medianTokensPerStory"].Value, result.Summary["p90TokensPerStory"].Value));
+        Assert.Equal(1m, result.Summary["abandonedCharged"].Value);
+        Assert.Equal(1m, result.Summary["abandonedRefunded"].Value);
+        Assert.Equal(0m, result.Summary["budgetExhausted"].Value);
+        Assert.Equal(1m, result.BudgetUsage.Sum(row => row.Value));
+    }
+
+    [Fact]
+    public async Task PurgedStoryUsages_AreLeftOutWhenFilteringByScope()
+    {
+        AddStory(1);
+        Usage(1, 250000, CreditSettlement.AbandonedCharged);
+        Usage(2, 250000, CreditSettlement.AbandonedCharged).StoryId = null;
+
+        var result = await GetStats(scopes: [StoryScope.Parent]);
+
+        Assert.Equal(1m, result.Summary["abandonedCharged"].Value);
+    }
+
     private Task<AiCostStatsTabDto> GetStats(bool compare = false, List<StoryScope>? scopes = null, bool withSettings = false) =>
         new AdminStatisticsService(_store, new CreatorStatisticsService(_store, new RevenueStatisticsService(_store)),
                 withSettings ? new PlanSettingsProvider(_store) : null)

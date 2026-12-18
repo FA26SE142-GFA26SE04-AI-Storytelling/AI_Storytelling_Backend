@@ -53,6 +53,8 @@ Client chèn Text vào editor → lưu phiên bản (manual/versions) kèm Assis
 5. Lặp lại cho mục kế tiếp. Mục sau nhận toàn bộ bản thảo hiện tại làm ngữ cảnh viết liền mạch.
 6. Khi đủ nội dung: `content/checks` → `content/confirm` → `manual/media/generate` (không đổi).
 
+Giao diện: tab "AI viết đoạn" ở bước "Soạn nội dung" của phụ huynh (`ParentOutlineAiTab`), xem `AI_Storytelling_Frontend/docs/superpowers/specs/2026-12-18-assistance-panel-stuck-and-outline-expansion-ui-design.md`.
+
 Một lần tạo = một đoạn. Muốn viết lại thì tạo lần mới. Cách này giữ đúng ngữ nghĩa "ảnh chụp bản thảo" của luồng cũ: lưu phiên bản mới làm bản chụp cũ hết hiệu lực (`EDITOR_CONTEXT_STALE`).
 
 ## 5. API (Parent, quyền `Parent.StoryAuthor`, giới hạn `RateLimitPolicies.Ai`)

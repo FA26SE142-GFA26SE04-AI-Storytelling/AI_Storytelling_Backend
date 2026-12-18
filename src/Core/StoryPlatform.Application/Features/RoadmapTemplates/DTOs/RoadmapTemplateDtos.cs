@@ -98,6 +98,8 @@ public class RoadmapStoryDto
     public string AgeBand { get; set; } = string.Empty;
     public int? ReadingLevel { get; set; }
     public bool IsEligible { get; set; }
+    /// <summary>Link ảnh bìa đã ký (tham chiếu hỏng hoặc chưa có bìa → null).</summary>
+    public string? CoverImageUrl { get; set; }
     public string? Phase { get; set; }
     public string? FocusInteractionType { get; set; }
     /// <summary>Truyện có tương tác trọng tâm dùng được cho tuổi đích của bộ.</summary>
@@ -166,6 +168,8 @@ public class CandidateStoryDto
     public List<RoadmapCategoryDto> Labels { get; set; } = new();
     public DateTime? PublishedAt { get; set; }
     public List<string> ReadyInteractionTypes { get; set; } = new();
+    /// <summary>Link ảnh bìa đã ký (tham chiếu hỏng hoặc chưa có bìa → null).</summary>
+    public string? CoverImageUrl { get; set; }
 }
 
 public class RoadmapItemInputDto

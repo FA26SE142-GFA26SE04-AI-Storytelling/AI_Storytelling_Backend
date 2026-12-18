@@ -132,9 +132,13 @@ public partial class RoadmapTemplateService
             ? await RoadmapInteractionReadiness.LoadAsync(_unitOfWork, storyIds, readyAge, cancellationToken)
             : null;
 
+        var cover = _covers is null
+            ? value => value
+            : await _covers.ResolveAsync(stories.Select(story => story.CoverImageUrl), cancellationToken);
         var items = stories.Select(story => new CandidateStoryDto
         {
             StoryId = story.Id,
+            CoverImageUrl = cover(story.CoverImageUrl),
             Title = story.Title,
             AgeBand = story.AgeBand,
             ReadingLevel = story.ReadingLevel,

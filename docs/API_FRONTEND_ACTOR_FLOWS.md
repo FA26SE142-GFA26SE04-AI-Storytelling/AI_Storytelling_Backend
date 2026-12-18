@@ -8549,6 +8549,7 @@ Nguồn: [RoadmapTemplateDtos.cs](../src/Core/StoryPlatform.Application/Features
 | `readingLevel` | `int?` | Có | — |
 | `labels` | [List&lt;RoadmapCategoryDto&gt;](#dto-roadmapcategorydto) | Không | default `new()` |
 | `publishedAt` | `DateTime?` | Có | — |
+| `coverImageUrl` | `string?` | Có | Link ảnh bìa đã ký; null khi chưa có bìa hoặc tham chiếu hỏng |
 
 <a id="dto-checkrequest"></a>
 ### CheckRequest
@@ -9416,6 +9417,7 @@ Nguồn: [RoadmapTemplateDtos.cs](../src/Core/StoryPlatform.Application/Features
 | `ageBand` | `string` | Không | default `string.Empty` |
 | `readingLevel` | `int?` | Có | — |
 | `isEligible` | `bool` | Không | — |
+| `coverImageUrl` | `string?` | Có | Link ảnh bìa đã ký; null khi chưa có bìa hoặc tham chiếu hỏng |
 
 <a id="dto-roadmapsubmitresultdto"></a>
 ### RoadmapSubmitResultDto

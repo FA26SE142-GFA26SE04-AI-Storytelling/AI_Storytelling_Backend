@@ -82,13 +82,13 @@ public sealed partial class AIStoryInputServiceTests
         var store = CreateEligibleUnitOfWork();
 
         var result = await ParentService(store).SubmitAsync(1, With(ValidRequest(), characterMode: "specified",
-            characters: ["  Mèo   con ", " "], settingMode: "specified", setting: "  Khu   rừng "));
+            characters: ["  Mèo   con ", " ", "Chó nhỏ"], settingMode: "specified", setting: "  Khu   rừng "));
 
         Assert.Equal("input_accepted", result.InputStatus);
         var accepted = System.Text.Json.JsonSerializer.Deserialize<StoryPlatform.Application.Features.AIStoryInput.Models.AcceptedAIStoryInputSnapshot>(
             Assert.Single(store.Items<StoryGenerationRequest>()).AcceptedInputJson!,
             new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
-        Assert.Equal(["Mèo con"], accepted.Characters);
+        Assert.Equal(["Mèo con", "Chó nhỏ"], accepted.Characters);
         Assert.Equal("Khu rừng", accepted.Setting);
     }
 

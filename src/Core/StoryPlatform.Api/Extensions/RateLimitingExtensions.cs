@@ -78,3 +78,13 @@ public static class RateLimitingExtensions
         };
     }
 }
+
+/// <summary>Tên chính sách output cache (ASP.NET Core Output Caching, cache trong RAM của process).</summary>
+public static class OutputCachePolicies
+{
+    /// <summary>
+    /// Showcase truyện cộng đồng cho khách chưa đăng nhập: 60 giây, phân biệt theo pageSize và Origin (header CORS
+    /// nằm trong bản cache). Request có Authorization không được cache (chính sách mặc định).
+    /// </summary>
+    public const string CommunityShowcase = "community-showcase";
+}

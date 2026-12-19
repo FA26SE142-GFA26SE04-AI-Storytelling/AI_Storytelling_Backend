@@ -1096,17 +1096,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             VocabularyLevel = context.VocabularyLevel,
             Language = context.Language,
             ComprehensionGoal = context.ComprehensionGoal,
-            StoryParameters = new StoryParametersDto
-            {
-                Genre = input.Genre,
-                CharacterMode = input.CharacterMode,
-                Characters = input.Characters,
-                SettingMode = input.SettingMode,
-                Setting = input.Setting ?? string.Empty,
-                Topic = input.Topic,
-                Lesson = input.Lesson,
-                RequestedLength = input.TargetLength
-            },
+            StoryParameters = input.ToStoryParameters(),
             Constraints = Constraints(context, splitParagraphs)
         };
 
@@ -1114,6 +1104,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
     {
         MinimumParagraphs = splitParagraphs ? ListeningInteractionPlanner.FullSetBlockCount : 0,
         MaximumParagraphs = splitParagraphs ? ListeningInteractionPlanner.MaxBlockCount : 0,
+        // splitParagraphs = truyện AI ở chế độ học tập, cũng là truyện cần lời thoại cho tương tác lúc nghe.
+        RequiresDialogue = splitParagraphs,
         Readability = ContentReadabilityLimits.ForLevel(context.ReadingLevel, context.ReadabilityScoreThreshold),
         MinimumWords = context.LearningProfile?.MinimumWords ?? 0,
         MaximumWords = Math.Min(context.MaximumLength, context.LearningProfile?.MaximumWords ?? context.MaximumLength),

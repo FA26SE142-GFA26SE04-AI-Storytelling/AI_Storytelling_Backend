@@ -22,7 +22,11 @@ public sealed record MediaContextBuildRequest(
     string? AcceptedInputJson,
     string? ContextSnapshotJson,
     string? CharacterGuide = null,
-    string? StyleGuide = null);
+    string? StyleGuide = null,
+    /// <summary>Ô Nhân vật đã duyệt (tên – mô tả); tên và mô tả của tác giả là chuẩn khi vẽ.</summary>
+    IReadOnlyList<string>? AuthorCharacters = null,
+    /// <summary>Ô Bối cảnh đã duyệt; nền tranh theo bối cảnh này.</summary>
+    string? AuthorSetting = null);
 
 public sealed record SceneSegmentationRequest(
     string StoryContent, IReadOnlyList<StoryTextBlock> Blocks, ProviderMediaContext MediaContext);

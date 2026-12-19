@@ -6,8 +6,10 @@ using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AiActivity.Services;
+using StoryPlatform.Application.Features.AIStoryInput.Guardrails;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
 using StoryPlatform.Application.Features.GenerationFailures;
+using System.Text.Json.Nodes;
 using StoryPlatform.Application.Features.Outline.DTOs;
 using StoryPlatform.Application.Features.Outline.Guardrails;
 using StoryPlatform.Application.Features.Outline.Interfaces;
@@ -37,6 +39,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
 
     private readonly IPlanSettingsProvider? _planSettings;
     private readonly IBlockedContentAttributor? _attributor;
+    private readonly IInputGuardrail? _inputGuardrail;
 
     public OutlineService(
         IUnitOfWork unitOfWork,
@@ -44,9 +47,10 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         IOutlineReviewGuardrail guardrail,
         IOutlineJobFailureFinalizer failureFinalizer, IGrayZoneEvaluator? moderation = null,
         ITokenQuotaService? tokenQuota = null, IPlanSettingsProvider? planSettings = null,
-        IAccountAiActivityService? aiActivity = null, IBlockedContentAttributor? attributor = null)
+        IAccountAiActivityService? aiActivity = null, IBlockedContentAttributor? attributor = null, IInputGuardrail? inputGuardrail = null)
     {
         _attributor = attributor;
+        _inputGuardrail = inputGuardrail;
         _tokenQuota = tokenQuota;
         _planSettings = planSettings;
         _unitOfWork = unitOfWork;
@@ -63,7 +67,53 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var versions = await VersionsAsync(storyId, cancellationToken);
         var jobs = await JobsAsync(storyId, cancellationToken);
         var usage = await StoryRegenerationLimits.GetUsageAsync(_unitOfWork, _planSettings, storyId, cancellationToken);
-        return ToProgress(story, versions.FirstOrDefault(item => item.IsCurrent), jobs, usage.Outline);
+        var current = versions.FirstOrDefault(item => item.IsCurrent);
+        var request = await _unitOfWork.Repository<StoryGenerationRequest>().FirstOrDefaultAsync(
+            item => item.StoryId == storyId && item.Status == GenerationInputStatus.InputAccepted, cancellationToken: cancellationToken);
+        return ToProgress(story, current, jobs, usage.Outline, ReadStoryElements(request?.AcceptedInputJson, current, story));
+    }
+
+    public async Task<OutlineProgressDto> UpdateStoryElementsAsync(
+        int userId,
+        int storyId,
+        UpdateStoryElementsRequestDto input,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateObject(input);
+        var characters = (input.Characters ?? []).Select(NormalizeText).Where(item => item.Length > 0).ToArray();
+        var setting = string.IsNullOrWhiteSpace(input.Setting) ? null : NormalizeText(input.Setting);
+        if (characters.Length > 10 || characters.Any(item => item.Length > 500))
+            throw new BadRequestException("Tối đa 10 nhân vật, mỗi nhân vật tối đa 500 ký tự.");
+        // An toàn trẻ em: không lưu nội dung chưa qua bộ lọc đầu vào.
+        if (_inputGuardrail is null) throw new ConflictException("INPUT_GUARDRAIL_UNAVAILABLE");
+
+        await InStoryTransactionAsync(storyId, async () =>
+        {
+            var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
+            StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+            EnsureReviewState(story);
+            var current = await LoadCurrentVersionAsync(storyId, input.VersionNo, cancellationToken);
+            EnsureOutlineNotApproved(current);
+            await EnsureNoActiveOutlineJobAsync(storyId, cancellationToken);
+            if (story.OutputMode == StoryOutputMode.Learning && characters.Length is > 0 and < LearningMinimumCharacters)
+                throw new BadRequestException($"Truyện học tập cần ít nhất {LearningMinimumCharacters} nhân vật để có lời thoại cho tương tác lúc nghe.");
+
+            var request = await LoadAcceptedRequestAsync(storyId, cancellationToken);
+            var context = await LoadAcceptedContextAsync(storyId, cancellationToken);
+            var accepted = JsonSerializer.Deserialize<AcceptedAIStoryInputSnapshot>(request.AcceptedInputJson ?? string.Empty, JsonOptions)
+                           ?? throw new ConflictException("Story không có Accepted Input Snapshot hợp lệ.");
+            var check = await _inputGuardrail.CheckAsync(new InputGuardrailRequest(accepted.Topic, characters, setting, accepted.Lesson,
+                PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes),
+                PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes)), cancellationToken);
+            if (check.Decision != InputGuardrailDecision.Allow)
+                throw new BadRequestException(string.IsNullOrWhiteSpace(check.FallbackMessage)
+                    ? "Nhân vật hoặc bối cảnh chưa phù hợp. Hãy chỉnh lại nội dung." : check.FallbackMessage);
+
+            request.AcceptedInputJson = WithStoryElements(request.AcceptedInputJson!, accepted, characters, setting, userId, current.Id);
+            _unitOfWork.Repository<StoryGenerationRequest>().Update(request);
+            return true;
+        }, cancellationToken);
+        return await GetCurrentAsync(userId, storyId, cancellationToken);
     }
 
     public async Task<IReadOnlyList<OutlineVersionDto>> GetVersionsAsync(int userId, int storyId, CancellationToken cancellationToken = default)
@@ -306,6 +356,10 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             {
                 throw new ConflictException("Chỉ outline chưa có content mới được approve trong Phase 2.");
             }
+            // Dàn ý viết trước khi đổi nhân vật/bối cảnh thì không khớp truyện sẽ viết: phải làm mới dàn ý trước.
+            var acceptedRequest = await LoadAcceptedRequestAsync(storyId, cancellationToken);
+            if (ReadStoryElements(acceptedRequest.AcceptedInputJson, version, story)?.NeedsOutlineRefresh == true)
+                throw new ConflictException("OUTLINE_REFRESH_REQUIRED: Bạn vừa đổi nhân vật hoặc bối cảnh. Hãy viết lại dàn ý (hoặc sửa dàn ý) trước khi duyệt.");
 
             await EnsureNoActiveOutlineJobAsync(storyId, cancellationToken);
             await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.FullCreation, cancellationToken);
@@ -526,21 +580,12 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             StrongSafetyGuidance = await WasPreviousOutlineBlockedAsync(job, cancellationToken),
             Interests = context.Interests,
             ComprehensionGoal = context.ComprehensionGoal,
-            StoryParameters = new StoryParametersDto
-            {
-                Genre = input.Genre,
-                CharacterMode = input.CharacterMode,
-                Characters = input.Characters,
-                SettingMode = input.SettingMode,
-                Setting = input.Setting ?? string.Empty,
-                Topic = input.Topic,
-                Lesson = input.Lesson,
-                RequestedLength = input.TargetLength
-            },
+            StoryParameters = input.ToStoryParameters(),
             Constraints = new GenerationConstraintsDto
             {
                 Readability = ContentReadabilityLimits.ForLevel(context.ReadingLevel, context.ReadabilityScoreThreshold),
                 MaximumWords = context.MaximumLength,
+                RequiresDialogue = story.OutputMode == StoryOutputMode.Learning,
                 AllowedTopics = context.AllowedCategoryCodes,
                 RestrictedTopics = PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes),
                 BlockedTopics = PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes)
@@ -776,6 +821,61 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         }
     }
 
+    private const int LearningMinimumCharacters = 2;
+    private const string StoryElementEditsKey = "storyElementEdits";
+
+    private static string NormalizeText(string value) =>
+        string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>Ghi nhân vật/bối cảnh mới vào snapshot đã duyệt, giữ lại giá trị cũ, người sửa và thời điểm sửa.</summary>
+    private static string WithStoryElements(string json, AcceptedAIStoryInputSnapshot accepted,
+        IReadOnlyList<string> characters, string? setting, int userId, int baseVersionId)
+    {
+        var node = JsonNode.Parse(json)?.AsObject() ?? throw new ConflictException("Story không có Accepted Input Snapshot hợp lệ.");
+        var edits = node[StoryElementEditsKey] as JsonArray ?? new JsonArray();
+        edits.Add(new JsonObject
+        {
+            ["previousCharacters"] = new JsonArray(accepted.Characters.Select(item => (JsonNode?)JsonValue.Create(item)).ToArray()),
+            ["previousSetting"] = accepted.Setting,
+            ["characters"] = new JsonArray(characters.Select(item => (JsonNode?)JsonValue.Create(item)).ToArray()),
+            ["setting"] = setting,
+            ["editedByUserId"] = userId,
+            ["editedAt"] = DateTime.UtcNow,
+            ["baseVersionId"] = baseVersionId
+        });
+        node[StoryElementEditsKey] = edits;
+        node["characterMode"] = characters.Count > 0 ? "specified" : "ai_suggested";
+        node["characters"] = new JsonArray(characters.Select(item => (JsonNode?)JsonValue.Create(item)).ToArray());
+        node["settingMode"] = setting is null ? "ai_suggested" : "specified";
+        node["setting"] = setting;
+        return node.ToJsonString(JsonOptions);
+    }
+
+    private static StoryElementsDto? ReadStoryElements(string? json, StoryVersion? current, Story story)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var accepted = JsonSerializer.Deserialize<AcceptedAIStoryInputSnapshot>(json, JsonOptions);
+            if (accepted is null) return null;
+            var lastEdit = (JsonNode.Parse(json)?[StoryElementEditsKey] as JsonArray)?.LastOrDefault();
+            var baseVersionId = lastEdit?["baseVersionId"]?.GetValue<int>();
+            return new StoryElementsDto
+            {
+                Characters = accepted.Characters ?? [],
+                Setting = accepted.Setting,
+                Edited = lastEdit is not null,
+                // Phiên bản mới (viết lại hoặc sửa tay) sau lần đổi thì đã khớp; còn là bản cũ thì phải làm mới.
+                NeedsOutlineRefresh = baseVersionId is not null && current is not null && current.Id == baseVersionId,
+                MinimumCharacters = story.OutputMode == StoryOutputMode.Learning ? LearningMinimumCharacters : 0
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     private static void EnsureOutlineNotApproved(StoryVersion version)
     {
         if (version.OutlineApprovedAt.HasValue || version.Content is not null)
@@ -849,7 +949,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         Story story,
         StoryVersion? current,
         IReadOnlyList<StoryGenerationJob> jobs,
-        RegenerationCounter? regeneration = null)
+        RegenerationCounter? regeneration = null,
+        StoryElementsDto? storyElements = null)
     {
         var outlineJobs = jobs.Where(item => !item.IsDeleted && item.Operation is
             GenerationJobOperation.GenerateOutline or GenerationJobOperation.RegenerateOutline).ToArray();
@@ -872,7 +973,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             ActiveJobStatus = active is null ? null : ToSnake(active.Status.ToString()),
             LastErrorCode = lastErrorCode,
             LastErrorSource = GenerationFailure.ApiSource(lastErrorCode, latest?.FailureSource),
-            Regeneration = regeneration is null ? null : RegenerationCounterDto.From(regeneration)
+            Regeneration = regeneration is null ? null : RegenerationCounterDto.From(regeneration),
+            StoryElements = storyElements
         };
     }
 

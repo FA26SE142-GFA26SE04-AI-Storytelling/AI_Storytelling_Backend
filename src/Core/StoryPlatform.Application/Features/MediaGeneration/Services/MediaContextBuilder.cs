@@ -29,11 +29,20 @@ public sealed class MediaContextBuilder : IMediaContextBuilder
                 style = string.IsNullOrWhiteSpace(request.StyleGuide)
                     ? ProviderVisualDesign.DefaultStyle
                     : $"{ProviderVisualDesign.DefaultStyle}. {request.StyleGuide.Trim()}",
-                characters = string.IsNullOrWhiteSpace(request.CharacterGuide) ? null : request.CharacterGuide.Trim(),
+                characters = CharacterSheet(request),
+                setting = string.IsNullOrWhiteSpace(request.AuthorSetting) ? null : request.AuthorSetting.Trim(),
                 continuityRule = "Keep character identity, clothing, important objects, locations and timeline consistent.",
                 prohibitedChanges = new[] { "plot", "lesson", "character identity", "canonical scene text" }
             }
         }, JsonOptions);
+    }
+
+    // Bảng nhân vật cho tranh: ưu tiên bảng thiết kế đã trích; không có thì dùng ô Nhân vật tác giả nhập.
+    private static string? CharacterSheet(MediaContextBuildRequest request)
+    {
+        if (!string.IsNullOrWhiteSpace(request.CharacterGuide)) return request.CharacterGuide.Trim();
+        var authored = request.AuthorCharacters?.Where(item => !string.IsNullOrWhiteSpace(item)).Select(item => item.Trim()).ToArray();
+        return authored is { Length: > 0 } ? string.Join("\n", authored) : null;
     }
 
     private static JsonElement? ParseJson(string? value)

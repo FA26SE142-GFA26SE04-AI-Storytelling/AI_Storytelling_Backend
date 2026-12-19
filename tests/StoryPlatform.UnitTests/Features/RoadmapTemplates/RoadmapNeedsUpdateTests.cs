@@ -78,6 +78,36 @@ public class RoadmapNeedsUpdateTests
     }
 
     [Fact]
+    public async Task RemovedAndLockedStory_IsRetired()
+    {
+        Published();
+        var story = _h.Stories.Single(candidate => candidate.Id == 11);
+        story.IsPublished = false;
+        story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+
+        var row = Assert.Single((await ListAsync()).Items);
+        var detail = await _sut.GetAsync(Moderator, 2);
+
+        Assert.True(row.NeedsUpdate);
+        Assert.Equal(1, row.RetiredStoryCount);
+        Assert.Equal(new[] { 11 }, detail.RetiredStoryIds);
+    }
+
+    [Fact]
+    public async Task StoryAwaitingCreatorEdit_IsNotRetired()
+    {
+        Published();
+        var story = _h.Stories.Single(candidate => candidate.Id == 11);
+        story.IsPublished = false;
+        story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+
+        var row = Assert.Single((await ListAsync()).Items);
+
+        Assert.False(row.NeedsUpdate);
+        Assert.Equal(0, row.RetiredStoryCount);
+    }
+
+    [Fact]
     public async Task OnlyAffectedPublishedRoadmapIsFlagged()
     {
         Published(2, 10, 11);

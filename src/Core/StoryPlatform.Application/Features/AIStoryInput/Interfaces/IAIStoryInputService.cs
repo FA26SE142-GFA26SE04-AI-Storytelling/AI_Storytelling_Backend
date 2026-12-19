@@ -14,6 +14,10 @@ public interface IAIStoryInputService
     /// <summary>Cảnh báo ý tưởng dễ làm truyện thiếu tương tác; chỉ đọc, không chặn việc tạo truyện.</summary>
     IReadOnlyList<AIStoryInputWarningDto> GetInputWarnings(AIStoryInputWarningsRequestDto request);
 
+    /// <summary>Gợi ý nhân vật/bối cảnh cho ô còn trống; người dùng xem và sửa trước khi gửi.</summary>
+    Task<StoryElementSuggestionDto> SuggestElementsAsync(int userId, SuggestStoryElementsRequestDto request, bool creator,
+        CancellationToken cancellationToken = default);
+
     Task<AIStoryInputProgressDto> SubmitAsync(int userId, SubmitAIStoryInputRequestDto request, CancellationToken cancellationToken = default);
 
     Task<CreatorSavedStoryInputDto?> GetCreatorSavedInputAsync(int userId, int storyId, CancellationToken cancellationToken = default);

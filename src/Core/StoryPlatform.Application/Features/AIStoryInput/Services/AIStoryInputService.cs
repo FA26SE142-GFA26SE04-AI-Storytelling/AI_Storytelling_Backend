@@ -36,12 +36,15 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
     private readonly StoryPlatform.Application.Features.CreatorAuthoring.CreatorAuthoringOptions _creatorOptions;
     private readonly StoryPlatform.Application.Features.ContentGeneration.LearningBatchOptions _learningOptions;
     private readonly IAccountAiActivityService _aiActivity;
+    private readonly IAIStoryGenerationClient? _aiClient;
 
     public AIStoryInputService(IUnitOfWork unitOfWork, IInputGuardrail inputGuardrail, ITokenQuotaService tokenQuotaService,
         StoryPlatform.Application.Features.CreatorAuthoring.CreatorAuthoringOptions? creatorOptions = null,
         StoryPlatform.Application.Features.ContentGeneration.LearningBatchOptions? learningOptions = null,
-        IAccountAiActivityService? aiActivity = null)
+        IAccountAiActivityService? aiActivity = null,
+        IAIStoryGenerationClient? aiClient = null)
     {
+        _aiClient = aiClient;
         _unitOfWork = unitOfWork;
         _inputGuardrail = inputGuardrail;
         _tokenQuotaService = tokenQuotaService;
@@ -71,21 +74,96 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
 
     public IReadOnlyList<AIStoryInputWarningDto> GetInputWarnings(AIStoryInputWarningsRequestDto request)
     {
-        var topic = request.Topic?.Trim();
-        // Truyện không có tương tác lúc nghe (chế độ chỉ đọc) thì không cần cảnh báo.
-        if (string.IsNullOrEmpty(topic) || string.Equals(request.OutputMode, "reading_media_only", StringComparison.OrdinalIgnoreCase))
-            return [];
-
+        // Mỗi ô một vai trò: Ý tưởng chỉ là sự việc chính, nhân vật nằm ở ô Nhân vật, lời thoại do AI viết.
+        // Các cảnh báo dưới đây trùng với quy tắc chặn khi gửi để form báo sớm trong lúc nhập.
         var warnings = new List<AIStoryInputWarningDto>();
-        var specified = request.CharacterMode == "specified" && request.Characters?.Any(x => !string.IsNullOrWhiteSpace(x)) == true;
-        var named = specified || ListeningInteractionPlanner.CharacterNames([new("P1", 0, topic.Length, topic)]).Any();
-        if (!named)
-            warnings.Add(new("NO_NAMED_CHARACTER",
-                "Ý tưởng chưa có nhân vật có tên (viết hoa, ví dụ Mít, Tin). Truyện có thể thiếu các tương tác Nhập vai, Chữ cái trong tên nhân vật và Ai đã nói câu này. Bạn vẫn có thể tạo truyện."));
-        if (!ListeningInteractionPlanner.HasDialogue(topic))
-            warnings.Add(new("NO_QUOTED_DIALOGUE",
-                "Ý tưởng chưa có lời thoại trong dấu ngoặc kép (ví dụ: Mít nói: “Mình chia bánh cho bạn nhé.”). Truyện có thể thiếu các tương tác Nhập vai và Ai đã nói câu này. Bạn vẫn có thể tạo truyện."));
+        if (TopicContainsDialogue(request.Topic))
+            warnings.Add(new("TOPIC_HAS_DIALOGUE",
+                "Ô Ý tưởng không chứa lời thoại trong dấu ngoặc kép. Lời thoại sẽ do AI viết từ các nhân vật trong ô Nhân vật."));
+        var learning = !string.Equals(request.OutputMode, "reading_media_only", StringComparison.OrdinalIgnoreCase);
+        var characters = request.Characters?.Count(x => !string.IsNullOrWhiteSpace(x)) ?? 0;
+        if (learning && request.CharacterMode == "specified" && characters is > 0 and < LearningMinimumCharacters)
+            warnings.Add(new("NOT_ENOUGH_CHARACTERS",
+                $"Truyện học tập cần ít nhất {LearningMinimumCharacters} nhân vật để có lời thoại cho tương tác lúc nghe. Hãy thêm nhân vật hoặc dùng nút Gợi ý."));
         return warnings;
+    }
+
+    public async Task<StoryElementSuggestionDto> SuggestElementsAsync(int userId, SuggestStoryElementsRequestDto request, bool creator,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateDataAnnotations(request);
+        var fields = request.Fields.Select(NormalizeToken).Distinct().ToArray();
+        if (fields.Length == 0 || fields.Any(f => f is not ("characters" or "setting")))
+            throw new BadRequestException("Chỉ gợi ý được cho ô Nhân vật và ô Bối cảnh.");
+        if (TopicContainsDialogue(request.Topic))
+            throw new BadRequestException("Ô Ý tưởng không chứa lời thoại trong dấu ngoặc kép. Lời thoại sẽ do AI viết từ các nhân vật trong ô Nhân vật.");
+        var existing = request.ExistingCharacters.Select(NormalizeText).Where(x => x.Length > 0).ToArray();
+        if (existing.Length > 10) throw new BadRequestException("Tối đa 10 nhân vật, mỗi nhân vật tối đa 500 ký tự.");
+        var outputMode = StoryOutputModeContract.Parse(request.OutputMode);
+
+        EffectiveContext context;
+        if (creator)
+        {
+            if (request.AgeBand is not ("6-8" or "9-10")) throw new BadRequestException("AGE_BAND_INVALID");
+            context = await ResolveCreatorContextAsync(userId, new(request.AgeBand, request.ReadingLevel), null, null, cancellationToken);
+        }
+        else
+        {
+            if (request.ChildProfileId <= 0) throw new BadRequestException("CHILD_REQUIRED");
+            context = await ResolveContextAsync(userId, request.ChildProfileId, null, null, cancellationToken);
+        }
+
+        var topic = NormalizeText(request.Topic);
+        var lesson = NormalizeText(request.Lesson);
+        // Cùng bộ lọc như lúc gửi: không gửi chỉ dẫn lạ, dữ liệu cá nhân hay chủ đề bị chặn sang AI.
+        var check = await _inputGuardrail.CheckAsync(new InputGuardrailRequest(topic, existing, null, lesson,
+            context.BlockedTerms, context.RestrictedTerms), cancellationToken);
+        if (check.Decision != InputGuardrailDecision.Allow)
+            throw new BadRequestException(string.IsNullOrWhiteSpace(check.FallbackMessage)
+                ? "Ý tưởng chưa thể dùng để gợi ý. Hãy chỉnh lại nội dung." : check.FallbackMessage);
+        if (_aiClient is null) throw new ConflictException("AI_SUGGESTION_UNAVAILABLE");
+
+        var minimum = outputMode == StoryOutputMode.Learning ? LearningMinimumCharacters : 1;
+        // Có yêu cầu gợi ý nhân vật thì ít nhất thêm một người, tối đa 10 người cả danh sách.
+        var wanted = fields.Contains("characters") ? Math.Max(minimum, existing.Length + 1) : Math.Max(1, existing.Length);
+        if (wanted > 10) throw new BadRequestException("Tối đa 10 nhân vật, mỗi nhân vật tối đa 500 ký tự.");
+        var suggestionRequest = new StoryPlatform.Contracts.AI.Requests.SuggestStoryElementsRequest
+        {
+            RequestId = $"suggest-{userId}-{Guid.NewGuid():N}",
+            AgeBand = context.AgeBand,
+            Language = context.Language,
+            Topic = topic,
+            Lesson = lesson,
+            Genre = string.IsNullOrWhiteSpace(request.Genre) ? null : NormalizeText(request.Genre),
+            Fields = fields,
+            ExistingCharacters = existing,
+            MinimumCharacters = wanted,
+            MaximumCharacters = fields.Contains("characters") ? 10 : wanted,
+            BlockedTopics = context.BlockedTerms
+        };
+        StoryPlatform.Contracts.AI.Responses.SuggestStoryElementsResponse response;
+        try
+        {
+            response = await _aiClient.SuggestStoryElementsAsync(suggestionRequest, cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is
+            (AIServiceRequestException { StatusCode: 504 } or TimeoutException or OperationCanceledException { InnerException: TimeoutException }))
+        {
+            throw new StoryElementSuggestionTimeoutException();
+        }
+
+        var characters = response.Characters
+            .Select(c => new SuggestedStoryCharacterDto(c.Name, c.Description,
+                string.IsNullOrWhiteSpace(c.Description) ? c.Name : $"{c.Name} – {c.Description}"))
+            .ToArray();
+        if (fields.Contains("characters") && existing.Length + characters.Length < minimum)
+            throw new ConflictException("AI_SUGGESTION_INCOMPLETE", "Chưa gợi ý được đủ nhân vật. Bạn thử lại hoặc tự nhập nhé.");
+        return new StoryElementSuggestionDto(characters, fields.Contains("setting") ? response.Setting : null);
+    }
+
+    private sealed class StoryElementSuggestionTimeoutException()
+        : AppException("AI phản hồi quá lâu. Hãy bấm Gợi ý để thử lại hoặc tự nhập.", 504, "AI_TIMEOUT")
+    {
     }
 
     public async Task<AIStoryInputContextSnapshot> ResolveCreatorSnapshotAsync(int userId, string ageBand,
@@ -125,7 +203,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             (!quick || outputMode != StoryOutputMode.Learning || count is < 3 or > 6))
             throw new BadRequestException("QUIZ_QUESTION_COUNT_INVALID");
         var normalized = Normalize(request);
-        ValidateCreativeInput(normalized);
+        ValidateCreativeInput(normalized, outputMode);
         var creator = request.CreatorAudience is not null;
         if (request.SourceStoryId.HasValue && (!creator || request.ExistingStoryId.HasValue))
             throw new BadRequestException("SOURCE_STORY_INVALID");
@@ -385,7 +463,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         }
         var normalized = Normalize(retry);
-        ValidateCreativeInput(normalized);
+        ValidateCreativeInput(normalized, story.OutputMode);
         var context = await ResolveStoryContextAsync(userId, story, normalized.VocabularyLevel, normalized.Language, cancellationToken);
         var pinned = JsonSerializer.Deserialize<AIStoryInputContextSnapshot>(request.ContextSnapshotJson, JsonOptions);
         var pinnedProfile = pinned?.LearningProfile;
@@ -948,8 +1026,18 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         }
     }
 
-    private static void ValidateCreativeInput(AcceptedAIStoryInputSnapshot input)
+    /// <summary>Số nhân vật tối thiểu của truyện học tập: lời thoại cho tương tác lúc nghe cần ít nhất hai người nói.</summary>
+    public const int LearningMinimumCharacters = 2;
+
+    /// <summary>Ô Ý tưởng chỉ nhận sự việc chính; lời thoại do AI viết từ ô Nhân vật nên không được đặt trong Ý tưởng.</summary>
+    public static bool TopicContainsDialogue(string? topic) =>
+        !string.IsNullOrEmpty(topic) && topic.IndexOfAny(['"', '“', '”', '«', '»']) >= 0;
+
+    private static void ValidateCreativeInput(AcceptedAIStoryInputSnapshot input, StoryOutputMode outputMode)
     {
+        if (TopicContainsDialogue(input.Topic))
+            throw new BadRequestException("Ô Ý tưởng không chứa lời thoại trong dấu ngoặc kép. Lời thoại sẽ do AI viết từ các nhân vật trong ô Nhân vật.");
+
         if (input.TargetLength is < 0 or > 10000) throw new BadRequestException("Target Length phải từ 0 đến 10000; 0 dùng độ dài theo nhóm tuổi.");
         if (input.Topic.Length < 2 || input.Lesson.Length is < 2 or > 500)
         {
@@ -970,6 +1058,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         {
             throw new BadRequestException("Setting mode 'specified' yêu cầu mô tả bối cảnh.");
         }
+
+        if (outputMode == StoryOutputMode.Learning && input.CharacterMode == "specified" &&
+            input.Characters.Count < LearningMinimumCharacters)
+            throw new BadRequestException($"Truyện học tập cần ít nhất {LearningMinimumCharacters} nhân vật để có lời thoại cho tương tác lúc nghe. Hãy thêm nhân vật hoặc dùng nút Gợi ý.");
     }
 
     private static void ValidateDataAnnotations(object value)

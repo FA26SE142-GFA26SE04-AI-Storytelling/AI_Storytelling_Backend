@@ -56,6 +56,9 @@ public sealed class AIStoryGenerationClient : IAIStoryGenerationClient
     public Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default) =>
         PostAsync<EvaluateContentSafetyRequest, EvaluateContentSafetyResponse>("api/ai/story-content/content/safety", request, cancellationToken);
 
+    public Task<SuggestStoryElementsResponse> SuggestStoryElementsAsync(SuggestStoryElementsRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync<SuggestStoryElementsRequest, SuggestStoryElementsResponse>("api/ai/story-content/suggest-elements", request, cancellationToken);
+
     public Task<GenerateListeningInteractionResponse> GenerateListeningInteractionAsync(GenerateListeningInteractionRequest request,
         CancellationToken cancellationToken = default) =>
         PostAsync<GenerateListeningInteractionRequest, GenerateListeningInteractionResponse>("api/ai/story-content/listening", request, cancellationToken);

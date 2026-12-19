@@ -65,6 +65,30 @@ public sealed class StoryAiTokenRecorderTests
     }
 
     [Fact]
+    public async Task StorylessCall_IsRecordedWithoutCreditUsageAndWithCost()
+    {
+        var recorder = Recorder(new PlanSettings { AiInputPricePerMillionTokensVnd = 7500m, AiOutputPricePerMillionTokensVnd = 62500m });
+
+        await recorder.RecordAsync(null, null, "api/ai/creator-assistance", 200, 2100, 850);
+
+        var row = Assert.Single(_recorderStore.Items<StoryAiTokenUsage>());
+        Assert.Equal(((int?)null, (int?)null, (int?)null, false, 68.8750m),
+            (row.StoryId, row.GenerationJobId, row.CreditUsageId, row.ExcludedFromBudget, row.CostVnd));
+    }
+
+    [Fact]
+    public async Task StorylessCall_NeverAttachesToAnyHeldCredit()
+    {
+        _recorderStore.Seed(new CreditUsage { Id = 2, StoryId = 5, Reason = CreditUsageReason.StoryRequest, TokenBudget = 250000 });
+        // Lượt của truyện đã xóa hẳn cũng có StoryId = null: không được ghép nhầm vào đó.
+        _recorderStore.Seed(new CreditUsage { Id = 3, StoryId = null, Reason = CreditUsageReason.StoryRequest, TokenBudget = 250000 });
+
+        await Recorder().RecordAsync(null, null, "api/ai/story-content/suggest-elements", 200, 10, 5);
+
+        Assert.Null(Assert.Single(_recorderStore.Items<StoryAiTokenUsage>()).CreditUsageId);
+    }
+
+    [Fact]
     public async Task PersistsInOwnScope_EvenWhenCallerTransactionRollsBack()
     {
         // Unit of work của job (nơi gọi) khác với unit of work recorder lấy từ scope mới.

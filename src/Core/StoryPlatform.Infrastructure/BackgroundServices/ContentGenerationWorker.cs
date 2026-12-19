@@ -10,6 +10,8 @@ public sealed class ContentGenerationWorkerOptions
 {
     public const string SectionName = "AI:ContentGenerationWorker";
     public int IdleDelaySeconds { get; set; } = 2;
+    /// <summary>Khi rảnh, thời gian nghỉ tăng dần tới mức này; lưu job mới thì worker được đánh thức ngay.</summary>
+    public int MaxIdleDelaySeconds { get; set; } = 30;
     public int ErrorDelaySeconds { get; set; } = 5;
 }
 
@@ -18,30 +20,42 @@ public sealed class ContentGenerationWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<ContentGenerationWorker> _logger;
     private readonly ContentGenerationWorkerOptions _options;
+    private readonly GenerationJobWakeSignal _wake;
 
     public ContentGenerationWorker(
         IServiceScopeFactory scopeFactory,
         ILogger<ContentGenerationWorker> logger,
-        IOptions<ContentGenerationWorkerOptions> options)
+        IOptions<ContentGenerationWorkerOptions> options,
+        GenerationJobWakeSignal wake)
     {
         _scopeFactory = scopeFactory;
         _logger = logger;
         _options = options.Value;
+        _wake = wake;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var backoff = new IdleBackoff(_options.IdleDelaySeconds, _options.MaxIdleDelaySeconds);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                var seen = _wake.Version; // đọc trước khi quét để không lỡ job lưu trong lúc quét
                 await using var scope = _scopeFactory.CreateAsyncScope();
                 var processor = scope.ServiceProvider.GetRequiredService<IContentGenerationJobProcessor>();
                 var packages = scope.ServiceProvider.GetRequiredService<StoryPlatform.Application.Features.ParentAuthoring.ParentStoryPackageProcessor>();
                 var packageWorked = await packages.ProcessNextAsync(stoppingToken);
                 var generationWorked = await processor.ProcessNextAsync(stoppingToken);
-                if (!packageWorked && !generationWorked)
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(_options.IdleDelaySeconds, 1, 30)), stoppingToken);
+                if (packageWorked || generationWorked)
+                {
+                    backoff.Reset();
+                }
+                else
+                {
+                    await _wake.WaitAsync(seen, backoff.Next(), stoppingToken);
+                    if (_wake.Version != seen) backoff.Reset();
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

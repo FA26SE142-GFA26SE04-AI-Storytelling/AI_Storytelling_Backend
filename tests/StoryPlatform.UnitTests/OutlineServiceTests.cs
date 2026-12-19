@@ -3,7 +3,9 @@ using System.Text.Json;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AIStoryInput.Guardrails;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
+using System.Text.Json.Nodes;
 using StoryPlatform.Application.Features.Outline.DTOs;
 using StoryPlatform.Application.Features.Outline.Guardrails;
 using StoryPlatform.Application.Features.Outline.Interfaces;
@@ -453,9 +455,113 @@ public sealed class OutlineServiceTests
     private static OutlineService Service(
         FakeUnitOfWork unitOfWork,
         IAIStoryGenerationClient? aiClient = null,
-        IOutlineJobFailureFinalizer? failureFinalizer = null) =>
+        IOutlineJobFailureFinalizer? failureFinalizer = null,
+        bool withInputGuardrail = true) =>
         new(unitOfWork, aiClient ?? new FakeAIClient(), new RuleBasedOutlineReviewGuardrail(),
-            failureFinalizer ?? new FakeFailureFinalizer(unitOfWork));
+            failureFinalizer ?? new FakeFailureFinalizer(unitOfWork),
+            inputGuardrail: withInputGuardrail ? new RuleBasedInputGuardrail() : null);
+
+    private static UpdateStoryElementsRequestDto Elements(params string[] characters) =>
+        new() { VersionNo = 1, Characters = characters, Setting = "  Sân   trường  " };
+
+    [Fact]
+    public async Task Story_elements_edit_keeps_history_and_blocks_approval_until_outline_is_refreshed()
+    {
+        var unitOfWork = Seed();
+        var service = Service(unitOfWork);
+        await service.ProcessNextAsync();
+
+        var progress = await service.UpdateStoryElementsAsync(1, 1, Elements(" Mít – cậu bé tò mò ", "Na – cô bé chăm chỉ"));
+
+        Assert.Equal(["Mít – cậu bé tò mò", "Na – cô bé chăm chỉ"], progress.StoryElements!.Characters);
+        Assert.Equal("Sân trường", progress.StoryElements.Setting);
+        Assert.True(progress.StoryElements.Edited);
+        Assert.True(progress.StoryElements.NeedsOutlineRefresh);
+        var json = JsonNode.Parse(unitOfWork.Items<StoryGenerationRequest>().Single().AcceptedInputJson!)!;
+        Assert.Equal("specified", json["characterMode"]!.GetValue<string>());
+        Assert.Equal("specified", json["settingMode"]!.GetValue<string>());
+        // Bản gốc vẫn giữ trong lịch sử sửa, kèm người sửa và phiên bản dàn ý lúc sửa.
+        var edit = json["storyElementEdits"]!.AsArray().Single()!;
+        Assert.Empty(edit["previousCharacters"]!.AsArray());
+        Assert.Null(edit["previousSetting"]);
+        Assert.Equal(1, edit["editedByUserId"]!.GetValue<int>());
+        Assert.Equal(unitOfWork.Items<StoryVersion>().Single().Id, edit["baseVersionId"]!.GetValue<int>());
+
+        var blocked = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.ApproveAsync(1, 1, 1, new ApproveOutlineRequestDto { ApprovalKey = "approve-0001" }));
+        Assert.StartsWith("OUTLINE_REFRESH_REQUIRED", blocked.Message);
+        Assert.DoesNotContain(unitOfWork.Items<StoryGenerationJob>(), item => item.Operation == GenerationJobOperation.GenerateContent);
+
+        await service.EditAsync(1, 1, 1, new EditOutlineRequestDto { Title = "Mít và Na", Opening = "Mở đầu", Development = "Phát triển", Ending = "Kết thúc" });
+        Assert.False((await service.GetCurrentAsync(1, 1)).StoryElements!.NeedsOutlineRefresh);
+        await service.ApproveAsync(1, 1, 2, new ApproveOutlineRequestDto { ApprovalKey = "approve-0001" });
+        Assert.Contains(unitOfWork.Items<StoryGenerationJob>(), item => item.Operation == GenerationJobOperation.GenerateContent);
+    }
+
+    [Fact]
+    public async Task Regenerated_outline_uses_the_edited_story_elements()
+    {
+        var unitOfWork = Seed();
+        var ai = new SequencedOutlineAIClient();
+        var service = Service(unitOfWork, ai);
+        await service.ProcessNextAsync();
+        await service.UpdateStoryElementsAsync(1, 1, Elements("Mít – cậu bé tò mò", "Na – cô bé chăm chỉ"));
+
+        await service.RegenerateAsync(1, 1, 1, new RegenerateOutlineRequestDto { OperationKey = "regen-0001" });
+        await service.ProcessNextAsync();
+
+        var parameters = ai.Requests.Last().StoryParameters!;
+        Assert.Equal(["Mít – cậu bé tò mò", "Na – cô bé chăm chỉ"], parameters.Characters);
+        Assert.Equal("specified", parameters.CharacterMode);
+        Assert.Equal("Sân trường", parameters.Setting);
+        Assert.False((await service.GetCurrentAsync(1, 1)).StoryElements!.NeedsOutlineRefresh);
+    }
+
+    [Fact]
+    public async Task Characters_removed_at_outline_are_sent_to_ai_as_excluded_until_added_back()
+    {
+        var unitOfWork = Seed();
+        var ai = new SequencedOutlineAIClient();
+        var service = Service(unitOfWork, ai);
+        await service.ProcessNextAsync();
+        Assert.Empty(ai.Requests.Last().StoryParameters!.ExcludedCharacters);
+        await service.UpdateStoryElementsAsync(1, 1, Elements("Mít – cậu bé tò mò", "Na", "Cáo Nhỏ – tinh nghịch", "Thỏ"));
+        // Bỏ "Cáo Nhỏ"; "Thỏ" chỉ đổi tên thành "Thỏ Bông" nên không bị coi là đã bỏ.
+        await service.UpdateStoryElementsAsync(1, 1, Elements("Mít – cậu bé ham học", "Na", "Thỏ Bông"));
+        await service.RegenerateAsync(1, 1, 1, new RegenerateOutlineRequestDto { OperationKey = "regen-0001" });
+        await service.ProcessNextAsync();
+
+        Assert.Equal(["Cáo Nhỏ"], ai.Requests.Last().StoryParameters!.ExcludedCharacters);
+
+        // Thêm lại thì không còn bị loại.
+        await service.UpdateStoryElementsAsync(1, 1, new() { VersionNo = 2, Characters = ["Mít", "Cáo Nhỏ"], Setting = "Sân trường" });
+        var accepted = JsonSerializer.Deserialize<AcceptedAIStoryInputSnapshot>(
+            unitOfWork.Items<StoryGenerationRequest>().Single().AcceptedInputJson!, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal(["Na", "Thỏ", "Thỏ Bông"], accepted.ToStoryParameters().ExcludedCharacters.Order(StringComparer.Ordinal));
+
+        // Ô để trống: dàn ý quyết định nhân vật, không cấm các tên cũ mà dàn ý có thể vẫn dùng.
+        Assert.Empty((accepted with { Characters = [] }).ToStoryParameters().ExcludedCharacters);
+    }
+
+    [Fact]
+    public async Task Story_elements_edit_rejects_unsafe_or_incomplete_input_without_saving()
+    {
+        var unitOfWork = Seed();
+        var service = Service(unitOfWork);
+        await service.ProcessNextAsync();
+        var before = unitOfWork.Items<StoryGenerationRequest>().Single().AcceptedInputJson;
+
+        // Truyện học tập cần ít nhất 2 nhân vật để có lời thoại.
+        await Assert.ThrowsAsync<BadRequestException>(() => service.UpdateStoryElementsAsync(1, 1, Elements("Mít")));
+        // Bộ lọc đầu vào chặn dữ liệu cá nhân như lúc gửi ý tưởng.
+        await Assert.ThrowsAsync<BadRequestException>(() =>
+            service.UpdateStoryElementsAsync(1, 1, Elements("Mít, số 0912345678", "Na")));
+        // Không có bộ lọc thì không lưu (an toàn trẻ em).
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            Service(unitOfWork, withInputGuardrail: false).UpdateStoryElementsAsync(1, 1, Elements("Mít", "Na")));
+
+        Assert.Equal(before, unitOfWork.Items<StoryGenerationRequest>().Single().AcceptedInputJson);
+    }
 
     internal static FakeUnitOfWork Seed(bool includeApprovePermission = true)
     {

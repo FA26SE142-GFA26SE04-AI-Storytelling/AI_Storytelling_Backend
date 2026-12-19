@@ -85,9 +85,11 @@ public class CreatorPayoutDueDto
     public string Username { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
     public long BalanceVnd { get; set; }
-    public string BankName { get; set; } = string.Empty;
-    public string AccountNumber { get; set; } = string.Empty;
-    public string AccountHolderName { get; set; } = string.Empty;
+    /// <summary>False: Creator chưa nhập thông tin nhận tiền; vẫn liệt kê để Admin theo dõi nhưng chưa chi được.</summary>
+    public bool HasPayoutAccount { get; set; }
+    public string? BankName { get; set; }
+    public string? AccountNumber { get; set; }
+    public string? AccountHolderName { get; set; }
     public DateTime? HoldUntil { get; set; }
 }
 

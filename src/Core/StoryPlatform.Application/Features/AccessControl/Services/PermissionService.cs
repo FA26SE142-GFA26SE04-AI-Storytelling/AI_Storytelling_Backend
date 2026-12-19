@@ -8,9 +8,9 @@ namespace StoryPlatform.Application.Features.AccessControl.Services;
 /// <summary>
 /// Đọc quyền của role từ bảng role_permissions, cache 60 giây ở Redis (dùng chung giữa các instance; Administrator
 /// sửa quyền thì xóa khóa). Role chưa có dòng trong bảng roles (DB mới, seeder lỗi) → dùng bản gán mặc định trong code
-/// để hệ thống không chặn mọi request.
+/// để hệ thống không chặn mọi request. Trước Redis còn một bản nhớ trong RAM 15 giây (<see cref="RolePermissionMemoryCache"/>).
 /// </summary>
-public class PermissionService(IUnitOfWork uow, IAppCache? cache = null) : IPermissionService
+public class PermissionService(IUnitOfWork uow, IAppCache? cache = null, RolePermissionMemoryCache? memory = null) : IPermissionService
 {
     public static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(60);
 
@@ -24,11 +24,17 @@ public class PermissionService(IUnitOfWork uow, IAppCache? cache = null) : IPerm
     public async Task<IReadOnlySet<string>> GetForRoleAsync(string roleCode, CancellationToken cancellationToken = default)
     {
         if (_requestMemo.TryGetValue(roleCode, out var memo)) return memo;
+        if (memory is not null && memory.TryGet(roleCode, out var remembered))
+        {
+            _requestMemo[roleCode] = remembered;
+            return remembered;
+        }
 
         var cached = await cache.GetOrSetOrLoadAsync(CacheKey(roleCode), ct => LoadAsync(roleCode, ct), CacheTtl, cancellationToken);
         IReadOnlySet<string> codes = cached.RoleFound
             ? new HashSet<string>(cached.Codes, StringComparer.Ordinal)
             : DefaultRolePermissions.Map.TryGetValue(roleCode, out var defaults) ? defaults : new HashSet<string>();
+        memory?.Set(roleCode, codes);
         _requestMemo[roleCode] = codes;
         return codes;
     }
@@ -36,6 +42,7 @@ public class PermissionService(IUnitOfWork uow, IAppCache? cache = null) : IPerm
     public async Task InvalidateAsync(string roleCode, CancellationToken cancellationToken = default)
     {
         _requestMemo.Remove(roleCode);
+        memory?.Remove(roleCode);
         await cache.RemoveIfConfiguredAsync(CacheKey(roleCode), cancellationToken);
     }
 

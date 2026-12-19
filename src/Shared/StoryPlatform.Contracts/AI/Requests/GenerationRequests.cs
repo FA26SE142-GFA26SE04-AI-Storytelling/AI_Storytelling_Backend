@@ -90,6 +90,8 @@ public sealed record RefineStoryContentRequest
     public int TargetLength { get; init; }
     public GenerationConstraintsDto Constraints { get; init; } = new();
     public IReadOnlyList<string> Reasons { get; init; } = [];
+    /// <summary>Ô người dùng nhập (nhân vật, bối cảnh…) của truyện; null với truyện không có ô nhập (truyện có sẵn).</summary>
+    public StoryParametersDto? StoryParameters { get; init; }
 }
 
 public sealed record GenerateVocabularyRequest
@@ -154,4 +156,25 @@ public sealed record EvaluateContentSafetyRequest
     public string Language { get; init; } = "vi";
     public IReadOnlyList<string> BlockedTopics { get; init; } = [];
     public IReadOnlyList<string> RestrictedTopics { get; init; } = [];
+}
+
+/// <summary>
+/// Gợi ý nội dung cho các ô còn trống trên form tạo truyện. Chỉ đọc Ý tưởng, Bài học, Thể loại;
+/// không bao giờ chép nhân vật hoặc bối cảnh từ Ý tưởng.
+/// </summary>
+public sealed record SuggestStoryElementsRequest
+{
+    public string RequestId { get; init; } = string.Empty;
+    public string AgeBand { get; init; } = string.Empty;
+    public string Language { get; init; } = "vi";
+    public string Topic { get; init; } = string.Empty;
+    public string Lesson { get; init; } = string.Empty;
+    public string? Genre { get; init; }
+    /// <summary>"characters", "setting" hoặc cả hai.</summary>
+    public IReadOnlyList<string> Fields { get; init; } = [];
+    /// <summary>Nhân vật người dùng đã có; gợi ý chỉ bổ sung cho đủ số tối thiểu và không trùng tên.</summary>
+    public IReadOnlyList<string> ExistingCharacters { get; init; } = [];
+    public int MinimumCharacters { get; init; } = 2;
+    public int MaximumCharacters { get; init; } = 4;
+    public IReadOnlyList<string> BlockedTopics { get; init; } = [];
 }

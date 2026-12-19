@@ -107,6 +107,64 @@ public class AiCostStatsTabTests
     }
 
     [Fact]
+    public async Task TokensPerStory_IncludesRowsRecordedAfterSettlement()
+    {
+        // Học liệu sinh sau khi chốt lượt: vẫn là token của truyện, nhưng không thuộc ngân sách lượt.
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, creditUsageId: usage.Id);
+        Row(1, 6000, 0, endpoint: "api/ai/story-content/quiz");
+
+        var result = await GetStats();
+
+        Assert.Equal((10000m, 10000m), (result.Summary["medianTokensPerStory"].Value, result.Summary["p90TokensPerStory"].Value));
+        Assert.Equal(1m, result.BudgetUsage.Single(row => row.Key == "lt10").Value);
+    }
+
+    [Fact]
+    public async Task CostPerStory_IncludesRowsRecordedAfterSettlement()
+    {
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, cost: 4m, creditUsageId: usage.Id);
+        Row(1, 6000, 0, cost: 6m, endpoint: "api/ai/story-content/quiz");
+
+        var result = await GetStats();
+
+        Assert.Equal(10m, result.Summary["costPerCompletedStoryVnd"].Value);
+    }
+
+    [Fact]
+    public async Task CostPerStory_SkipsStoryWhoseLateRowIsUncosted()
+    {
+        AddStory(1);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, cost: 4m, creditUsageId: usage.Id);
+        Row(1, 6000, 0, cost: null, endpoint: "api/ai/story-content/quiz");
+
+        var result = await GetStats();
+
+        Assert.Equal(0m, result.Summary["costPerCompletedStoryVnd"].Value);
+        Assert.Equal(10000m, result.Summary["medianTokensPerStory"].Value);
+    }
+
+    [Fact]
+    public async Task TokensPerStory_IgnoresOtherStoriesAndStorylessRows()
+    {
+        AddStory(1);
+        AddStory(2);
+        var usage = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, creditUsageId: usage.Id);
+        Row(2, 9000, 0);
+        Row(null, 7000, 0, endpoint: "api/ai/creator-assistance");
+
+        var result = await GetStats();
+
+        Assert.Equal(1m, result.Summary["completedStories"].Value);
+        Assert.Equal((4000m, 4000m), (result.Summary["medianTokensPerStory"].Value, result.Summary["p90TokensPerStory"].Value));
+    }
+
+    [Fact]
     public async Task SingleStory_MedianEqualsP90()
     {
         AddStory(1);
@@ -237,7 +295,9 @@ public class AiCostStatsTabTests
     [InlineData("api/ai/story-content/listening", "listening")]
     [InlineData("api/ai/story-content/listening/snapshot", "listening")]
     [InlineData("api/ai/moderation/gray-zone/evaluate", "grayZone")]
-    [InlineData("api/ai/outline-expansion", "other")]
+    [InlineData("api/ai/outline-expansion", "assistance")]
+    [InlineData("api/ai/creator-assistance", "assistance")]
+    [InlineData("api/ai/story-content/suggest-elements", "assistance")]
     [InlineData("api/ai/unknown", "other")]
     public void AiOperationOf_Map(string endpoint, string expected) =>
         Assert.Equal(expected, AdminStatisticsService.AiOperationOf(endpoint));
@@ -303,6 +363,68 @@ public class AiCostStatsTabTests
             (budget.TokenBudgetPerCredit, budget.InputPricePerMillionVnd, budget.OutputPricePerMillionVnd));
     }
 
+    [Fact]
+    public async Task PurgedStoryUsages_CountOnlyAsSettlements_AndDoNotBreakStats()
+    {
+        // Xóa hẳn truyện giữ lịch sử lượt nhưng đặt StoryId = null; các dòng token của truyện bị xóa theo.
+        AddStory(1);
+        var kept = Usage(1, 250000, CreditSettlement.Completed);
+        Row(1, 4000, 0, creditUsageId: kept.Id);
+        Usage(2, 250000, CreditSettlement.Completed).StoryId = null;
+        Usage(3, 250000, CreditSettlement.AbandonedCharged).StoryId = null;
+        Usage(4, 250000, CreditSettlement.Refunded).StoryId = null;
+
+        var result = await GetStats();
+
+        Assert.Equal(1m, result.Summary["completedStories"].Value);
+        Assert.Equal((4000m, 4000m), (result.Summary["medianTokensPerStory"].Value, result.Summary["p90TokensPerStory"].Value));
+        Assert.Equal(1m, result.Summary["abandonedCharged"].Value);
+        Assert.Equal(1m, result.Summary["abandonedRefunded"].Value);
+        Assert.Equal(0m, result.Summary["budgetExhausted"].Value);
+        Assert.Equal(1m, result.BudgetUsage.Sum(row => row.Value));
+    }
+
+    [Fact]
+    public async Task PurgedStoryUsages_AreLeftOutWhenFilteringByScope()
+    {
+        AddStory(1);
+        Usage(1, 250000, CreditSettlement.AbandonedCharged);
+        Usage(2, 250000, CreditSettlement.AbandonedCharged).StoryId = null;
+
+        var result = await GetStats(scopes: [StoryScope.Parent]);
+
+        Assert.Equal(1m, result.Summary["abandonedCharged"].Value);
+    }
+
+    [Fact]
+    public async Task StorylessRows_CountInTotalsAndByOperation_NotInScopeCost()
+    {
+        AddStory(1);
+        Row(1, 1000, 0, cost: 10m);
+        Row(null, 300, 200, cost: 5m, endpoint: "api/ai/creator-assistance");
+
+        var result = await GetStats();
+
+        Assert.Equal(1500m, result.Summary["totalTokens"].Value);
+        Assert.Equal(15m, result.Summary["totalCostVnd"].Value);
+        Assert.Contains(result.ByOperationTokens, row => row.Key == "assistance" && row.Label == "Hỗ trợ viết" && row.Value == 500m);
+        Assert.Equal([("Parent", 10m), ("Creator", 0m)], result.ByScope.Select(row => (row.Key, row.Value)));
+        Assert.Equal(15m, Assert.Single(result.Series).Values["costVnd"]);
+    }
+
+    [Fact]
+    public async Task StorylessRows_AreLeftOutWhenFilteringByScope()
+    {
+        AddStory(1);
+        Row(1, 1000, 0);
+        Row(null, 300, 200, endpoint: "api/ai/creator-assistance");
+
+        var result = await GetStats(scopes: [StoryScope.Parent]);
+
+        Assert.Equal(1000m, result.Summary["totalTokens"].Value);
+        Assert.DoesNotContain(result.ByOperationTokens, row => row.Key == "assistance");
+    }
+
     private Task<AiCostStatsTabDto> GetStats(bool compare = false, List<StoryScope>? scopes = null, bool withSettings = false) =>
         new AdminStatisticsService(_store, new CreatorStatisticsService(_store, new RevenueStatisticsService(_store)),
                 withSettings ? new PlanSettingsProvider(_store) : null)
@@ -319,7 +441,7 @@ public class AiCostStatsTabTests
             Id = _nextId++, StoryId = storyId, Operation = operation, Status = status, FailureSource = source, CompletedAt = at ?? At
         });
 
-    private void Row(int storyId, int input, int output, int status = 200, decimal? cost = null, int? creditUsageId = null,
+    private void Row(int? storyId, int input, int output, int status = 200, decimal? cost = null, int? creditUsageId = null,
         string endpoint = "api/ai/outline", DateTime? at = null) =>
         _store.Seed(new StoryAiTokenUsage
         {

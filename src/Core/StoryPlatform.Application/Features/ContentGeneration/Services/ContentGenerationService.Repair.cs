@@ -86,6 +86,8 @@ public sealed partial class ContentGenerationService
             Story = content, Outline = ToOutline(handoff.BaseVersion), AgeBand = handoff.Context.AgeBand,
             ReadingLevel = handoff.Context.ReadingLevel.ToString(), VocabularyLevel = handoff.Context.VocabularyLevel,
             Language = handoff.Context.Language, TargetLength = handoff.Input.TargetLength,
+            // Sửa lại vẫn theo đúng ô Nhân vật/Bối cảnh đã duyệt (kể cả khi đã sửa ở bước dàn ý).
+            StoryParameters = handoff.Input.ToStoryParameters(),
             Constraints = Constraints(handoff.Context, handoff.SplitParagraphs), Reasons = quality.RefinementReasons,
             Feedback = new()
             {

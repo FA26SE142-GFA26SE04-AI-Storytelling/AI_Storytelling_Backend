@@ -304,6 +304,190 @@ public sealed class StoryReviewServiceTests
     }
 
     [Fact]
+    public async Task Edit_keeps_learning_items_and_flags_only_those_touching_the_edited_passage()
+    {
+        const string before = "Mít đi học sớm.\n\nNa tưới cây trong vườn.\n\nCuối ngày hai bạn chia bánh.";
+        const string after = "Mít dậy thật sớm rồi đi học.\n\nNa tưới cây trong vườn.\n\nCuối ngày hai bạn chia kẹo.";
+        var store = SeedContentReview();
+        store.Items<StoryVersion>().Single().Content = before;
+        int At(string quote) => before.IndexOf(quote, StringComparison.Ordinal);
+        const string garden = "Na tưới cây trong vườn.", cake = "Cuối ngày hai bạn chia bánh.";
+        store.Seed(new StoryVocabulary { Id = 1, StoryVersionId = 1, Term = "vườn", Definition = "Nơi trồng cây",
+            SourceQuote = garden, SourceStart = At(garden), SourceEnd = At(garden) + garden.Length });
+        store.Seed(new StoryVocabulary { Id = 2, StoryVersionId = 1, Term = "bánh", Definition = "Món ăn",
+            SourceQuote = cake, SourceStart = At(cake), SourceEnd = At(cake) + cake.Length });
+        store.Seed(new QuizItem { Id = 1, StoryVersionId = 1, Type = QuizType.ShortAnswer, Question = "Na làm gì?", CorrectAnswer = "Tưới cây",
+            SourceQuote = garden, SourceStart = At(garden), SourceEnd = At(garden) + garden.Length });
+        var anchor = At(garden) + garden.Length;
+        store.Seed(new ListeningInteraction { Id = 1, StoryVersionId = 1, Type = ListeningInteractionType.RolePlay, StorySceneId = 7,
+            AnchorOffset = anchor, SourceQuote = garden, SourceStart = At(garden), SourceEnd = anchor });
+        store.Seed(new ListeningInteractionOption { Id = 1, ListeningInteractionId = 1, Text = "Tưới cây",
+            SourceQuote = garden, SourceStart = At(garden), SourceEnd = anchor });
+        var service = Service(store);
+
+        await service.UpdateStoryAsync(1, 1, new UpdateStoryRequestDto { VersionId = 1, Title = "Mít và Na", Content = after, Lesson = "Chia sẻ" });
+
+        var current = store.Items<StoryVersion>().Single(v => v.IsCurrent);
+        var shift = after.IndexOf(garden, StringComparison.Ordinal) - At(garden);
+        // Mục không dính tới chỗ sửa được giữ và dời đúng vị trí; mục dính tới chỗ sửa bị đánh dấu cần xem lại.
+        var vocabulary = await service.GetVocabularyForReviewAsync(1, 1);
+        Assert.Equal(current.Id, vocabulary.VersionId);
+        Assert.False(vocabulary.Items.Single(v => v.Term == "vườn").NeedsReview);
+        Assert.Equal(At(garden) + shift, vocabulary.Items.Single(v => v.Term == "vườn").SourceStart);
+        Assert.True(vocabulary.Items.Single(v => v.Term == "bánh").NeedsReview);
+        var quiz = store.Items<QuizItem>().Single(q => q.StoryVersionId == current.Id);
+        Assert.Equal(At(garden) + shift, quiz.SourceStart);
+        var listening = store.Items<ListeningInteraction>().Single(x => x.StoryVersionId == current.Id);
+        Assert.Equal(anchor + shift, listening.AnchorOffset);
+        Assert.Null(listening.StorySceneId);
+        Assert.Equal(At(garden) + shift, store.Items<ListeningInteractionOption>().Single(o => o.ListeningInteractionId == listening.Id).SourceStart);
+        // Bản cũ giữ nguyên học liệu của nó (audit trail).
+        Assert.Equal(2, store.Items<StoryVocabulary>().Count(v => v.StoryVersionId == 1));
+
+        var validation = await service.ValidateAsync(1, 1);
+        Assert.Contains(validation.Issues, issue => issue.StartsWith("1 mục từ vựng/câu hỏi cần xem lại"));
+    }
+
+    [Fact]
+    public async Task Outdated_learning_items_block_approval_until_each_one_is_reviewed()
+    {
+        var store = SeedContentReviewWithAllArtifacts();
+        foreach (var q in store.Items<QuizItem>())
+            (q.SourceQuote, q.SourceStart, q.SourceEnd) = ("Câu đã bị sửa khỏi truyện.", 0, 26);
+        var service = Service(store);
+        Assert.False((await service.ValidateAsync(1, 1)).CanApprove);
+
+        // Form gửi cả danh sách: sửa câu 1, xác nhận câu 2 vẫn đúng, chưa xem câu 3.
+        var items = (await service.GetQuizForReviewAsync(1, 1)).Items;
+        Assert.All(items, q => Assert.True(q.NeedsReview));
+        var saved = await service.UpdateQuizAsync(1, 1, new UpdateQuizRequestDto { VersionId = 1, Items =
+            [.. items.Select(q => q.Id switch { 1 => q with { Question = "Câu 1 đã sửa?" }, 2 => q with { Reviewed = true }, _ => q })] });
+
+        Assert.Equal(3, Assert.Single(saved.Items, q => q.NeedsReview).Id);
+        Assert.False((await service.ValidateAsync(1, 1)).CanApprove);
+
+        await service.UpdateQuizAsync(1, 1, new UpdateQuizRequestDto { VersionId = 1, Items = [.. saved.Items.Select(q => q with { Reviewed = q.NeedsReview })] });
+        Assert.True((await service.ValidateAsync(1, 1)).CanApprove);
+    }
+
+    [Fact]
+    public async Task Saving_vocabulary_keeps_the_flag_of_untouched_items()
+    {
+        var store = SeedContentReviewWithVocabulary();
+        foreach (var v in store.Items<StoryVocabulary>())
+            (v.SourceQuote, v.SourceStart, v.SourceEnd) = ("Câu đã bị sửa khỏi truyện.", 0, 26);
+        var service = Service(store);
+        var items = (await service.GetVocabularyForReviewAsync(1, 1)).Items;
+
+        var saved = await service.UpdateVocabularyAsync(1, 1, new UpdateVocabularyRequestDto { VersionId = 1,
+            Items = [.. items.Select(v => v.Id == 1 ? v with { Definition = "Nơi nhiều cây cao" } : v)] });
+
+        Assert.Equal([2, 3], saved.Items.Where(v => v.NeedsReview).Select(v => v.Id!.Value).Order());
+    }
+
+    [Theory]
+    [InlineData("Doan mot.\n\nDoan hai.", "Doan mot. Them cau.\n\nDoan hai.", 11, 21)]
+    [InlineData("Doan mot.", "Doan mot. Them cau.", 9, 19)]
+    [InlineData("Doan mot.", "Doan mot.\n\nDoan hai.", 9, 11)]
+    public async Task Appending_text_after_an_anchored_paragraph_moves_the_anchor_to_a_paragraph_end(string before, string after, int anchor, int expected)
+    {
+        var store = SeedContentReview();
+        store.Items<StoryVersion>().Single().Content = before;
+        store.Seed(new ListeningInteraction { Id = 1, StoryVersionId = 1, Type = ListeningInteractionType.RolePlay, AnchorOffset = anchor });
+
+        await Service(store).UpdateStoryAsync(1, 1, new UpdateStoryRequestDto { VersionId = 1, Title = "Mít", Content = after, Lesson = "Chia sẻ" });
+
+        var current = store.Items<StoryVersion>().Single(v => v.IsCurrent);
+        Assert.Equal(expected, store.Items<ListeningInteraction>().Single(x => x.StoryVersionId == current.Id).AnchorOffset);
+    }
+
+    [Theory]
+    [InlineData("{\"title\":\"Truyện nhập\",\"length\":300}", false)]
+    [InlineData("{\"topic\":\"Đi học\",\"lesson\":\"Chăm chỉ\"}", true)]
+    public async Task Partial_edit_sends_story_parameters_only_when_the_story_has_an_accepted_brief(string inputJson, bool expected)
+    {
+        var store = SeedContentReview();
+        store.Seed(new StoryGenerationRequest { Id = 1, StoryId = 1, Status = GenerationInputStatus.InputAccepted, AcceptedInputJson = inputJson });
+        var ai = new FakeAIClient();
+
+        await Service(store, ai).CreateProposalAsync(1, 1, SelectionEdit());
+
+        Assert.Equal(expected, ai.LastRefine!.StoryParameters is not null);
+    }
+
+    [Fact]
+    public async Task Another_account_cannot_create_or_apply_a_proposal_on_a_parent_story()
+    {
+        var store = SeedContentReview();
+        store.Seed(new UserAccount { Id = 2, Role = UserRole.User, Status = AccountStatus.Active });
+        var original = store.Items<StoryVersion>().Single().Content;
+        var cache = new InMemoryProposalCache();
+        var service = Service(store, cache: cache);
+
+        await Assert.ThrowsAsync<ForbiddenException>(() => service.CreateProposalAsync(2, 1, SelectionEdit()));
+        var created = await service.CreateProposalAsync(1, 1, SelectionEdit());
+        var foreign = await cache.CreateAsync((await cache.GetAsync(created.ProposalId))! with { RequestedByUserId = 2 });
+        await Assert.ThrowsAsync<ForbiddenException>(() => new ProposalService(cache, store).ApplyProposalAsync(2, 1, foreign));
+
+        Assert.Equal(original, store.Items<StoryVersion>().Single().Content);
+    }
+
+    [Fact]
+    public async Task An_approved_parent_story_rejects_creating_and_applying_proposals()
+    {
+        var store = SeedContentReviewWithAllArtifacts();
+        var original = store.Items<StoryVersion>().Single().Content;
+        var cache = new InMemoryProposalCache();
+        var service = Service(store, cache: cache);
+        string[] pending = [(await service.CreateProposalAsync(1, 1, SelectionEdit())).ProposalId,
+            (await service.CreateVocabularyProposalAsync(1, 1)).ProposalId, (await service.CreateQuizProposalAsync(1, 1)).ProposalId];
+        store.Items<Story>().Single().Status = StoryStatus.Ready;
+
+        await Assert.ThrowsAsync<ConflictException>(() => service.CreateProposalAsync(1, 1, SelectionEdit()));
+        await Assert.ThrowsAsync<ConflictException>(() => service.CreateVocabularyProposalAsync(1, 1));
+        await Assert.ThrowsAsync<ConflictException>(() => service.CreateQuizProposalAsync(1, 1));
+        foreach (var id in pending)
+            Assert.Equal("INVALID_STORY_STATUS", (await Assert.ThrowsAsync<ConflictException>(() =>
+                new ProposalService(cache, store).ApplyProposalAsync(1, 1, id))).Message);
+
+        Assert.Equal(original, store.Items<StoryVersion>().Single().Content);
+        Assert.Equal(5, store.Items<StoryVocabulary>().Count());
+        Assert.Equal(3, store.Items<QuizItem>().Count());
+    }
+
+    private static PartialEditRequestDto SelectionEdit() => new()
+    {
+        VersionId = 1,
+        Selection = new TextSelectionDto { Start = 0, EndExclusive = 3, Text = "Đây" },
+        Instruction = "Make simpler"
+    };
+
+    [Fact]
+    public async Task Parent_ApplyStoryProposal_ShiftsLearningSourcesInPlace()
+    {
+        var unitOfWork = SeedContentReview();
+        var content = unitOfWork.Items<StoryVersion>().Single().Content!;
+        const string quote = "Cáo nhỏ có chuyến phiêu lưu cùng bạn bè.";
+        var start = content.IndexOf(quote, StringComparison.Ordinal);
+        unitOfWork.Seed(new StoryVocabulary { Id = 1, StoryVersionId = 1, Term = "phiêu lưu", Definition = "Đi chơi xa",
+            SourceQuote = quote, SourceStart = start, SourceEnd = start + quote.Length });
+        var cache = new InMemoryProposalCache();
+        var created = await new StoryReviewService(unitOfWork, new FakeAIClient(), cache).CreateProposalAsync(1, 1, new PartialEditRequestDto
+        {
+            VersionId = 1,
+            Selection = new TextSelectionDto { Start = 0, EndExclusive = 3, Text = "Đây" },
+            Instruction = "Make simpler"
+        });
+
+        await new ProposalService(cache, unitOfWork).ApplyProposalAsync(1, 1, created.ProposalId);
+
+        var next = unitOfWork.Items<StoryVersion>().Single().Content!;
+        var vocabulary = unitOfWork.Items<StoryVocabulary>().Single();
+        Assert.Equal(next.IndexOf(quote, StringComparison.Ordinal), vocabulary.SourceStart);
+        Assert.Equal(quote, next[vocabulary.SourceStart!.Value..vocabulary.SourceEnd!.Value]);
+    }
+
+    [Fact]
     public async Task UpdateStory_Success()
     {
         var unitOfWork = SeedContentReview();
@@ -711,6 +895,51 @@ public sealed class StoryReviewServiceTests
         Assert.Equal(StoryStatus.Rejected, story.Status);
     }
 
+    // Truyện của phụ huynh đã qua bước duyệt (đang làm media hoặc bé đã đọc): mọi sửa nội dung phải bị chặn,
+    // nếu không bản bé đọc đổi ngay mà không được duyệt lại và không khớp ảnh/giọng đọc.
+    [Theory]
+    [InlineData(StoryStatus.Approved)]
+    [InlineData(StoryStatus.MediaProcessing)]
+    [InlineData(StoryStatus.MediaReview)]
+    [InlineData(StoryStatus.Ready)]
+    public async Task Parent_ContentEdits_OutsideContentReview_AreRejectedAndChangeNothing(StoryStatus status)
+    {
+        var unitOfWork = SeedContentReviewWithAllArtifacts();
+        unitOfWork.Items<Story>().Single().Status = status;
+        var before = unitOfWork.Items<StoryVersion>().Single();
+        var service = Service(unitOfWork);
+
+        async Task Rejected(Func<Task> edit) =>
+            Assert.Equal("INVALID_STORY_STATUS", (await Assert.ThrowsAsync<ConflictException>(edit)).Message);
+
+        await Rejected(() => service.UpdateStoryAsync(1, 1, new UpdateStoryRequestDto
+            { VersionId = before.Id, Title = before.Title, Content = "Nội dung bị đổi sau khi duyệt.", Lesson = before.Lesson! }));
+        await Rejected(() => service.UpdateVocabularyAsync(1, 1, new UpdateVocabularyRequestDto
+            { VersionId = before.Id, Items = [new AppVocabularyItemDto { Id = 1, Term = "rừng", Definition = "Đổi nghĩa" }] }));
+        await Rejected(() => service.UpdateQuizAsync(1, 1, new UpdateQuizRequestDto
+            { VersionId = before.Id, Items = [new AppQuizItemDto { Id = 3, Type = "ShortAnswer", Question = "Đổi câu?", CorrectAnswer = "Đổi" }] }));
+        await Rejected(() => service.UpdateListeningInteractionAsync(1, 1, 999, new UpdateListeningInteractionRequestDto { VersionId = before.Id }));
+
+        Assert.Single(unitOfWork.Items<StoryVersion>());
+        Assert.Equal(before.Content, unitOfWork.Items<StoryVersion>().Single().Content);
+        Assert.Equal("Nơi có nhiều cây", unitOfWork.Items<StoryVocabulary>().Single(v => v.Id == 1).Definition);
+        Assert.Equal("Câu 3?", unitOfWork.Items<QuizItem>().Single(q => q.Id == 3).Question);
+        Assert.Equal(status, unitOfWork.Items<Story>().Single().Status);
+        Assert.False((await service.GetReviewPackageAsync(1, 1)).CanEdit);
+    }
+
+    [Fact]
+    public async Task Parent_ContentReview_StillAllowsEditing()
+    {
+        var unitOfWork = SeedContentReview();
+        var service = Service(unitOfWork);
+        Assert.True((await service.GetReviewPackageAsync(1, 1)).CanEdit);
+
+        await service.UpdateStoryAsync(1, 1, new UpdateStoryRequestDto { VersionId = 1, Title = "Tiêu đề", Content = "Nội dung đã sửa", Lesson = "Bài học" });
+
+        Assert.Equal("Nội dung đã sửa", unitOfWork.Items<StoryVersion>().Single(v => v.IsCurrent).Content);
+    }
+
     [Theory]
     [InlineData(StoryStatus.Approved)]
     [InlineData(StoryStatus.MediaReview)]
@@ -1073,10 +1302,12 @@ public sealed class StoryReviewServiceTests
         public Task<GenerateStoryContentResponse> GenerateStoryContentAsync(GenerateStoryContentRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public RefineStoryContentRequest? LastRefine { get; private set; }
+
         public Task<RefineStoryContentResponse> RefineStoryContentAsync(RefineStoryContentRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new RefineStoryContentResponse
             {
-                RequestId = request.RequestId,
+                RequestId = (LastRefine = request).RequestId,
                 GenerationId = "gen-1",
                 Story = new StoryContentDto
                 {

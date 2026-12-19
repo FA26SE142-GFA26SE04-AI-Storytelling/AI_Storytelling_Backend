@@ -24,6 +24,8 @@ public interface IAIStoryGenerationClient
         throw new NotSupportedException();
     Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException();
+    Task<SuggestStoryElementsResponse> SuggestStoryElementsAsync(SuggestStoryElementsRequest request, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
 }
 
 public sealed class AIServiceRequestException : Exception

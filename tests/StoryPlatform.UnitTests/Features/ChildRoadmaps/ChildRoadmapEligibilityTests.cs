@@ -49,6 +49,15 @@ public class ChildRoadmapEligibilityTests
     }
 
     [Fact]
+    public async Task ParentStory_StaysReadableWhenNotPublished()
+    {
+        Story.Scope = StoryScope.Parent;
+        Story.IsPublished = false;
+
+        Assert.Null(await _sut.EvaluateAsync(Child, Story));
+    }
+
+    [Fact]
     public async Task WrongAge_IsRejected()
     {
         MakeLibraryStory();

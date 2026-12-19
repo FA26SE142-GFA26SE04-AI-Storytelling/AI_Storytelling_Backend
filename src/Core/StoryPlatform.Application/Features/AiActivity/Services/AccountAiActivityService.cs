@@ -210,6 +210,9 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
         // A stale failure cannot end a newer attempt or a newer successful review.
         if (await jobs.ExistsAsync(j => j.StoryId == story.Id && !j.IsDeleted &&
             j.Operation != GenerationJobOperation.GrayZoneCheck &&
+            // Parallel listening jobs of the same version are siblings, not newer attempts.
+            !(failed.Operation == GenerationJobOperation.GenerateListeningInteraction && j.Operation == failed.Operation &&
+              j.StoryVersionId == failed.StoryVersionId) &&
             (j.StartedAt > failed.StartedAt || j.StartedAt == failed.StartedAt && j.Id > failed.Id), ct)) return false;
         var current = await unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
             v => v.StoryId == story.Id && v.IsCurrent && !v.IsDeleted, cancellationToken: ct);

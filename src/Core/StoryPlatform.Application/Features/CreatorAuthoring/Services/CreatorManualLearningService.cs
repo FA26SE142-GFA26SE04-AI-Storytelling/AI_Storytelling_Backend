@@ -357,7 +357,9 @@ public sealed class CreatorManualLearningService(
 
         var scope = await BuildListeningScopeAsync(userId, story, version, targetAge, ct);
         var inspection = await listening.InspectAsync(scope, ct);
-        var plan = scope.Plan.Items.Select(p => new ListeningPlanItemDto
+        // Tính cả loại truyện cũ đã lưu mà kế hoạch mới không còn bắt buộc, để bộ đã đủ không thành thiếu.
+        var planItems = scope.Plan.ItemsWithSaved(inspection.Items.Select(x => x.Interaction.Type).ToHashSet());
+        var plan = planItems.Select(p => new ListeningPlanItemDto
         {
             TargetAge = targetAge,
             Type = p.Type.ToString(),
@@ -378,8 +380,8 @@ public sealed class CreatorManualLearningService(
         }).ToList();
 
         var expectedSize = ListeningInteractionPlanner.SetSize(targetAge);
-        var expectedItems = scope.Plan.Items.Sum(p => p.Count);
-        var complete = scope.Plan.Items.Count >= expectedSize &&
+        var expectedItems = planItems.Sum(p => p.Count);
+        var complete = planItems.Count >= expectedSize &&
                        inspection.Valid &&
                        items.Count >= expectedItems;
 

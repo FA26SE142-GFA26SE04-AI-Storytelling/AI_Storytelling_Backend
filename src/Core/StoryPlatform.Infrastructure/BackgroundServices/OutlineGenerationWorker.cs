@@ -13,6 +13,8 @@ public sealed class OutlineWorkerOptions
     /// <summary>Khi rảnh, thời gian nghỉ tăng dần tới mức này; lưu job mới thì worker được đánh thức ngay.</summary>
     public int MaxIdleDelaySeconds { get; set; } = 30;
     public int ErrorDelaySeconds { get; set; } = 5;
+    /// <summary>Số dàn ý được tạo cùng lúc trên toàn hệ thống (giới hạn 1..8; 1 là lần lượt như trước).</summary>
+    public int MaxConcurrentJobs { get; set; } = 3;
 }
 
 public sealed class OutlineGenerationWorker : BackgroundService
@@ -34,7 +36,11 @@ public sealed class OutlineGenerationWorker : BackgroundService
         _wake = wake;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    // Mỗi vòng lặp có scope (DbContext) riêng; ConcurrencyToken bảo đảm một job chỉ có một vòng giữ được.
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(Enumerable.Range(0, Math.Clamp(_options.MaxConcurrentJobs, 1, 8)).Select(_ => RunAsync(stoppingToken)));
+
+    private async Task RunAsync(CancellationToken stoppingToken)
     {
         var backoff = new IdleBackoff(_options.IdleDelaySeconds, _options.MaxIdleDelaySeconds);
         while (!stoppingToken.IsCancellationRequested)

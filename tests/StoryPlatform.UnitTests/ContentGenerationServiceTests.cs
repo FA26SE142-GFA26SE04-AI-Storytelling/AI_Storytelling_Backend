@@ -316,7 +316,7 @@ public sealed class ContentGenerationServiceTests
     {
         var store = SeedListening(ListeningInteractionType.WhoSaidIt);
         Assert.True(await Service(store, new FakeAIClient()).ProcessNextAsync());
-        Assert.Equal(ListeningInteractionType.PictureSearch, PendingJob(store).ListeningInteractionType);
+        Assert.Contains(ListeningInteractionType.PictureSearch, PendingListening(store));
         Assert.NotEqual(StoryStatus.ContentReview, store.Items<Story>().Single().Status);
     }
 
@@ -565,7 +565,7 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
-    public async Task Quiz_hands_off_to_first_listening_type_and_story_waits_for_review_after_the_last()
+    public async Task Quiz_hands_off_to_every_listening_type_and_story_waits_for_review_after_the_last()
     {
         var store = Seed();
         // Start at quiz handoff with an existing stable version; saved stories are not re-split.
@@ -613,9 +613,8 @@ public sealed class ContentGenerationServiceTests
         var story = store.Items<Story>().Single();
 
         Assert.True(await service.ProcessNextAsync()); // quiz
-        var next = PendingJob(store);
-        Assert.Equal(GenerationJobOperation.GenerateListeningInteraction, next.Operation);
-        Assert.Equal(ListeningInteractionType.Checkpoint, next.ListeningInteractionType);
+        Assert.Equal([ListeningInteractionType.Checkpoint, ListeningInteractionType.PictureSearch, ListeningInteractionType.InferenceQuestion],
+            PendingListening(store));
         Assert.NotEqual(StoryStatus.ContentReview, story.Status);
 
         Assert.True(await service.ProcessNextAsync());
@@ -709,7 +708,7 @@ public sealed class ContentGenerationServiceTests
         Assert.EndsWith("-Checkpoint-attempt-1", ai.ListeningRequests[0].RequestId);
         Assert.EndsWith("-Checkpoint-attempt-2", ai.ListeningRequests[1].RequestId);
         Assert.Single(store.Items<ListeningInteraction>());
-        Assert.Equal(ListeningInteractionType.RolePlay, PendingJob(store).ListeningInteractionType);
+        Assert.Equal(AllListeningTypes.Skip(1), PendingListening(store));
     }
 
     [Fact]
@@ -729,7 +728,7 @@ public sealed class ContentGenerationServiceTests
 
         Assert.Equal([new ListeningPreviousErrorDto("ANCHOR_OUT_OF_ZONE", 0, "afterBlockId")], ai.ListeningRequests[1].PreviousErrors);
         Assert.Single(store.Items<ListeningInteraction>());
-        Assert.Equal(ListeningInteractionType.RolePlay, PendingJob(store).ListeningInteractionType);
+        Assert.Equal(AllListeningTypes.Skip(1), PendingListening(store));
     }
 
     [Fact]
@@ -756,7 +755,27 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
-    public async Task Listening_rerun_after_save_skips_ai_and_queues_next_type()
+    public async Task Listening_job_for_a_type_the_story_has_too_few_characters_for_completes_without_ai()
+    {
+        // Job đã tạo từ trước; truyện chỉ có một nhân vật nên không thể hỏi "Ai đã nói câu này".
+        var store = SeedListening(ListeningInteractionType.WhoSaidIt);
+        store.Items<StoryVersion>().Single().Content = string.Join("\n\n", Enumerable.Range(1, 6)
+            .Select(i => $"Hôm ấy bé Mai đi chơi ở đoạn {i}. Rồi Mai nói: “Vui quá.”"));
+        var ai = new FakeAIClient();
+
+        Assert.True(await Service(store, ai).ProcessNextAsync());
+
+        var job = store.Items<StoryGenerationJob>().Single(x => x.ListeningInteractionType == ListeningInteractionType.WhoSaidIt);
+        Assert.Equal(GenerationJobStatus.Completed, job.Status);
+        Assert.Null(job.ErrorCode);
+        Assert.Empty(ai.ListeningRequests);
+        Assert.Empty(store.Items<ListeningInteraction>());
+        Assert.DoesNotContain(ListeningInteractionType.WhoSaidIt, PendingListening(store));
+        Assert.Contains(ListeningInteractionType.Checkpoint, PendingListening(store));
+    }
+
+    [Fact]
+    public async Task Listening_rerun_after_save_skips_ai_and_queues_missing_types()
     {
         var store = SeedListening();
         store.Seed(new ListeningInteraction
@@ -769,7 +788,7 @@ public sealed class ContentGenerationServiceTests
 
         Assert.Empty(ai.ListeningRequests);
         Assert.Single(store.Items<ListeningInteraction>());
-        Assert.Equal(ListeningInteractionType.RolePlay, PendingJob(store).ListeningInteractionType);
+        Assert.Equal(AllListeningTypes.Skip(1), PendingListening(store));
     }
 
     [Fact]
@@ -1310,6 +1329,242 @@ public sealed class ContentGenerationServiceTests
         Assert.Equal("true", quizzes[0].CorrectAnswer);
     }
 
+    private static readonly ListeningInteractionType[] AllListeningTypes =
+    [
+        ListeningInteractionType.Checkpoint, ListeningInteractionType.RolePlay, ListeningInteractionType.CharacterLetter,
+        ListeningInteractionType.PicturePrediction, ListeningInteractionType.WhoSaidIt,
+        ListeningInteractionType.PictureSearch, ListeningInteractionType.TrueFalse, ListeningInteractionType.SentenceBuilder,
+        ListeningInteractionType.FollowAction, ListeningInteractionType.EventOrdering,
+        ListeningInteractionType.AlternateReading, ListeningInteractionType.InferenceQuestion, ListeningInteractionType.SceneTitle,
+        ListeningInteractionType.ThoughtBubble, ListeningInteractionType.CauseEffect
+    ];
+
+    private static IEnumerable<ListeningInteractionType> PendingListening(FakeUnitOfWork store) =>
+        store.Items<StoryGenerationJob>().Where(x => x.Status == GenerationJobStatus.Pending).Select(x => x.ListeningInteractionType!.Value);
+
+    /// <summary>Giữ mọi lượt sinh tương tác cho tới khi test thả, để nhiều job thật sự chạy chồng nhau.</summary>
+    private sealed class HeldListeningAIClient : FakeAIClient
+    {
+        private readonly Dictionary<string, TaskCompletionSource> _held = [];
+        public IReadOnlyCollection<string> Running => _held.Keys;
+        public void Release(ListeningInteractionType type) { Assert.True(_held.Remove(type.ToString(), out var gate)); gate.SetResult(); }
+        public override async Task<GenerateListeningInteractionResponse> GenerateListeningInteractionAsync(
+            GenerateListeningInteractionRequest request, CancellationToken cancellationToken = default)
+        {
+            var gate = _held[request.InteractionType] = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await gate.Task;
+            return await base.GenerateListeningInteractionAsync(request, cancellationToken);
+        }
+    }
+
+    private static FakeUnitOfWork SeedAge6Listening(bool holdsSlot = false)
+    {
+        var store = SeedListening();
+        var story = store.Items<Story>().Single();
+        story.ListeningTargetAge = 6;
+        if (holdsSlot) story.AiActivityMode = AiActivityMode.FullCreation;
+        var first = store.Items<StoryGenerationJob>().Single();
+        string Key(ListeningInteractionType type) => $"p3:1:{first.StoryVersionId}:listening:a6:{type}";
+        first.OperationKey = Key(ListeningInteractionType.Checkpoint);
+        foreach (var type in AllListeningTypes.Skip(1).Take(4))
+            store.Seed(new StoryGenerationJob
+            {
+                Id = 100 + (int)type, StoryId = first.StoryId, StoryVersionId = first.StoryVersionId, BaseStoryVersionId = first.StoryVersionId,
+                GenerationRequestId = first.GenerationRequestId, RequestedByUserId = first.RequestedByUserId,
+                Operation = GenerationJobOperation.GenerateListeningInteraction, ListeningInteractionType = type, OperationKey = Key(type),
+                Stage = JobStage.ContentArtifactPending, Status = GenerationJobStatus.Pending, MaxAttempts = 3
+            });
+        return store;
+    }
+
+    private static ContentGenerationService ParallelService(FakeUnitOfWork store, IAIStoryGenerationClient ai, int perStory) =>
+        new(store, ai, new PassingQualityEvaluator(), new FakeFailureFinalizer(store), new RecordingHandoffService(store),
+            new ContentGenerationOptions { ListeningConcurrencyPerStory = perStory });
+
+    [Fact]
+    public async Task Listening_types_overlap_up_to_the_story_limit_and_whichever_ends_last_opens_review()
+    {
+        var store = SeedAge6Listening();
+        var ai = new HeldListeningAIClient();
+        Task<bool> Start() => ParallelService(store, ai, perStory: 4).ProcessNextAsync();
+
+        Task<bool>[] running = [Start(), Start(), Start(), Start()];
+        Assert.Equal(AllListeningTypes.Take(4).Select(x => x.ToString()), ai.Running);
+        Assert.False(await Start()); // hết chỗ của truyện này
+        Assert.Single(PendingListening(store));
+        Assert.Equal("generating_listening", (await ParallelService(store, ai, 4).GetProgressAsync(1, 1)).CurrentStep);
+        Assert.Equal("processing", (await ParallelService(store, ai, 4).GetProgressAsync(1, 1)).Listening);
+
+        // Xong ngược thứ tự kế hoạch.
+        ai.Release(ListeningInteractionType.PicturePrediction);
+        Assert.True(await running[3]);
+        var last = Start();
+        ai.Release(ListeningInteractionType.WhoSaidIt);
+        Assert.True(await last);
+        ai.Release(ListeningInteractionType.CharacterLetter);
+        Assert.True(await running[2]);
+        ai.Release(ListeningInteractionType.RolePlay);
+        Assert.True(await running[1]);
+        Assert.Equal(StoryStatus.OutlineReview, store.Items<Story>().Single().Status);
+
+        ai.Release(ListeningInteractionType.Checkpoint);
+        Assert.True(await running[0]);
+
+        Assert.Equal(StoryStatus.ContentReview, store.Items<Story>().Single().Status);
+        Assert.All(store.Items<StoryGenerationJob>(), x => Assert.Equal(GenerationJobStatus.Completed, x.Status));
+        Assert.Equal(5, store.Items<ListeningInteraction>().Count);
+        Assert.Equal(5, store.Items<ListeningInteraction>().Select(x => x.AnchorOffset).Distinct().Count());
+        Assert.True((await ParallelService(store, ai, 4).GetProgressAsync(1, 1)).IsComplete);
+    }
+
+    [Fact]
+    public async Task Full_listening_limit_of_one_story_does_not_block_another_story()
+    {
+        var store = SeedAge6Listening();
+        var ai = new HeldListeningAIClient();
+        var running = ParallelService(store, ai, perStory: 1).ProcessNextAsync();
+        store.Seed(new StoryGenerationJob { Id = 900, StoryId = 2, Operation = GenerationJobOperation.GenerateListeningInteraction,
+            ListeningInteractionType = ListeningInteractionType.Checkpoint, Status = GenerationJobStatus.Pending, MaxAttempts = 3 });
+
+        Assert.True(await ParallelService(store, ai, perStory: 1).ProcessNextAsync());
+
+        Assert.Equal(1, store.Items<StoryGenerationJob>().Single(x => x.Id == 900).AttemptNo);
+        Assert.Equal(4, PendingListening(store).Count());
+        ai.Release(ListeningInteractionType.Checkpoint);
+        Assert.True(await running);
+    }
+
+    [Fact]
+    public async Task One_failed_listening_type_lets_the_others_finish_but_never_opens_review_and_frees_the_account_slot()
+    {
+        var store = SeedAge6Listening(holdsSlot: true);
+        var ai = new FakeAIClient
+        {
+            Listening = request => request.InteractionType == nameof(ListeningInteractionType.Checkpoint)
+                ? CheckpointOnLastBlock() : ListeningTestStory.Age6AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType))
+        };
+        var service = ParallelService(store, ai, perStory: 4);
+
+        for (var i = 0; i < 4; i++) Assert.True(await service.ProcessNextAsync());
+        Assert.Equal(AiActivityMode.FullCreation, store.Items<Story>().Single().AiActivityMode);
+        Assert.True(await service.ProcessNextAsync());
+        Assert.False(await service.ProcessNextAsync());
+
+        var story = store.Items<Story>().Single();
+        Assert.Equal(StoryStatus.OutlineReview, story.Status);
+        Assert.Equal(AiActivityMode.None, story.AiActivityMode);
+        Assert.Equal(4, store.Items<ListeningInteraction>().Count);
+        var progress = await service.GetProgressAsync(1, 1);
+        Assert.Equal("failed_listening", progress.CurrentStep);
+        Assert.Equal("failed", progress.Listening);
+        Assert.Equal("CHECKPOINT_VALIDATION_FAILED", progress.LastErrorCode);
+    }
+
+    [Fact]
+    public async Task Losing_a_claim_to_another_worker_moves_on_to_the_next_job()
+    {
+        var store = SeedAge6Listening();
+        var first = store.Items<StoryGenerationJob>().First();
+        store.OnLocked = () =>
+        {
+            store.OnLocked = null;
+            store.ReplaceJob(first.Id, job => { job.Status = GenerationJobStatus.Processing; job.ConcurrencyToken = "other-worker"; job.LeaseExpiresAt = DateTime.UtcNow.AddMinutes(4); });
+        };
+        var ai = new FakeAIClient();
+
+        Assert.True(await ParallelService(store, ai, perStory: 4).ProcessNextAsync());
+
+        Assert.Equal(["listening:RolePlay"], ai.Calls);
+        Assert.Equal("other-worker", store.Items<StoryGenerationJob>().Single(x => x.Id == first.Id).ConcurrencyToken);
+    }
+
+    private sealed class HeldModerationProvider(decimal risk = 0, Exception? error = null) : StoryPlatform.Application.Features.Moderation.IModelModerationProvider
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource SafetyStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool WaitForCancellation { get; init; }
+        public bool Cancelled { get; private set; }
+        public string Name => "test-only";
+        public async Task<StoryPlatform.Application.Features.Moderation.ModelModerationResult> EvaluateAsync(
+            StoryPlatform.Application.Features.Moderation.GrayZoneScan scan, CancellationToken ct)
+        {
+            Started.TrySetResult();
+            if (WaitForCancellation)
+                try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                catch (OperationCanceledException) { Cancelled = true; throw; }
+            await SafetyStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            if (error is not null) throw error;
+            var target = scan.Parts.First(x => x.Kind == "paragraph");
+            return new(risk, "test-model", [new(target.Kind, target.Name, "violence", "fixture")]) { RubricVersion = scan.RubricVersion };
+        }
+    }
+
+    private sealed class OverlappingSafetyAIClient(HeldModerationProvider provider, bool unsafeDraft = false, bool fails = false)
+        : FakeAIClient(blockSafety: unsafeDraft)
+    {
+        public override async Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(
+            EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default)
+        {
+            provider.SafetyStarted.TrySetResult();
+            await provider.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); // chạy lần lượt thì hết giờ ở đây
+            if (fails) throw new AIServiceRequestException(503, "AI_PROVIDER_ERROR", "fixture");
+            return await base.EvaluateContentSafetyAsync(request, cancellationToken);
+        }
+    }
+
+    private static ContentGenerationService ModeratedService(FakeUnitOfWork store, FakeAIClient ai, HeldModerationProvider provider) =>
+        new(store, ai, new PassingQualityEvaluator(), new FakeFailureFinalizer(store), new RecordingHandoffService(store),
+            new ContentGenerationOptions { MaxContentRefinementAttempts = 0 },
+            moderation: new StoryPlatform.Application.Features.Moderation.GrayZoneEvaluator(new()
+            { Provider = "test-only", WarningThreshold = 30, BlockThreshold = 70, MaximumRiskScore = 100 }, [provider], Features.Moderation.RubricTestData.Source()),
+            grayZone: new StoryPlatform.Application.Features.Moderation.Services.GrayZoneWorkflowService(store,
+                new Moq.Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object));
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(90, false)]
+    public async Task Safety_and_gray_zone_checks_overlap_and_both_must_pass(int risk, bool promoted)
+    {
+        var store = Seed();
+        var provider = new HeldModerationProvider(risk);
+
+        Assert.True(await ModeratedService(store, new OverlappingSafetyAIClient(provider), provider).ProcessNextAsync());
+
+        var job = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateContent);
+        Assert.Equal(promoted ? null : "MODERATION_HARD_BLOCK", job.ErrorCode);
+        Assert.Equal(promoted, store.Items<StoryVersion>().Any(x => x.IsCurrent && x.Content != null));
+    }
+
+    [Theory]
+    [InlineData(true, false, "CONTENT_SAFETY_BLOCKED")]
+    [InlineData(false, true, null)]
+    public async Task Failed_safety_check_cancels_gray_zone_and_decides_the_error(bool unsafeDraft, bool safetyFails, string? expected)
+    {
+        var store = Seed();
+        var provider = new HeldModerationProvider { WaitForCancellation = true };
+
+        Assert.True(await ModeratedService(store, new OverlappingSafetyAIClient(provider, unsafeDraft, safetyFails), provider).ProcessNextAsync());
+
+        Assert.True(provider.Cancelled);
+        var job = store.Items<StoryGenerationJob>().Single();
+        Assert.Equal(GenerationJobStatus.Failed, job.Status);
+        if (expected is not null) Assert.Equal(expected, job.ErrorCode);
+        Assert.DoesNotContain(store.Items<StoryVersion>(), x => x.IsCurrent && x.Content != null);
+        Assert.False(store.Items<Story>().Single().EverGrayZone);
+    }
+
+    [Fact]
+    public async Task Gray_zone_error_still_stops_a_draft_that_passed_safety()
+    {
+        var store = Seed();
+        var provider = new HeldModerationProvider(error: new InvalidOperationException("MODERATION_RESPONSE_INVALID"));
+
+        Assert.True(await ModeratedService(store, new OverlappingSafetyAIClient(provider), provider).ProcessNextAsync());
+
+        Assert.Equal(GenerationJobStatus.Failed, store.Items<StoryGenerationJob>().Single().Status);
+        Assert.DoesNotContain(store.Items<StoryVersion>(), x => x.IsCurrent && x.Content != null);
+    }
+
     private static StoryGenerationJob PendingJob(FakeUnitOfWork store) =>
         store.Items<StoryGenerationJob>().Single(item => item.Status == GenerationJobStatus.Pending);
 
@@ -1715,7 +1970,7 @@ public sealed class ContentGenerationServiceTests
             return Task.FromResult(new ListeningPromptSnapshotDto("Listening" + interactionType, SnapshotVersion, "Generate {{context}}"));
         }
 
-        public Task<GenerateListeningInteractionResponse> GenerateListeningInteractionAsync(GenerateListeningInteractionRequest request, CancellationToken cancellationToken = default)
+        public virtual Task<GenerateListeningInteractionResponse> GenerateListeningInteractionAsync(GenerateListeningInteractionRequest request, CancellationToken cancellationToken = default)
         {
             Calls.Add($"listening:{request.InteractionType}");
             ListeningRequests.Add(request);
@@ -1728,7 +1983,7 @@ public sealed class ContentGenerationServiceTests
         }
         /// <summary>Kết quả chấm an toàn theo lần gọi (từ 1); null thì dùng tham số của constructor.</summary>
         public Func<int, EvaluateContentSafetyResponse>? Safety { get; init; }
-        public Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default)
+        public virtual Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default)
         {
             Calls.Add("safety");
             if (Safety is not null)
@@ -1807,9 +2062,20 @@ public sealed class ContentGenerationServiceTests
             (IGenericRepository<T>)(_repositories.TryGetValue(typeof(T), out var value) ? value : _repositories[typeof(T)] = new FakeRepository<T>());
         public void Seed<T>(T item) where T : class => ((FakeRepository<T>)Repository<T>()).Items.Add(item);
         public IReadOnlyList<T> Items<T>() where T : class => ((FakeRepository<T>)Repository<T>()).Items;
+        /// <summary>Thay cả dòng bằng bản sao đã đổi, như khi DbContext khác vừa ghi (bản đang cầm không đổi theo).</summary>
+        public void ReplaceJob(int id, Action<StoryGenerationJob> change)
+        {
+            var items = ((FakeRepository<StoryGenerationJob>)Repository<StoryGenerationJob>()).Items;
+            var index = items.FindIndex(x => x.Id == id);
+            var copy = JsonSerializer.Deserialize<StoryGenerationJob>(JsonSerializer.Serialize(items[index]))!;
+            change(copy);
+            items[index] = copy;
+        }
         public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
         public Task BeginTransactionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task AcquireTransactionLockAsync(int resourceId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>Chạy khi một service vừa có khóa truyện: mô phỏng worker khác giữ job trước đó một nhịp.</summary>
+        public Action? OnLocked { get; set; }
+        public Task AcquireTransactionLockAsync(int resourceId, CancellationToken cancellationToken = default) { OnLocked?.Invoke(); return Task.CompletedTask; }
         public Task CommitTransactionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task RollbackTransactionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public void Dispose() { }

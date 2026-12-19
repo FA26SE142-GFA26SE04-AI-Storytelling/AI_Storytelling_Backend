@@ -46,9 +46,9 @@ public sealed class LearningItemGeneratorTests
     };
 
     [Theory]
-    [InlineData("6-8", 2, 12, 24)]
-    [InlineData("6-8", 4, 18, 36)]
-    [InlineData("Age_9_10", null, 18, 36)]
+    [InlineData("6-8", 2, 6, 24)]
+    [InlineData("6-8", 4, 8, 36)]
+    [InlineData("Age_9_10", null, 8, 36)]
     public async Task Requests_the_same_targets_as_the_main_flow(string age, int? level, int vocabulary, int quiz)
     {
         OnVocabulary(Terms);

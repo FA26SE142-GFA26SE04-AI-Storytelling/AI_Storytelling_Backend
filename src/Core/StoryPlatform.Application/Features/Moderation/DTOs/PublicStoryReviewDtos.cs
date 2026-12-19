@@ -5,6 +5,7 @@ namespace StoryPlatform.Application.Features.Moderation.DTOs;
 
 public class PublicReviewPackageDto
 {
+    public bool HasPublicComparison { get; set; }
     public bool ReadingMediaOnly { get; init; }
     public int ItemId { get; set; }
     public int StoryId { get; set; }
@@ -331,6 +332,7 @@ public class PublicReviewHistoryEntryDto
 
 public class PublicVersionComparisonDto
 {
+    public List<TextDiffEntryDto> FieldChanges { get; set; } = new();
     public string Against { get; set; } = string.Empty;
     public int BaseVersionId { get; set; }
     public int BaseVersionNo { get; set; }
@@ -354,6 +356,7 @@ public class TextDiffEntryDto
 
 public class PublicVersionMetricsDto
 {
+    public decimal? SafetyScore { get; set; }
     public int WordCount { get; set; }
     public int SentenceCount { get; set; }
     public double AverageSentenceLength { get; set; }
@@ -372,6 +375,8 @@ public class SceneChangeDto
 
 public class ArtifactChangeDto
 {
+    public string? Before { get; set; }
+    public string? After { get; set; }
     public string Kind { get; set; } = string.Empty;
     public string Change { get; set; } = string.Empty;
     public string Key { get; set; } = string.Empty;

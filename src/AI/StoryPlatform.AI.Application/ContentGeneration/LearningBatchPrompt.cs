@@ -21,7 +21,11 @@ internal static class LearningBatchPrompt
         an exact non-empty quotation copied from the story body. Infer only from evidence in that quotation and the story.
         Copy sourceQuote character for character: one continuous passage, at most 200 characters, no ellipsis, never
         join two separated passages, and keep the original wording, punctuation, letter case and diacritics.
-        Vocabulary: the term must occur in sourceQuote, definition must fit that context; example is also an exact story quotation.
+        Vocabulary: select only high-value, vivid, meaningful words/phrases suitable for the child's ageBand and readingLevel
+        (descriptive words, expressive actions/emotions, nature/culture concepts worth learning). Exclude overly basic everyday
+        words (common pronouns, particles, trivial verbs) and proper character names unless teachable. The term must occur in
+        sourceQuote; write definition as one warm, concrete, child-friendly sentence (aim for at most 20 words and 120 characters)
+        fitting that context; example is also an exact story quotation.
         Quiz: include explanation, a hint that guides without revealing the answer, and learningGoal:
         recall/sequence for quiz_facts, cause/inference for quiz_reasoning, vocabulary for quiz_vocabulary.
         Include every type in requiredQuestionTypes at least once; mixing learningGoal values does not satisfy question-type coverage.

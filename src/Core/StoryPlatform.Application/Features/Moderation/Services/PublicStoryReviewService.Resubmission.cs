@@ -106,7 +106,7 @@ public partial class PublicStoryReviewService
 
             case PublicReviewRequirements.ComparePublic:
                 var approved = await _unitOfWork.Repository<StoryVersion>().FindAsync(
-                    version => version.StoryId == context.Story.Id
+                    version => version.StoryId == context.Story.Id && !version.IsDeleted
                                && version.Moderation.ReviewStatus == VersionReviewStatus.Approved
                                && version.Id != context.Version.Id,
                     cancellationToken: cancellationToken);

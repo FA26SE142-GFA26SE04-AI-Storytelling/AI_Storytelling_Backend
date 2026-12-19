@@ -29,14 +29,22 @@ public sealed class MediaGenerationWorker : BackgroundService
         _clock = clock;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!_options.WorkerEnabled)
         {
             _logger.LogInformation("Phase 5 media worker is disabled until media providers are configured.");
-            return;
+            return Task.CompletedTask;
         }
 
+        // Chuẩn bị media (chia cảnh, lập kế hoạch tranh) mất hàng chục giây mỗi truyện nên cho vài truyện chạy cùng lúc.
+        // Việc tạo bù cho truyện cũ không có bước giữ chỗ, nên chỉ vòng đầu tiên làm.
+        return Task.WhenAll(Enumerable.Range(0, Math.Clamp(_options.CoordinatorConcurrency, 1, 4))
+            .Select(index => RunAsync(ownsBackfill: index == 0, stoppingToken)));
+    }
+
+    private async Task RunAsync(bool ownsBackfill, CancellationToken stoppingToken)
+    {
         var backoff = new IdleBackoff(_options.IdleDelaySeconds, _options.MaxIdleDelaySeconds);
         var backfills = new BackfillSchedule(
             TimeSpan.FromSeconds(Math.Max(0, _options.BackfillIntervalSeconds)), _clock.GetUtcNow());
@@ -55,7 +63,7 @@ public sealed class MediaGenerationWorker : BackgroundService
                     var processor = scope.ServiceProvider.GetRequiredService<IMediaGenerationJobProcessor>();
                     result = await processor.ProcessNextAsync(stoppingToken);
                     // Tạo bù chỉ chạy khi rảnh; hết việc thì đợi BackfillIntervalSeconds mới kiểm lại.
-                    var runBackfills = !result.JobFound && backfills.ShouldRun(_clock.GetUtcNow());
+                    var runBackfills = ownsBackfill && !result.JobFound && backfills.ShouldRun(_clock.GetUtcNow());
                     // Rảnh thì tạo bù audio câu hướng dẫn cho truyện cũ, mỗi vòng một câu.
                     if (runBackfills)
                         backfilled = await processor.BackfillListeningInstructionAudioAsync(stoppingToken);

@@ -70,7 +70,7 @@ public sealed class ListeningInteractionGenerator
         ListeningScope scope, ListeningInteractionType type, string requestIdPrefix, CancellationToken ct,
         ListeningJobState? durableState = null, Func<ListeningJobState, CancellationToken, Task>? checkpoint = null)
     {
-        var item = scope.Plan.Items.FirstOrDefault(x => x.Type == type) ?? throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        var item = scope.Plan.Find(type) ?? throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
         if ((type == ListeningInteractionType.RolePlay && item.Zones.Any(zone => !zone.Any(scope.Plan.DialogueBlockIds.Contains))) ||
             (type == ListeningInteractionType.WhoSaidIt && item.Zones.Any(zone => !scope.Blocks.Any(b => zone.Contains(b.BlockId) &&
                 scope.Blocks.Any(d => scope.Plan.DialogueBlockIds.Contains(d.BlockId) && d.EndOffset <= b.EndOffset)))))
@@ -246,9 +246,11 @@ public sealed class ListeningInteractionGenerator
         var content = scope.Version.Content!;
         var items = new List<ListeningSavedItem>();
         var issues = new List<ListeningIssue>();
-        foreach (var type in saved.Select(x => x.Type).Distinct().Where(t => scope.Plan.Items.All(p => p.Type != t)))
+        // Loại truyện đã lưu trước khi có luật đủ nhân vật vẫn được giữ và kiểm như thường, không bắt tạo lại cả gói.
+        var planItems = scope.Plan.ItemsWithSaved(saved.Select(x => x.Type).ToHashSet());
+        foreach (var type in saved.Select(x => x.Type).Distinct().Where(t => planItems.All(p => p.Type != t)))
             issues.Add(new("LISTENING_NOT_IN_PLAN", type));
-        foreach (var planItem in scope.Plan.Items)
+        foreach (var planItem in planItems)
         {
             // Thứ tự lưu = thứ tự AI trả = thứ tự vùng, nên sắp theo Id.
             var rows = saved.Where(x => x.Type == planItem.Type).OrderBy(x => x.Id).ToArray();

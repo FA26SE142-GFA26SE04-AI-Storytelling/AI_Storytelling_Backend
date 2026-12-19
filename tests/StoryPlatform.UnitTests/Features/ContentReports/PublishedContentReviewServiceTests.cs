@@ -122,6 +122,31 @@ public class PublishedContentReviewServiceTests
     }
 
     [Fact]
+    public async Task ListAsync_RoadmapTemplate_FiltersByExactTargetAge_LegacyFallsBackToAgeBand()
+    {
+        _h.AddRoadmap(1, AgeBand.Age_6_8, 5, DateTime.UtcNow, PublicStory).TargetAge = 7;
+        _h.AddRoadmap(2, AgeBand.Age_6_8, 5, DateTime.UtcNow, PublicStory).TargetAge = 6;
+        _h.AddRoadmap(3, AgeBand.Age_6_8, 5, DateTime.UtcNow, PublicStory).TargetAge = null;
+        _h.AddRoadmap(4, AgeBand.Age_9_10, 5, DateTime.UtcNow, PublicStory).TargetAge = null;
+
+        var age7 = await _sut.ListAsync(Moderator, new PublishedContentQueryDto
+        {
+            Source = PublishedContentSource.RoadmapTemplate,
+            TargetAge = 7
+        });
+        var age9 = await _sut.ListAsync(Moderator, new PublishedContentQueryDto
+        {
+            Source = PublishedContentSource.RoadmapTemplate,
+            TargetAge = 9
+        });
+
+        Assert.Equal(new[] { 1, 3 }, age7.Items.Select(item => item.Id).OrderBy(id => id));
+        Assert.Equal(4, Assert.Single(age9.Items).Id);
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.ListAsync(Moderator,
+            new PublishedContentQueryDto { Source = PublishedContentSource.RoadmapTemplate, TargetAge = 11 }));
+    }
+
+    [Fact]
     public async Task ListAsync_RejectsInvalidQueryAndInactiveActor()
     {
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.ListAsync(Moderator,

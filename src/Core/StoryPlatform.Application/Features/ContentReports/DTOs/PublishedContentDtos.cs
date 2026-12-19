@@ -14,6 +14,10 @@ public class PublishedContentQueryDto
     public PublishedContentSource Source { get; set; }
 
     public string? AgeBand { get; set; }
+
+    /// <summary>Tuổi cụ thể 6–10, chỉ áp dụng cho RoadmapTemplate. Bộ mẫu cũ chưa có tuổi đích thì xét theo nhóm tuổi chứa tuổi này.</summary>
+    public int? TargetAge { get; set; }
+
     public int? ContentCategoryId { get; set; }
     public DateTime? PublishedFrom { get; set; }
     public DateTime? PublishedTo { get; set; }

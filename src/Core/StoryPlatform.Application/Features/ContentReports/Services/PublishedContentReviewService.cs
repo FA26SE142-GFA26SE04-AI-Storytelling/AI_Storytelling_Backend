@@ -55,6 +55,11 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         }
 
         var ageBand = ParseAgeBand(query.AgeBand);
+        if (query.TargetAge is < 6 or > 10)
+        {
+            throw new BadRequestException("Tuổi phải từ 6 đến 10.");
+        }
+
         if (query.PublishedFrom.HasValue && query.PublishedTo.HasValue
             && query.PublishedFrom > query.PublishedTo)
         {
@@ -250,6 +255,9 @@ public class PublishedContentReviewService : IPublishedContentReviewService
     {
         var filterByAge = ageBand.HasValue;
         var ageValue = ageBand ?? AgeBand.Age_6_8;
+        var filterByTarget = query.TargetAge.HasValue;
+        var targetAge = query.TargetAge ?? 0;
+        var targetBand = targetAge <= 8 ? AgeBand.Age_6_8 : AgeBand.Age_9_10;
         var filterByCategory = query.ContentCategoryId.HasValue;
         var categoryId = query.ContentCategoryId ?? 0;
         var filterFrom = query.PublishedFrom.HasValue;
@@ -264,6 +272,8 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         Expression<Func<ReadingRoadmap, bool>> filter = roadmap =>
             !roadmap.IsDeleted && roadmap.Status == RoadmapTemplateStatus.Published && roadmap.ArchivedAt == null
             && (!filterByAge || roadmap.AgeBand == ageValue)
+            && (!filterByTarget || roadmap.TargetAge == targetAge
+                || (roadmap.TargetAge == null && roadmap.AgeBand == targetBand))
             && (!filterByCategory || categoryRoadmapIds.Contains(roadmap.Id))
             && (!filterFrom || roadmap.PublishedAt >= from)
             && (!filterTo || roadmap.PublishedAt <= to);

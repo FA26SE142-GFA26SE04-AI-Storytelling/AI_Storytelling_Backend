@@ -1,5 +1,10 @@
+using Moq;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Application.Features.ReadingSessions;
+using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -219,5 +224,156 @@ public class ChildNotebookServiceTests
         Assert.Equal(new[] { BadgeCatalog.WordCollector50 }, fiftieth.NewBadges);
         Assert.Empty(fiftyFirst.NewBadges);
         Assert.Single(_h.Badges, b => b.BadgeCode == BadgeCatalog.WordCollector50);
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudioAsync_ReturnsExistingReadyAsset_WithoutCallingTts()
+    {
+        var tts = new Mock<ITtsProvider>(MockBehavior.Strict);
+        var storage = new Mock<IMediaStorage>(MockBehavior.Strict);
+        var signer = new Mock<IChildMediaUrlSigner>();
+        signer.Setup(s => s.SignAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Func<string?, string?>)(path => path is null ? null : $"https://signed.test/{path}"));
+        var sut = new ChildNotebookService(_h.UnitOfWork.Object, new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System),
+            signer.Object, tts.Object, storage.Object);
+
+        var session = _h.AddSession();
+        var word = _h.AddVocabulary(1, "cà rốt", "củ màu cam");
+        _h.AddVocabularyAudio(word, "10/versions/50/v1/vocab-1.mp3");
+
+        var result = await sut.EnsureVocabularyAudioAsync(ReadingHarness.Child, session.Id, word.Id);
+
+        Assert.Equal("https://signed.test/10/versions/50/v1/vocab-1.mp3", result.AudioUrl);
+        tts.VerifyNoOtherCalls();
+        storage.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudioAsync_ReusesSameTermSameLanguage_AndIgnoresDifferentLanguage()
+    {
+        var tts = new Mock<ITtsProvider>(MockBehavior.Strict);
+        var storage = new Mock<IMediaStorage>(MockBehavior.Strict);
+        var sut = new ChildNotebookService(_h.UnitOfWork.Object, new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System),
+            null, tts.Object, storage.Object);
+
+        var session = _h.AddSession();
+        var story = _h.Stories.Single(s => s.Id == ReadingHarness.Story);
+        story.Language = "vi";
+        var word = _h.AddVocabulary(1, "Bầu trời", "khoảng không trên cao");
+
+        var enStory = _h.AddLibraryStory(20, "EN story");
+        enStory.Language = "en";
+        _h.Versions.Add(new StoryVersion { Id = 200, StoryId = 20, VersionNo = 1, Title = "EN", IsCurrent = true });
+        var enWord = new StoryVocabulary { Id = 201, StoryVersionId = 200, Term = "bầu trời", Definition = "sky" };
+        _h.Vocabulary.Add(enWord);
+        _h.AddVocabularyAudio(enWord, "vocab-cache/en/other.mp3");
+
+        var viStory = _h.AddLibraryStory(21, "VI story");
+        viStory.Language = "vi";
+        _h.Versions.Add(new StoryVersion { Id = 210, StoryId = 21, VersionNo = 1, Title = "VI", IsCurrent = true });
+        var viWord = new StoryVocabulary { Id = 211, StoryVersionId = 210, Term = "bầu trời", Definition = "trên cao" };
+        _h.Vocabulary.Add(viWord);
+        _h.AddVocabularyAudio(viWord, "vocab-cache/vi/shared.mp3");
+
+        var result = await sut.EnsureVocabularyAudioAsync(ReadingHarness.Child, session.Id, word.Id);
+
+        Assert.Equal("vocab-cache/vi/shared.mp3", result.AudioUrl);
+        var saved = Assert.Single(_h.Assets, a => a.StoryVocabularyId == word.Id && a.Type == MediaType.VocabularyAudio);
+        Assert.Equal("vocab-cache/vi/shared.mp3", saved.Url);
+        Assert.Equal(MediaStatus.Ready, saved.Status);
+        tts.VerifyNoOtherCalls();
+        storage.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudioAsync_CacheMiss_GeneratesUploadsAndUpdatesFailedAssetInPlace()
+    {
+        var tts = new Mock<ITtsProvider>();
+        tts.Setup(t => t.GenerateAsync("dũng cảm", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GeneratedMedia([1, 2, 3], "audio/mpeg", new Dictionary<string, string> { ["provider"] = "GeminiTTS", ["model"] = "tts-test" }));
+        var storage = new Mock<IMediaStorage>();
+        storage.Setup(s => s.UploadAsync(It.Is<string>(p => p.StartsWith("vocab-cache/vi/") && p.EndsWith(".mp3")),
+                It.IsAny<Stream>(), "audio/mpeg", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string path, Stream _, string _, CancellationToken _) => path);
+        var sut = new ChildNotebookService(_h.UnitOfWork.Object, new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System),
+            null, tts.Object, storage.Object);
+
+        var session = _h.AddSession();
+        _h.Stories.Single(s => s.Id == ReadingHarness.Story).Language = "vi";
+        var word = _h.AddVocabulary(1, "  dũng cảm  ", "không sợ");
+        var failed = _h.AddVocabularyAudio(word, "", MediaStatus.Failed);
+
+        var result = await sut.EnsureVocabularyAudioAsync(ReadingHarness.Child, session.Id, word.Id);
+
+        Assert.NotNull(result.AudioUrl);
+        Assert.StartsWith("vocab-cache/vi/", result.AudioUrl);
+        var asset = Assert.Single(_h.Assets, a => a.StoryVocabularyId == word.Id && a.Type == MediaType.VocabularyAudio);
+        Assert.Same(failed, asset);
+        Assert.Equal(MediaStatus.Ready, asset.Status);
+        Assert.Equal(ValidationStatus.Passed, asset.ValidationStatus);
+        Assert.Equal(result.AudioUrl, asset.Url);
+        Assert.Equal("GeminiTTS", asset.Provider);
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudioAsync_StorageFailure_ReturnsDataUriWithoutPersistingDataUri()
+    {
+        var tts = new Mock<ITtsProvider>();
+        tts.Setup(t => t.GenerateAsync("róc rách", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GeneratedMedia([7, 8, 9], "audio/wav"));
+        var storage = new Mock<IMediaStorage>();
+        storage.Setup(s => s.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("UPLOAD_FAILED"));
+        var sut = new ChildNotebookService(_h.UnitOfWork.Object, new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System),
+            null, tts.Object, storage.Object);
+
+        var session = _h.AddSession();
+        var word = _h.AddVocabulary(1, "róc rách", "tiếng nước chảy");
+
+        var result = await sut.EnsureVocabularyAudioAsync(ReadingHarness.Child, session.Id, word.Id);
+
+        Assert.Equal($"data:audio/wav;base64,{Convert.ToBase64String([7, 8, 9])}", result.AudioUrl);
+        Assert.DoesNotContain(_h.Assets, a => a.StoryVocabularyId == word.Id);
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudioAsync_TtsFailure_ReturnsNullAudioUrlGracefully()
+    {
+        var tts = new Mock<ITtsProvider>();
+        tts.Setup(t => t.GenerateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("TTS_DOWN"));
+        var sut = new ChildNotebookService(_h.UnitOfWork.Object, new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System),
+            null, tts.Object, null);
+
+        var session = _h.AddSession();
+        var word = _h.AddVocabulary(1, "lấp lánh", "sáng nhẹ");
+
+        var result = await sut.EnsureVocabularyAudioAsync(ReadingHarness.Child, session.Id, word.Id);
+
+        Assert.Equal(word.Id, result.VocabularyId);
+        Assert.Null(result.AudioUrl);
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudioAsync_RejectedByQualityGate_IsNeitherStoredNorPlayed()
+    {
+        var tts = new Mock<ITtsProvider>();
+        tts.Setup(t => t.GenerateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GeneratedMedia([1, 2, 3], "audio/mpeg"));
+        var storage = new Mock<IMediaStorage>(MockBehavior.Strict);
+        var quality = new Mock<IAudioQualityGate>();
+        quality.Setup(q => q.Validate(It.IsAny<GeneratedMedia>(),
+                It.IsAny<IReadOnlyList<StoryPlatform.Application.Features.MediaGeneration.Services.TimingMark>>()))
+            .Returns(AudioQualityGateResult.Fail("AUDIO_MAGIC_BYTES_INVALID"));
+        var sut = new ChildNotebookService(_h.UnitOfWork.Object, new ChildRewardService(_h.UnitOfWork.Object, TimeProvider.System),
+            null, tts.Object, storage.Object, quality.Object);
+        var session = _h.AddSession();
+        var word = _h.AddVocabulary(1, "lung linh", "sáng đẹp");
+
+        var result = await sut.EnsureVocabularyAudioAsync(ReadingHarness.Child, session.Id, word.Id);
+
+        Assert.Null(result.AudioUrl);
+        Assert.DoesNotContain(_h.Assets, a => a.StoryVocabularyId == word.Id);
+        storage.VerifyNoOtherCalls();
     }
 }

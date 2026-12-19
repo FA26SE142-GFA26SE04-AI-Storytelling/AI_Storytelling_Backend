@@ -417,6 +417,9 @@
   "ChildReadingController.Complete#POST sessions/{sessionId:int}/complete": [
     "child"
   ],
+  "ChildReadingController.EnsureVocabularyAudio#POST sessions/{sessionId:int}/vocabulary/{vocabularyId:int}/audio": [
+    "child"
+  ],
   "ChildReadingController.GetContent#GET sessions/{sessionId:int}/content": [
     "child"
   ],

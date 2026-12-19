@@ -1,6 +1,12 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -10,15 +16,30 @@ namespace StoryPlatform.Application.Features.ReadingSessions.Services;
 
 public class ChildNotebookService : IChildNotebookService
 {
+    private static readonly TimeSpan OnDemandTtsTimeout = TimeSpan.FromSeconds(15);
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> VocabTtsLocks = new(StringComparer.Ordinal);
+
     private readonly IUnitOfWork _unitOfWork;
     private readonly IChildRewardService _rewards;
     private readonly IChildMediaUrlSigner? _mediaUrls;
+    private readonly ITtsProvider? _ttsProvider;
+    private readonly IMediaStorage? _mediaStorage;
+    private readonly IAudioQualityGate? _audioQualityGate;
 
-    public ChildNotebookService(IUnitOfWork unitOfWork, IChildRewardService rewards, IChildMediaUrlSigner? mediaUrls = null)
+    public ChildNotebookService(
+        IUnitOfWork unitOfWork,
+        IChildRewardService rewards,
+        IChildMediaUrlSigner? mediaUrls = null,
+        ITtsProvider? ttsProvider = null,
+        IMediaStorage? mediaStorage = null,
+        IAudioQualityGate? audioQualityGate = null)
     {
         _unitOfWork = unitOfWork;
         _rewards = rewards;
         _mediaUrls = mediaUrls;
+        _ttsProvider = ttsProvider;
+        _mediaStorage = mediaStorage;
+        _audioQualityGate = audioQualityGate;
     }
 
     public async Task<VocabularyDefinitionDto> GetDefinitionAsync(
@@ -42,6 +63,253 @@ public class ChildNotebookService : IChildNotebookService
                 : (await PackageWordAccessAsync(word, childProfileId, ct)).AudioUrl
         };
     }
+
+    public async Task<VocabularyAudioDto> EnsureVocabularyAudioAsync(
+        int childProfileId, int sessionId, int vocabularyId, CancellationToken ct = default)
+    {
+        var (session, word) = await RequireWordAsync(childProfileId, sessionId, vocabularyId, ct);
+
+        if (word.ParentStoryPackageId is not null)
+        {
+            var access = await PackageWordAccessAsync(word, childProfileId, ct);
+            if (!string.IsNullOrWhiteSpace(access.AudioUrl))
+                return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = access.AudioUrl };
+        }
+        else
+        {
+            var existingUrl = await FindSignedVocabularyAudioUrlAsync(word.Id, ct);
+            if (existingUrl is not null)
+                return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = existingUrl };
+        }
+
+        var story = await _unitOfWork.Repository<Story>().GetByIdAsync(session.StoryId, ct);
+        var language = string.IsNullOrWhiteSpace(story?.Language) ? "vi" : story!.Language.Trim().ToLowerInvariant();
+        var normalizedTerm = (word.Term ?? string.Empty).Trim().Normalize(NormalizationForm.FormC);
+        var lowerTerm = normalizedTerm.ToLowerInvariant();
+        if (string.IsNullOrEmpty(lowerTerm))
+            return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = null };
+
+        if (word.ParentStoryPackageId is null)
+        {
+            var reused = await TryReuseCachedVocabularyAudioAsync(word, language, normalizedTerm, lowerTerm, ct);
+            if (reused is not null)
+                return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = reused };
+        }
+
+        if (_ttsProvider is null)
+            return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = null };
+
+        var gate = VocabTtsLocks.GetOrAdd($"{language}:{lowerTerm}", _ => new SemaphoreSlim(1, 1));
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(OnDemandTtsTimeout);
+
+        var entered = false;
+        try
+        {
+            await gate.WaitAsync(timeoutCts.Token);
+            entered = true;
+
+            if (word.ParentStoryPackageId is null)
+            {
+                var afterWaitUrl = await FindSignedVocabularyAudioUrlAsync(word.Id, ct);
+                if (afterWaitUrl is not null)
+                    return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = afterWaitUrl };
+
+                var afterWaitReused = await TryReuseCachedVocabularyAudioAsync(word, language, normalizedTerm, lowerTerm, ct);
+                if (afterWaitReused is not null)
+                    return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = afterWaitReused };
+            }
+            else if (await FindStoredVocabularyAudioUrlAsync(language, lowerTerm, timeoutCts.Token) is { } stored)
+            {
+                // Gói đã giao không thêm media mới; giọng lấy từ kho chung theo từ để mỗi phiên đọc không gọi lại TTS.
+                return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = stored };
+            }
+
+            var generated = await _ttsProvider.GenerateAsync(normalizedTerm, timeoutCts.Token);
+            if (generated.Content.Length == 0 ||
+                _audioQualityGate?.Validate(generated, SsmlTokenizer.Tokenize(normalizedTerm)).IsPass == false)
+                return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = null };
+
+            var mimeType = string.IsNullOrWhiteSpace(generated.MimeType) ? "audio/mpeg" : generated.MimeType.Trim();
+            var dataUri = $"data:{mimeType};base64,{Convert.ToBase64String(generated.Content)}";
+
+            if (_mediaStorage is not null)
+            {
+                var storagePath = VocabularyCachePath(language, lowerTerm, AudioExtensionFor(mimeType));
+                try
+                {
+                    await using var stream = new MemoryStream(generated.Content, writable: false);
+                    var storedPath = await _mediaStorage.UploadAsync(storagePath, stream, mimeType, timeoutCts.Token);
+                    if (!string.IsNullOrWhiteSpace(storedPath) && storedPath.Length <= 500 && !storedPath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (word.ParentStoryPackageId is null) await UpsertVocabularyAudioAssetAsync(
+                            word,
+                            storedPath,
+                            mimeType,
+                            generated.GetMetadata("provider") ?? "OnDemandTts",
+                            generated.GetMetadata("model") ?? "unknown",
+                            ct);
+                        var signed = await _mediaUrls.SignValuesAsync(new Dictionary<int, string> { [word.Id] = storedPath }, ct);
+                        return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = signed.GetValueOrDefault(word.Id) ?? storedPath };
+                    }
+                }
+                catch (Exception ex) when (ex is not NotFoundException and not ForbiddenException and not AppException
+                                           && !(ex is OperationCanceledException && ct.IsCancellationRequested))
+                {
+                    return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = dataUri };
+                }
+            }
+
+            return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = dataUri };
+        }
+        catch (Exception ex) when (ex is not NotFoundException and not ForbiddenException and not AppException
+                                   && !(ex is OperationCanceledException && ct.IsCancellationRequested))
+        {
+            return new VocabularyAudioDto { VocabularyId = word.Id, AudioUrl = null };
+        }
+        finally
+        {
+            if (entered) gate.Release();
+        }
+    }
+
+    private static string VocabularyCachePath(string language, string lowerTerm, string extension)
+    {
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{language}:{lowerTerm}")))[..24].ToLowerInvariant();
+        return $"vocab-cache/{language}/{hash}{extension}";
+    }
+
+    /// <summary>Giọng đã lưu trong kho chung cho từ này; chưa có, hoặc không ký được link, thì null.</summary>
+    private async Task<string?> FindStoredVocabularyAudioUrlAsync(string language, string lowerTerm, CancellationToken ct)
+    {
+        if (_mediaStorage is null) return null;
+        foreach (var extension in new[] { ".wav", ".mp3" })
+        {
+            var path = VocabularyCachePath(language, lowerTerm, extension);
+            try
+            {
+                // Đọc thử vì một số kho vẫn ký link cho file không tồn tại.
+                if ((await _mediaStorage.ReadAsync(path, ct)).Content.Length == 0) continue;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                continue;
+            }
+            var signed = await _mediaUrls.SignValuesAsync(new Dictionary<int, string> { [0] = path }, ct);
+            if (signed.GetValueOrDefault(0) is { Length: > 0 } url) return url;
+        }
+        return null;
+    }
+
+    private async Task<string?> FindSignedVocabularyAudioUrlAsync(int wordId, CancellationToken ct)
+    {
+        var raw = await VocabularyAudioLookup.FindUrlsAsync(_unitOfWork, new[] { wordId }, ct);
+        if (!raw.TryGetValue(wordId, out var url) || string.IsNullOrWhiteSpace(url))
+            return null;
+        var signed = await _mediaUrls.SignValuesAsync(raw, ct);
+        return signed.GetValueOrDefault(wordId) ?? url;
+    }
+
+    private async Task<string?> TryReuseCachedVocabularyAudioAsync(
+        StoryVocabulary word, string language, string normalizedTerm, string lowerTerm, CancellationToken ct)
+    {
+        var candidates = (await _unitOfWork.Repository<StoryVocabulary>().FindAsync(
+            v => !v.IsDeleted && v.ParentStoryPackageId == null && v.Id != word.Id && v.Term != null && v.Term.ToLower() == lowerTerm,
+            cancellationToken: ct))
+            .Where(v => v.Term.Trim().Normalize(NormalizationForm.FormC).Equals(normalizedTerm, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (candidates.Count == 0) return null;
+
+        var candidateIds = candidates.Select(v => v.Id).ToList();
+        var cachedUrls = await VocabularyAudioLookup.FindUrlsAsync(_unitOfWork, candidateIds, ct);
+        if (cachedUrls.Count == 0) return null;
+
+        var matchedWords = candidates.Where(v => cachedUrls.ContainsKey(v.Id)).ToList();
+        var versionIds = matchedWords.Select(v => v.StoryVersionId).Distinct().ToList();
+        var versions = (await _unitOfWork.Repository<StoryVersion>().FindAsync(
+            v => versionIds.Contains(v.Id), cancellationToken: ct)).ToDictionary(v => v.Id);
+        var storyIds = versions.Values.Select(v => v.StoryId).Distinct().ToList();
+        var stories = (await _unitOfWork.Repository<Story>().FindAsync(
+            s => storyIds.Contains(s.Id), cancellationToken: ct)).ToDictionary(s => s.Id);
+
+        foreach (var candidate in matchedWords)
+        {
+            if (!versions.TryGetValue(candidate.StoryVersionId, out var version)) continue;
+            if (!stories.TryGetValue(version.StoryId, out var candidateStory)) continue;
+            var candidateLang = string.IsNullOrWhiteSpace(candidateStory.Language) ? "vi" : candidateStory.Language.Trim().ToLowerInvariant();
+            if (!string.Equals(candidateLang, language, StringComparison.OrdinalIgnoreCase)) continue;
+
+            var cachedUrl = cachedUrls[candidate.Id];
+            if (string.IsNullOrWhiteSpace(cachedUrl) || cachedUrl.Length > 500 || cachedUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var existingAsset = await _unitOfWork.Repository<MediaAsset>().FirstOrDefaultAsync(
+                x => x.ParentStoryPackageId == null && x.StoryVocabularyId == candidate.Id && x.Type == MediaType.VocabularyAudio && x.IsCurrent && !x.IsDeleted && x.Status == MediaStatus.Ready,
+                cancellationToken: ct);
+            await UpsertVocabularyAudioAssetAsync(
+                word,
+                cachedUrl,
+                existingAsset?.MimeType ?? "audio/mpeg",
+                existingAsset?.Provider ?? "CacheReuse",
+                existingAsset?.Model ?? "reused",
+                ct);
+            var signed = await _mediaUrls.SignValuesAsync(new Dictionary<int, string> { [word.Id] = cachedUrl }, ct);
+            return signed.GetValueOrDefault(word.Id) ?? cachedUrl;
+        }
+
+        return null;
+    }
+
+    private async Task UpsertVocabularyAudioAssetAsync(
+        StoryVocabulary word, string storedPath, string mimeType, string provider, string model, CancellationToken ct)
+    {
+        var repository = _unitOfWork.Repository<MediaAsset>();
+        var existing = await repository.FirstOrDefaultAsync(
+            x => x.ParentStoryPackageId == null && x.StoryVocabularyId == word.Id && x.Type == MediaType.VocabularyAudio && x.IsCurrent && !x.IsDeleted,
+            cancellationToken: ct);
+        var now = DateTime.UtcNow;
+        if (existing is not null)
+        {
+            existing.Url = storedPath;
+            existing.MimeType = mimeType;
+            existing.Provider = provider;
+            existing.Model = model;
+            existing.Status = MediaStatus.Ready;
+            existing.ValidationStatus = ValidationStatus.Passed;
+            existing.CompletedAt = now;
+            existing.LastValidationReason = null;
+            existing.UpdatedAt = now;
+            repository.Update(existing);
+        }
+        else
+        {
+            await repository.AddAsync(new MediaAsset
+            {
+                StoryVersionId = word.StoryVersionId,
+                ParentStoryPackageId = null,
+                StoryVocabularyId = word.Id,
+                Type = MediaType.VocabularyAudio,
+                IsCurrent = true,
+                Status = MediaStatus.Ready,
+                ValidationStatus = ValidationStatus.Passed,
+                Url = storedPath,
+                MimeType = mimeType,
+                Provider = provider,
+                Model = model,
+                CompletedAt = now
+            }, ct);
+        }
+
+        await _unitOfWork.SaveChangesAsync(ct);
+    }
+
+    private static string AudioExtensionFor(string mimeType) => mimeType.ToLowerInvariant() switch
+    {
+        "audio/wav" or "audio/x-wav" or "audio/wave" => ".wav",
+        "audio/ogg" => ".ogg",
+        "audio/webm" => ".webm",
+        _ => ".mp3"
+    };
 
     public async Task<NotebookEntryDto> CollectAsync(
         int childProfileId, int sessionId, int vocabularyId, CancellationToken ct = default)

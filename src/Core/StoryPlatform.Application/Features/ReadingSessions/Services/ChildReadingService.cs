@@ -601,7 +601,8 @@ public class ChildReadingService : IChildReadingService
             Vocabulary = vocabulary.OrderBy(word => word.Id)
                 .Select(word => new ReadingVocabularyDto
                 {
-                    Id = word.Id, Term = word.Term, AudioUrl = vocabularyAudio.GetValueOrDefault(word.Id)
+                    Id = word.Id, Term = word.Term, AudioUrl = vocabularyAudio.GetValueOrDefault(word.Id),
+                    SourceQuote = word.SourceQuote
                 }).ToList()
         };
         // Media lưu bằng đường dẫn trong kho; ký link như gói media xem trước của phụ huynh để bé mở được tranh và giọng đọc.

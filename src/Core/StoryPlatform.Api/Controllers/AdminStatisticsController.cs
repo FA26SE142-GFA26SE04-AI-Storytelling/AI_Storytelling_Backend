@@ -85,6 +85,19 @@ public class AdminStatisticsController(IAdminStatisticsService adminStatistics) 
     }
 
     /// <summary>
+    /// Lấy thống kê lỗi AI người dùng hay gặp theo kỳ, lọc theo phạm vi truyện, bước và nguồn lỗi.
+    /// Chỉ tính lỗi còn được lưu; lỗi đã bị ghi đè khi thử lại không có ở đây.
+    /// </summary>
+    [HttpGet("ai-errors")]
+    [HasPermission(Permissions.Admin.BusinessReportView)]
+    public async Task<ActionResult<ApiResponse<AiErrorStatsTabDto>>> AiErrors(
+        [FromQuery] AiErrorStatsQuery query, CancellationToken ct)
+    {
+        var result = await adminStatistics.GetAiErrorsAsync(query, ct);
+        return HandleResult(result, "Lấy thống kê lỗi AI thành công.");
+    }
+
+    /// <summary>
     /// Lấy thống kê nhà sáng tạo theo kỳ, lọc theo cấp và trạng thái tài khoản.
     /// Hỗ trợ tìm kiếm, sắp xếp và phân trang bảng nhà sáng tạo.
     /// </summary>

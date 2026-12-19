@@ -1242,6 +1242,18 @@ Table learning_profile_topics {
   }
 }
 
+Table learning_profile_skills {
+  CreatedAt timestamptz [not null]
+  Id int [pk, not null, increment]
+  IsDeleted boolean [not null]
+  LearningProfileId int [not null]
+  SkillCode varchar(50) [not null, note: 'Mã kỹ năng trong RoadmapSkillCatalog, đúng tuổi của bé; tối đa 3 mỗi hồ sơ']
+  UpdatedAt timestamptz
+  Indexes {
+    (LearningProfileId, SkillCode)
+  }
+}
+
 Table learning_profiles {
   ChildProfileId int [not null]
   ComprehensionGoal varchar(500)
@@ -2736,6 +2748,7 @@ Ref: learning_artifact_generation_batches.RootJobId > story_generation_jobs.Id
 Ref: learning_artifact_generation_batches.StoryId > stories.Id
 Ref: learning_artifact_generation_batches.StoryVersionId > story_versions.Id
 Ref: learning_profile_topics.LearningProfileId > learning_profiles.Id
+Ref: learning_profile_skills.LearningProfileId > learning_profiles.Id
 Ref: learning_profiles.ChildProfileId > child_profiles.Id
 Ref: listening_interaction_attempts.ChildProfileId > child_profiles.Id
 Ref: listening_interaction_attempts.ListeningInteractionId > listening_interactions.Id

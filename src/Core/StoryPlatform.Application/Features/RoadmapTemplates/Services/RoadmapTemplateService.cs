@@ -11,6 +11,7 @@ using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
@@ -26,6 +27,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
     private readonly INotificationRealtimePublisher? _notificationPublisher;
     private readonly ILogger<RoadmapTemplateService>? _logger;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly IStoryCoverResolver? _covers;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public RoadmapTemplateService(
@@ -37,12 +39,14 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         INotificationService? notificationService = null,
         INotificationRealtimePublisher? notificationPublisher = null,
         ILogger<RoadmapTemplateService>? logger = null,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        IStoryCoverResolver? covers = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
         _queueService = queueService;
+        _covers = covers;
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
         _notificationPublisher = notificationPublisher;
@@ -226,7 +230,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             SubmittedAt = roadmap.SubmittedAt,
             PublishedAt = roadmap.PublishedAt,
             ClonedFromId = roadmap.ClonedFromId,
-            Stories = await RoadmapStoryLoader.LoadAsync(_unitOfWork, items, roadmap.TargetAge, cancellationToken),
+            Stories = await RoadmapStoryLoader.LoadAsync(_unitOfWork, items, roadmap.TargetAge, cancellationToken, _covers),
             Checks = checks.Select(RoadmapCheckMapping.ToDto).ToList(),
             CanSubmit = roadmap.Status == RoadmapTemplateStatus.Draft && RoadmapCheckMapping.AllBlockingPassed(checks),
             LastReview = await LoadLastReviewAsync(roadmap, actor, cancellationToken),
@@ -426,17 +430,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
             throw new BadRequestException("Tuổi phải từ 6 đến 10.");
         }
 
-        var skills = RoadmapSkillCatalog.ForAge(age);
-        return new RoadmapSkillCatalogDto
-        {
-            Age = age,
-            Domains = RoadmapSkillCatalog.DomainsForAge(age).Select(domain =>
-            {
-                var dto = RoadmapSkillDtos.Domain(domain);
-                dto.Skills = skills.Where(skill => skill.Domain == domain).Select(RoadmapSkillDtos.From).ToList();
-                return dto;
-            }).ToList()
-        };
+        return RoadmapSkillDtos.Catalog(age);
     }
 
     /// <summary>Soạn bộ truyện mẫu: Moderator; Administrator chỉ khi không còn Moderator hoạt động (Luồng 5).</summary>

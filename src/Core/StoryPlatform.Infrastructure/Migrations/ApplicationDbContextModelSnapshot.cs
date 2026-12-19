@@ -2900,6 +2900,38 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.ToTable("learning_profiles", (string)null);
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.LearningProfileSkill", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("LearningProfileId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SkillCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LearningProfileId", "SkillCode");
+
+                    b.ToTable("learning_profile_skills", (string)null);
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.LearningProfileTopic", b =>
                 {
                     b.Property<int>("Id")
@@ -8511,6 +8543,17 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("ChildProfile");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.LearningProfileSkill", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.LearningProfile", "LearningProfile")
+                        .WithMany()
+                        .HasForeignKey("LearningProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("LearningProfile");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.LearningProfileTopic", b =>

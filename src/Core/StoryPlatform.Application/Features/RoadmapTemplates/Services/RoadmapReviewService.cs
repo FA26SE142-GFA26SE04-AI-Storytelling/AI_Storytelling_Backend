@@ -7,6 +7,7 @@ using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -23,6 +24,7 @@ public partial class RoadmapReviewService : IRoadmapReviewService
     private readonly INotificationService _notificationService;
     private readonly IAccessPolicy _accessPolicy;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly IStoryCoverResolver? _covers;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public RoadmapReviewService(
@@ -31,8 +33,10 @@ public partial class RoadmapReviewService : IRoadmapReviewService
         IAuditLogWriter auditLogWriter,
         INotificationService notificationService,
         IAccessPolicy? accessPolicy = null,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        IStoryCoverResolver? covers = null)
     {
+        _covers = covers;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
@@ -86,7 +90,7 @@ public partial class RoadmapReviewService : IRoadmapReviewService
                 ClonedFromId = roadmap.ClonedFromId
             },
             Stories = await RoadmapStoryLoader.LoadAsync(
-                _unitOfWork, context.Items, roadmap.TargetAge, cancellationToken),
+                _unitOfWork, context.Items, roadmap.TargetAge, cancellationToken, _covers),
             Checks = checks.Select(RoadmapCheckMapping.ToDto).ToList(),
             Checklist = checklist,
             Blockers = blockers,

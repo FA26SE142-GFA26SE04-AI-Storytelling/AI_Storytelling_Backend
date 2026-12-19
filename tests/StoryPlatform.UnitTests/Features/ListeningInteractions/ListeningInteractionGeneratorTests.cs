@@ -196,4 +196,21 @@ public sealed class ListeningInteractionGeneratorTests
         Assert.Equal(scope.Plan.Items.Sum(x => x.Count), inspection.Items.Count);
         Assert.Single(db.Set<ListeningInteraction>().IgnoreQueryFilters().Where(x => x.Type == ListeningInteractionType.Checkpoint && x.IsDeleted));
     }
+
+    [Fact]
+    public async Task Saved_type_the_plan_no_longer_requires_does_not_block_the_package()
+    {
+        var (uow, generator) = Setup();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        var scope = await ScopeAsync(uow, generator);
+        var whoSaidIt = scope.Plan.Items.Single(x => x.Type == ListeningInteractionType.WhoSaidIt);
+        var plan = scope.Plan with { Items = scope.Plan.Items.Where(x => x != whoSaidIt).ToArray() };
+
+        var kept = await generator.InspectAsync(scope with { Plan = plan with { Optional = [whoSaidIt] } }, default);
+        Assert.True(kept.Valid, string.Join(", ", kept.Issues.Select(i => $"{i.Type}:{i.Code}")));
+        Assert.Contains(kept.Items, x => x.Interaction.Type == ListeningInteractionType.WhoSaidIt);
+
+        var foreign = await generator.InspectAsync(scope with { Plan = plan }, default);
+        Assert.Contains(foreign.Issues, i => i.Code == "LISTENING_NOT_IN_PLAN" && i.Type == ListeningInteractionType.WhoSaidIt);
+    }
 }

@@ -158,7 +158,7 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
         ListeningScope scope, CancellationToken ct)
     {
         var saved = await generator.LoadSavedAsync(version.Id, ct, targetAge: scope.TargetAge);
-        var types = scope.Plan.Items.Select(x => new ManualListeningTypeDto(x.Type.ToString(),
+        var types = scope.Plan.ItemsWithSaved(saved.Select(x => x.Type).ToHashSet()).Select(x => new ManualListeningTypeDto(x.Type.ToString(),
             saved.Any(row => row.Type == x.Type))).ToArray();
         var complete = types.Length == ListeningInteractionPlanner.SetSize(scope.TargetAge) && types.All(x => x.Done) && (await generator.InspectAsync(scope, ct)).Valid;
         return new(story.Id, version.Id, scope.TargetAge, types, complete, scope.Plan.ShortfallReason);

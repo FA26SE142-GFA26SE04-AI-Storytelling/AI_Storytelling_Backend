@@ -15,7 +15,7 @@ public sealed partial class ChildStorytellingService
     /// khác trong phòng nên không trả chữ nghe được về trình duyệt và không lưu chữ nào: nhật ký chỉ có kết quả nghe tên.
     /// </summary>
     public async Task<StorytellingWakeCheckDto> CheckWakeWordAsync(
-        int childProfileId, int sessionId, byte[] audio, CancellationToken ct = default)
+        int childProfileId, int sessionId, byte[] audio, bool afterReplay = false, CancellationToken ct = default)
     {
         EnsureEnabled();
         if (audio.Length > ReadAloudPolicy.MaxAudioBytes)
@@ -46,8 +46,11 @@ public sealed partial class ChildStorytellingService
         await RequireHandsFreeAsync(childProfileId, session, ct);
 
         var match = StorytellingWakeWord.Match(heard);
+        var unnamedRequest = afterReplay && !match.Addressed && StorytellingWakeWord.IsRequestAfterReplay(heard);
+        if (unnamedRequest) match = new StorytellingWakeMatch(true, true);
         var outcome = match switch
         {
+            _ when unnamedRequest => "request",
             { Addressed: true, HasQuestion: true } => "question",
             { Addressed: true } => "name",
             { Unsure: true } => "unsure",

@@ -58,7 +58,7 @@ public sealed partial class SupabaseMediaStorage : IMediaStorage
                 var retry = response.Headers.RetryAfter;
                 var retryAfter = retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow);
                 // Supabase Storage trả HTTP 400 cho cả "không có bucket" và "không có quyền", mã thật nằm trong body.
-                var effective = status == 400 && error.Status is 401 or 403 or 404 ? error.Status.Value : status;
+                var effective = status == 400 && error.Status is 401 or 402 or 403 or 404 or 413 or 415 ? error.Status.Value : status;
                 throw MediaUploadFailure.ForStatus(effective, retryAfter);
             }
         }

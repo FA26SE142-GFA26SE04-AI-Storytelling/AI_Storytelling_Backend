@@ -1,6 +1,8 @@
 using StoryPlatform.Application.Features.MediaGeneration;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -65,6 +67,51 @@ public sealed partial class MediaGenerationServiceTests
             Assert.Equal(3, store.Items<MediaAssetGenerationTask>().Select(x => x.MediaAssetId).Distinct().Count());
         }
         finally { provider.ReleaseAll(); await Task.WhenAll(task1, task2); }
+    }
+
+    private sealed class RejectingStorage(string code) : IMediaStorage
+    {
+        public Task<string> UploadAsync(string storagePath, Stream content, string mimeType, CancellationToken cancellationToken = default) =>
+            throw new PermanentMediaGenerationException(code);
+        public Task<string> GetSignedUrlAsync(string storagePath, TimeSpan expiry, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class CountingImages : IImageGenerationProvider
+    {
+        public int Calls { get; private set; }
+        public Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new GeneratedMedia([1, 2, 3], "image/png"));
+        }
+    }
+
+    [Theory]
+    [InlineData("MEDIA_STORAGE_UPLOAD_REJECTED", 1)]
+    [InlineData("MEDIA_STORAGE_UPLOAD_QUOTA_EXCEEDED", 1)]
+    [InlineData("MEDIA_STORAGE_UPLOAD_INVALID", 3)]
+    public async Task UnusableStorageStopsTheWaitingImagesButOneBadFileDoesNot(string code, int expectedImageCalls)
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A\n\nB\n\nC";
+        var images = new CountingImages();
+        var service = Create(store, image: images, storage: new RejectingStorage(code));
+        await service.ProcessNextAsync();
+
+        for (var i = 0; i < 4; i++) await service.ProcessBranchNextAsync(MediaType.Illustration);
+
+        Assert.Equal(expectedImageCalls, images.Calls);
+        Assert.Equal(3, store.Items<MediaAssetGenerationTask>().Count);
+        Assert.All(store.Items<MediaAssetGenerationTask>(), x =>
+        {
+            Assert.Equal(GenerationJobStatus.Failed, x.Status);
+            Assert.Equal(code, x.ErrorCode);
+        });
+        var branch = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateIllustration);
+        Assert.Equal(GenerationJobStatus.Failed, branch.Status);
+        Assert.Equal(code, branch.ErrorCode);
     }
 
     private sealed class BlockingEvaluators(bool safe) : IMediaAlignmentEvaluator, IMediaSafetyEvaluator

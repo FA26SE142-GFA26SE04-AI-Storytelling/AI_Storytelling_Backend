@@ -355,6 +355,7 @@ public sealed partial class MediaGenerationService
             _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
             task.ConcurrencyToken = Guid.NewGuid().ToString("N");
             _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
+            if (error is not null && IsStorageUnusable(error)) await FailWaitingImageTasksAsync(task, ct);
             await _unitOfWork.SaveChangesAsync(ct);
             var freshBranch = await FreshAsync<StoryGenerationJob>(branch.Id, ct);
             if (freshBranch?.ConcurrencyToken == token && freshBranch.Status == GenerationJobStatus.Processing)
@@ -364,6 +365,30 @@ public sealed partial class MediaGenerationService
                 await LocateListeningHotspotsAsync(task.StoryVersionId, null, ct);
         }
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
+    }
+
+    // Cả kho từ chối lưu: vẽ tiếp ảnh khác chỉ tốn tiền AI rồi cũng không lưu được.
+    private static bool IsStorageUnusable(Exception error) => FindPermanentException(error) is { } permanent &&
+        permanent.ErrorCode.StartsWith("MEDIA_STORAGE_UPLOAD_", StringComparison.Ordinal) && permanent.ErrorCode != "MEDIA_STORAGE_UPLOAD_INVALID";
+
+    // Caller owns the story lock and transaction. Failed tasks stay eligible for the normal image retry.
+    private async Task FailWaitingImageTasksAsync(MediaAssetGenerationTask failed, CancellationToken ct)
+    {
+        var waiting = await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x => x.BranchJobId == failed.BranchJobId &&
+            x.PackageRevision == failed.PackageRevision && x.Id != failed.Id && x.Status == GenerationJobStatus.Pending, cancellationToken: ct);
+        foreach (var task in waiting)
+        {
+            _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
+            task.Status = GenerationJobStatus.Failed;
+            task.ErrorCode = failed.ErrorCode;
+            task.NextAttemptAt = null;
+            task.CompletedAt = _clock.GetUtcNow().UtcDateTime;
+            task.ConcurrencyToken = Guid.NewGuid().ToString("N");
+            _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
+        }
+        if (waiting.Count > 0)
+            _logger.LogWarning("Media storage unusable; waiting images stopped Story={StoryId} Branch={BranchId} Code={Code} Count={Count}",
+                failed.StoryId, failed.BranchJobId, failed.ErrorCode, waiting.Count);
     }
 
     // An evaluator can also report an open circuit after an image was generated. That is

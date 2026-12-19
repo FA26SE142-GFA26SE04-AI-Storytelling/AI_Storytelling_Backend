@@ -23,14 +23,22 @@ public sealed class MediaGenerationWorker : BackgroundService
         _options = options;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!_options.WorkerEnabled)
         {
             _logger.LogInformation("Phase 5 media worker is disabled until media providers are configured.");
-            return;
+            return Task.CompletedTask;
         }
 
+        // Chuẩn bị media (chia cảnh, lập kế hoạch tranh) mất hàng chục giây mỗi truyện nên cho vài truyện chạy cùng lúc.
+        // Việc tạo bù cho truyện cũ không có bước giữ chỗ, nên chỉ vòng đầu tiên làm.
+        return Task.WhenAll(Enumerable.Range(0, Math.Clamp(_options.CoordinatorConcurrency, 1, 4))
+            .Select(index => RunAsync(runsBackfill: index == 0, stoppingToken)));
+    }
+
+    private async Task RunAsync(bool runsBackfill, CancellationToken stoppingToken)
+    {
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -45,16 +53,16 @@ public sealed class MediaGenerationWorker : BackgroundService
                     var processor = scope.ServiceProvider.GetRequiredService<IMediaGenerationJobProcessor>();
                     result = await processor.ProcessNextAsync(stoppingToken);
                     // Rảnh thì tạo bù audio câu hướng dẫn cho truyện cũ, mỗi vòng một câu.
-                    if (!result.JobFound)
+                    if (runsBackfill && !result.JobFound)
                         backfilled = await processor.BackfillListeningInstructionAudioAsync(stoppingToken);
                     // Rảnh nữa thì tạo giọng đọc cho câu đố sau truyện, mỗi vòng một đoạn.
-                    if (!result.JobFound && !backfilled)
+                    if (runsBackfill && !result.JobFound && !backfilled)
                         backfilled = await processor.BackfillQuizAudioAsync(stoppingToken);
                     // Rảnh nữa thì định vị bù khung đồ vật (sửa tên, lần lỗi trước, truyện cũ).
-                    if (!result.JobFound && !backfilled)
+                    if (runsBackfill && !result.JobFound && !backfilled)
                         backfilled = await processor.BackfillListeningHotspotsAsync(stoppingToken);
                     // Cuối cùng: bù mốc từng chữ cho audio Gemini cũ (chỉ khi bật căn mốc bằng STT).
-                    if (!result.JobFound && !backfilled)
+                    if (runsBackfill && !result.JobFound && !backfilled)
                         backfilled = await processor.BackfillWordTimingsAsync(stoppingToken);
                 }
                 if (!result.JobFound && !backfilled)

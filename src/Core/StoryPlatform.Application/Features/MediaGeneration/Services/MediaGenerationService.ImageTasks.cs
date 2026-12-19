@@ -31,10 +31,10 @@ public sealed partial class MediaGenerationService
     {
         var versionId = branch.StoryVersionId ?? throw new InvalidOperationException("INVALID_MEDIA_HANDOFF");
         var scenes = await _unitOfWork.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == versionId, cancellationToken: ct);
-        foreach (var scene in scenes)
+        foreach (var scene in scenes.OrderBy(x => x.SceneIndex))
         {
             var beats = await _unitOfWork.Repository<IllustrationBeat>().FindAsync(x => x.StorySceneId == scene.Id, cancellationToken: ct);
-            foreach (var beat in beats)
+            foreach (var beat in beats.OrderBy(x => x.BeatOrder))
             {
                 var asset = await GetOrCreateIllustrationAssetAsync(versionId, scene, beat, ct);
                 if (asset.Status == MediaStatus.Ready) continue;
@@ -202,13 +202,25 @@ public sealed partial class MediaGenerationService
         RotateToken(branch);
     }
 
+    // Tranh cảnh đầu của mỗi truyện được vẽ trước, kể cả khi vừa phải chờ hạn mức, để người tạo sớm có cảnh hoàn chỉnh để xem.
+    private async Task<HashSet<int>> OpeningSceneImagesAsync(IReadOnlyList<MediaAssetGenerationTask> candidates, CancellationToken ct)
+    {
+        if (candidates.Count < 2) return [];
+        var assetIds = candidates.Select(x => x.MediaAssetId).ToList();
+        return (await _unitOfWork.Repository<MediaAsset>().FindAsync(x => assetIds.Contains(x.Id) &&
+                x.Type == MediaType.Illustration && x.SceneIndex == 0, cancellationToken: ct))
+            .Select(x => x.Id).ToHashSet();
+    }
+
     private async Task<MediaJobProcessResult> ProcessImageTaskNextAsync(CancellationToken ct)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
         var candidates = await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x =>
             x.Kind == MediaTaskKind.GenerateImage && (x.NextAttemptAt == null || x.NextAttemptAt <= now) && (x.Status == GenerationJobStatus.Pending ||
                 x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt <= now), cancellationToken: ct);
-        foreach (var candidate in candidates.OrderBy(x => x.NextAttemptAt ?? x.QueuedAt).ThenBy(x => x.Id))
+        var opening = await OpeningSceneImagesAsync(candidates, ct);
+        foreach (var candidate in candidates.OrderBy(x => opening.Contains(x.MediaAssetId) ? 0 : 1)
+                     .ThenBy(x => x.NextAttemptAt ?? x.QueuedAt).ThenBy(x => x.Id))
         {
             StoryGenerationJob branch;
             MediaAssetGenerationTask task;

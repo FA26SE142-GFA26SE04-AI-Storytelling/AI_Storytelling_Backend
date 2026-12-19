@@ -22,13 +22,23 @@ public sealed partial class MediaGenerationService
         try
         {
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, cancellationToken);
+            if (TryGetCrossStoryAudio(word.Term, needsWordTimings: false, out var cached))
+            {
+                asset.Url = cached.Url;
+                asset.MimeType = cached.MimeType;
+                asset.Provider = cached.Provider;
+                asset.Model = cached.Model;
+                asset.ValidationResultJson = BuildSpeechValidationMetadata(word.Term, _ttsProvider.ConfigurationFingerprint);
+                asset.Status = MediaStatus.Ready;
+                asset.ValidationStatus = ValidationStatus.Passed;
+                asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
+                await PersistReadyAssetAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
+                return;
+            }
             await StartAssetAttemptAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
 
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
             var audio = await MeasureMediaStageAsync("VocabularyTtsGeneration", jobId, asset,
-                () => _ttsProvider.GenerateAsync(word.Term, timeout.Token));
-            timeout.Token.ThrowIfCancellationRequested();
+                () => TakeSpeechAsync(VocabularyClipKey(word.Id), word.Term, cancellationToken));
 
             var gateResult = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(word.Term));
             if (!gateResult.IsPass)
@@ -37,6 +47,7 @@ public sealed partial class MediaGenerationService
                 asset.ValidationStatus = ValidationStatus.Failed;
                 throw new InvalidOperationException("AUDIO_QUALITY_GATE_FAILED");
             }
+            RememberSpeech(word.Term, audio);
 
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, cancellationToken);
             var storagePath = $"{storyId}/versions/{versionId}/v{mediaContext.Revision}/vocab-{word.Id}-asset-{asset.Id}-{Guid.NewGuid():N}-a{attempt + 1}{audio.SuggestedExtension}";
@@ -45,10 +56,12 @@ public sealed partial class MediaGenerationService
             asset.MimeType = audio.MimeType;
             asset.Provider = audio.GetMetadata("provider") ?? "GoogleCloud";
             asset.Model = audio.GetMetadata("model") ?? "unknown";
+            asset.ValidationResultJson = BuildSpeechValidationMetadata(word.Term, _ttsProvider.ConfigurationFingerprint);
             asset.Status = MediaStatus.Ready;
             asset.ValidationStatus = ValidationStatus.Passed;
             asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
             await PersistReadyAssetAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
+            RememberUploadedSpeechAsset(word.Term, asset);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {

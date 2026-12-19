@@ -36,9 +36,10 @@ public sealed partial class MediaGenerationServiceTests
         var store = Seed();
         store.Items<StoryVersion>().Single().Content = "A\n\nB\n\nC";
         var provider = new BlockingImages();
-        var first = Create(store, image: provider);
-        var second = Create(store, image: provider);
-        var third = Create(store, image: provider);
+        var imageOptions = new MediaGenerationOptions { MaxConcurrentImagesPerStory = 2 };
+        var first = Create(store, image: provider, options: imageOptions);
+        var second = Create(store, image: provider, options: imageOptions);
+        var third = Create(store, image: provider, options: imageOptions);
         await first.ProcessNextAsync();
         var task1 = first.ProcessBranchNextAsync(MediaType.Illustration);
         await provider.Started(0);
@@ -112,6 +113,153 @@ public sealed partial class MediaGenerationServiceTests
         var branch = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateIllustration);
         Assert.Equal(GenerationJobStatus.Failed, branch.Status);
         Assert.Equal(code, branch.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData(4, 4)]
+    [InlineData(1, 1)]
+    public async Task AudioBranchReadsSeveralClipsAtOnceUpToTheLimit(int limit, int expectedInFlight)
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = string.Join("\n\n", Enumerable.Range(1, 8).Select(x => $"Đoạn {x}."));
+        var tts = new ConcurrencyTrackingTtsProvider();
+        var storage = new RecordingMediaStorage();
+        var service = Create(store, tts: tts, storage: storage, options: new MediaGenerationOptions { AudioClipConcurrencyPerStory = limit });
+
+        Assert.True((await service.RunPackageAsync()).Success);
+
+        var audio = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.Equal(expectedInFlight, tts.MaxInFlight);
+        Assert.Equal(audio.Length, tts.Calls);
+        Assert.Equal(8, audio.Length);
+        Assert.All(audio, x => Assert.Equal((MediaStatus.Ready, 1), (x.Status, x.AttemptCount)));
+        Assert.Equal(audio.Length, audio.Select(x => x.Url).Distinct().Count());
+    }
+
+    /// <summary>Audio mang đúng chữ đã đọc, câu sau xong trước câu trước; một câu lỗi lần đầu.</summary>
+    private sealed class EchoTts(string? failOnce) : ITtsProvider
+    {
+        private int _failed;
+        private int _calls;
+        public int Calls => _calls;
+        public System.Collections.Concurrent.ConcurrentQueue<string> Texts { get; } = [];
+        public async Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+        {
+            Texts.Enqueue(exactSceneText);
+            var order = Interlocked.Increment(ref _calls);
+            await Task.Delay(Math.Max(1, 40 - order * 5), cancellationToken);
+            if (exactSceneText == failOnce && Interlocked.Exchange(ref _failed, 1) == 0)
+                throw new TransientMediaGenerationException("GEMINI_TTS_HTTP_503");
+            return new GeneratedMedia(System.Text.Encoding.UTF8.GetBytes(exactSceneText), "audio/mpeg");
+        }
+    }
+
+    private sealed class ContentStorage : IMediaStorage
+    {
+        public Dictionary<string, string> Files { get; } = [];
+        public async Task<string> UploadAsync(string storagePath, Stream content, string mimeType, CancellationToken cancellationToken = default)
+        {
+            using var reader = new StreamReader(content);
+            Files[storagePath] = await reader.ReadToEndAsync(cancellationToken);
+            return storagePath;
+        }
+        public Task<string> GetSignedUrlAsync(string storagePath, TimeSpan expiry, CancellationToken cancellationToken = default) => Task.FromResult(storagePath);
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ParallelAudioKeepsEachClipWithItsOwnTextAndRetriesOnlyTheUnfinishedClips()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = string.Join("\n\n", Enumerable.Range(1, 6).Select(x => $"Đoạn {x}."));
+        var tts = new EchoTts("Đoạn 3.");
+        var storage = new ContentStorage();
+
+        Assert.True((await Create(store, tts: tts, storage: storage).RunPackageAsync()).Success);
+
+        var segments = store.Items<StorySegment>().ToDictionary(x => x.Id, x => x.TextContent);
+        var audio = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.Equal(6, audio.Length);
+        Assert.All(audio, x => Assert.Equal(segments[x.StorySegmentId!.Value], storage.Files[x.Url!]));
+        Assert.Equal(2, audio.Single(x => segments[x.StorySegmentId!.Value] == "Đoạn 3.").AttemptCount);
+        // Lượt đầu gọi tối đa 6 câu (3 câu trước khi lỗi + cửa sổ), lượt hai chỉ còn 4 câu chưa lưu.
+        Assert.InRange(tts.Calls, 7, 10);
+    }
+
+    [Theory]
+    [InlineData(null, 4, 1)]
+    [InlineData(null, 1, 1)]
+    [InlineData("Ý của con cũng hay.", 4, 2)]
+    public async Task RepeatedLineIsReadOnceAndStoredForEachPlace(string? failOnce, int limit, int expectedReads)
+    {
+        const string line = "Ý của con cũng hay.";
+        var store = Seed();
+        SeedCheckpoint(store);
+        store.Seed(new ListeningInteraction { Id = 74, StoryVersionId = 10, Type = ListeningInteractionType.Checkpoint,
+            Kind = CheckpointKind.Emotion, AnchorOffset = StoryEnd, Prompt = "Gấu thấy thế nào?", NoMatchFeedback = line });
+        var tts = new EchoTts(failOnce);
+        var storage = new ContentStorage();
+
+        Assert.True((await Create(store, tts: tts, storage: storage,
+            options: new MediaGenerationOptions { AudioClipConcurrencyPerStory = limit }).RunPackageAsync()).Success);
+
+        Assert.Equal(expectedReads, tts.Texts.Count(x => x == line));
+        var audio = store.Items<MediaAsset>().Where(x => x.Type == MediaType.ListeningAudio && x.AudioPartKey == "noMatch").ToArray();
+        Assert.Equal([70, 74], audio.Select(x => x.ListeningInteractionId!.Value).Order());
+        Assert.Equal(2, audio.Select(x => x.Url).Distinct().Count());
+        Assert.All(audio, x => Assert.Equal((MediaStatus.Ready, line), (x.Status, storage.Files[x.Url!])));
+    }
+
+    private sealed class RejectFirst(string text) : IAudioQualityGate
+    {
+        private bool _rejected;
+        public AudioQualityGateResult Validate(GeneratedMedia audio, IReadOnlyList<TimingMark> expectedMarks)
+        {
+            if (_rejected || System.Text.Encoding.UTF8.GetString(audio.Content) != text) return AudioQualityGateResult.Pass();
+            _rejected = true;
+            return new(false, "AUDIO_TOO_QUIET");
+        }
+    }
+
+    [Fact]
+    public async Task RejectedReadingIsNeverReusedForAnIdenticalLine()
+    {
+        var store = Seed();
+        SeedCheckpoint(store);
+        store.Seed(new StoryVocabulary { Id = 300, StoryVersionId = 10, Term = "Vui", Definition = "Thấy thích" });
+        var tts = new EchoTts(null);
+
+        Assert.True((await Create(store, tts: tts, storage: new ContentStorage(), audioGate: new RejectFirst("Vui")).RunPackageAsync()).Success);
+
+        // Từ vựng đọc hỏng không chặn gói; đáp án cùng chữ phải được đọc lại chứ không lấy bản hỏng.
+        Assert.Equal(2, tts.Texts.Count(x => x == "Vui"));
+        Assert.Equal(MediaStatus.Ready, store.Items<MediaAsset>().Single(x => x.ListeningInteractionOptionId == 80 && x.AudioPartKey == "text").Status);
+    }
+
+    private sealed class SceneOrderImages : IImageGenerationProvider
+    {
+        public List<int> Scenes { get; } = [];
+        public Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
+        {
+            Scenes.Add(specification.SceneIndex);
+            return Task.FromResult(new GeneratedMedia([1, 2, 3], "image/png"));
+        }
+    }
+
+    [Fact]
+    public async Task OpeningScenePictureIsDrawnFirstEvenAfterItWasPutBackInTheQueue()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A\n\nB\n\nC";
+        var images = new SceneOrderImages();
+        var service = Create(store, image: images);
+        await service.ProcessNextAsync();
+        var opening = store.Items<MediaAsset>().Single(x => x.Type == MediaType.Illustration && x.SceneIndex == 0);
+        store.Items<MediaAssetGenerationTask>().Single(x => x.MediaAssetId == opening.Id).QueuedAt += TimeSpan.FromHours(1);
+
+        for (var i = 0; i < 3; i++) Assert.True((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+
+        Assert.Equal([0, 1, 2], images.Scenes);
     }
 
     private sealed class BlockingEvaluators(bool safe) : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
@@ -219,5 +367,87 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(GenerationJobStatus.Failed, store.Items<StoryGenerationJob>()
             .Single(x => x.Operation == GenerationJobOperation.GenerateMediaPackage).Status);
         Assert.Equal(0, image.Calls);
+    }
+
+    [Fact]
+    public void PipelineConcurrencyDefaultsMatchRegionalAndListeningCapacity()
+    {
+        var media = new MediaGenerationOptions();
+        var content = new StoryPlatform.Application.Features.ContentGeneration.ContentGenerationOptions();
+        Assert.Equal(3, media.Images.Concurrency);
+        Assert.Equal(3, media.MaxConcurrentImagesPerStory);
+        Assert.Equal(5, content.ListeningConcurrencyPerStory);
+    }
+
+    private sealed class FingerprintedTts(string fingerprint, string? wordTimingsJson = null) : ITtsProvider
+    {
+        public string? ConfigurationFingerprint => fingerprint;
+        public List<string> Inputs { get; } = [];
+        public Task<GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+        {
+            Inputs.Add(exactSceneText);
+            var metadata = wordTimingsJson is null ? null : new Dictionary<string, string> { ["wordTimingsJson"] = wordTimingsJson };
+            return Task.FromResult(new GeneratedMedia(System.Text.Encoding.UTF8.GetBytes(exactSceneText), "audio/mpeg", metadata));
+        }
+    }
+
+    [Fact]
+    public async Task CrossStorySpeechReuse_ReusesMatchingFingerprintAndRespectsFingerprintAndTimings()
+    {
+        var store = Seed();
+        var term = "dũng cảm";
+        var promptText = "Con đoán xem chuyện gì xảy ra?";
+        var termHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(term))).ToLowerInvariant();
+        var promptHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(promptText))).ToLowerInvariant();
+
+        store.Seed(new StoryVocabulary { Id = 400, StoryVersionId = 10, Term = term, Definition = "không sợ" });
+        store.Seed(new ListeningInteraction { Id = 401, StoryVersionId = 10, Type = ListeningInteractionType.Checkpoint,
+            Kind = CheckpointKind.Emotion, AnchorOffset = StoryEnd, Prompt = promptText });
+
+        // Cached word asset with matching fingerprint
+        store.Seed(new MediaAsset
+        {
+            Id = 9001, StoryVersionId = 999, StoryVocabularyId = 999, Type = MediaType.VocabularyAudio,
+            Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, IsCurrent = true,
+            Url = "shared/vocab-dung-cam.mp3", MimeType = "audio/mpeg", Provider = "GeminiTTS", Model = "m",
+            ValidationResultJson = System.Text.Json.JsonSerializer.Serialize(new { ttsConfigurationFingerprint = "fp-v1", speechTextHash = termHash })
+        });
+        // Cached prompt asset with matching fingerprint but NO word timings (must NOT be reused for timed prompt)
+        store.Seed(new MediaAsset
+        {
+            Id = 9002, StoryVersionId = 999, ListeningInteractionId = 999, AudioPartKey = "prompt", Type = MediaType.ListeningAudio,
+            Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, IsCurrent = true,
+            Url = "shared/prompt-no-timings.mp3", MimeType = "audio/mpeg", Provider = "GeminiTTS", Model = "m",
+            ValidationResultJson = System.Text.Json.JsonSerializer.Serialize(new { ttsConfigurationFingerprint = "fp-v1", speechTextHash = promptHash })
+        });
+
+        var tts = new FingerprintedTts("fp-v1");
+        var storage = new ContentStorage();
+        Assert.True((await Create(store, tts: tts, storage: storage).RunPackageAsync()).Success);
+
+        // Vocabulary reused (0 TTS calls, same URL); prompt regenerated because it lacked WordTimings
+        Assert.DoesNotContain(term, tts.Inputs);
+        Assert.Contains(promptText, tts.Inputs);
+        var vocabAsset = store.Items<MediaAsset>().Single(x => x.StoryVocabularyId == 400 && x.Type == MediaType.VocabularyAudio);
+        Assert.Equal("shared/vocab-dung-cam.mp3", vocabAsset.Url);
+        Assert.DoesNotContain("shared/vocab-dung-cam.mp3", storage.Files.Keys);
+        var promptAsset = store.Items<MediaAsset>().Single(x => x.ListeningInteractionId == 401 && x.AudioPartKey == "prompt");
+        Assert.NotEqual("shared/prompt-no-timings.mp3", promptAsset.Url);
+
+        // Different fingerprint must NOT reuse cached asset
+        var otherStore = Seed();
+        otherStore.Seed(new StoryVocabulary { Id = 410, StoryVersionId = 10, Term = term, Definition = "không sợ" });
+        otherStore.Seed(new MediaAsset
+        {
+            Id = 9010, StoryVersionId = 999, StoryVocabularyId = 999, Type = MediaType.VocabularyAudio,
+            Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, IsCurrent = true,
+            Url = "shared/vocab-old-fp.mp3", MimeType = "audio/mpeg", Provider = "GeminiTTS", Model = "m",
+            ValidationResultJson = System.Text.Json.JsonSerializer.Serialize(new { ttsConfigurationFingerprint = "fp-v1", speechTextHash = termHash })
+        });
+        var otherTts = new FingerprintedTts("fp-v2");
+        Assert.True((await Create(otherStore, tts: otherTts, storage: new ContentStorage()).RunPackageAsync()).Success);
+        Assert.Contains(term, otherTts.Inputs);
+        var otherVocabAsset = otherStore.Items<MediaAsset>().Single(x => x.StoryVocabularyId == 410 && x.Type == MediaType.VocabularyAudio);
+        Assert.NotEqual("shared/vocab-old-fp.mp3", otherVocabAsset.Url);
     }
 }

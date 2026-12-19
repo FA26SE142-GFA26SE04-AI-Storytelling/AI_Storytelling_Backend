@@ -139,7 +139,8 @@ public sealed partial class ParentStoryPackageTests
         var retried = await media.ProcessNextAsync(default);
         Assert.True(retried.Success, retried.ErrorCode);
         Assert.Equal(parts.Count + 1, f.Store.Items<MediaAsset>().Count);
-        Assert.Equal(parts.Count + (failImage ? 0 : 1), voice.Calls);
+        // Prefetch chạy trước tối đa (cửa sổ - 1 = 3) câu nên khi câu giữa lỗi 429 có thể phải gọi lại các câu chưa kịp lưu.
+        Assert.InRange(voice.Calls, parts.Count + (failImage ? 0 : 1), parts.Count + (failImage ? 0 : 3));
         Assert.Equal(failImage ? 2 : 1, images.Calls);
         foreach (var asset in f.Store.Items<MediaAsset>().Where(x => completed.ContainsKey(x.Id))) Assert.Equal(completed[asset.Id], asset.Url);
         Assert.Single(f.Store.Items<StoryVersion>());

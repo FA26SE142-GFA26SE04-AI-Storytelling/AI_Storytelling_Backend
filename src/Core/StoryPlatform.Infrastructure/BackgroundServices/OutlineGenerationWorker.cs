@@ -11,8 +11,6 @@ public sealed class OutlineWorkerOptions
     public const string SectionName = "AI:OutlineWorker";
     public int IdleDelaySeconds { get; set; } = 2;
     public int ErrorDelaySeconds { get; set; } = 5;
-    /// <summary>Số dàn ý được tạo cùng lúc trên toàn hệ thống (giới hạn 1..8; 1 là lần lượt như trước).</summary>
-    public int MaxConcurrentJobs { get; set; } = 3;
 }
 
 public sealed class OutlineGenerationWorker : BackgroundService
@@ -31,11 +29,7 @@ public sealed class OutlineGenerationWorker : BackgroundService
         _options = options.Value;
     }
 
-    // Mỗi vòng lặp có scope (DbContext) riêng; ConcurrencyToken bảo đảm một job chỉ có một vòng giữ được.
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
-        Task.WhenAll(Enumerable.Range(0, Math.Clamp(_options.MaxConcurrentJobs, 1, 8)).Select(_ => RunAsync(stoppingToken)));
-
-    private async Task RunAsync(CancellationToken stoppingToken)
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {

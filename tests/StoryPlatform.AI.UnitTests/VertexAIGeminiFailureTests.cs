@@ -21,21 +21,6 @@ public sealed class VertexAIGeminiFailureTests
     [InlineData("refined_story_content", "LOW")]
     [InlineData("content_safety", "LOW")]
     [InlineData("story_outline", null)]
-    [InlineData("outline_section_draft", null)]
-    [InlineData("learning_quiz", "LOW")]
-    [InlineData("learning_vocabulary", "LOW")]
-    [InlineData("listening_logicpuzzle", "LOW")]
-    [InlineData("listening_consequencechain", "LOW")]
-    [InlineData("listening_problemplan", "LOW")]
-    [InlineData("listening_comparetable", null)]
-    [InlineData("listening_paralleltracks", null)]
-    [InlineData("listening_relationshipmap", null)]
-    [InlineData("listening_truefalse", "LOW")]
-    [InlineData("listening_checkpoint", "LOW")]
-    [InlineData("story_element_suggestion", "LOW")]
-    [InlineData("gray_zone_evaluation", null)]
-    [InlineData("outline_section_safety", null)]
-    [InlineData("creator_assistance_safety", null)]
     public async Task Story_content_calls_cap_model_thinking_to_stay_inside_core_budget(string schemaName, string? expectedLevel)
     {
         using var transport = new Transport(HttpStatusCode.OK, """{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"{}"}]}}]}""");

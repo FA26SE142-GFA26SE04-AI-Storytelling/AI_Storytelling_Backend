@@ -39,12 +39,11 @@ public sealed partial class ContentGenerationService
                 (x.Status == GenerationJobStatus.Processing || x.Status == GenerationJobStatus.Pending), ct))
                 throw new ConflictException("LEARNING_JOB_ACTIVE");
             await TokenQuotaService.EnsureArtifactRetryAllowedAsync(_unitOfWork, storyId, DateTime.UtcNow, ct);
-            var failedJobs = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.StoryVersionId == version.Id &&
+            var failed = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.StoryVersionId == version.Id &&
                 (x.Operation == GenerationJobOperation.GenerateVocabulary || x.Operation == GenerationJobOperation.GenerateQuiz ||
                  x.Operation == GenerationJobOperation.GenerateListeningInteraction) &&
                 x.Status == GenerationJobStatus.Failed, cancellationToken: ct))
-                .OrderByDescending(x => x.CompletedAt ?? x.StartedAt).ThenByDescending(x => x.Id).ToArray();
-            var failed = failedJobs.FirstOrDefault();
+                .OrderByDescending(x => x.CompletedAt ?? x.StartedAt).ThenByDescending(x => x.Id).FirstOrDefault();
             if (failed is null)
             {
                 // Truyện tạo trước khi có bộ nghe theo tuổi: thiếu bộ nhưng không có job lỗi để chạy lại.
@@ -79,13 +78,25 @@ public sealed partial class ContentGenerationService
                 _unitOfWork.Repository<LearningArtifactGenerationBatch>().Update(batch);
             }
             var resume = rebuildQuiz ? root : failed;
-            // Các tương tác chạy song song nên có thể nhiều loại cùng lỗi: một lần bấm Thử lại mở lại tất cả.
-            var resumeAll = resume.Operation == GenerationJobOperation.GenerateListeningInteraction && !ListeningMediaRecovery.IsRecoveryJob(resume)
-                ? failedJobs.Where(x => x.Operation == GenerationJobOperation.GenerateListeningInteraction && !ListeningMediaRecovery.IsRecoveryJob(x)).ToArray()
-                : [resume];
-            foreach (var item in resumeAll) Reopen(item);
             // The quiz job stays Failed until the vocabulary coordinator has rebuilt all quiz batches.
             // This prevents a second worker from consuming a partially regenerated package.
+            resume.Status = GenerationJobStatus.Pending; resume.AttemptNo = 0; resume.ErrorCode = null;
+            resume.LeaseExpiresAt = resume.CompletedAt = null;
+            resume.NextAttemptAt = null;
+            if (resume.Operation == GenerationJobOperation.GenerateListeningInteraction)
+            {
+                var listening = ReadListeningState(resume.GenerationMetadataJson);
+                listening.ProviderCalls = listening.ValidationFailures = 0;
+                listening.PreviousErrors = [];
+                // A manual retry re-pins from the current prompt and source instead of replaying the rejected request.
+                listening.PinnedRequest = null;
+                listening.SourceFingerprint = string.Empty;
+                resume.GenerationMetadataJson = JsonSerializer.Serialize(listening, JsonOptions);
+                resume.MaxAttempts = 3;
+            }
+            _unitOfWork.Repository<StoryGenerationJob>().Update(resume);
+            RotateToken(resume);
+            _unitOfWork.Repository<StoryGenerationJob>().Update(resume);
             await _unitOfWork.Repository<StoryAuthoringOperation>().AddAsync(new()
             {
                 StoryId = storyId, StoryVersionId = version.Id, ActorUserId = userId, OperationId = operation,
@@ -95,27 +106,7 @@ public sealed partial class ContentGenerationService
         }, ct);
     }
 
-    private void Reopen(StoryGenerationJob job)
-    {
-        job.Status = GenerationJobStatus.Pending; job.AttemptNo = 0; job.ErrorCode = null;
-        job.LeaseExpiresAt = job.CompletedAt = job.NextAttemptAt = null;
-        if (job.Operation == GenerationJobOperation.GenerateListeningInteraction)
-        {
-            var listening = ReadListeningState(job.GenerationMetadataJson);
-            listening.ProviderCalls = listening.ValidationFailures = 0;
-            listening.PreviousErrors = [];
-            // A manual retry re-pins from the current prompt and source instead of replaying the rejected request.
-            listening.PinnedRequest = null;
-            listening.SourceFingerprint = string.Empty;
-            job.GenerationMetadataJson = JsonSerializer.Serialize(listening, JsonOptions);
-            job.MaxAttempts = 3;
-        }
-        _unitOfWork.Repository<StoryGenerationJob>().Update(job);
-        RotateToken(job);
-        _unitOfWork.Repository<StoryGenerationJob>().Update(job);
-    }
-
-    // Job thường của chuỗi nghe: hoàn tất sẽ tạo nốt các loại/tuổi còn thiếu và kiểm tra cả gói như lần tạo đầu.
+    // Job thường của chuỗi nghe: hoàn tất sẽ nối tiếp các loại/tuổi còn thiếu và kiểm tra cả gói như lần tạo đầu.
     private async Task QueueMissingListeningAsync(StoryGenerationJob root, int versionId, int age,
         ListeningInteractionType type, CancellationToken ct)
     {

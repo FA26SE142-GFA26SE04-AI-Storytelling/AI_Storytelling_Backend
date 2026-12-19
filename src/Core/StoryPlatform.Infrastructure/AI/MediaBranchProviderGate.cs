@@ -91,49 +91,6 @@ internal sealed class GatedImageProvider(IImageGenerationProvider inner, MediaBr
         gate.ExecuteAsync(ct => inner.GenerateAsync(specification, ct), cancellationToken);
 }
 
-/// <summary>
-/// Vẽ ảnh qua nhiều khu vực, mỗi khu vực có lượt và thời gian nghỉ riêng. Chỉ chuyển khu vực khi khu vực trước từ chối
-/// TRƯỚC khi vẽ (hết lượt hoặc đang nghỉ), nên một lượt gọi không bao giờ vẽ hai ảnh. Lỗi khác giữ nguyên cách xử lý cũ.
-/// </summary>
-internal sealed class RegionalImageProvider(
-    IReadOnlyList<(string Location, IImageGenerationProvider Provider)> regions, ILogger? logger = null, bool roundRobin = true) : IImageGenerationProvider
-{
-    private const string QuotaCode = "GEMINI_IMAGE_HTTP_429";
-    private int _cursor;
-
-    public async Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
-    {
-        var refusals = new List<TransientMediaGenerationException>();
-        var start = roundRobin && regions.Count > 1
-            ? (int)(((uint)Interlocked.Increment(ref _cursor) - 1) % (uint)regions.Count)
-            : 0;
-        for (var offset = 0; offset < regions.Count; offset++)
-        {
-            var (location, provider) = regions[(start + offset) % regions.Count];
-            try
-            {
-                var media = await provider.GenerateAsync(specification, cancellationToken);
-                logger?.LogInformation("Image region used Location={Location} Refused={Refused}", location, refusals.Count);
-                return media;
-            }
-            catch (TransientMediaGenerationException ex) when (!cancellationToken.IsCancellationRequested &&
-                ex.ErrorCode is QuotaCode or "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_CIRCUIT_OPEN")
-            {
-                refusals.Add(ex);
-            }
-        }
-        // Mọi khu vực đều từ chối: chờ khu vực mở lại sớm nhất.
-        var soonest = refusals.MinBy(x => x.RetryAfter ?? TimeSpan.MaxValue)!;
-        throw new TransientMediaGenerationException(
-            refusals.Any(x => x.ErrorCode == QuotaCode) ? QuotaCode : soonest.ErrorCode, soonest, soonest.RetryAfter);
-    }
-
-    /// <summary>Khu vực chính rồi tới các khu vực dự phòng, bỏ mục trống và mục trùng.</summary>
-    public static IReadOnlyList<string> Locations(string primary, IEnumerable<string>? fallbacks) =>
-        new[] { primary }.Concat(fallbacks ?? []).Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => x.Trim().ToLowerInvariant()).Distinct().ToArray();
-}
-
 internal sealed class GatedTtsProvider(ITtsProvider inner, MediaBranchProviderGate gate) : ITtsProvider
 {
     public string? ConfigurationFingerprint => inner.ConfigurationFingerprint;

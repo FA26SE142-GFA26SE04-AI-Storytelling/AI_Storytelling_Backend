@@ -124,46 +124,6 @@ public sealed class StorytellingWakeWordTests
         Assert.Equal(new(false, false), StorytellingWakeWord.Match(Array.Empty<string>()));
     }
 
-    [Fact]
-    public void Match_UsesAnotherHearingWhenTheBestOneLostTheCall()
-    {
-        // Đo thật: "Tale ơi, kể lại đoạn một" mà cách nghe chắc nhất làm rơi tiếng gọi.
-        Assert.Equal(new(true, true), StorytellingWakeWord.Match((string[])["kể lại đoạn 1", "Trời ơi kể lại đoạn 1"]));
-        Assert.Equal(new(false, false), StorytellingWakeWord.Match((string[])["kể lại đoạn 1", "mẹ ơi kể lại đoạn 1"]));
-        Assert.Equal(new(false, false), StorytellingWakeWord.Match((string[])["kể lại đoạn 1"]));
-    }
-
-    [Theory]
-    [InlineData("nội dung đoạn 1 là gì", true)]
-    [InlineData("cháu ơi nội dung đoạn 1 là gì", true)]
-    [InlineData("theo lời kể lại đoạn 1", true)]
-    [InlineData("trả lời nội dung đoạn một là gì", true)]
-    [InlineData("kể chậm lại", true)]
-    // Vẫn bỏ qua lời gọi người nhà và chuyện trong phòng.
-    [InlineData("mẹ ơi nội dung đoạn 1 là gì", false)]
-    [InlineData("các bạn ơi kể lại đoạn 1", false)]
-    [InlineData("con khát nước quá", false)]
-    [InlineData("vì sao bạn thỏ buồn", false)]
-    [InlineData("", false)]
-    public void RequestAfterReplay_DoesNotNeedTheName(string heard, bool accepted) =>
-        Assert.Equal(accepted, StorytellingWakeWord.IsRequestAfterReplay([heard]));
-
-    [Theory]
-    [InlineData(true, true, "request")]
-    [InlineData(false, false, "none")]
-    public async Task RequestWithoutTheName_IsTakenOnlyRightAfterAReplay(bool afterReplay, bool taken, string outcome)
-    {
-        var (session, _, _) = Seed();
-        Hears("nội dung đoạn 1 là gì");
-
-        var result = await Sut().CheckWakeWordAsync(ReadingHarness.Child, session.Id, [1, 2, 3], afterReplay);
-
-        Assert.Equal(new StorytellingWakeCheckDto(taken, taken, null, null), result);
-        var trace = Assert.Single(_h.Telemetry, row => row.EventType == TelemetryEventType.StorytellingWakeCheck);
-        Assert.Contains($"\"outcome\":\"{outcome}\"", trace.EventPayload);
-        Assert.DoesNotContain("nội dung", trace.EventPayload);
-    }
-
     [Theory]
     [InlineData("Ti ơi vì sao bạn thỏ buồn", "vì sao bạn thỏ buồn")]
     [InlineData("Hà Lê ơi kể lại đi", "kể lại đi")]

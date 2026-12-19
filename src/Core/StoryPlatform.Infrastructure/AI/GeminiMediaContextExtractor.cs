@@ -129,8 +129,7 @@ public sealed class GeminiMediaContextExtractor : IMediaContextExtractor
 
     private static object BuildRequestBody(string prompt) => new
     {
-        contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
-        generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
+        contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } }
     };
 
     private static ExtractedMediaContext ParseResponse(string content)

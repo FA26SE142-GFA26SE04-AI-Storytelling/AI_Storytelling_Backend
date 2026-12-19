@@ -61,33 +61,14 @@ public static class StorytellingWakeWord
 
     /// <summary>
     /// Nhiều cách nghe của cùng một đoạn, cách chắc nhất đứng đầu. Các cách sau chỉ dùng khi cả câu là tiếng gọi tên: gọi trống
-    /// hay bị nghe nhầm nhất ("Trời ơi" đứng trên "Tài ơi"). Câu có nội dung thì tin cách chắc nhất, trừ khi cách đó làm rơi
-    /// mất tiếng gọi ("kể lại đoạn 1" đứng trên "Trời ơi kể lại đoạn 1").
+    /// hay bị nghe nhầm nhất ("Trời ơi" đứng trên "Tài ơi"), còn câu có nội dung thì chỉ tin cách chắc nhất.
     /// </summary>
     public static StorytellingWakeMatch Match(IReadOnlyList<string> hearings)
     {
         var best = Match(hearings.FirstOrDefault());
         if (best.Addressed) return best;
         if (hearings.Skip(1).Any(hearing => IsMisheardNameOnly(Words(hearing)))) return new StorytellingWakeMatch(true, false);
-        if (!Words(hearings.FirstOrDefault()).Any(Calls.Contains)
-            && hearings.Skip(1).Any(hearing => IsMisheardCallWithRequest(Words(hearing)))) return new StorytellingWakeMatch(true, true);
         return new StorytellingWakeMatch(false, false, hearings.Any(SoundsLikeTheName));
-    }
-
-    /// <summary>Tiếng xưng hô trong nhà, ở lớp: "mẹ ơi", "các bạn ơi" là gọi người khác. "Cháu ơi" thì hay là "Tale ơi" nghe nhầm.</summary>
-    private static readonly HashSet<string> OtherPeople =
-        ["mẹ", "má", "ba", "bố", "cha", "ông", "bà", "anh", "chị", "em", "cô", "chú", "bác", "dì", "cậu", "thầy", "bạn", "con"];
-
-    /// <summary>
-    /// Ngay sau khi Tale kể lại một đoạn theo lời bé: bé hỏi tiếp thì không cần nghe ra tên, miễn là câu chỉ có nghĩa với người
-    /// kể ("nội dung đoạn 1 là gì") và không gọi người khác.
-    /// </summary>
-    public static bool IsRequestAfterReplay(IReadOnlyList<string> hearings)
-    {
-        var words = Words(hearings.FirstOrDefault());
-        var call = Array.FindIndex(words, Calls.Contains);
-        if (call > 0 && OtherPeople.Contains(words[call - 1])) return false;
-        return StorytellingIntentResolver.IsStorytellerRequest(string.Join(' ', words.Skip(call + 1)));
     }
 
     /// <summary>Cả câu chỉ là một tiếng gọi và chữ đứng trước "ơi" nghe gần giống "Tale". Có thêm lời khác thì không phải gọi Tale.</summary>

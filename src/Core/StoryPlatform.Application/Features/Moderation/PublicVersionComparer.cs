@@ -37,32 +37,7 @@ public static class PublicVersionComparer
             PublicVersionSnapshot.ListeningKey,
             interaction => ListeningValue(interaction.StoryVersionId == before.Version.Id ? before : current, interaction));
 
-        foreach (var change in result.ArtifactChanges)
-        {
-            change.Before = Describe(before, change);
-            change.After = Describe(current, change);
-        }
         return result;
-    }
-
-    private static string Describe(PublicVersionSnapshot snapshot, ArtifactChangeDto item)
-    {
-        bool Matches(string key) => string.Equals(key.Trim(), item.Key, StringComparison.OrdinalIgnoreCase);
-        static string Lines(params (string Name, string? Value)[] fields) =>
-            string.Join("\n", fields.Where(f => !string.IsNullOrWhiteSpace(f.Value)).Select(f => $"{f.Name} · {f.Value}"));
-        IEnumerable<string> details = item.Kind switch
-        {
-            "quiz" => snapshot.Quizzes.Where(q => Matches(q.Question)).Select(q =>
-                Lines(("Lựa chọn", q.Choices), ("Đáp án", q.CorrectAnswer), ("Giải thích", q.Explanation),
-                    ("Gợi ý", q.Hint), ("Căn cứ", q.SourceQuote), ("Mục tiêu", q.LearningGoal))),
-            "vocabulary" => snapshot.Vocabulary.Where(w => Matches(w.Term)).Select(w =>
-                Lines(("Nghĩa", w.Definition), ("Ví dụ", w.Example), ("Căn cứ", w.SourceQuote))),
-            _ => snapshot.Listening.Where(i => Matches(PublicVersionSnapshot.ListeningKey(i))).Select(i =>
-                Lines(("Câu hỏi", i.Prompt), ("Gợi ý", i.Hint), ("Giải thích", i.Explanation),
-                    ("Căn cứ", i.SourceQuote), ("Lựa chọn", string.Join("\n", snapshot.OptionsOf(i.Id)
-                        .Select(o => $"{o.Text} {(o.IsMatch == true ? "✓" : "")} {o.Feedback}".Trim())))))
-        };
-        return string.Join("\n", details);
     }
 
     private static PublicVersionMetricsDto BuildMetrics(StoryVersion version)
@@ -73,7 +48,6 @@ public static class PublicVersionComparer
         return new PublicVersionMetricsDto
         {
             WordCount = words,
-            SafetyScore = version.SafetyScore,
             SentenceCount = sentences,
             AverageSentenceLength = sentences == 0 ? 0 : Math.Round((double)words / sentences, 2),
             ReadabilityFkgl = version.ReadabilityFkgl,
@@ -86,7 +60,6 @@ public static class PublicVersionComparer
         if (!string.Equals(before ?? string.Empty, after ?? string.Empty, StringComparison.Ordinal))
         {
             result.ChangedFields.Add(name);
-            result.FieldChanges.Add(new TextDiffEntryDto { Type = name, Before = before, After = after });
         }
     }
 

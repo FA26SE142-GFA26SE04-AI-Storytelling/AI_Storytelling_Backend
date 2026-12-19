@@ -70,11 +70,7 @@ public sealed class GeminiNarrationDirector : INarrationDirector
 
         if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey)) return null;
 
-        var body = new
-        {
-            contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
-            generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
-        };
+        var body = new { contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } } };
         var payloadJson = JsonSerializer.Serialize(body);
         MediaProviderDiagnostics.LogStarted(_logger, OperationName, provider, Model, prompt.Length, Encoding.UTF8.GetByteCount(payloadJson));
 

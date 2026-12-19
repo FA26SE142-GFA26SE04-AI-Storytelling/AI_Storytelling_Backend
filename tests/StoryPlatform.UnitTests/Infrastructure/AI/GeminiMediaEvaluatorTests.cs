@@ -211,59 +211,6 @@ public sealed class GeminiMediaEvaluatorTests
         Assert.Equal("Perfect match", result.Reason);
     }
 
-    [Fact]
-    public async Task NonSafetyCoreGeminiClients_SendLowThinking_WhileSafetyEvaluatorKeepsDefault()
-    {
-        string? captured = null;
-        HttpClient CaptureClient(string reply) => new(new MockHandler(async (req, ct) =>
-        {
-            captured = await req.Content!.ReadAsStringAsync(ct);
-            return JsonResponse(reply);
-        }));
-
-        await new GeminiMediaAlignmentEvaluator(
-                CaptureClient("{\"containsVisibleText\":false,\"alignmentScore\":0.9,\"reason\":\"ok\"}"),
-                Options.Create(new GeminiOptions()), Options.Create(Vertex()),
-                Options.Create(new MediaEvaluationOptions()), NullLogger<GeminiMediaAlignmentEvaluator>.Instance)
-            .EvaluateAsync(Specification, Illustration);
-        using (var doc = JsonDocument.Parse(captured!))
-            Assert.Equal("LOW", doc.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
-
-        await new GeminiPictureObjectLocator(
-                CaptureClient("{\"found\":true,\"confidence\":0.9,\"box_2d\":[10,20,100,200]}"),
-                Options.Create(new GeminiOptions()), Options.Create(Vertex()),
-                Options.Create(new MediaEvaluationOptions()),
-                new StoryPlatform.Application.Features.MediaGeneration.Services.DeterministicMediaOutboundPrivacyGuard(),
-                NullLogger<GeminiPictureObjectLocator>.Instance)
-            .LocateAsync(Illustration, "con thỏ");
-        using (var doc = JsonDocument.Parse(captured!))
-            Assert.Equal("LOW", doc.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
-
-        await new GeminiNarrationDirector(
-                CaptureClient("{\"emotion\":\"ấm áp\",\"pace\":\"vừa\",\"pauses\":null,\"emphasis\":[],\"dialogueTone\":null}"),
-                Options.Create(new GeminiOptions()), Options.Create(Vertex()),
-                NullLogger<GeminiNarrationDirector>.Instance)
-            .DirectAsync(new("Xin chào bạn nhỏ.", "Xin chào bạn nhỏ.", true, false));
-        using (var doc = JsonDocument.Parse(captured!))
-            Assert.Equal("LOW", doc.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
-
-        await new GeminiStorytellingResponseAuthor(
-                CaptureClient("{\"invite\":\"Con đoán xem?\",\"recap\":\"Thỏ đi chơi.\",\"explain\":\"Thỏ vui.\",\"questions\":[],\"newCharacters\":[]}"),
-                Options.Create(new GeminiOptions()), Options.Create(Vertex()),
-                NullLogger<GeminiStorytellingResponseAuthor>.Instance)
-            .AuthorAsync(new(0, "Thỏ đi chơi.", [], true));
-        using (var doc = JsonDocument.Parse(captured!))
-            Assert.Equal("LOW", doc.RootElement.GetProperty("generationConfig").GetProperty("thinkingConfig").GetProperty("thinkingLevel").GetString());
-
-        await new GeminiMediaSafetyEvaluator(
-                CaptureClient("{\"isSafe\":true,\"reason\":\"safe\"}"),
-                Options.Create(new GeminiOptions()), Options.Create(Vertex()),
-                Options.Create(new MediaEvaluationOptions()), NullLogger<GeminiMediaSafetyEvaluator>.Instance)
-            .EvaluateAsync(Specification, Illustration);
-        using (var doc = JsonDocument.Parse(captured!))
-            Assert.False(doc.RootElement.TryGetProperty("generationConfig", out _));
-    }
-
     private static HttpResponseMessage JsonResponse(string modelText)
     {
         var envelope = JsonSerializer.Serialize(new

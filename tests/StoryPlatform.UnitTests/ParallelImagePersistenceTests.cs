@@ -1,6 +1,5 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using StoryPlatform.Application.Features.MediaGeneration;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.MediaStorage.Models;
@@ -48,10 +47,9 @@ public sealed partial class SplitMediaPersistenceTests
         await using var uow2 = new UnitOfWork(db2);
         await using var uow3 = new UnitOfWork(db3);
         var images = new GatedImages();
-        var twoPerStory = new MediaGenerationOptions { MaxConcurrentImagesPerStory = 2 };
-        var first = MediaGenerationServiceTests.Create(Proxy(uow1, transactionGate: gate), image: images, options: twoPerStory);
-        var second = MediaGenerationServiceTests.Create(Proxy(uow2, transactionGate: gate), image: images, options: twoPerStory);
-        var third = MediaGenerationServiceTests.Create(Proxy(uow3, transactionGate: gate), image: images, options: twoPerStory);
+        var first = MediaGenerationServiceTests.Create(Proxy(uow1, transactionGate: gate), image: images);
+        var second = MediaGenerationServiceTests.Create(Proxy(uow2, transactionGate: gate), image: images);
+        var third = MediaGenerationServiceTests.Create(Proxy(uow3, transactionGate: gate), image: images);
         await first.ProcessNextAsync();
         var work1 = first.ProcessBranchNextAsync(MediaType.Illustration);
         await images.Started[0].Task.WaitAsync(TimeSpan.FromSeconds(5));

@@ -171,19 +171,11 @@ public sealed partial class MediaGenerationService
     private async Task EnsureCreatorLearningMediaAsync(StoryGenerationJob root, string token, MediaContext context, CancellationToken ct)
     {
         var version = root.StoryVersionId!.Value;
-        var orderedWords = (await _unitOfWork.Repository<StoryVocabulary>().FindAsync(x => x.StoryVersionId == version &&
-            x.ParentStoryPackageId == null && !x.IsDeleted, cancellationToken: ct)).OrderBy(x => x.Id).ToArray();
-        await using (var prefetch = await PlanAudioPrefetchAsync(root, version, [], orderedWords, ct))
-        {
-            _audioPrefetch = prefetch;
-            try
-            {
-                foreach (var word in orderedWords)
-                    await EnsureVocabularyAudioAsync(root.Id, token, root.StoryId, version, context, word, ct, required: true);
-                await EnsureListeningAudioAsync(root.Id, token, root.StoryId, version, context, ct);
-            }
-            finally { _audioPrefetch = null; _repeatedSpeech.Clear(); _reusableCrossStoryAudio.Clear(); }
-        }
+        var words = await _unitOfWork.Repository<StoryVocabulary>().FindAsync(x => x.StoryVersionId == version &&
+            x.ParentStoryPackageId == null && !x.IsDeleted, cancellationToken: ct);
+        foreach (var word in words.OrderBy(x => x.Id))
+            await EnsureVocabularyAudioAsync(root.Id, token, root.StoryId, version, context, word, ct, required: true);
+        await EnsureListeningAudioAsync(root.Id, token, root.StoryId, version, context, ct);
         var interactions = await LoadListeningInteractionsAsync(version, ct);
         var options = await LoadListeningOptionsAsync(interactions, ct);
         foreach (var interaction in interactions.Where(ListeningMediaRequirements.HasOptionImages))

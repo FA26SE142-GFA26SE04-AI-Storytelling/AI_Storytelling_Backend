@@ -20,19 +20,6 @@ public sealed record ListeningInteractionPlan(int Slots, IReadOnlyList<Listening
     public static readonly ListeningInteractionPlan Empty = new(0, [], []);
     public int TargetAge { get; init; }
     public string? ShortfallReason { get; init; }
-
-    /// <summary>
-    /// Loại không tạo mới vì truyện thiếu nhân vật, nhưng truyện cũ có thể đã lưu. Không ghi ra JSON để dấu vân tay của job đang chạy không đổi.
-    /// </summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public IReadOnlyList<ListeningPlanItem> Optional { get; init; } = [];
-
-    public ListeningPlanItem? Find(ListeningInteractionType type) =>
-        Items.FirstOrDefault(x => x.Type == type) ?? Optional.FirstOrDefault(x => x.Type == type);
-
-    /// <summary>Các loại bắt buộc cộng với loại không bắt buộc mà truyện đã lưu.</summary>
-    public IReadOnlyList<ListeningPlanItem> ItemsWithSaved(IEnumerable<ListeningInteractionType> saved) =>
-        [.. Items, .. Optional.Where(x => saved.Contains(x.Type))];
 }
 
 /// <summary>Lỗi kiểm tra; cũng là một phần tử của previousErrors gửi lại cho AI.</summary>

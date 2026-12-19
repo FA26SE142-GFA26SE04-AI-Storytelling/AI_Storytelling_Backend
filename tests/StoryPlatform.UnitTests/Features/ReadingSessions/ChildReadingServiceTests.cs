@@ -517,19 +517,6 @@ public class ChildReadingServiceTests
     }
 
     [Fact]
-    public async Task GetContentAsync_VocabularyCarriesSourceQuote()
-    {
-        var session = _h.AddSession();
-        _h.AddScene(0, "Thỏ nhìn thấy củ cà rốt màu cam.");
-        var carrot = _h.AddVocabulary(1, "cà rốt");
-        carrot.SourceQuote = "Thỏ nhìn thấy củ cà rốt màu cam.";
-
-        var content = await _sut.GetContentAsync(ReadingHarness.Child, session.Id);
-
-        Assert.Equal("Thỏ nhìn thấy củ cà rốt màu cam.", content.Vocabulary.Single(v => v.Id == 1).SourceQuote);
-    }
-
-    [Fact]
     public async Task GetContentAsync_AnotherChildsSession_IsNotFound()
     {
         var session = _h.AddSession(childId: ReadingHarness.OtherChild);

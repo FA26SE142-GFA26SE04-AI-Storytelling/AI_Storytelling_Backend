@@ -63,28 +63,16 @@ public sealed partial class MediaGenerationService
         if (asset.Status == MediaStatus.ManualReview || asset.AttemptCount >= _assetMaxAttempts)
             throw new InvalidOperationException("LISTENING_AUDIO_RETRY_EXHAUSTED");
         var attempt = asset.AttemptCount;
-        var needsWordTimings = ListeningAudioParts.NeedsWordTimings(interaction.Type, part.OptionId, part.PartKey);
         try
         {
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, ct);
-            if (TryGetCrossStoryAudio(part.Text, needsWordTimings, out var cached))
-            {
-                asset.Url = cached.Url;
-                asset.MimeType = cached.MimeType;
-                asset.WordTimings = needsWordTimings ? cached.WordTimings : null;
-                asset.Provider = cached.Provider;
-                asset.Model = cached.Model;
-                asset.ValidationResultJson = BuildSpeechValidationMetadata(part.Text, _ttsProvider.ConfigurationFingerprint);
-                asset.Status = MediaStatus.Ready;
-                asset.ValidationStatus = ValidationStatus.Passed;
-                asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
-                await PersistReadyAssetAsync(jobId, claimedToken, mediaContext.Id, asset, ct);
-                return;
-            }
             await StartAssetAttemptAsync(jobId, claimedToken, mediaContext.Id, asset, ct);
 
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
             var audio = await MeasureMediaStageAsync("ListeningTtsGeneration", jobId, asset,
-                () => TakeSpeechAsync(ListeningClipKey(interaction.Id, part), part.Text, ct));
+                () => _ttsProvider.GenerateAsync(part.Text, timeout.Token));
+            timeout.Token.ThrowIfCancellationRequested();
 
             var gateResult = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(part.Text));
             if (!gateResult.IsPass)
@@ -100,7 +88,6 @@ public sealed partial class MediaGenerationService
                 asset.Status = MediaStatus.Failed;
                 throw new InvalidOperationException("AUDIO_QUALITY_GATE_FAILED");
             }
-            RememberSpeech(part.Text, audio);
 
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, ct);
             var owner = part.OptionId is int optionId ? $"o{optionId}" : "i";
@@ -111,15 +98,14 @@ public sealed partial class MediaGenerationService
             asset.MimeType = audio.MimeType;
             // Chỉ phần cấp tương tác mà bé nhìn chữ theo giọng đọc mới cần mốc từng chữ (không phải audio đáp án);
             // nhà cung cấp không có mốc thì để trống.
-            asset.WordTimings = needsWordTimings ? audio.GetMetadata("wordTimingsJson") : null;
+            asset.WordTimings = ListeningAudioParts.NeedsWordTimings(interaction.Type, part.OptionId, part.PartKey)
+                ? audio.GetMetadata("wordTimingsJson") : null;
             asset.Provider = audio.GetMetadata("provider") ?? "GoogleCloud";
             asset.Model = audio.GetMetadata("model") ?? "unknown";
-            asset.ValidationResultJson = BuildSpeechValidationMetadata(part.Text, _ttsProvider.ConfigurationFingerprint);
             asset.Status = MediaStatus.Ready;
             asset.ValidationStatus = ValidationStatus.Passed;
             asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
             await PersistReadyAssetAsync(jobId, claimedToken, mediaContext.Id, asset, ct);
-            RememberUploadedSpeechAsset(part.Text, asset);
         }
         catch (Exception exception) when (!ct.IsCancellationRequested && !IsStale(exception))
         {

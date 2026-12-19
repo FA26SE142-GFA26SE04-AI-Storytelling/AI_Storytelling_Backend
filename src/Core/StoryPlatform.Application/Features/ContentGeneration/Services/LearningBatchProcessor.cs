@@ -43,7 +43,7 @@ public sealed class LearningBatchProcessor(IUnitOfWork uow, IAIStoryGenerationCl
                     throw new ConflictException("LEARNING_BATCH_ACTIVE");
                 var active = await uow.Repository<LearningArtifactGenerationBatch>().CountAsync(x => x.StoryId == batch.StoryId &&
                     x.Id != batch.Id && x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt > DateTime.UtcNow, ct);
-                if (active >= Math.Clamp(options.MaxConcurrentPerStory, 1, 3)) throw new ConflictException("LEARNING_STORY_CONCURRENCY_LIMIT");
+                if (active >= Math.Clamp(options.MaxConcurrentPerStory, 1, 2)) throw new ConflictException("LEARNING_STORY_CONCURRENCY_LIMIT");
                 uow.Repository<LearningArtifactGenerationBatch>().Update(batch);
                 batch.ConcurrencyToken = Guid.NewGuid().ToString("N");
                 batch.RootClaimToken = rootClaimToken;

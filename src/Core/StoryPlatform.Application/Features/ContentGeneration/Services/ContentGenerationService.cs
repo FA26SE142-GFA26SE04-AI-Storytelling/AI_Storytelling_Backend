@@ -44,7 +44,6 @@ public sealed partial class ContentGenerationService : IContentGenerationService
     private readonly int _maxRefinementAttempts;
     private readonly int _artifactMaxAttempts;
     private readonly TimeSpan _jobLease;
-    private readonly int _listeningConcurrencyPerStory;
     private readonly ListeningInteractionGenerator _listeningGenerator;
     private readonly IContentGenerationJobLease? _leaseRenewer;
     private readonly int _contentExecutionBudgetSeconds;
@@ -82,7 +81,6 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         _maxRefinementAttempts = Math.Clamp(options.MaxContentRefinementAttempts, 0, 2);
         _artifactMaxAttempts = Math.Clamp(options.ArtifactMaxAttempts, 1, 3);
         _jobLease = TimeSpan.FromMinutes(Math.Clamp(options.JobLeaseMinutes, 1, 30));
-        _listeningConcurrencyPerStory = Math.Clamp(options.ListeningConcurrencyPerStory, 1, 8);
         _listeningGenerator = listeningGenerator ?? new ListeningInteractionGenerator(unitOfWork, aiClient, options);
         _leaseRenewer = leaseRenewer;
         _contentExecutionBudgetSeconds = Math.Clamp(options.ContentExecutionBudgetSeconds, 6, 180);
@@ -109,11 +107,11 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             .ExistsAsync(item => item.StoryVersionId == stable.Id, cancellationToken);
         var quizDone = stable is not null && await _unitOfWork.Repository<QuizItem>()
             .ExistsAsync(item => item.StoryVersionId == stable.Id, cancellationToken);
-        // Các loại chạy song song, nên trạng thái chung phải gộp từ mọi job chứ không lấy job mới nhất.
+        // Mỗi loại kế tiếp được tạo cùng transaction với loại vừa lưu.
         var listeningJobs = jobs.Where(item => item.Operation == GenerationJobOperation.GenerateListeningInteraction &&
             stable is not null && item.StoryVersionId == stable.Id).ToArray();
         var active = jobs.Where(item => item.Status is GenerationJobStatus.Pending or GenerationJobStatus.Processing)
-            .OrderByDescending(item => item.Status == GenerationJobStatus.Processing).ThenByDescending(item => item.Id).FirstOrDefault();
+            .OrderByDescending(item => item.Id).FirstOrDefault();
         var batches = _learningBatches is not null && stable is not null
             ? await _unitOfWork.Repository<LearningArtifactGenerationBatch>().FindAsync(x => x.StoryVersionId == stable.Id, cancellationToken: cancellationToken)
             : Array.Empty<LearningArtifactGenerationBatch>();
@@ -140,7 +138,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         var missingListeningAges = stable is null ? [] : ListeningAgeSets.MissingAges(story, stable.Content, savedListening);
         var listeningDone = missingListeningAges.Count == 0;
         var listeningIncomplete = active is null && !waiting && contentComplete && quizDone && !listeningDone;
-        var listeningJobState = ListeningJobsState(listeningJobs);
+        var listeningJobState = JobState(listeningJobs, GenerationJobOperation.GenerateListeningInteraction);
         var isComplete = active is null && !waiting && contentComplete && (readingMediaOnly || vocabularyDone && quizDone && listeningDone);
         var contentJob = jobs.Where(x => x.Operation == GenerationJobOperation.GenerateContent).OrderByDescending(x => x.Id).FirstOrDefault();
         CandidateMetadataEnvelope? latestCandidate = null;
@@ -322,38 +320,9 @@ public sealed partial class ContentGenerationService : IContentGenerationService
 
     public async Task<bool> ProcessNextAsync(CancellationToken cancellationToken = default)
     {
-        // Nhiều vòng lặp worker có thể cùng thấy một job. Thua lượt giữ job thì thử ngay job khác thay vì nghỉ một nhịp.
-        // List, không dùng mảng: C# 14 gắn int[].Contains vào ReadOnlySpan và EF không dịch được.
-        List<int> skippedJobs = [], busyStories = [];
-        StoryGenerationJob? job = null;
-        for (var attempt = 0; job is null && attempt < MaxClaimAttempts; attempt++)
-        {
-            var candidate = await FindRunnableJobAsync(skippedJobs, busyStories, cancellationToken);
-            if (candidate is null) return false;
-            if (candidate.Operation == GenerationJobOperation.GenerateListeningInteraction &&
-                await IsListeningBusyAsync(candidate, cancellationToken))
-            {
-                busyStories.Add(candidate.StoryId);
-                continue;
-            }
-            job = await TryClaimAsync(candidate, cancellationToken);
-            if (job is null) skippedJobs.Add(candidate.Id);
-        }
-        if (job is null) return false;
-
-        return await RunClaimedAsync(job, cancellationToken);
-    }
-
-    private const int MaxClaimAttempts = 16;
-
-    private Task<StoryGenerationJob?> FindRunnableJobAsync(
-        List<int> skippedJobs, List<int> busyStories, CancellationToken cancellationToken)
-    {
         var now = DateTime.UtcNow;
-        return _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(
-            item => !skippedJobs.Contains(item.Id) &&
-                    (item.Operation != GenerationJobOperation.GenerateListeningInteraction || !busyStories.Contains(item.StoryId)) &&
-                    (item.Operation == GenerationJobOperation.GenerateContent ||
+        var job = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(
+            item => (item.Operation == GenerationJobOperation.GenerateContent ||
                      item.Operation == GenerationJobOperation.GenerateVocabulary ||
                      item.Operation == GenerationJobOperation.GenerateQuiz ||
                      item.Operation == GenerationJobOperation.GenerateListeningInteraction) &&
@@ -365,37 +334,21 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                      (item.Status == GenerationJobStatus.Processing && item.LeaseExpiresAt < now)) &&
                     (item.NextAttemptAt == null || item.NextAttemptAt <= now),
             cancellationToken: cancellationToken);
-    }
+        if (job is null) return false;
 
-    /// <summary>Một truyện chỉ được dùng số chỗ có hạn cho tương tác, để truyện khác vẫn có vòng lặp worker rảnh.</summary>
-    private async Task<bool> IsListeningBusyAsync(StoryGenerationJob candidate, CancellationToken cancellationToken)
-    {
-        var now = DateTime.UtcNow;
-        return await _unitOfWork.Repository<StoryGenerationJob>().CountAsync(
-            x => x.StoryId == candidate.StoryId && x.Id != candidate.Id && !x.IsDeleted &&
-                 x.Operation == GenerationJobOperation.GenerateListeningInteraction &&
-                 x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt >= now, cancellationToken) >= _listeningConcurrencyPerStory;
-    }
-
-    /// <summary>Giữ job dưới khóa truyện; null khi vòng lặp khác đã giữ trước.</summary>
-    private async Task<StoryGenerationJob?> TryClaimAsync(StoryGenerationJob candidate, CancellationToken cancellationToken)
-    {
-        StoryGenerationJob? job;
-        var observedToken = candidate.ConcurrencyToken;
+        var observedToken = job.ConcurrencyToken;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
-            await _unitOfWork.AcquireTransactionLockAsync(candidate.StoryId, cancellationToken);
-            var now = DateTime.UtcNow;
-            job = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.Id == candidate.Id, cancellationToken: cancellationToken);
+            await _unitOfWork.AcquireTransactionLockAsync(job.StoryId, cancellationToken);
+            job = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.Id == job.Id, cancellationToken: cancellationToken);
             if (job is null || job.ConcurrencyToken != observedToken ||
                 job.Status is not (GenerationJobStatus.Pending or GenerationJobStatus.Processing) ||
                 job.Status == GenerationJobStatus.Processing && job.LeaseExpiresAt >= now ||
-                job.NextAttemptAt > now ||
-                job.Operation == GenerationJobOperation.GenerateListeningInteraction && await IsListeningBusyAsync(job, cancellationToken))
+                job.NextAttemptAt > now)
             {
                 await _unitOfWork.RollbackTransactionAsync(cancellationToken);
-                return null;
+                return false;
             }
             _unitOfWork.Repository<StoryGenerationJob>().Update(job);
             job.Status = GenerationJobStatus.Processing;
@@ -408,19 +361,13 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             job.LeaseExpiresAt = now.Add(_jobLease);
             RotateToken(job);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
-            return job;
         }
         catch
         {
-            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
-            _unitOfWork.DiscardTrackedChanges(); // Job giữ hụt không được lưu kèm với job thử tiếp theo.
-            cancellationToken.ThrowIfCancellationRequested();
-            return null;
+            await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+            return false;
         }
-    }
 
-    private async Task<bool> RunClaimedAsync(StoryGenerationJob job, CancellationToken cancellationToken)
-    {
         var claimedToken = job.ConcurrencyToken;
         _logger.LogInformation("Generation job started JobId={JobId} StoryId={StoryId} VersionId={VersionId} Operation={Operation} Attempt={Attempt}",
             job.Id, job.StoryId, job.StoryVersionId ?? job.BaseStoryVersionId, job.Operation, job.AttemptNo);
@@ -598,37 +545,21 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             // promote (đã qua các cổng) và bản cuối cùng vẫn luôn được kiểm đầy đủ.
             var refineWithoutAiChecks = quality.Safety.Passed && !quality.IsPassed &&
                                         refinement < _maxRefinementAttempts && quality.RefinementReasons.Count > 0;
-            // Hai lượt chấm độc lập nên chạy cùng lúc; bản viết vẫn chỉ được nhận khi cả hai cùng đạt.
-            using var moderationStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task<GrayZoneAssessment>? moderationTask = null;
             if (quality.Safety.Passed && !refineWithoutAiChecks)
             {
-                EvaluateContentSafetyResponse semanticSafety;
-                var safetyBudget = RemainingCallBudget(timer, 30);
-                // Chỉ lượt vùng xám đọc DbContext; lượt an toàn chỉ gọi HTTP, nên hai lượt không dùng chung DbContext.
-                if (_moderation?.IsConfigured == true && _grayZone is not null)
-                    moderationTask = ModerateAsync(handoff, storyContent, persistedCandidate, moderationStop.Token);
-                try
+                var semanticSafety = await _aiClient.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
                 {
-                    semanticSafety = await _aiClient.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
-                    {
-                        ExecutionBudgetSeconds = safetyBudget,
-                        RequestId = $"content-job-{handoff.Job.Id}-safety-{refinement}",
-                        Story = storyContent,
-                        AgeBand = handoff.Context.AgeBand,
-                        Language = handoff.Context.Language,
-                        BlockedTopics = PolicyTerms(handoff.Context.BlockedCategoryTerms, handoff.Context.BlockedCategoryCodes),
-                        RestrictedTopics = PolicyTerms(handoff.Context.RestrictedCategoryTerms, handoff.Context.RestrictedCategoryCodes)
-                    }, cancellationToken);
-                    if (semanticSafety.SafetyScore is not double reportedScore || !double.IsFinite(reportedScore) || reportedScore is < 0 or > 100)
-                        throw new InvalidOperationException("CONTENT_SAFETY_SCORE_UNAVAILABLE");
-                }
-                catch
-                {
-                    await AbandonAsync(moderationTask, moderationStop);
-                    throw;
-                }
-                var safetyScore = (decimal)semanticSafety.SafetyScore.Value;
+                    ExecutionBudgetSeconds = RemainingCallBudget(timer, 30),
+                    RequestId = $"content-job-{handoff.Job.Id}-safety-{refinement}",
+                    Story = storyContent,
+                    AgeBand = handoff.Context.AgeBand,
+                    Language = handoff.Context.Language,
+                    BlockedTopics = PolicyTerms(handoff.Context.BlockedCategoryTerms, handoff.Context.BlockedCategoryCodes),
+                    RestrictedTopics = PolicyTerms(handoff.Context.RestrictedCategoryTerms, handoff.Context.RestrictedCategoryCodes)
+                }, cancellationToken);
+                if (semanticSafety.SafetyScore is not double reportedScore || !double.IsFinite(reportedScore) || reportedScore is < 0 or > 100)
+                    throw new InvalidOperationException("CONTENT_SAFETY_SCORE_UNAVAILABLE");
+                var safetyScore = (decimal)reportedScore;
                 var meetsThreshold = !handoff.Context.SafetyScoreThreshold.HasValue ||
                                      safetyScore >= handoff.Context.SafetyScoreThreshold.Value;
                 if (!semanticSafety.IsAllowed || !meetsThreshold)
@@ -659,11 +590,17 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 string.Join(',', new[] { quality.Length, quality.Readability, quality.Safety, quality.OutlineConsistency, quality.VocabularyCompliance }
                     .Where(x => !x.Passed).Select(x => x.ReasonCode)));
             GrayZoneAssessment? moderationResult = null;
-            // Không an toàn thì kết quả vùng xám không còn ý nghĩa: dừng và bỏ qua, như khi chạy lần lượt.
-            if (!quality.Safety.Passed) await AbandonAsync(moderationTask, moderationStop);
-            else if (moderationTask is not null)
+            if (_moderation?.IsConfigured == true && _grayZone is not null && quality.Safety.Passed && !refineWithoutAiChecks)
             {
-                moderationResult = await moderationTask;
+                var scan = new GrayZoneScan("phase3", handoff.Context.AgeBand, handoff.Context.Language,
+                    GrayZoneEvaluator.TextParts(storyContent.Title, Flatten(storyContent)).Concat(
+                        [new ModerationText("section", "lesson", storyContent.Lesson)]).ToArray(),
+                    PolicyTerms(handoff.Context.BlockedCategoryTerms, handoff.Context.BlockedCategoryCodes).ToArray())
+                { ReadingLevel = handoff.Context.ReadingLevel };
+                var priorModeration = persistedCandidate is null ? null : GrayZoneWorkflowService.ReadAssessment(persistedCandidate);
+                moderationResult = priorModeration is not null && priorModeration.Fingerprint == GrayZoneEvaluator.Fingerprint(scan)
+                    && await _moderation.CanReuseAsync(priorModeration, cancellationToken) ? priorModeration
+                    : await _moderation.EvaluateAsync(scan, cancellationToken);
                 if (moderationResult.Zone == ModerationZone.HardBlock)
                     quality = quality with
                     {
@@ -709,29 +646,6 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             storyContent = CanonicalStoryContent.WithoutHeadings(refined.Story);
             metadata = refined.Metadata;
         }
-    }
-
-    private async Task<GrayZoneAssessment> ModerateAsync(
-        ContentHandoff handoff, StoryContentDto storyContent, StoryVersion? persistedCandidate, CancellationToken cancellationToken)
-    {
-        var scan = new GrayZoneScan("phase3", handoff.Context.AgeBand, handoff.Context.Language,
-            GrayZoneEvaluator.TextParts(storyContent.Title, Flatten(storyContent)).Concat(
-                [new ModerationText("section", "lesson", storyContent.Lesson)]).ToArray(),
-            PolicyTerms(handoff.Context.BlockedCategoryTerms, handoff.Context.BlockedCategoryCodes).ToArray())
-        { ReadingLevel = handoff.Context.ReadingLevel };
-        var prior = persistedCandidate is null ? null : GrayZoneWorkflowService.ReadAssessment(persistedCandidate);
-        return prior is not null && prior.Fingerprint == GrayZoneEvaluator.Fingerprint(scan)
-            && await _moderation!.CanReuseAsync(prior, cancellationToken) ? prior
-            : await _moderation!.EvaluateAsync(scan, cancellationToken);
-    }
-
-    /// <summary>Hủy và chờ lượt chấm không còn cần, để nó không dùng DbContext cùng lúc với bước sau.</summary>
-    private static async Task AbandonAsync(Task<GrayZoneAssessment>? task, CancellationTokenSource stop)
-    {
-        if (task is null) return;
-        await stop.CancelAsync();
-        try { await task; }
-        catch (Exception) { /* Kết quả đã bị bỏ; lỗi quyết định là của lượt an toàn. */ }
     }
 
     /// <summary>
@@ -796,8 +710,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                     Example = string.IsNullOrEmpty(item.Example) ? null : item.Example
                 }), cancellationToken);
             }
-            return new ArtifactOutcome([new NextArtifact(GenerationJobOperation.GenerateQuiz)], PackageComplete: false);
-        }, cancellationToken);
+        }, new NextArtifact(GenerationJobOperation.GenerateQuiz), cancellationToken);
     }
 
     private async Task ProcessQuizAsync(int jobId, string claimedToken, CancellationToken cancellationToken)
@@ -841,16 +754,14 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             if (!await _unitOfWork.Repository<QuizItem>().ExistsAsync(item => item.ParentStoryPackageId == null && item.StoryVersionId == state.Version.Id, cancellationToken))
                 await _unitOfWork.Repository<QuizItem>().AddRangeAsync(
                     mapped.Select(item => (QuizItem)(item with { StoryVersionId = state.Version.Id })), cancellationToken);
-            var listening = ListeningArtifacts(state);
-            return new ArtifactOutcome(listening, PackageComplete: listening.Count == 0);
-        }, cancellationToken);
+        }, ListeningNext(ListeningPlan(state.Context, state.ListeningTargetAge, ListeningBlockParser.Parse(state.Version.Content!)), null), cancellationToken);
     }
 
     private async Task CompleteArtifactAsync(
-        ArtifactState state, string claimedToken, GenerationMetadataDto metadata, Func<Task<ArtifactOutcome>> persist,
-        CancellationToken cancellationToken)
+        ArtifactState state, string claimedToken, GenerationMetadataDto metadata, Func<Task> persist,
+        NextArtifact? next, CancellationToken cancellationToken)
     {
-        var packageComplete = await InStoryTransactionAsync(state.Job.StoryId, async () =>
+        await InStoryTransactionAsync(state.Job.StoryId, async () =>
         {
             var job = await RequireClaimedJobAsync(state.Job.Id, claimedToken, cancellationToken);
             var version = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == state.Version.Id && !x.IsDeleted, cancellationToken: cancellationToken);
@@ -874,11 +785,11 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                         ?? throw new ConflictException("LEARNING_BATCH_INCOMPLETE");
                 await _learningBatches.ValidateSourceAsync(root.Id, story, version, job.RequestedByUserId ?? story.AuthorUserId, cancellationToken);
             }
-            var outcome = await persist();
+            await persist();
             job.Status = GenerationJobStatus.Completed;
             job.ErrorCode = null;
             job.NextAttemptAt = null;
-            job.Stage = outcome.PackageComplete ? JobStage.ContentPackageCompleted : JobStage.ContentArtifactCompleted;
+            job.Stage = next is not null ? JobStage.ContentArtifactCompleted : JobStage.ContentPackageCompleted;
             job.CompletedAt = DateTime.UtcNow;
             job.LeaseExpiresAt = null;
             if (job.Operation == GenerationJobOperation.GenerateListeningInteraction)
@@ -895,13 +806,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
                 await ListeningMediaRecovery.ContinueAsync(_unitOfWork, job, version, DateTime.UtcNow, cancellationToken);
             }
-            else if (!outcome.PackageComplete)
-            {
-                foreach (var next in outcome.Next)
-                    await EnsureNextJobAsync(job, version.Id, next, cancellationToken);
-                if (job.Operation == GenerationJobOperation.GenerateListeningInteraction)
-                    await SettleFailedListeningAsync(job, version.Id, cancellationToken);
-            }
+            else if (next is not null)
+                await EnsureNextJobAsync(job, version.Id, next, cancellationToken);
             else
             {
                 var story = await _unitOfWork.Repository<Story>().GetByIdAsync(job.StoryId, cancellationToken)
@@ -910,10 +816,10 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 story.Status = StoryStatus.ContentReview;
                 _unitOfWork.Repository<Story>().Update(story);
             }
-            return outcome.PackageComplete;
+            return true;
         }, cancellationToken);
 
-        if (packageComplete && _reviewService is not null && !ListeningMediaRecovery.IsRecoveryJob(state.Job))
+        if (next is null && _reviewService is not null && !ListeningMediaRecovery.IsRecoveryJob(state.Job))
         {
             try
             {
@@ -1415,8 +1321,6 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         string? Description = null,
         int? LastMeasuredWordCount = null);
     private sealed record ArtifactState(StoryGenerationJob Job, StoryVersion Version, AIStoryInputContextSnapshot Context, int? ListeningTargetAge);
-    /// <summary>Việc cần làm sau khi lưu một phần học liệu: các job kế tiếp, hoặc cả gói đã đủ để sang bước duyệt.</summary>
-    private sealed record ArtifactOutcome(IReadOnlyList<NextArtifact> Next, bool PackageComplete);
     private sealed record NextArtifact(GenerationJobOperation Operation, ListeningInteractionType? ListeningType = null, int? TargetAge = null);
     private sealed record QuizItemSeed(QuizType Type, string Question, string CorrectAnswer, string Choices)
     {

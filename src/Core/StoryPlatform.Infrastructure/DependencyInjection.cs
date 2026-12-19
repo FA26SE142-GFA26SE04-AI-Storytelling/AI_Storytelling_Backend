@@ -266,20 +266,8 @@ public static class DependencyInjection
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
 
         // Application-layer interfaces → Infrastructure implementations
-        services.AddSingleton<IImageGenerationProvider>(sp =>
-        {
-            var provider = sp.GetRequiredService<GeminiImageGenerationProvider>();
-            var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("MediaProviderTiming");
-            var vertex = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VertexOptions>>().Value;
-            IImageGenerationProvider Gate(IImageGenerationProvider inner, string modality) =>
-                new GatedImageProvider(inner, new MediaBranchProviderGate(mediaOptions.Images, logger, modality));
-            var locations = RegionalImageProvider.Locations(vertex.Location, vertex.UseVertex ? imageOptions.FallbackLocations : []);
-            return locations.Count < 2
-                ? Gate(provider, "Image")
-                : new RegionalImageProvider(locations.Select((location, index) =>
-                    (location, Gate(index == 0 ? provider : provider.At(location), $"Image:{location}"))).ToArray(),
-                    logger, roundRobin: !imageOptions.UsePriorityPayGo);
-        });
+        services.AddSingleton<IImageGenerationProvider>(sp => new GatedImageProvider(sp.GetRequiredService<GeminiImageGenerationProvider>(),
+            new MediaBranchProviderGate(mediaOptions.Images, sp.GetRequiredService<ILoggerFactory>().CreateLogger("MediaProviderTiming"), "Image")));
         services.AddSingleton<GoogleCloudTtsProvider>();
         ITtsProvider ResolveRawTtsProvider(IServiceProvider sp) =>
             ttsOptions.Provider.Trim().ToUpperInvariant() switch

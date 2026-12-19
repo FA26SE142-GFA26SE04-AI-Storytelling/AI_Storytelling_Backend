@@ -190,7 +190,7 @@ public class NotificationService : INotificationService
             cancellationToken: cancellationToken);
         return stories
             .Where(story => !string.IsNullOrWhiteSpace(story.Title))
-            .ToDictionary(story => story.Id, story => story.Title!.Trim());
+            .ToDictionary(story => story.Id, story => story.Title.Trim());
     }
 
     private static int? ExtractMissingTitleStoryId(string? payload)

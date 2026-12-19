@@ -337,38 +337,10 @@ public sealed partial class ParentStoryPackageTests
         var notebook = new StoryPlatform.Application.Features.ReadingSessions.Services.ChildNotebookService(f.Store.Uow.Object,
             new Mock<StoryPlatform.Application.Features.ReadingSessions.Interfaces.IChildRewardService>().Object);
         Assert.Single(await notebook.ListAsync(3));
-        await PackageWordAudioIsGeneratedOnce(f, word);
         f.Store.Items<ParentStoryOperation>().Single(x => x.Id == grants[0].ConfirmationId).RevokedAt = DateTime.UtcNow;
         await Assert.ThrowsAsync<NotFoundException>(() => quizzes.GetQuizAsync(3, 100));
         Assert.Empty(await notebook.ListAsync(3));
         await Assert.ThrowsAsync<NotFoundException>(() => notebook.GetDefinitionAsync(3, 100, word.Id));
-    }
-
-    /// <summary>Từ của gói đã giao: mỗi lần nghe dùng lại file trong kho chung, chỉ gọi TTS một lần và không thêm media vào gói.</summary>
-    private static async Task PackageWordAudioIsGeneratedOnce(Fixture f, StoryVocabulary word)
-    {
-        var files = new Dictionary<string, StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia>();
-        var storage = new Mock<StoryPlatform.Application.Features.MediaStorage.Interfaces.IMediaStorage>();
-        storage.Setup(x => x.ReadAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns((string path, CancellationToken _) => files.TryGetValue(path, out var file)
-                ? Task.FromResult(file)
-                : Task.FromException<StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia>(new InvalidOperationException("MISSING")));
-        storage.Setup(x => x.UploadAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string path, Stream _, string mime, CancellationToken _) => { files[path] = new([1, 2, 3], mime); return path; });
-        var tts = new Mock<StoryPlatform.Application.Features.MediaGeneration.Interfaces.ITtsProvider>();
-        tts.Setup(x => x.GenerateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia([1, 2, 3], "audio/wav"));
-        var notebook = new StoryPlatform.Application.Features.ReadingSessions.Services.ChildNotebookService(f.Store.Uow.Object,
-            new Mock<StoryPlatform.Application.Features.ReadingSessions.Interfaces.IChildRewardService>().Object, null, tts.Object, storage.Object);
-        var assets = f.Store.Items<MediaAsset>().Count;
-
-        var first = await notebook.EnsureVocabularyAudioAsync(3, 100, word.Id);
-        var second = await notebook.EnsureVocabularyAudioAsync(3, 100, word.Id);
-
-        Assert.StartsWith("vocab-cache/", first.AudioUrl);
-        Assert.Equal(first.AudioUrl, second.AudioUrl);
-        tts.Verify(x => x.GenerateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
-        Assert.Equal(assets, f.Store.Items<MediaAsset>().Count);
     }
 
     [Fact]

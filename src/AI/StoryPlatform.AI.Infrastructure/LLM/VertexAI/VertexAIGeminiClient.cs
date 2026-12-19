@@ -99,7 +99,7 @@ public sealed class VertexAIGeminiClient : ILlmClient
             config.HttpOptions.RetryOptions = new HttpRetryOptions { Attempts = 1 };
         // Unbounded thinking made story writing take 35-90s+ (5k-12k thought tokens) and exhaust Core's
         // per-call budget (90s content/refine, 30s safety). Low thinking keeps these calls well inside it.
-        if (UsesLowThinking(schemaName))
+        if (schemaName is "story_content" or "refined_story_content" or "content_safety")
             config.ThinkingConfig = new ThinkingConfig { ThinkingLevel = ThinkingLevel.Low };
         if (IsSensitiveSchema(schemaName))
         {
@@ -260,19 +260,6 @@ public sealed class VertexAIGeminiClient : ILlmClient
 
         return result;
     }
-
-    // Dàn ý cũng giữ mặc định: chạy thử ở mức LOW cho ra dấu tiếng Việt sai ("đê̂m", "khỎ̉i") mà không nhanh hơn.
-    // Kiểm duyệt vùng xám, kiểm an toàn dàn ý và trợ lý soạn truyện giữ mức suy nghĩ mặc định cho tới khi
-    // so được kết quả trên truyện mẫu.
-    // Tương tác nghe: hạ mức LOW cho các loại đơn giản một đoạn và gợi ý yếu tố truyện.
-    // Bảng so sánh, ghép tuyến truyện và sơ đồ quan hệ phải đối chiếu nhiều nhân vật/tuyến nên giữ mặc định.
-    private static bool UsesLowThinking(string schemaName) => schemaName is
-            "story_content" or "refined_story_content" or "content_safety" or
-            "story_package" or "refined_story_package" or "story_vocabulary" or "story_quiz" or
-            "story_element_suggestion" or
-            "learning_vocabulary" or "learning_quiz"
-        || (schemaName.StartsWith("listening_", StringComparison.Ordinal)
-            && schemaName is not ("listening_comparetable" or "listening_paralleltracks" or "listening_relationshipmap"));
 
     private static bool IsSensitiveSchema(string schemaName) => schemaName.StartsWith("creator_assistance", StringComparison.Ordinal)
         || schemaName.StartsWith("gray_zone", StringComparison.Ordinal)

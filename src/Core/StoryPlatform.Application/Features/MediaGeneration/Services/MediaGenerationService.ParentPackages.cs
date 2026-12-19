@@ -70,7 +70,6 @@ public sealed partial class MediaGenerationService
             await BindListeningInteractionsAsync(state, token, context, scenes, ct);
             var rolePlayStarts = c.Listening ? (await LoadListeningInteractionsAsync(version.Id, ct)).Where(x => x.Type == ListeningInteractionType.RolePlay && x.SourceStart.HasValue).Select(x => x.SourceStart!.Value).ToArray() : [];
             var selected = new List<int>();
-            var narrationPlan = new List<(StoryScene Scene, StorySegment Segment, int? ReusableId)>();
             foreach (var scene in scenes.OrderBy(x => x.SceneIndex))
             {
                 if (c.Images || c.Listening)
@@ -103,42 +102,28 @@ public sealed partial class MediaGenerationService
                             x.Status == MediaStatus.Ready && x.ValidationStatus == ValidationStatus.Passed, cancellationToken: ct);
                         var reusable = work.Regenerate.Contains("narration") ? null : audioCandidates.FirstOrDefault(x =>
                             x.ParentStoryPackageId == p.Id || CompatibleTts(x));
-                        narrationPlan.Add((scene, segment, reusable?.Id));
+                        if (reusable is null)
+                        {
+                            await EnsureSegmentAudioAsync(observed.Id, token, story.Id, version.Id, context, scene, segment, ct);
+                            reusable = await GetOrCreateSegmentAudioAssetAsync(version.Id, segment, ct);
+                        }
+                        selected.Add(reusable.Id);
                     }
                 }
             }
-            var segmentsToGenerate = narrationPlan.Where(x => x.ReusableId is null).Select(x => (x.Scene, x.Segment)).ToList();
-            var wordsToGenerate = c.Vocabulary && c.Narration
-                ? (await _unitOfWork.Repository<StoryVocabulary>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct))
-                    .OrderBy(x => x.Id).ToArray()
-                : [];
-            if (c.Listening)
-                await LocateListeningHotspotsAsync(version.Id, p.Id, ct);
-            if (narrationPlan.Count > 0 || wordsToGenerate.Length > 0 || c.Listening)
+            if (c.Vocabulary && c.Narration)
             {
-                await using var prefetch = await PlanAudioPrefetchAsync(
-                    observed, version.Id, segmentsToGenerate, wordsToGenerate, ct, includeListening: c.Listening);
-                _audioPrefetch = prefetch;
-                try
+                var words = await _unitOfWork.Repository<StoryVocabulary>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
+                foreach (var word in words)
                 {
-                    foreach (var (scene, segment, reusableId) in narrationPlan)
-                    {
-                        if (reusableId is int id) { selected.Add(id); continue; }
-                        await EnsureSegmentAudioAsync(observed.Id, token, story.Id, version.Id, context, scene, segment, ct);
-                        selected.Add((await GetOrCreateSegmentAudioAssetAsync(version.Id, segment, ct)).Id);
-                    }
-                    foreach (var word in wordsToGenerate)
-                    {
-                        await EnsureVocabularyAudioAsync(observed.Id, token, story.Id, version.Id, context, word, ct, required: true);
-                        selected.Add((await GetOrCreateVocabularyAudioAssetAsync(version.Id, word, ct)).Id);
-                    }
-                    if (c.Listening)
-                        await EnsureListeningAudioAsync(observed.Id, token, story.Id, version.Id, context, ct);
+                    await EnsureVocabularyAudioAsync(observed.Id, token, story.Id, version.Id, context, word, ct, required: true);
+                    selected.Add((await GetOrCreateVocabularyAudioAssetAsync(version.Id, word, ct)).Id);
                 }
-                finally { _audioPrefetch = null; _repeatedSpeech.Clear(); _reusableCrossStoryAudio.Clear(); }
             }
             if (c.Listening)
             {
+                await LocateListeningHotspotsAsync(version.Id, p.Id, ct);
+                await EnsureListeningAudioAsync(observed.Id, token, story.Id, version.Id, context, ct);
                 var interactions = await LoadListeningInteractionsAsync(version.Id, ct);
                 foreach (var search in interactions.Where(x => x.Type == ListeningInteractionType.PictureSearch))
                     if (HotspotBox.TryParse(search.HotspotJson) is { } hotspot) selected.Add(hotspot.AssetId);

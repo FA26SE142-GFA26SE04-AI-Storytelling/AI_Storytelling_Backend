@@ -111,14 +111,6 @@ public sealed class LearningBatchPersistenceTests
             ErrorCode = "SENTENCE_BUILDER_VALIDATION_FAILED", CompletedAt = DateTime.UtcNow,
             GenerationMetadataJson = System.Text.Json.JsonSerializer.Serialize(pinned, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))
         });
-        // Các loại chạy song song: một loại khác cũng lỗi phải được mở lại trong cùng lần thử lại.
-        db.StoryGenerationJobs.Add(new()
-        {
-            Id = 3, StoryId = 1, StoryVersionId = 10, RequestedByUserId = 1,
-            Operation = GenerationJobOperation.GenerateListeningInteraction, ListeningInteractionType = ListeningInteractionType.TrueFalse,
-            OperationKey = "p3:1:10:listening:a7:TrueFalse", Status = GenerationJobStatus.Failed,
-            ErrorCode = "TRUE_FALSE_VALIDATION_FAILED", CompletedAt = DateTime.UtcNow.AddSeconds(-5)
-        });
         await db.SaveChangesAsync();
         db.ChangeTracker.Clear();
         var service = new ContentGenerationService(new UnitOfWork(db), null!, null!, null!, null!, new(),
@@ -135,9 +127,6 @@ public sealed class LearningBatchPersistenceTests
         Assert.Equal(string.Empty, state.SourceFingerprint);
         Assert.Equal(0, state.ProviderCalls);
         Assert.Empty(state.PreviousErrors);
-        var sibling = await db.StoryGenerationJobs.AsNoTracking().SingleAsync(x => x.Id == 3);
-        Assert.Equal(GenerationJobStatus.Pending, sibling.Status);
-        Assert.Null(sibling.ErrorCode);
     }
 
     [Fact]

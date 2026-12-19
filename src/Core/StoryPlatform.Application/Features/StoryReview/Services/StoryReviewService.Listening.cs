@@ -81,7 +81,7 @@ public sealed partial class StoryReviewService
             throw new BadRequestException("FIELD_NOT_EDITABLE");
 
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, interaction.TargetAge!.Value);
-        var planItem = scope.Plan.Find(interaction.Type)
+        var planItem = scope.Plan.Items.FirstOrDefault(p => p.Type == interaction.Type)
             ?? throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
         var current = ListeningInteractionMapper.ToDraft(interaction, options, scope.Blocks);
         var byId = changes.ToDictionary(x => x.Id);
@@ -290,8 +290,7 @@ public sealed partial class StoryReviewService
             ? string.Join(" ", state.Scopes.Where(s => s.Plan.ShortfallReason is not null)
                 .Select(s => $"Tuổi {s.TargetAge}: {s.Plan.ShortfallReason}")) : null,
         Reviewed = _reviewCompletionStore?.IsListeningReviewed(storyId, versionId) ?? false,
-        Plan = state.Scopes.SelectMany(s => s.Plan.ItemsWithSaved(state.Inspection?.Items.Where(x => x.Interaction.TargetAge == s.TargetAge)
-            .Select(x => x.Interaction.Type).ToHashSet() ?? []).Select(p => new ListeningPlanItemDto { TargetAge = s.TargetAge, Type = p.Type.ToString(), Count = p.Count, Zones = p.Zones })).ToList(),
+        Plan = state.Scopes.SelectMany(s => s.Plan.Items.Select(p => new ListeningPlanItemDto { TargetAge = s.TargetAge, Type = p.Type.ToString(), Count = p.Count, Zones = p.Zones })).ToList(),
         Items = state.Inspection?.Items.OrderBy(x => x.Interaction.TargetAge).Select(x => ToListeningItemDto(x, sceneIndexes)).ToList() ?? [],
         AgeSets = state.Inspection?.Items.Where(x => x.Interaction.TargetAge.HasValue).GroupBy(x => x.Interaction.TargetAge!.Value)
             .OrderBy(x => x.Key).Select(g => new ListeningAgeSetReviewDto(g.Key, g.Select(x => ToListeningItemDto(x, sceneIndexes)).ToList())).ToList() ?? [],
@@ -413,7 +412,7 @@ public sealed partial class StoryReviewService
         if (age is null || drafts.Any(x => x.TargetAge != age) || !ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(age.Value))
             throw new ConflictException("LISTENING_PROPOSAL_INVALID");
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age.Value);
-        var planItem = scope.Plan.Find(type) ?? throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        var planItem = scope.Plan.Items.FirstOrDefault(p => p.Type == type) ?? throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
         // Gói có thể đã đổi từ lúc tạo đề xuất (loại khác vừa được thay): kiểm lại với neo đang chiếm hiện tại.
         var occupied = (await _listening.LoadSavedAsync(version.Id, cancellationToken, targetAge: age))
             .Where(x => x.TargetAge == age && x.Type != type).Select(x => x.AnchorOffset).ToArray();

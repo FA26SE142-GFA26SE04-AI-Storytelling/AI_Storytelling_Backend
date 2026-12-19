@@ -25,7 +25,6 @@ namespace StoryPlatform.Infrastructure.AI;
 public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
 {
     private const string OperationName = "ImageGeneration";
-    internal const string PriorityHeader = "X-Vertex-AI-LLM-Shared-Request-Type";
     private readonly HttpClient _httpClient;
     private readonly GeminiOptions _gemini;
     private readonly VertexOptions _vertex;
@@ -50,11 +49,6 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         if (_httpClient.Timeout == Timeout.InfiniteTimeSpan || _httpClient.Timeout > TimeSpan.FromSeconds(_image.TimeoutSeconds))
             _httpClient.Timeout = TimeSpan.FromSeconds(_image.TimeoutSeconds);
     }
-
-    /// <summary>Cùng cấu hình và HttpClient, nhưng gọi một khu vực Vertex AI khác.</summary>
-    internal GeminiImageGenerationProvider At(string location) => new(_httpClient, Options.Create(_gemini),
-        Options.Create(new VertexOptions { UseVertex = _vertex.UseVertex, ProjectId = _vertex.ProjectId, Location = location }),
-        Options.Create(_image), _logger, _privacyGuard);
 
     public async Task<GeneratedMedia> GenerateAsync(
         SceneSpecification specification, CancellationToken cancellationToken = default)
@@ -118,7 +112,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            var (bytes, _, usage, trafficType) = await ExtractFirstInlineImageAsync(stream, cancellationToken).ConfigureAwait(false);
+            var (bytes, _, usage) = await ExtractFirstInlineImageAsync(stream, cancellationToken).ConfigureAwait(false);
 
             var validation = MagicByteValidators.ValidateImage(bytes);
             if (!validation.IsValid)
@@ -128,13 +122,8 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
                 _logger, OperationName, provider, _image.Model, elapsed.Elapsed.TotalMilliseconds,
                 httpStatus.Value, providerRequestId, bytes.Length, validation.DetectedMime, usage);
 
-            // ON_DEMAND dù đã xin ưu tiên nghĩa là Google chuyển ảnh này về mức thường.
-            if (_image.UsePriorityPayGo)
-                _logger.LogInformation("Image traffic type Model={Model} TrafficType={TrafficType}", _image.Model, trafficType);
-
             return new GeneratedMedia(bytes, validation.DetectedMime!, new Dictionary<string, string>
             {
-                ["trafficType"] = trafficType,
                 ["provider"] = provider,
                 ["model"] = _image.Model,
                 ["aspectRatio"] = _image.AspectRatio
@@ -174,11 +163,6 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         if (!_vertex.UseVertex)
         {
             message.Headers.Add("x-goog-api-key", _gemini.ApiKey);
-        }
-        // Model ảnh chỉ hỗ trợ Priority PayGo ở global.
-        else if (_image.UsePriorityPayGo && string.Equals(_vertex.Location, "global", StringComparison.OrdinalIgnoreCase))
-        {
-            message.Headers.Add(PriorityHeader, "priority");
         }
         // Bearer token is injected by VertexAuthDelegatingHandler in the HttpClient pipeline.
         message.Content = new StringContent(payloadJson, Encoding.UTF8, "application/json");
@@ -235,13 +219,13 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
             if (!string.IsNullOrWhiteSpace(spec.BeatText))
             {
                 sb.AppendLine("Illustrate ONLY this visual beat, while preserving the scene's continuity:");
-                sb.AppendLine(IllustrationTextPolicy.WithoutQuotedWords(spec.BeatText));
+                sb.AppendLine(spec.BeatText);
                 sb.AppendLine("Specific visual focus:");
                 sb.AppendLine(spec.BeatVisualFocus);
                 sb.AppendLine(BeatSceneContextLabel);
-                sb.AppendLine(IllustrationTextPolicy.WithoutQuotedWords(spec.SceneText));
+                sb.AppendLine(spec.SceneText);
             }
-            else sb.AppendLine(IllustrationTextPolicy.WithoutQuotedWords(spec.VisualDescription ?? spec.SceneText));
+            else sb.AppendLine(spec.VisualDescription ?? spec.SceneText);
         }
         sb.AppendLine("--- Must show ---");
         foreach (var must in spec.MustShow) sb.AppendLine($"- {must}");
@@ -299,7 +283,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         code is System.Net.HttpStatusCode.TooManyRequests or System.Net.HttpStatusCode.RequestTimeout or
         System.Net.HttpStatusCode.ServiceUnavailable || (int)code >= 500;
 
-    private static async Task<(byte[] bytes, string? mimeHint, ProviderTokenUsage usage, string trafficType)> ExtractFirstInlineImageAsync(
+    private static async Task<(byte[] bytes, string? mimeHint, ProviderTokenUsage usage)> ExtractFirstInlineImageAsync(
         Stream responseBody, CancellationToken cancellationToken)
     {
         using var ms = new MemoryStream();
@@ -308,9 +292,6 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         var usage = MediaProviderDiagnostics.ExtractUsageMetadata(json);
         using var document = JsonDocument.Parse(json);
         var root = document.RootElement;
-        var trafficType = root.TryGetProperty("usageMetadata", out var metadata) && metadata.ValueKind == JsonValueKind.Object &&
-            metadata.TryGetProperty("trafficType", out var traffic) && traffic.ValueKind == JsonValueKind.String
-            ? traffic.GetString()! : "unknown";
         if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
             throw new PermanentMediaGenerationException("GEMINI_IMAGE_NO_CANDIDATES");
         var parts = candidates[0].GetProperty("content").GetProperty("parts");
@@ -321,7 +302,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
                 var b64 = inline.GetProperty("data").GetString()
                           ?? throw new PermanentMediaGenerationException("GEMINI_IMAGE_EMPTY_DATA");
                 var mime = inline.TryGetProperty("mimeType", out var m) ? m.GetString() : null;
-                return (Convert.FromBase64String(b64), mime, usage, trafficType);
+                return (Convert.FromBase64String(b64), mime, usage);
             }
         }
         throw new PermanentMediaGenerationException("GEMINI_IMAGE_NO_INLINE_DATA");

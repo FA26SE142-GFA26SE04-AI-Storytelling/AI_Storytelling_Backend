@@ -71,11 +71,7 @@ public sealed class GeminiIllustrationBeatPlanner : IIllustrationBeatPlanner
 
         if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey)) return [];
 
-        var body = new
-        {
-            contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
-            generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
-        };
+        var body = new { contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } } };
         var payloadJson = JsonSerializer.Serialize(body);
         var requestBytes = Encoding.UTF8.GetByteCount(payloadJson);
         MediaProviderDiagnostics.LogStarted(_logger, OperationName, provider, Model, prompt.Length, requestBytes);

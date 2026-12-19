@@ -191,35 +191,6 @@ public sealed class GeminiImageGenerationProviderTests
         Assert.True(prompt.IndexOf(GeminiImageGenerationProvider.BeatSceneContextLabel) < prompt.IndexOf("Later the fox hugs the closed umbrella."));
     }
 
-    [Theory]
-    [InlineData("Minh reo lên: “Đi thôi!” rồi chạy ra sân.", "Minh reo lên:  rồi chạy ra sân.")]
-    [InlineData("Lan nói \"Chào bạn\" với chú mèo.", "Lan nói  với chú mèo.")]
-    [InlineData("“Chào bạn!”", "“Chào bạn!”")]
-    [InlineData("Mưa rơi trên mái nhà.", "Mưa rơi trên mái nhà.")]
-    public void WithoutQuotedWords_RemovesDialogueButNeverLeavesAnEmptyScene(string text, string expected) =>
-        Assert.Equal(expected, IllustrationTextPolicy.WithoutQuotedWords(text));
-
-    [Fact]
-    public async Task GenerateAsync_DoesNotSendQuotedDialogueToTheImageModel()
-    {
-        string? capturedBody = null;
-        var json = CreateGeminiImageResponseJson(ValidPngBytes);
-        var handler = new MockHttpMessageHandler(async (req, ct) =>
-        {
-            capturedBody = await req.Content!.ReadAsStringAsync(ct);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
-        });
-        var spec = new SceneSpecification(1, 2, 0, "The fox runs. “SCENE_QUOTE” The rain stops.", null, CreateTestSpec().MediaContext, [], [])
-            .ForBeat("The fox runs. “BEAT_QUOTE”", "a running fox");
-
-        await CreateProvider(handler, new ImageGenerationOptions()).GenerateAsync(spec);
-
-        Assert.DoesNotContain("SCENE_QUOTE", capturedBody);
-        Assert.DoesNotContain("BEAT_QUOTE", capturedBody);
-        Assert.Contains("The rain stops.", capturedBody);
-        Assert.Contains("a running fox", capturedBody);
-    }
-
     [Fact]
     public async Task GenerateAsync_CharacterPortrait_DrawsOnlyThatCharacterAndLeavesOutTheSceneText()
     {
@@ -288,33 +259,6 @@ public sealed class GeminiImageGenerationProviderTests
             Assert.Equal("BLOCK_MEDIUM_AND_ABOVE", setting.GetProperty("threshold").GetString()));
         Assert.Contains("People policy: allow_adult", capturedBody);
     }
-
-    [Theory]
-    [InlineData(true, true, "global", "priority")]
-    [InlineData(true, true, "us", null)]
-    [InlineData(false, true, "global", null)]
-    [InlineData(true, false, "global", null)]
-    public async Task GenerateAsync_AsksForPriorityOnlyWhenEnabledOnGlobalVertex(bool enabled, bool useVertex, string location, string? expected)
-    {
-        string? sent = null;
-        var handler = new MockHttpMessageHandler((request, _) =>
-        {
-            sent = request.Headers.TryGetValues(GeminiImageGenerationProvider.PriorityHeader, out var values) ? string.Join(',', values) : null;
-            var json = CreateGeminiImageResponseJson(ValidPngBytes).TrimEnd();
-            json = json[..^1] + ", \"usageMetadata\": { \"trafficType\": \"ON_DEMAND_PRIORITY\" } }";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
-        });
-
-        var media = await CreateProvider(handler, new ImageGenerationOptions { UsePriorityPayGo = enabled },
-            new VertexOptions { UseVertex = useVertex, ProjectId = "test-proj", Location = location },
-            new GeminiOptions { ApiKey = "test-key" }).GenerateAsync(CreateTestSpec());
-
-        Assert.Equal(expected, sent);
-        Assert.Equal("ON_DEMAND_PRIORITY", media.GetMetadata("trafficType"));
-    }
-
-    [Fact]
-    public void Priority_pay_go_is_off_by_default() => Assert.False(new ImageGenerationOptions().UsePriorityPayGo);
 
     [Fact]
     public async Task GenerateAsync_CandidateWithInlineData_ExtractsBase64Successfully()

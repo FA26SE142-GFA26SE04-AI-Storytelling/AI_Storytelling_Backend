@@ -393,9 +393,7 @@ public class ChildReadingService : IChildReadingService
             var reader = CreateManualGrantReader();
             var grant = await reader.FindLatestActiveForStoryAsync(childProfileId, candidate.Id, ct)
                         ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
-            if (grant.StoryVersionId is not int grantedVersionId)
-                throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
-            var grantVersion = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(grantedVersionId, ct)
+            var grantVersion = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(grant.StoryVersionId, ct)
                                ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
             await AuthorizeManualReadingAsync(childProfileId, grant.Id, ct);
             await reader.AuthorizeForReadingAsync(childProfileId, grant, candidate, grantVersion, ct);
@@ -603,8 +601,7 @@ public class ChildReadingService : IChildReadingService
             Vocabulary = vocabulary.OrderBy(word => word.Id)
                 .Select(word => new ReadingVocabularyDto
                 {
-                    Id = word.Id, Term = word.Term, AudioUrl = vocabularyAudio.GetValueOrDefault(word.Id),
-                    SourceQuote = word.SourceQuote
+                    Id = word.Id, Term = word.Term, AudioUrl = vocabularyAudio.GetValueOrDefault(word.Id)
                 }).ToList()
         };
         // Media lưu bằng đường dẫn trong kho; ký link như gói media xem trước của phụ huynh để bé mở được tranh và giọng đọc.

@@ -344,7 +344,6 @@ public class ReadingVocabularyDto
     public int Id { get; set; }
     public string Term { get; set; } = string.Empty;
     public string? AudioUrl { get; set; }
-    public string? SourceQuote { get; set; }
 }
 
 public class SaveProgressRequestDto
@@ -416,12 +415,6 @@ public class VocabularyDefinitionDto
     public string Term { get; set; } = string.Empty;
     public string Definition { get; set; } = string.Empty;
     public bool IsCollected { get; set; }
-    public string? AudioUrl { get; set; }
-}
-
-public class VocabularyAudioDto
-{
-    public int VocabularyId { get; set; }
     public string? AudioUrl { get; set; }
 }
 

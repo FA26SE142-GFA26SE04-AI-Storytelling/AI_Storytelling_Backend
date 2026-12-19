@@ -1139,35 +1139,25 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                     throw new PermanentMediaGenerationException("NARRATION_PREVIEW_UNAVAILABLE");
                 if (preview && !string.Equals(previewFingerprint, _ttsProvider.ConfigurationFingerprint, StringComparison.Ordinal))
                     throw new PermanentMediaGenerationException("NARRATION_PREVIEW_PROVIDER_CHANGED");
-                var offsetsValid = HasValidOffsets(scene, segment);
+                var offsetsValid = segment.StartOffset >= 0 && segment.EndOffset > segment.StartOffset &&
+                    segment.EndOffset <= scene.SceneText.Length &&
+                    scene.SceneText.AsSpan(segment.StartOffset, segment.EndOffset - segment.StartOffset).SequenceEqual(segment.TextContent.AsSpan());
                 if (preview && !offsetsValid)
                     throw new PermanentMediaGenerationException("NARRATION_PREVIEW_SOURCE_MISMATCH");
                 var directedJob = !preview && NarrationModeSelection.Read(await FreshAsync<StoryGenerationJob>(jobId, cancellationToken)) == NarrationModeSelection.Directed
                     && _options.EnableNarrationPreview && _ttsProvider.SupportsNarrationDirection;
                 if (directedJob && !offsetsValid)
                     _logger.LogWarning("Directed narration skipped due to offset mismatch Job={JobId} Segment={SegmentId}", jobId, segment.Id);
-                var plain = !preview && !(directedJob && offsetsValid);
-                if (plain && _repeatedSpeech.GetValueOrDefault(segment.TextContent) is { } spoken)
-                    audio = spoken;
-                else if (!preview && _audioPrefetch?.Take(SegmentClipKey(segment.Id)) is { } prefetched)
-                {
-                    // Lời gọi trước đã có ngân sách thời gian riêng.
-                    var result = await MeasureMediaStageAsync("TtsGeneration", jobId, asset, () => prefetched.WaitAsync(cancellationToken));
-                    (audio, narration) = (result.Audio, result.Narration);
-                }
-                else
-                {
-                    var useDirection = preview || (directedJob && offsetsValid);
-                    narration = useDirection
-                        ? await NarrationDirectionForAsync(versionId, scene, segment, cancellationToken)
-                        : null;
-                    var direction = narration?.Direction;
-                    timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
-                    audio = await MeasureMediaStageAsync("TtsGeneration", jobId, asset,
-                        () => useDirection
-                            ? _ttsProvider.GenerateAsync(segment.TextContent, direction, timeout.Token)
-                            : _ttsProvider.GenerateAsync(segment.TextContent, timeout.Token));
-                }
+                var useDirection = preview || (directedJob && offsetsValid);
+                narration = useDirection
+                    ? await NarrationDirectionForAsync(versionId, scene, segment, cancellationToken)
+                    : null;
+                var direction = narration?.Direction;
+                timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
+                audio = await MeasureMediaStageAsync("TtsGeneration", jobId, asset,
+                    () => useDirection
+                        ? _ttsProvider.GenerateAsync(segment.TextContent, direction, timeout.Token)
+                        : _ttsProvider.GenerateAsync(segment.TextContent, timeout.Token));
             }
             catch (OperationCanceledException)
             {
@@ -1197,7 +1187,6 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 throw new InvalidOperationException("AUDIO_QUALITY_GATE_FAILED");
             }
 
-            if (narration is null) RememberSpeech(segment.TextContent, audio);
             await AssertFreshAsync(jobId, claimedToken, versionId, mediaContext.Id, cancellationToken);
             var storagePath = $"{storyId}/versions/{versionId}/v{mediaContext.Revision}/audio-s{scene.SceneIndex}-{segment.SegmentOrder}-asset-{asset.Id}-{Guid.NewGuid():N}-a{attempt + 1}{audio.SuggestedExtension}";
             asset.Url = await UploadGeneratedMediaAsync("AudioUpload", jobId, claimedToken, mediaContext.Id, asset,
@@ -1329,9 +1318,6 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         foreach (var (code, reason) in failureHistory)
         {
             sb.AppendLine($"- [{code}] {reason}");
-            if (reason == "ILLUSTRATION_CONTAINS_TEXT")
-                sb.AppendLine("  The previous picture had writing in it. Leave out every book page, sign, poster, label, banner, screen and speech bubble, " +
-                    "or turn it so that its surface is not visible, and show the moment only through faces, poses and scenery.");
         }
         sb.AppendLine();
         sb.AppendLine("STRICT requirements: Apply the corrections above and do not repeat the same mistakes.");

@@ -353,8 +353,8 @@ public sealed partial class AIStoryInputServiceTests
     }
 
     [Theory]
-    [InlineData("6-8", 900, 6, 24)]
-    [InlineData("9-10", 1500, 8, 36)]
+    [InlineData("6-8", 900, 12, 24)]
+    [InlineData("9-10", 1500, 18, 36)]
     public async Task Creator_OmittedTargetUsesPinnedAgeProfileAndReplayRemainsIdempotent(string age, int words, int vocabulary, int quiz)
     {
         var store = new FakeUnitOfWork();

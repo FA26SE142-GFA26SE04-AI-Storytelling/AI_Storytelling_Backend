@@ -5,7 +5,6 @@ namespace StoryPlatform.Infrastructure.AI;
 /// <summary>
 /// Resolves the Vertex AI or Gemini REST endpoint URL for a given model.
 /// When Location is "global", Google Cloud uses domain aiplatform.googleapis.com (without global- subdomain).
-/// The multi-regions "us" and "eu" use aiplatform.{location}.rep.googleapis.com.
 /// For regional locations (e.g. "us-central1"), it uses {location}-aiplatform.googleapis.com.
 /// </summary>
 public static class VertexUrlResolver
@@ -23,10 +22,7 @@ public static class VertexUrlResolver
     }
 
     public static string ResolveHost(VertexOptions vertex) =>
-        vertex.Location.ToLowerInvariant() switch
-        {
-            "global" => "aiplatform.googleapis.com",
-            "us" or "eu" => $"aiplatform.{vertex.Location.ToLowerInvariant()}.rep.googleapis.com",
-            _ => $"{vertex.Location}-aiplatform.googleapis.com"
-        };
+        string.Equals(vertex.Location, "global", StringComparison.OrdinalIgnoreCase)
+            ? "aiplatform.googleapis.com"
+            : $"{vertex.Location}-aiplatform.googleapis.com";
 }

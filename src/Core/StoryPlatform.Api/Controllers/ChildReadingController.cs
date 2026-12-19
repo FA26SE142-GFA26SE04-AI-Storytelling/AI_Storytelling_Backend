@@ -192,14 +192,6 @@ public sealed class ChildReadingController : ControllerBase
         return Ok(ApiResponse<VocabularyDefinitionDto>.Ok(result));
     }
 
-    [HttpPost("sessions/{sessionId:int}/vocabulary/{vocabularyId:int}/audio")]
-    public async Task<ActionResult<ApiResponse<VocabularyAudioDto>>> EnsureVocabularyAudio(
-        int sessionId, int vocabularyId, CancellationToken ct)
-    {
-        var result = await _notebook.EnsureVocabularyAudioAsync(ChildId, sessionId, vocabularyId, ct);
-        return Ok(ApiResponse<VocabularyAudioDto>.Ok(result));
-    }
-
     /// <summary>Trẻ đọc to một đoạn; trả từng chữ good / retry / skipped kèm lời khen. Giữ bản ghi lần gần nhất cho chủ hồ sơ nghe.</summary>
     [HttpPost("sessions/{sessionId:int}/segments/{segmentId:int}/read-aloud")]
     [Consumes("multipart/form-data")]
@@ -285,8 +277,7 @@ public sealed class ChildReadingController : ControllerBase
     public async Task<ActionResult<ApiResponse<StorytellingWakeCheckDto>>> CheckStorytellingWakeWord(
         int sessionId, [FromForm] StorytellingWakeCheckForm form, CancellationToken ct)
     {
-        var result = await _storytelling.CheckWakeWordAsync(
-            ChildId, sessionId, await ReadAudioBytesAsync(form.Audio, ct), form.AfterReplay, ct);
+        var result = await _storytelling.CheckWakeWordAsync(ChildId, sessionId, await ReadAudioBytesAsync(form.Audio, ct), ct);
         return Ok(ApiResponse<StorytellingWakeCheckDto>.Ok(result));
     }
 
@@ -349,8 +340,6 @@ public sealed class ReadAloudForm
 public sealed class StorytellingWakeCheckForm
 {
     public IFormFile? Audio { get; set; }
-    /// <summary>Tale vừa kể lại một đoạn theo lời bé.</summary>
-    public bool AfterReplay { get; set; }
 }
 
 public sealed class StorytellingVoiceInteractForm

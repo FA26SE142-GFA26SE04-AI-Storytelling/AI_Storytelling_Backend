@@ -27,13 +27,7 @@ public sealed partial class MediaGenerationService
             .Select(x => x.SceneIndex).ToList();
         var isFirst = indexes.Count == 0 || scene.SceneIndex <= indexes.Min();
         var isLast = indexes.Count > 0 && scene.SceneIndex >= indexes.Max();
-        return await NarrationDirectionForAsync(scene, segment, isFirst, isLast, ct);
-    }
 
-    // Không đọc DB nên gọi được từ nhiều câu cùng lúc.
-    private async Task<(string Direction, string Source)> NarrationDirectionForAsync(
-        StoryScene scene, StorySegment segment, bool isFirst, bool isLast, CancellationToken ct)
-    {
         if (_options.EnableAiNarrationDirector && _narrationDirector is not null)
         {
             try

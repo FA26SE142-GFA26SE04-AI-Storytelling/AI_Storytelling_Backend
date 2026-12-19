@@ -214,10 +214,6 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
             StoryVersionId = context.Version.Id,
             VersionNo = context.Version.VersionNo,
             IsResubmission = item.IsResubmission,
-            HasPublicComparison = await _unitOfWork.Repository<StoryVersion>().ExistsAsync(
-                version => version.StoryId == context.Story.Id && !version.IsDeleted &&
-                    version.Id != context.Version.Id && version.Moderation.ReviewStatus == VersionReviewStatus.Approved,
-                cancellationToken),
             CreatedByUserId = item.CreatedByUserId,
             CreatedByName = ModerationQueuePolicy.DisplayName(submitter),
             SubmittedAt = item.CreatedAt,

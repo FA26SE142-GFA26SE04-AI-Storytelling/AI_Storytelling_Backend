@@ -150,18 +150,15 @@ public sealed partial class MediaGenerationService
             await AssertFreshAsync(child.Id, token, versionId, context.Id, ct);
             var scenes = (await _unitOfWork.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == versionId, cancellationToken: ct))
                 .OrderBy(x => x.SceneIndex).ToArray();
-            var segments = new List<(StoryScene Scene, StorySegment Segment)>();
             foreach (var scene in scenes)
-                segments.AddRange((await _unitOfWork.Repository<StorySegment>().FindAsync(x => x.StorySceneId == scene.Id, cancellationToken: ct))
-                    .OrderBy(x => x.SegmentOrder).Select(segment => (scene, segment)));
-            var vocabulary = (await _unitOfWork.Repository<StoryVocabulary>().FindAsync(
-                x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: ct))
-                .OrderBy(x => x.Id).ToArray();
-            await using var prefetch = await PlanAudioPrefetchAsync(child, versionId, segments, vocabulary, ct);
-            _audioPrefetch = prefetch;
-            foreach (var (scene, segment) in segments)
-                await EnsureSegmentAudioAsync(child.Id, token, child.StoryId, versionId, context, scene, segment, ct);
-            foreach (var word in vocabulary)
+            {
+                var segments = await _unitOfWork.Repository<StorySegment>().FindAsync(x => x.StorySceneId == scene.Id, cancellationToken: ct);
+                foreach (var segment in segments.OrderBy(x => x.SegmentOrder))
+                    await EnsureSegmentAudioAsync(child.Id, token, child.StoryId, versionId, context, scene, segment, ct);
+            }
+            var vocabulary = await _unitOfWork.Repository<StoryVocabulary>().FindAsync(
+                x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: ct);
+            foreach (var word in vocabulary.OrderBy(x => x.Id))
                 await EnsureVocabularyAudioAsync(child.Id, token, child.StoryId, versionId, context, word, ct);
             await EnsureListeningAudioAsync(child.Id, token, child.StoryId, versionId, context, ct);
             await CompleteBranchAsync(child, token, context.Id, ct);
@@ -174,7 +171,6 @@ public sealed partial class MediaGenerationService
             await FailOrScheduleBranchAsync(child, token, type, ex, CancellationToken.None);
             return MediaJobProcessResult.Failed(IsPermanentFailure(ex), PublicErrorCode(ex));
         }
-        finally { _audioPrefetch = null; _repeatedSpeech.Clear(); _reusableCrossStoryAudio.Clear(); }
     }
 
     private async Task CompleteBranchAsync(StoryGenerationJob branch, string token, int contextId, CancellationToken ct)

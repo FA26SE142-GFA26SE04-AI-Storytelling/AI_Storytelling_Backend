@@ -10,7 +10,7 @@ public sealed record LearningGenerationProfile(int TargetWords, int MinimumWords
         var older = ageBand is "9-10" or "Age_9_10";
         if (!older && ageBand is not ("6-8" or "Age_6_8")) throw new ArgumentException("Unsupported age band.", nameof(ageBand));
         var target = requestedWords is > 0 ? requestedWords.Value : older ? 1500 : 900;
-        return new(target, (int)Math.Ceiling(target * .9), (int)Math.Floor(target * 1.1), older ? 8 : 6, older ? 36 : 24);
+        return new(target, (int)Math.Ceiling(target * .9), (int)Math.Floor(target * 1.1), older ? 18 : 12, older ? 36 : 24);
     }
 }
 

@@ -217,8 +217,7 @@ public sealed class GeminiMediaAlignmentEvaluator : IMediaAlignmentEvaluator
                     }
                 }
             }
-        },
-        generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
+        }
     };
 
     private static MediaEvaluationResult ParseResponse(string content)

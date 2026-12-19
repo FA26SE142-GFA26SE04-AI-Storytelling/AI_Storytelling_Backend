@@ -177,6 +177,62 @@ public sealed class CreatorManualLearningServiceTests
     }
 
     [Fact]
+    public async Task GenerateQuiz_YoungAge_AsksForTheFullSetWithoutShortAnswers()
+    {
+        var (uow, service, ai) = Setup();
+        var story = uow.Items<Story>().Single();
+        var requests = new List<GenerateQuizRequest>();
+        ai.Setup(x => x.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<GenerateQuizRequest, CancellationToken>((request, _) => requests.Add(request))
+            .ReturnsAsync(() => new GenerateQuizResponse
+            {
+                Items =
+                [
+                    new() { Type = "true_false", Question = $"Câu {requests.Count} về Thỏ?", CorrectAnswer = "true", Options = ["Đúng", "Sai"],
+                        Explanation = "Theo truyện.", Hint = "Đọc lại", LearningGoal = "recall", OptionFeedback = ["Đúng rồi", "Chưa đúng"] },
+                    new() { Type = "short_answer", Question = $"Vì sao {requests.Count}?", CorrectAnswer = "Vì trời tối" }
+                ]
+            });
+        await service.GenerateVocabularyAsync(story.AuthorUserId, story.Id);
+
+        var pkg = await service.GenerateQuizAsync(story.AuthorUserId, story.Id);
+
+        Assert.Equal(24, requests.Sum(x => x.Batch!.TargetCount));
+        Assert.All(requests, x => Assert.DoesNotContain("short_answer", x.Batch!.RequiredQuestionTypes));
+        Assert.True(pkg.Quiz.Valid, pkg.Quiz.Issue);
+        Assert.Equal(3, pkg.Quiz.Items.Count);
+        Assert.All(pkg.Quiz.Items, x => Assert.Equal(("Theo truyện.", "Đọc lại", "recall"), (x.Explanation, x.Hint, x.LearningGoal)));
+    }
+
+    [Theory]
+    [InlineData(5, 5)]
+    [InlineData(0, 2)]
+    public async Task GenerateQuiz_TooFewItems_NeverReplacesABiggerSet(int current, int expected)
+    {
+        var quota = new Mock<ITokenQuotaService>();
+        quota.Setup(x => x.HoldStoryCreditOnceAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var (uow, service, ai) = Setup(quota.Object);
+        var story = uow.Items<Story>().Single();
+        for (var i = 1; i <= current; i++)
+            uow.Seed(new QuizItem { Id = 100 + i, StoryVersionId = uow.Items<StoryVersion>().Single().Id, Type = QuizType.TrueFalse, Question = $"Cũ {i}", CorrectAnswer = "true" });
+        ai.Setup(x => x.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GenerateQuizResponse
+            {
+                Items = [new() { Type = "true_false", Question = "Mới 1", CorrectAnswer = "true" }, new() { Type = "true_false", Question = "Mới 2", CorrectAnswer = "false" }]
+            });
+
+        if (current > 0)
+        {
+            var error = await Assert.ThrowsAsync<ConflictException>(() => service.GenerateQuizAsync(story.AuthorUserId, story.Id));
+            Assert.Equal("LEARNING_ITEMS_NOT_ENOUGH", error.Message);
+        }
+        else await service.GenerateQuizAsync(story.AuthorUserId, story.Id);
+
+        Assert.Equal(expected, uow.Items<QuizItem>().Count());
+        quota.Verify(x => x.ReleaseStoryCreditAsync(story.Id, CancellationToken.None), current > 0 ? Times.Once() : Times.Never());
+    }
+
+    [Fact]
     public async Task GenerateQuiz_NoUsableItemAfterNormalizing_ThrowsAndReleasesCredit()
     {
         var quota = new Mock<ITokenQuotaService>();

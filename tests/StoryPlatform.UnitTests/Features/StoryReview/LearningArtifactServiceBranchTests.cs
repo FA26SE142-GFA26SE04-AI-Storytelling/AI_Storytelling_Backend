@@ -211,8 +211,8 @@ public sealed partial class LearningArtifactServiceBranchTests
             // JSON payloads may carry null for these non-nullable members.
             new AiQuizItem { Type = "TrueFalse", Question = "Q2", Options = null!, CorrectAnswer = "true" },
             new AiQuizItem { Type = "ShortAnswer", Question = "Q3", CorrectAnswer = "x" },
-            new AiQuizItem { Type = "matching", Question = "Q4", CorrectAnswer = "y" },
-            new AiQuizItem { Type = null!, Question = "Q5", CorrectAnswer = "z" });
+            new AiQuizItem { Type = "matching", Question = "Q4", Options = ["y", "n"], CorrectAnswer = "y" },
+            new AiQuizItem { Type = null!, Question = "Q5", Options = ["z", "n"], CorrectAnswer = "z" });
 
         Assert.Equal(5, await Service(store).GenerateQuizAsync(1, 1));
 
@@ -253,7 +253,7 @@ public sealed partial class LearningArtifactServiceBranchTests
         GenerateQuizRequest? sent = null;
         _ai.Setup(item => item.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
             .Callback<GenerateQuizRequest, CancellationToken>((request, _) => sent = request)
-            .ReturnsAsync(new GenerateQuizResponse { Items = [new AiQuizItem { Question = "Q", CorrectAnswer = "A" }] });
+            .ReturnsAsync(new GenerateQuizResponse { Items = [new AiQuizItem { Question = "Q", Options = ["A", "B"], CorrectAnswer = "A" }] });
 
         await Service(store).GenerateQuizAsync(1, 1);
 
@@ -268,7 +268,7 @@ public sealed partial class LearningArtifactServiceBranchTests
         GenerateQuizRequest? sent = null;
         _ai.Setup(item => item.GenerateQuizAsync(It.IsAny<GenerateQuizRequest>(), It.IsAny<CancellationToken>()))
             .Callback<GenerateQuizRequest, CancellationToken>((request, _) => sent = request)
-            .ReturnsAsync(new GenerateQuizResponse { Items = [new AiQuizItem { Question = "Q", CorrectAnswer = "A" }] });
+            .ReturnsAsync(new GenerateQuizResponse { Items = [new AiQuizItem { Question = "Q", Options = ["A", "B"], CorrectAnswer = "A" }] });
 
         await Service(store).GenerateQuizAsync(7, 1);
 

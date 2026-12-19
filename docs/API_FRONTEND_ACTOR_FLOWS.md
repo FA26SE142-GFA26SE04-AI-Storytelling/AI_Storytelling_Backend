@@ -1467,6 +1467,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc<br>**body** input: [PartialEditRequestDto](#dto-partialeditrequestdto); field/validation/ví dụ tại schema.
 - Response: ApiResponse.data: [CreateProposalResponseDto](#dto-createproposalresponsedto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 202.
+- Hành vi: AI đọc cả truyện nhưng chỉ trả phần thay cho đoạn chọn; chưa đổi truyện cho tới khi áp dụng đề xuất. Chờ tối đa 60 giây. 400: chọn cả truyện, đoạn quá 10.000 ký tự, yêu cầu quá 2.000 ký tự. 409 `AI_EDIT_NOT_CONFIGURED`. 502 `AI_OUTPUT_INVALID` / `AI_OUTPUT_REJECTED`. 504 `AI_TIMEOUT`. Khi phụ huynh áp dụng, nội dung mới được chấm lại điểm an toàn; truyện đổi trong lúc chấm thì 409 `STALE_PROPOSAL_VERSION`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.partialEditStory](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L124); nơi dùng: [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L110)
 
 <a id="ep-review-completestory-post"></a>
@@ -1503,6 +1504,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc.
 - Response: ApiResponse.data: [CreateProposalResponseDto](#dto-createproposalresponsedto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 202.
+- Hành vi: số lượng mục tiêu như lúc tạo truyện (12 từ; nhóm 9–10 tuổi hoặc mức đọc từ 4: 18 từ), truyện ngắn có thể ít hơn. Chờ tối đa 85 giây. Đề xuất có `originalContent.items` (danh sách hiện tại) và `suggestedContent.items` kèm câu trích và ví dụ. Áp dụng đề xuất không có mục hợp lệ: 400, giữ nguyên bản cũ. 502 `AI_OUTPUT_INVALID`, 504 `AI_TIMEOUT`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.regenerateReviewArtifact](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L125); nơi dùng: [ReviewTools.tsx](../../AI_Storytelling_Frontend/src/app/features/review/ReviewTools.tsx#L64); [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L113)
 
 <a id="ep-review-completevocabulary-post"></a>
@@ -1539,6 +1541,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc.
 - Response: ApiResponse.data: [CreateProposalResponseDto](#dto-createproposalresponsedto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 202.
+- Hành vi: số lượng mục tiêu như lúc tạo truyện (24 câu; nhóm 9–10 tuổi hoặc mức đọc từ 4: 36 câu), truyện ngắn có thể ít hơn. Chờ tối đa 85 giây. Đề xuất có `originalContent.items` (danh sách hiện tại) và `suggestedContent.items` kèm câu trích, giải thích, gợi ý, mục tiêu học và phản hồi từng lựa chọn. Áp dụng đề xuất không có mục hợp lệ: 400, giữ nguyên bản cũ. 502 `AI_OUTPUT_INVALID`, 504 `AI_TIMEOUT`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.regenerateReviewArtifact](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L125); nơi dùng: [ReviewTools.tsx](../../AI_Storytelling_Frontend/src/app/features/review/ReviewTools.tsx#L64); [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L113)
 
 <a id="ep-review-completequiz-post"></a>

@@ -43,6 +43,34 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
     }
 
     [Fact]
+    public async Task AiErrors_AdminOk_OthersForbidden_InvalidStepIs400()
+    {
+        const string url = BaseUrl + "/ai-errors?" + NovemberPeriod;
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        using var response = await admin.GetAsync(
+            $"{url}&compare=true&scopes=Parent&steps=Idea&steps=SafetyCheck&sources=System&sources=User");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var data = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal(4, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(3, data.GetProperty("bySource").GetArrayLength());
+        Assert.Equal(7, data.GetProperty("byStep").GetArrayLength());
+        Assert.Equal(JsonValueKind.Array, data.GetProperty("rows").ValueKind);
+        Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync($"{url}&steps=Nope")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.GetAsync(BaseUrl + "/ai-errors")).StatusCode);
+
+        foreach (var role in new[] { UserRole.Moderator, UserRole.User })
+        {
+            using var other = await factory.ClientForNewUserAsync(role);
+            Assert.Equal(HttpStatusCode.Forbidden, (await other.GetAsync(url)).StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync(url)).StatusCode);
+    }
+
+    [Fact]
     public async Task AiSafety_Admin_Returns200()
     {
         using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);

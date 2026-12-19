@@ -53,6 +53,9 @@
   "AdminStatisticsController.AiCost#GET ai-cost": [
     "Administrator"
   ],
+  "AdminStatisticsController.AiErrors#GET ai-errors": [
+    "Administrator"
+  ],
   "AdminStatisticsController.AiSafety#GET ai-safety": [
     "Administrator"
   ],

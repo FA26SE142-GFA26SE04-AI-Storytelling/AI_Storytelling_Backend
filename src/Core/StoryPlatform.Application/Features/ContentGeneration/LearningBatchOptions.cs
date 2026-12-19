@@ -3,7 +3,7 @@ namespace StoryPlatform.Application.Features.ContentGeneration;
 public sealed class LearningBatchOptions
 {
     public const string SectionName = "AI:LearningGeneration";
-    public int MaxConcurrentPerStory { get; set; } = 2;
+    public int MaxConcurrentPerStory { get; set; } = 3;
     public int MaxConcurrentRequests { get; set; } = 4;
     public int RequestsPerMinute { get; set; } = 30;
     public int BurstSize { get; set; } = 4;
@@ -18,8 +18,8 @@ public sealed class LearningBatchOptions
     public int LeaseMinutes { get; set; } = 10;
     public int YoungerTargetWords { get; set; } = 900;
     public int OlderTargetWords { get; set; } = 1500;
-    public int YoungerVocabularyTarget { get; set; } = 12;
-    public int OlderVocabularyTarget { get; set; } = 18;
+    public int YoungerVocabularyTarget { get; set; } = 6;
+    public int OlderVocabularyTarget { get; set; } = 8;
     public int YoungerQuizTarget { get; set; } = 24;
     public int OlderQuizTarget { get; set; } = 36;
     /// <summary>Reading level that uses the 9-10 targets regardless of age band (levels 4-5 ≈ grades 4-5).</summary>

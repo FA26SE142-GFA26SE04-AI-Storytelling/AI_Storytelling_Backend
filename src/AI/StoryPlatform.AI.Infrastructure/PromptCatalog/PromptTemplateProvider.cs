@@ -58,8 +58,8 @@ public sealed class PromptTemplateProvider : IPromptTemplateProvider
                 "story-content-refinement-v3",
                 "Refine only the supplied story content to resolve the listed quality violations. Preserve the approved outline, lesson goal, language and age suitability. The input lesson may be empty for an imported existing story; in that case infer one concise, age-appropriate lesson from the story. Return a concise description for catalog display: 1-2 sentences, 120-300 characters, in the story language, without revealing the full ending. Always return a non-empty title, at least one non-empty story section, and a non-empty lesson. Do not generate learning artifacts. Return only the required structured data. Context: {{context}}"),
             [PromptType.Vocabulary] = new(
-                "story-vocabulary-v1",
-                "Extract an age-appropriate vocabulary list from the stable story. Every term must occur in the story and have a simple definition. Return only the required structured data. Context: {{context}}"),
+                "story-vocabulary-v2",
+                "Extract a curated, age-appropriate vocabulary list from the stable story (target 5-6 words for ages 6-8, 6-8 words for ages 9-10). Prioritize vivid, meaningful words matching ageBand and readingLevel (descriptive adjectives, expressive actions/emotions, nature or culture concepts). Exclude basic everyday words and proper character names unless teachable. Every term must occur in the story and have one concise, warm, child-friendly sentence definition (at most 20 words, 120 characters). Return only the required structured data. Context: {{context}}"),
             [PromptType.Quiz] = new(
                 "story-quiz-v1",
                 "Create answerable reading-comprehension questions from the stable story and validated vocabulary. Include multiple_choice, true_false and short_answer. Return only the required structured data. Context: {{context}}"),

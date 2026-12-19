@@ -54,7 +54,7 @@ public sealed class LearningBatchGenerationTests
     }
 
     [Theory]
-    [InlineData(true, false, 12, 0, 1)]
+    [InlineData(true, false, 6, 0, 1)]
     [InlineData(false, true, 0, 24, 2)]
     public async Task Selected_components_do_not_generate_an_unrequested_dependency(bool vocabulary, bool quiz, int words, int questions, int batches)
     {
@@ -206,8 +206,8 @@ public sealed class LearningBatchGenerationTests
     }
 
     [Theory]
-    [InlineData("6-8", 12, 24)]
-    [InlineData("9-10", 18, 36)]
+    [InlineData("6-8", 6, 24)]
+    [InlineData("9-10", 8, 36)]
     public async Task GeneratesGroundedPackageForBothAgesAndReplaysWithoutMoreProviderCalls(string age, int vocabulary, int quiz)
     {
         var s = Seed(age);
@@ -319,12 +319,12 @@ public sealed class LearningBatchGenerationTests
     }
 
     [Theory]
-    [InlineData("6-8", null, 900, 12, 24)]
-    [InlineData("6-8", 3, 900, 12, 24)]
-    [InlineData("6-8", 4, 1500, 18, 36)]
-    [InlineData("Age_6_8", 5, 1500, 18, 36)]
-    [InlineData("9-10", 1, 1500, 18, 36)]
-    [InlineData("9-10", 5, 1500, 18, 36)]
+    [InlineData("6-8", null, 900, 6, 24)]
+    [InlineData("6-8", 3, 900, 6, 24)]
+    [InlineData("6-8", 4, 1500, 8, 36)]
+    [InlineData("Age_6_8", 5, 1500, 8, 36)]
+    [InlineData("9-10", 1, 1500, 8, 36)]
+    [InlineData("9-10", 5, 1500, 8, 36)]
     public void Profile_uses_the_larger_of_age_band_and_reading_level_targets(string age, int? level, int words, int vocabulary, int quiz)
     {
         var profile = new LearningBatchOptions().Profile(age, readingLevel: level);
@@ -340,7 +340,7 @@ public sealed class LearningBatchGenerationTests
         var profile = new LearningBatchOptions().Profile("6-8", 1000, readingLevel: 4);
 
         Assert.Equal(1000, profile.TargetWords);
-        Assert.Equal(18, profile.VocabularyTarget);
+        Assert.Equal(8, profile.VocabularyTarget);
     }
 
     [Fact]
@@ -391,7 +391,7 @@ public sealed class LearningBatchGenerationTests
         for (var i = 0; i < 2; i++) Assert.True(await service.ProcessNextAsync());
         Assert.All(s.Store.Items<StoryGenerationJob>(), x => Assert.True(x.Status == GenerationJobStatus.Completed, x.ErrorCode));
         Assert.Equal(StoryStatus.ContentReview, s.Story.Status);
-        Assert.Equal(12, s.Store.Items<StoryVocabulary>().Count);
+        Assert.Equal(6, s.Store.Items<StoryVocabulary>().Count);
         Assert.Equal(24, s.Store.Items<QuizItem>().Count);
         Assert.All(s.Store.Items<QuizItem>(), item =>
         {
@@ -450,7 +450,7 @@ public sealed class LearningBatchGenerationTests
             string.Join("; ", s.Store.Items<StoryGenerationJob>().Select(x => $"{x.Operation}:{x.Status}:{x.ErrorCode}")));
         Assert.All(s.Store.Items<StoryGenerationJob>(), x => Assert.Equal(GenerationJobStatus.Completed, x.Status));
         Assert.Equal(StoryStatus.ContentReview, s.Story.Status);
-        Assert.Equal(12, s.Store.Items<StoryVocabulary>().Count);
+        Assert.Equal(6, s.Store.Items<StoryVocabulary>().Count);
         Assert.Equal(24, s.Store.Items<QuizItem>().Count);
         Assert.Equal(4, s.Store.Items<LearningArtifactGenerationBatch>().Count);
         client.Verify(x => x.GenerateVocabularyAsync(It.IsAny<GenerateVocabularyRequest>(), It.IsAny<CancellationToken>()), Times.Once);

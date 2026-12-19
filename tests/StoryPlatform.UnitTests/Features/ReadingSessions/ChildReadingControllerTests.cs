@@ -67,7 +67,20 @@ public class ChildReadingControllerTests
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(method => method.Name).OrderBy(name => name).ToArray();
 
-        Assert.Equal(new[] { "CheckStorytellingWakeWord", "Complete", "GetContent", "GetDefinition", "GetSignal", "InteractStorytelling", "InteractStorytellingVoice", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt", "UpdateStorytellingPreferences" }, methods);
+        Assert.Equal(new[] { "CheckStorytellingWakeWord", "Complete", "EnsureVocabularyAudio", "GetContent", "GetDefinition", "GetSignal", "InteractStorytelling", "InteractStorytellingVoice", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt", "UpdateStorytellingPreferences" }, methods);
+    }
+
+    [Fact]
+    public async Task EnsureVocabularyAudio_ForwardsSessionAndVocabularyId()
+    {
+        Assert.Equal("sessions/{sessionId:int}/vocabulary/{vocabularyId:int}/audio",
+            typeof(ChildReadingController).GetMethod("EnsureVocabularyAudio")!.GetCustomAttribute<HttpPostAttribute>()!.Template);
+        var expected = new VocabularyAudioDto { VocabularyId = 9, AudioUrl = "https://cdn.test/vocab-9.mp3" };
+        _notebook.Setup(n => n.EnsureVocabularyAudioAsync(100, 22, 9, It.IsAny<CancellationToken>())).ReturnsAsync(expected);
+        var result = await Controller(new Claim(ClaimTypes.NameIdentifier, "100"))
+            .EnsureVocabularyAudio(22, 9, default);
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Same(expected, Assert.IsType<ApiResponse<VocabularyAudioDto>>(ok.Value).Data);
     }
 
     [Fact]

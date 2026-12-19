@@ -11,6 +11,8 @@ public sealed class ContentGenerationWorkerOptions
     public const string SectionName = "AI:ContentGenerationWorker";
     public int IdleDelaySeconds { get; set; } = 2;
     public int ErrorDelaySeconds { get; set; } = 5;
+    /// <summary>Số job nội dung/học liệu chạy cùng lúc trên toàn hệ thống (giới hạn 1..12; 1 là lần lượt như trước).</summary>
+    public int MaxConcurrentJobs { get; set; } = 6;
 }
 
 public sealed class ContentGenerationWorker : BackgroundService
@@ -29,7 +31,11 @@ public sealed class ContentGenerationWorker : BackgroundService
         _options = options.Value;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    // Mỗi vòng lặp có scope (DbContext) riêng; hai vòng không thể giữ cùng một job vì phải qua khóa truyện và token.
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.WhenAll(Enumerable.Range(0, Math.Clamp(_options.MaxConcurrentJobs, 1, 12)).Select(_ => RunAsync(stoppingToken)));
+
+    private async Task RunAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
         {

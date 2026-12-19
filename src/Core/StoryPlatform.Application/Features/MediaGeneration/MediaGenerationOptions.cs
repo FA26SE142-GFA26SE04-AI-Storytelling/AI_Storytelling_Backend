@@ -18,10 +18,13 @@ public sealed class MediaGenerationOptions
     public string LogLevel { get; set; } = "Summary";
     public MediaBranchOptions Images { get; set; } = new()
     {
-        Concurrency = 2,
+        Concurrency = 3,
         RateLimit = new() { RequestsPerMinute = 12, BurstSize = 1 }
     };
-    public MediaBranchOptions Audio { get; set; } = new();
+    /// <summary>Concurrency là số truyện được đọc cùng lúc; mỗi truyện còn gọi song song theo AudioClipConcurrencyPerStory.</summary>
+    public MediaBranchOptions Audio { get; set; } = new() { Concurrency = 2 };
+    /// <summary>Số truyện được chuẩn bị media (chia cảnh, lập kế hoạch tranh) cùng lúc (giới hạn 1..4; 1 là lần lượt như trước).</summary>
+    public int CoordinatorConcurrency { get; set; } = 2;
     public bool EnableNarrationPreview { get; set; }
     /// <summary>Thử nghiệm: bản nghe thử dùng chỉ dẫn do Gemini viết (lỗi thì dùng luật). Chỉ có tác dụng khi bật EnableNarrationPreview.</summary>
     public bool EnableAiNarrationDirector { get; set; }
@@ -33,7 +36,9 @@ public sealed class MediaGenerationOptions
     /// <summary>Số câu của gói kể chuyện được đọc TTS + upload cùng lúc (giới hạn 1..8). Mỗi câu mất vài giây TTS và upload,
     /// chạy lần lượt thì gói 3–5 cảnh mất vài phút.</summary>
     public int StorytellingAudioConcurrency { get; set; } = 4;
-    public int MaxConcurrentImagesPerStory { get; set; } = 2;
+    /// <summary>Số câu của một truyện được gọi TTS cùng lúc trong nhánh giọng đọc (giới hạn 1..8; 1 là lần lượt như trước).</summary>
+    public int AudioClipConcurrencyPerStory { get; set; } = 4;
+    public int MaxConcurrentImagesPerStory { get; set; } = 3;
     public int IllustrationPlanningConcurrency { get; set; } = 2;
     public int IllustrationsPerSceneWithInteractions { get; set; } = 1;
     public bool ParallelImageEvaluation { get; set; } = true;

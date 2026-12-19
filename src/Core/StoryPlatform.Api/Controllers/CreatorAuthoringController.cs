@@ -1,6 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using StoryPlatform.Application.Features.StoryReview.Services;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.CreatorAuthoring.Interfaces;
@@ -18,6 +20,20 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/creator/stories")]
 public sealed class CreatorAuthoringController(ICreatorAuthoringService service) : BaseApiController
 {
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("{storyId:int}/history")]
+    public async Task<ActionResult<ApiResponse<List<SavedStoryVersion>>>> History(
+        int storyId, [FromServices] StoryHistoryService history, CancellationToken ct) =>
+        Ok(ApiResponse<List<SavedStoryVersion>>.Ok(
+            await history.ListAsync(GetCurrentUserId(), storyId, StoryScope.Creator, ct)));
+
+    [HasPermission(Permissions.Creator.Studio)]
+    [HttpGet("{storyId:int}/history/compare")]
+    public async Task<ActionResult<ApiResponse<PublicVersionComparisonDto>>> CompareSaved(
+        int storyId, [FromQuery] int from, [FromQuery] int to, [FromServices] StoryHistoryService history, CancellationToken ct) =>
+        Ok(ApiResponse<PublicVersionComparisonDto>.Ok(
+            await history.CompareAsync(GetCurrentUserId(), storyId, StoryScope.Creator, from, to, ct)));
+
     [HasPermission(Permissions.Creator.Studio)]
     [HttpGet("{storyId:int}/manual/listening")]
     public async Task<ActionResult<ApiResponse<ManualListeningStatusDto>>> ListeningStatus(int storyId,

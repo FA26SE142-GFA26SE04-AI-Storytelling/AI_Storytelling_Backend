@@ -203,7 +203,8 @@ public sealed class SupabaseMediaStorageTests
     [Theory]
     [InlineData("""{"statusCode":"404","error":"Bucket not found","message":"Bucket not found","code":"NoSuchBucket"}""", "MEDIA_STORAGE_UPLOAD_BUCKET_NOT_FOUND")]
     [InlineData("""{"statusCode":"403","error":"Unauthorized","message":"new row violates row-level security policy"}""", "MEDIA_STORAGE_UPLOAD_ACCESS_DENIED")]
-    [InlineData("""{"statusCode":"413","error":"Payload too large","code":"EntityTooLarge"}""", "MEDIA_STORAGE_UPLOAD_REJECTED")]
+    [InlineData("""{"statusCode":"413","error":"Payload too large","code":"EntityTooLarge"}""", "MEDIA_STORAGE_UPLOAD_INVALID")]
+    [InlineData("""{"statusCode":"402","error":"Payment Required"}""", "MEDIA_STORAGE_UPLOAD_QUOTA_EXCEEDED")]
     [InlineData("not json", "MEDIA_STORAGE_UPLOAD_REJECTED")]
     public async Task UploadAsync_Http400_UsesTheStatusSupabasePutsInTheBody(string body, string expectedCode)
     {

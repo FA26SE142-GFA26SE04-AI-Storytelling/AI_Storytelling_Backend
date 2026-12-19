@@ -417,6 +417,9 @@
   "ChildReadingController.Complete#POST sessions/{sessionId:int}/complete": [
     "child"
   ],
+  "ChildReadingController.EnsureVocabularyAudio#POST sessions/{sessionId:int}/vocabulary/{vocabularyId:int}/audio": [
+    "child"
+  ],
   "ChildReadingController.GetContent#GET sessions/{sessionId:int}/content": [
     "child"
   ],
@@ -711,6 +714,9 @@
     "Moderator",
     "User"
   ],
+  "CreatorAuthoringController.CompareSaved#GET {storyId:int}/history/compare": [
+    "ContentCreator"
+  ],
   "CreatorAuthoringController.Confirm#POST {storyId:int}/imports/confirm": [
     "Administrator",
     "ContentCreator",
@@ -748,6 +754,9 @@
     "User"
   ],
   "CreatorAuthoringController.GetLearningPackage#GET {storyId:int}/manual/learning": [
+    "ContentCreator"
+  ],
+  "CreatorAuthoringController.History#GET {storyId:int}/history": [
     "ContentCreator"
   ],
   "CreatorAuthoringController.ListeningStatus#GET {storyId:int}/manual/listening": [
@@ -1478,6 +1487,9 @@
   "ParentAuthoringController.Check#POST {storyId:int}/content/checks": [
     "User"
   ],
+  "ParentAuthoringController.CompareSaved#GET {storyId:int}/history/compare": [
+    "User"
+  ],
   "ParentAuthoringController.ConfirmContent#POST {storyId:int}/content/confirm": [
     "User"
   ],
@@ -1494,6 +1506,9 @@
     "User"
   ],
   "ParentAuthoringController.Get#GET {storyId:int}": [
+    "User"
+  ],
+  "ParentAuthoringController.History#GET {storyId:int}/history": [
     "User"
   ],
   "ParentAuthoringController.Mine#GET ": [

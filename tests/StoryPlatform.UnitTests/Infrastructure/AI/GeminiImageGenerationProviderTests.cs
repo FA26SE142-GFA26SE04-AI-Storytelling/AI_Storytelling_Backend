@@ -289,6 +289,33 @@ public sealed class GeminiImageGenerationProviderTests
         Assert.Contains("People policy: allow_adult", capturedBody);
     }
 
+    [Theory]
+    [InlineData(true, true, "global", "priority")]
+    [InlineData(true, true, "us", null)]
+    [InlineData(false, true, "global", null)]
+    [InlineData(true, false, "global", null)]
+    public async Task GenerateAsync_AsksForPriorityOnlyWhenEnabledOnGlobalVertex(bool enabled, bool useVertex, string location, string? expected)
+    {
+        string? sent = null;
+        var handler = new MockHttpMessageHandler((request, _) =>
+        {
+            sent = request.Headers.TryGetValues(GeminiImageGenerationProvider.PriorityHeader, out var values) ? string.Join(',', values) : null;
+            var json = CreateGeminiImageResponseJson(ValidPngBytes).TrimEnd();
+            json = json[..^1] + ", \"usageMetadata\": { \"trafficType\": \"ON_DEMAND_PRIORITY\" } }";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        });
+
+        var media = await CreateProvider(handler, new ImageGenerationOptions { UsePriorityPayGo = enabled },
+            new VertexOptions { UseVertex = useVertex, ProjectId = "test-proj", Location = location },
+            new GeminiOptions { ApiKey = "test-key" }).GenerateAsync(CreateTestSpec());
+
+        Assert.Equal(expected, sent);
+        Assert.Equal("ON_DEMAND_PRIORITY", media.GetMetadata("trafficType"));
+    }
+
+    [Fact]
+    public void Priority_pay_go_is_off_by_default() => Assert.False(new ImageGenerationOptions().UsePriorityPayGo);
+
     [Fact]
     public async Task GenerateAsync_CandidateWithInlineData_ExtractsBase64Successfully()
     {

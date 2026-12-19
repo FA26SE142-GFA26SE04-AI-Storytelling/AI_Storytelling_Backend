@@ -12,7 +12,7 @@ public sealed class LearningBatchRunner(IServiceScopeFactory scopes, LearningBat
         var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
         // Every batch owns a separate application service + DbContext, even while another batch is persisting.
         await Parallel.ForEachAsync(batchIds, new ParallelOptions
-        { MaxDegreeOfParallelism = Math.Clamp(options.MaxConcurrentPerStory, 1, 2), CancellationToken = ct }, async (id, token) =>
+        { MaxDegreeOfParallelism = Math.Clamp(options.MaxConcurrentPerStory, 1, 3), CancellationToken = ct }, async (id, token) =>
         {
             await using var scope = scopes.CreateAsyncScope();
             try { await scope.ServiceProvider.GetRequiredService<ILearningBatchProcessor>().ProcessAsync(id, rootClaimToken, token); }

@@ -11,7 +11,7 @@ using StoryPlatform.Application.Abstractions.AI;
 
 namespace StoryPlatform.Application.Features.ContentGeneration.Services;
 
-/// <summary>Phase 4: sinh tương tác lúc nghe. Mỗi loại trong kế hoạch là một job, chạy lần lượt sau Quiz.</summary>
+/// <summary>Phase 4: sinh tương tác lúc nghe. Mỗi loại trong kế hoạch là một job; các job chạy song song sau Quiz.</summary>
 public sealed partial class ContentGenerationService
 {
     private static readonly StoryBlockParser ListeningBlockParser = new();
@@ -62,10 +62,13 @@ public sealed partial class ContentGenerationService
         var targetAge = receipt.TargetAge > 0 ? receipt.TargetAge
             : ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(state.Context.AgeBand)).FirstOrDefault();
         var scope = ListeningInteractionGenerator.CreateScope(state.Version, state.Context, targetAge);
-        if (scope.Plan.Items.All(x => x.Type != type)) throw new InvalidOperationException("INVALID_PHASE3_HANDOFF");
+        // Job tạo khi loại này còn trong kế hoạch: nay truyện không đủ nhân vật thì bỏ qua, không gọi AI, để gói vẫn hoàn tất.
+        var skipped = scope.Plan.Items.All(x => x.Type != type);
+        if (skipped && (scope.Plan.Items.Count == 0 || !ListeningInteractionPlanner.BelongsToSet(scope.TargetAge, type)))
+            throw new InvalidOperationException("INVALID_PHASE3_HANDOFF");
         IReadOnlyList<ListeningInteractionDraft> drafts = [];
         var metadata = new GenerationMetadataDto();
-        if (!await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
+        if (!skipped && !await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
         {
             if (receipt.PinnedRequest is null) receipt.MaximumValidationAttempts = _artifactMaxAttempts;
             (drafts, metadata) = await _listeningGenerator.GenerateAsync(scope, type, $"listening-job-{state.Job.Id}", cancellationToken,
@@ -73,19 +76,16 @@ public sealed partial class ContentGenerationService
         }
 
         var recoveringMedia = ListeningMediaRecovery.IsRecoveryJob(state.Job);
-        var next = recoveringMedia ? null : ListeningNext(scope, type, state.ListeningTargetAge);
         stopRenewal?.Invoke(); // Provider work is over; completion rotates the token and owns the short final transaction.
         await CompleteArtifactAsync(state, claimedToken, metadata, async () =>
         {
-            if (!await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
+            if (!skipped && !await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
                 await _listeningGenerator.InsertAsync(versionId, drafts, cancellationToken, targetAge: scope.TargetAge);
-            if (!recoveringMedia && next is null)
-            {
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-                var inspection = await _listeningGenerator.InspectAsync(scope, cancellationToken);
-                if (!inspection.Valid) throw new InvalidOperationException("LISTENING_PACKAGE_INVALID");
-            }
-        }, next, cancellationToken);
+            // Job bù cho media không đổi bước của truyện; ListeningMediaRecovery tự nối tiếp.
+            if (recoveringMedia) return new ArtifactOutcome([], PackageComplete: true);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            return await ListeningOutcomeAsync(state, scope, cancellationToken);
+        }, cancellationToken);
     }
 
     private static ListeningJobState ReadListeningState(string? json) => string.IsNullOrWhiteSpace(json)
@@ -138,28 +138,60 @@ public sealed partial class ContentGenerationService
         _unitOfWork.Repository<ListeningInteraction>().ExistsAsync(
             x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && x.Type == type && x.TargetAge == targetAge && !x.IsDeleted, cancellationToken);
 
-    private static ListeningInteractionPlan ListeningPlan(AIStoryInputContextSnapshot context, int? listeningTargetAge, IReadOnlyList<StoryTextBlock> blocks) =>
-        ListeningInteractionPlanner.Create(ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(context.AgeBand), listeningTargetAge).FirstOrDefault(), blocks);
-
-    /// <summary>Job kế tiếp sau loại after (null = ngay sau Quiz); null khi đã hết kế hoạch, truyện sang ContentReview.</summary>
-    private static NextArtifact? ListeningNext(ListeningInteractionPlan plan, ListeningInteractionType? after)
+    /// <summary>Mọi loại tương tác truyện phải có, theo thứ tự tuổi rồi thứ tự kế hoạch.</summary>
+    private static IReadOnlyList<NextArtifact> ListeningArtifacts(ArtifactState state)
     {
-        var index = after is null ? 0 : plan.Items.Select(x => x.Type).ToList().IndexOf(after.Value) + 1;
-        return index < plan.Items.Count ? new(GenerationJobOperation.GenerateListeningInteraction, plan.Items[index].Type, plan.TargetAge) : null;
+        var blocks = ListeningBlockParser.Parse(state.Version.Content!);
+        return ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(state.Context.AgeBand), state.ListeningTargetAge)
+            .SelectMany(age => ListeningInteractionPlanner.Create(age, blocks).Items
+                .Select(item => new NextArtifact(GenerationJobOperation.GenerateListeningInteraction, item.Type, age)))
+            .ToArray();
     }
 
-    private static NextArtifact? ListeningNext(ListeningScope scope, ListeningInteractionType after, int? listeningTargetAge)
+    /// <summary>
+    /// Các loại chạy song song nên không có "loại cuối" cố định. Dưới khóa truyện, loại nào lưu xong sau cùng thì chốt gói;
+    /// loại còn thiếu mà chưa có job (chuỗi cũ tạo từng job một) được tạo nốt.
+    /// </summary>
+    private async Task<ArtifactOutcome> ListeningOutcomeAsync(ArtifactState state, ListeningScope scope, CancellationToken cancellationToken)
     {
-        var next = ListeningNext(scope.Plan, after);
-        if (next is not null) return next;
-        var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(scope.Context.AgeBand), listeningTargetAge);
-        foreach (var age in ages.Where(a => a > scope.TargetAge))
-        {
-            var plan = ListeningInteractionPlanner.Create(age, scope.Blocks);
-            if (ListeningNext(plan, null) is { } nextAge) return nextAge;
-        }
-        return null;
+        var versionId = state.Version.Id;
+        var saved = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
+            x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: cancellationToken);
+        var missing = ListeningArtifacts(state).Where(x => !ListeningAgeSets.HasType(saved, x.TargetAge!.Value, x.ListeningType!.Value)).ToArray();
+        // Vùng neo của các loại trong một tuổi không chồng nhau; vẫn kiểm lại cả bộ ngay khi tuổi đó đủ loại.
+        if (missing.All(x => x.TargetAge != scope.TargetAge) &&
+            !(await _listeningGenerator.InspectAsync(scope, cancellationToken)).Valid)
+            throw new InvalidOperationException("LISTENING_PACKAGE_INVALID");
+        // Còn job khác đang chờ/chạy thì chưa chốt: job đó chốt sau, tránh kéo truyện đã duyệt về lại bước duyệt.
+        return new(missing, missing.Length == 0 && !await HasOtherActiveListeningAsync(state.Job.Id, versionId, cancellationToken));
     }
 
+    private Task<bool> HasOtherActiveListeningAsync(int jobId, int versionId, CancellationToken cancellationToken) =>
+        _unitOfWork.Repository<StoryGenerationJob>().ExistsAsync(x => x.Id != jobId && x.StoryVersionId == versionId && !x.IsDeleted &&
+            x.ParentStoryPackageId == null && x.Operation == GenerationJobOperation.GenerateListeningInteraction &&
+            (x.Status == GenerationJobStatus.Pending || x.Status == GenerationJobStatus.Processing), cancellationToken);
 
+    /// <summary>Loại này xong sau cùng nhưng có loại khác đã lỗi: trả chỗ tạo truyện của tài khoản, như khi job lỗi là job cuối.</summary>
+    private async Task SettleFailedListeningAsync(StoryGenerationJob completed, int versionId, CancellationToken cancellationToken)
+    {
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        if (await HasOtherActiveListeningAsync(completed.Id, versionId, cancellationToken)) return;
+        var failed = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.StoryVersionId == versionId && !x.IsDeleted &&
+                x.ParentStoryPackageId == null && x.Operation == GenerationJobOperation.GenerateListeningInteraction &&
+                x.Status == GenerationJobStatus.Failed, cancellationToken: cancellationToken))
+            .OrderByDescending(x => x.Id).FirstOrDefault();
+        var story = failed is null ? null : await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(
+            x => x.Id == completed.StoryId, cancellationToken: cancellationToken);
+        if (story is not null)
+            await _aiActivity.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, cancellationToken, failed!.Id);
+    }
+
+    private static string ListeningJobsState(IReadOnlyCollection<StoryGenerationJob> jobs)
+    {
+        if (jobs.Count == 0) return "not_started";
+        GenerationJobStatus[] priority = [GenerationJobStatus.Processing, GenerationJobStatus.Pending, GenerationJobStatus.Failed];
+        foreach (var status in priority)
+            if (jobs.Any(x => x.Status == status)) return status.ToString().ToLowerInvariant();
+        return jobs.OrderByDescending(x => x.Id).First().Status.ToString().ToLowerInvariant();
+    }
 }

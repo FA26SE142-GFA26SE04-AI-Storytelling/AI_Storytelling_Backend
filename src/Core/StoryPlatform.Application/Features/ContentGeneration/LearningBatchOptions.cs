@@ -3,7 +3,7 @@ namespace StoryPlatform.Application.Features.ContentGeneration;
 public sealed class LearningBatchOptions
 {
     public const string SectionName = "AI:LearningGeneration";
-    public int MaxConcurrentPerStory { get; set; } = 2;
+    public int MaxConcurrentPerStory { get; set; } = 3;
     public int MaxConcurrentRequests { get; set; } = 4;
     public int RequestsPerMinute { get; set; } = 30;
     public int BurstSize { get; set; } = 4;

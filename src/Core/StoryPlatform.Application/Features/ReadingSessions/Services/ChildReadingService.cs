@@ -393,7 +393,9 @@ public class ChildReadingService : IChildReadingService
             var reader = CreateManualGrantReader();
             var grant = await reader.FindLatestActiveForStoryAsync(childProfileId, candidate.Id, ct)
                         ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
-            var grantVersion = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(grant.StoryVersionId, ct)
+            if (grant.StoryVersionId is not int grantedVersionId)
+                throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
+            var grantVersion = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(grantedVersionId, ct)
                                ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
             await AuthorizeManualReadingAsync(childProfileId, grant.Id, ct);
             await reader.AuthorizeForReadingAsync(childProfileId, grant, candidate, grantVersion, ct);

@@ -24,6 +24,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ChildProfile> ChildProfiles => Set<ChildProfile>();
     public DbSet<LearningProfile> LearningProfiles => Set<LearningProfile>();
     public DbSet<LearningProfileTopic> LearningProfileTopics => Set<LearningProfileTopic>();
+    public DbSet<LearningProfileSkill> LearningProfileSkills => Set<LearningProfileSkill>();
     public DbSet<ContentCategory> ContentCategories => Set<ContentCategory>();
     public DbSet<StorySummary> StorySummaries => Set<StorySummary>();
     public DbSet<StorySummaryFlag> StorySummaryFlags => Set<StorySummaryFlag>();

@@ -64,12 +64,16 @@ public static class DependencyInjection
 
         services.AddRedisCache(configuration);
 
-        services.AddDbContext<ApplicationDbContext>(options =>
+        // Lưu StoryGenerationJob xong thì đánh thức worker ngay, để worker được nghỉ lâu khi rảnh mà job mới không phải chờ.
+        services.AddSingleton<GenerationJobWakeSignal>();
+        services.AddSingleton<GenerationJobWakeInterceptor>();
+        services.AddDbContext<ApplicationDbContext>((provider, options) =>
         {
             if (!string.IsNullOrEmpty(connectionString))
             {
                 options.UseNpgsql(connectionString, b => b.MigrationsAssembly(typeof(ApplicationDbContext).Assembly.FullName));
             }
+            options.AddInterceptors(provider.GetRequiredService<GenerationJobWakeInterceptor>());
         });
 
         // Đăng ký Generic Repository và Unit of Work
@@ -131,8 +135,10 @@ public static class DependencyInjection
             .AddHttpMessageHandler<AiTokenUsageHandler>();
         services.AddHttpClient<IModelModerationProvider, VertexGrayZoneModerationProvider>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
             .AddHttpMessageHandler<AiTokenUsageHandler>();
-        services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
-        services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>();
+        services.AddHttpClient<StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient, CreatorAssistanceAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
+            .AddHttpMessageHandler<AiTokenUsageHandler>();
+        services.AddHttpClient<StoryPlatform.Application.Features.ParentAuthoring.OutlineExpansion.IOutlineExpansionAiClient, OutlineExpansionAiClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
+            .AddHttpMessageHandler<AiTokenUsageHandler>();
         services.Configure<OutlineWorkerOptions>(configuration.GetSection(OutlineWorkerOptions.SectionName));
         services.AddSingleton<IOutlineJobFailureFinalizer, OutlineJobFailureFinalizer>();
         services.AddHostedService<OutlineGenerationWorker>();
@@ -403,6 +409,8 @@ public static class DependencyInjection
             services.AddSingleton(s3Options);
             services.AddSingleton<Amazon.S3.IAmazonS3>(_ =>
                 new Amazon.S3.AmazonS3Client(Amazon.RegionEndpoint.GetBySystemName(s3Options.Region)));
+            // Singleton: the CloudFront key is imported once and signed URLs are reused within their 10-minute window.
+            services.AddSingleton<CloudFrontUrlSigner>();
             services.AddScoped<S3MediaStorage>();
             services.AddScoped<IMediaStorage>(provider => provider.GetRequiredService<S3MediaStorage>());
         }

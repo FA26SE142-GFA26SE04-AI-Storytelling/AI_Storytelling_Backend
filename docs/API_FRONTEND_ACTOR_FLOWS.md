@@ -174,7 +174,7 @@ Contract: [Auth](#controller-auth).
 
 1. GET /ChildProfile/mine hoặc POST /ChildProfile tạo Draft; giữ data.id.
 2. GET /ContentCategory lấy ID/preset.
-3. PUT /LearningProfile/{childId}: readingLevel 1–5, readingMode, comprehensionGoal, topics.
+3. PUT /LearningProfile/{childId}: readingLevel 1–5, readingMode, targetSkillCodes (tối đa 3 kỹ năng mục tiêu đúng tuổi bé, lấy từ GET /LearningProfile/target-skills?age=), topics.
 4. PUT /SafetyPolicy/{childId}: policy/danh mục; Owner ghi nhận consent theo điều khoản.
 5. PATCH /ChildProfile/{childId}/activate. Thiếu learning/policy/consent thì bổ sung, không giả lập Active.
 6. Đọc lại profile/learning/policy/quota trước sinh truyện.
@@ -201,7 +201,7 @@ Hồ sơ dùng enum Age_6_8/Age_9_10; API sáng tác có chuỗi 6-8/9-10. Khôn
 1. GET /api/v1/ChildRoadmap/{childProfileId}: cần quyền chủ hồ sơ hiện hành; trả openItems (mọi truyện đang mở của chặng hiện tại, rỗng khi không có), currentStage (số chặng đang đọc hoặc null), waiting/history và số lượng (đếm theo truyện). Lộ trình chia theo chặng: item.position là số chặng, các truyện cùng chặng có cùng số. Dùng item.id cho thao tác lộ trình, storyId để nhận diện truyện.
 2. POST /api/v1/ChildRoadmap/stories: storyId, childProfileIds (1–20 trẻ phân biệt), position ("NextUp" = chặng mới ngay sau chặng đang đọc, "End" = chặng mới ở cuối, "Stage" = gộp vào chặng đã chọn), stageNumber (bắt buộc khi position = "Stage": chặng đang đọc hoặc một chặng chờ; Stage chỉ dùng khi thêm cho đúng 1 trẻ), expectedDays (1–90 nếu có), note (tối đa 500 ký tự). position không hợp lệ, Stage cho nhiều trẻ, Stage thiếu stageNumber hoặc chặng đã xong/không tồn tại trả 400. Backend xét quyền chủ hồ sơ và eligibility cho từng trẻ; hiển thị results[].outcome (Added, MovedToNext khi NextUp đưa truyện đang chờ lên chặng kế, Moved khi Stage chuyển truyện đang chờ sang chặng đã chọn, Skipped)/skipCode/message/warnings, không coi 200 là tất cả thành công. Cập nhật 26/10/2026: phụ huynh chủ động chọn giao một truyện khác nhóm tuổi vẫn được thêm; khác tuổi là cảnh báo đọc được trong warnings, không phải wrong_age. Thao tác Thêm vào lộ trình chính là lựa chọn giao của phụ huynh, không cần thêm checkbox hoặc tham số mới. Quyền, chủ đề chặn, trạng thái truyện và giới hạn độ dài vẫn được kiểm tra.
 3. PUT /{childProfileId}/order gửi stages: danh sách chặng, mỗi chặng là danh sách itemId, gộp lại đúng toàn bộ item Waiting, mỗi ID một lần, không có chặng rỗng; không kéo thả Open (chặng thứ i nhận position = chặng hiện tại + i). DELETE /items/{itemId} chỉ Open/Waiting; gỡ Open có thể tiến sang bước tiếp theo. DELETE /items gỡ Open/Waiting, giữ lịch sử.
-4. GET /api/v1/RoadmapLibrary theo ageBand/readingLevel/contentCategoryId và phân trang → GET /{roadmapId} xem bộ cùng isAvailable.
+4. GET /api/v1/RoadmapLibrary theo ageBand/readingLevel/contentCategoryId và phân trang → GET /{roadmapId} xem bộ cùng isAvailable. `isAvailable = false` khi bé không nhận được truyện ngay lúc này (dùng cùng điều kiện với bước thêm truyện cho bé), gồm cả truyện bị gỡ tạm thời chờ Creator sửa hoặc đang xử lý media. `needsUpdate` chỉ bật khi có truyện mất hẳn: đã xóa, bị từ chối, đã lưu trữ, hoặc bị gỡ và khóa.
 5. POST /{roadmapId}/preview với childProfileIds/position (chỉ "NextUp" hoặc "End"; "Stage" trả 400)/daysPerStory → hiển thị children[].steps[].action và cảnh báo → POST /copy cùng hình dạng request. Preview không giữ chỗ; copy kiểm lại quyền, tuổi, policy và khả dụng. Không dùng API template của Moderator để giao trực tiếp cho trẻ.
 
 Nguồn: [ChildRoadmapService](../src/Core/StoryPlatform.Application/Features/ChildRoadmaps/Services/ChildRoadmapService.cs), [thao tác lộ trình](../src/Core/StoryPlatform.Application/Features/ChildRoadmaps/Services/ChildRoadmapService.Manage.cs), [RoadmapLibraryService](../src/Core/StoryPlatform.Application/Features/ChildRoadmaps/Services/RoadmapLibraryService.Copy.cs).
@@ -1467,6 +1467,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc<br>**body** input: [PartialEditRequestDto](#dto-partialeditrequestdto); field/validation/ví dụ tại schema.
 - Response: ApiResponse.data: [CreateProposalResponseDto](#dto-createproposalresponsedto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 202.
+- Hành vi: AI đọc cả truyện nhưng chỉ trả phần thay cho đoạn chọn; chưa đổi truyện cho tới khi áp dụng đề xuất. Chờ tối đa 60 giây. 400: chọn cả truyện, đoạn quá 10.000 ký tự, yêu cầu quá 2.000 ký tự. 409 `AI_EDIT_NOT_CONFIGURED`. 502 `AI_OUTPUT_INVALID` / `AI_OUTPUT_REJECTED`. 504 `AI_TIMEOUT`. Khi phụ huynh áp dụng, nội dung mới được chấm lại điểm an toàn; truyện đổi trong lúc chấm thì 409 `STALE_PROPOSAL_VERSION`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.partialEditStory](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L124); nơi dùng: [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L110)
 
 <a id="ep-review-completestory-post"></a>
@@ -1503,6 +1504,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc.
 - Response: ApiResponse.data: [CreateProposalResponseDto](#dto-createproposalresponsedto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 202.
+- Hành vi: số lượng mục tiêu như lúc tạo truyện (12 từ; nhóm 9–10 tuổi hoặc mức đọc từ 4: 18 từ), truyện ngắn có thể ít hơn. Chờ tối đa 85 giây. Đề xuất có `originalContent.items` (danh sách hiện tại) và `suggestedContent.items` kèm câu trích và ví dụ. Áp dụng đề xuất không có mục hợp lệ: 400, giữ nguyên bản cũ. 502 `AI_OUTPUT_INVALID`, 504 `AI_TIMEOUT`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.regenerateReviewArtifact](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L125); nơi dùng: [ReviewTools.tsx](../../AI_Storytelling_Frontend/src/app/features/review/ReviewTools.tsx#L64); [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L113)
 
 <a id="ep-review-completevocabulary-post"></a>
@@ -1539,6 +1541,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc.
 - Response: ApiResponse.data: [CreateProposalResponseDto](#dto-createproposalresponsedto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 202.
+- Hành vi: số lượng mục tiêu như lúc tạo truyện (24 câu; nhóm 9–10 tuổi hoặc mức đọc từ 4: 36 câu), truyện ngắn có thể ít hơn. Chờ tối đa 85 giây. Đề xuất có `originalContent.items` (danh sách hiện tại) và `suggestedContent.items` kèm câu trích, giải thích, gợi ý, mục tiêu học và phản hồi từng lựa chọn. Áp dụng đề xuất không có mục hợp lệ: 400, giữ nguyên bản cũ. 502 `AI_OUTPUT_INVALID`, 504 `AI_TIMEOUT`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.regenerateReviewArtifact](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L125); nơi dùng: [ReviewTools.tsx](../../AI_Storytelling_Frontend/src/app/features/review/ReviewTools.tsx#L64); [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L113)
 
 <a id="ep-review-completequiz-post"></a>
@@ -2994,7 +2997,7 @@ Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLoca
 <a id="controller-story"></a>
 ### Story — 9 route
 
-GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`.
+GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`. `GET /Story/community/showcase` (trang giới thiệu, không cần đăng nhập) được cache 60 giây trong RAM của server khi gọi không kèm token, nên kết quả có thể chậm tối đa 60 giây (từ 2026-12-18).
 
 | Method + route | Mapping |
 |---|---|
@@ -3012,7 +3015,7 @@ GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PU
 #### GET /api/v1/Story
 
 - Action/chức năng: **GetStories** — Lấy danh sách câu chuyện có hỗ trợ bộ lọc và phân trang. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs#L25).
-- Quyền: AllowAnonymous
+- Quyền: (User) `Parent.StoryAuthor`; chỉ truyện của chính người gọi, truyện người khác trả 404; danh sách không trả `Content`.
 - Request: **query** filter: [StoryFilterRequestDto](#dto-storyfilterrequestdto).
 - Response: ApiResponse.data: [PagedResult&lt;StoryDto&gt;](#dto-pagedresult). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStories](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L15); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx#L58); [readingService.ts](../../AI_Storytelling_Frontend/src/app/services/readingService.ts#L68)
@@ -3050,7 +3053,7 @@ GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PU
 #### GET /api/v1/Story/{id}
 
 - Action/chức năng: **GetStoryById** — Lấy chi tiết câu chuyện theo ID. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs#L38).
-- Quyền: AllowAnonymous
+- Quyền: (User) `Parent.StoryAuthor`; chỉ truyện của chính người gọi, truyện người khác trả 404.
 - Request: **path** id: `int`; bắt buộc.
 - Response: ApiResponse.data: [StoryDto](#dto-storydto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStoryById](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L24); nơi dùng: [LibraryWorkspace.tsx](../../AI_Storytelling_Frontend/src/app/features/library/LibraryWorkspace.tsx#L44); [ModerationDialogs.tsx](../../AI_Storytelling_Frontend/src/app/features/library/ModerationDialogs.tsx#L76)
@@ -5934,7 +5937,8 @@ Nguồn: [LearningProfileDtos.cs](../src/Core/StoryPlatform.Application/Features
 | `childProfileId` | `int` | Không | — |
 | `readingLevel` | `int` | Không | — |
 | `readingMode` | `string` | Không | default `string.Empty` |
-| `comprehensionGoal` | `string?` | Có | — |
+| `comprehensionGoal` | `string?` | Có | Backend tự dựng từ tên kỹ năng mục tiêu ("Rèn kỹ năng: …"); null khi chưa chọn |
+| `targetSkills` | List&lt;LearningProfileSkillDto&gt; (`code`, `name`, `domain`, `domainName`) | Không | default `new()`; theo thứ tự danh mục kỹ năng |
 | `topics` | [List&lt;LearningProfileTopicDto&gt;](#dto-learningprofiletopicdto) | Không | default `new()` |
 
 <a id="dto-learningprofiletopicdto"></a>
@@ -7588,7 +7592,7 @@ Nguồn: [LearningProfileDtos.cs](../src/Core/StoryPlatform.Application/Features
 |---|---|---|---|
 | `readingLevel` | `int` | Không | `[Range(1, 5, ErrorMessage = "Reading level phải từ 1 đến 5.")]` |
 | `readingMode` | [ReadingMode?](#dto-readingmode) | Có | `[JsonConverter(typeof(JsonStringEnumConverter))]`; null: tạo mới dùng mặc định theo tuổi; cập nhật giữ nguyên. |
-| `comprehensionGoal` | `string?` | Có | `[StringLength(500, ErrorMessage = "Mục tiêu đọc hiểu tối đa 500 ký tự.")]` |
+| `targetSkillCodes` | `List<string>` | Không | default `new()`; tối đa 3, không trùng, mã thuộc `RoadmapSkillCatalog` đúng tuổi của bé (400: "Chỉ chọn tối đa 3 kỹ năng mục tiêu.", "Kỹ năng mục tiêu bị trùng.", "Kỹ năng mục tiêu không hợp lệ.", "Kỹ năng mục tiêu phải thuộc đúng độ tuổi của bé.", "Hồ sơ chưa có tuổi cụ thể nên chưa chọn được kỹ năng mục tiêu.") |
 | `topics` | [List&lt;SetLearningProfileTopicRequestDto&gt;](#dto-setlearningprofiletopicrequestdto) | Không | default `new()` |
 
 Ví dụ JSON minh họa shape request:
@@ -7597,7 +7601,7 @@ Ví dụ JSON minh họa shape request:
 {
   "readingLevel": 2,
   "readingMode": "ListenFirst",
-  "comprehensionGoal": null,
+  "targetSkillCodes": ["DetailRecall"],
   "topics": []
 }
 ~~~
@@ -8548,6 +8552,7 @@ Nguồn: [RoadmapTemplateDtos.cs](../src/Core/StoryPlatform.Application/Features
 | `readingLevel` | `int?` | Có | — |
 | `labels` | [List&lt;RoadmapCategoryDto&gt;](#dto-roadmapcategorydto) | Không | default `new()` |
 | `publishedAt` | `DateTime?` | Có | — |
+| `coverImageUrl` | `string?` | Có | Link ảnh bìa đã ký; null khi chưa có bìa hoặc tham chiếu hỏng |
 
 <a id="dto-checkrequest"></a>
 ### CheckRequest
@@ -9415,6 +9420,7 @@ Nguồn: [RoadmapTemplateDtos.cs](../src/Core/StoryPlatform.Application/Features
 | `ageBand` | `string` | Không | default `string.Empty` |
 | `readingLevel` | `int?` | Có | — |
 | `isEligible` | `bool` | Không | — |
+| `coverImageUrl` | `string?` | Có | Link ảnh bìa đã ký; null khi chưa có bìa hoặc tham chiếu hỏng |
 
 <a id="dto-roadmapsubmitresultdto"></a>
 ### RoadmapSubmitResultDto

@@ -184,6 +184,24 @@ public class RoadmapTemplateServiceTests
     }
 
     [Fact]
+    public async Task GetAndCandidates_ReturnCoverResolvedByStoryCoverResolver()
+    {
+        _h.Stories.Single(story => story.Id == 10).CoverImageUrl = "scene:1";
+        _h.AddRoadmap(1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, 10);
+        var covers = new Mock<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver>();
+        covers.Setup(resolver => resolver.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string? value) => value == "scene:1" ? "https://cdn/signed-1.png" : null);
+        var sut = new RoadmapTemplateService(_h.UnitOfWork.Object, new RoadmapSubmissionChecker(_h.UnitOfWork.Object),
+            _queue, _h.Audit.Object, covers: covers.Object);
+
+        var detail = await sut.GetAsync(Moderator, 1);
+        var candidates = await sut.ListCandidatesAsync(Moderator, new CandidateQueryDto { AgeBand = "6-8" });
+
+        Assert.Equal("https://cdn/signed-1.png", detail.Stories.Single().CoverImageUrl);
+        Assert.Equal("https://cdn/signed-1.png", candidates.Items.Single(story => story.StoryId == 10).CoverImageUrl);
+    }
+
+    [Fact]
     public async Task SetItemsAsync_ReplacesListInOrderAndPersistsDays()
     {
         _h.AddRoadmap(1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, 10);
@@ -365,17 +383,18 @@ public class RoadmapTemplateServiceTests
     }
 
     [Fact]
-    public async Task ListAsync_ReturnsTheRequestedGroupsAndOnlyOwnDrafts()
+    public async Task ListAsync_ReturnsTheRequestedGroupsAndOnlyOwnDraftsAndPending()
     {
         _h.AddRoadmap(1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, 10);
         _h.AddRoadmap(2, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, OtherModerator, 10);
         _h.AddRoadmap(3, AgeBand.Age_6_8, 6, RoadmapTemplateStatus.PendingReview, OtherModerator, 10, 11);
         _h.AddRoadmap(4, AgeBand.Age_9_10, 6, RoadmapTemplateStatus.Published, OtherModerator, 12);
         _h.AddRoadmap(5, AgeBand.Age_9_10, 6, RoadmapTemplateStatus.Archived, Moderator, 12);
+        _h.AddRoadmap(6, AgeBand.Age_9_10, 6, RoadmapTemplateStatus.PendingReview, Moderator, 12);
 
         var drafts = await _sut.ListAsync(Moderator,
             new RoadmapListQueryDto { Group = RoadmapListGroup.Drafts });
-        var pending = await _sut.ListAsync(RoadmapHarness.AdminId,
+        var pending = await _sut.ListAsync(OtherModerator,
             new RoadmapListQueryDto { Group = RoadmapListGroup.Pending });
         var published = await _sut.ListAsync(Moderator,
             new RoadmapListQueryDto { Group = RoadmapListGroup.Published });

@@ -24,10 +24,11 @@ public class StoryAiTokenUsageConfiguration : IEntityTypeConfiguration<StoryAiTo
             .HasDefaultValue(false);
 
         // Sổ token chỉ phục vụ ngân sách và thống kê: không được chặn việc xoá hẳn truyện, job hay lượt.
+        // Xoá hẳn truyện giữ lại dòng token (StoryId = null) để tổng chi phí AI trong quá khứ không giảm.
         builder.HasOne(x => x.Story)
             .WithMany()
             .HasForeignKey(x => x.StoryId)
-            .OnDelete(DeleteBehavior.Cascade);
+            .OnDelete(DeleteBehavior.SetNull);
 
         builder.HasOne(x => x.GenerationJob)
             .WithMany()

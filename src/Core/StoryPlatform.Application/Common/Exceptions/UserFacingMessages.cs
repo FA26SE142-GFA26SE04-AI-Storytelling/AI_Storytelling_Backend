@@ -38,6 +38,11 @@ public static partial class UserFacingMessages
         ["CONSENT_OUTDATED"] = "Điều khoản đã được cập nhật. Bạn vui lòng xem và đồng ý lại.",
         ["AGE_BAND_INVALID"] = "Độ tuổi đã chọn không hợp lệ.",
         ["LANGUAGE_CONTEXT_MISMATCH"] = "Ngôn ngữ của truyện không khớp với thiết lập hiện tại.",
+        ["AI_EDIT_NOT_CONFIGURED"] = "Chức năng sửa đoạn bằng AI chưa sẵn sàng. Bạn thử lại sau nhé.",
+        ["AI_TIMEOUT"] = "AI phản hồi quá lâu. Bạn thử lại nhé.",
+        ["AI_OUTPUT_INVALID"] = "AI trả về kết quả chưa dùng được. Bạn thử lại nhé.",
+        ["AI_OUTPUT_REJECTED"] = "Nội dung AI viết chưa đạt kiểm tra an toàn. Bạn thử lại hoặc đổi yêu cầu nhé.",
+        ["LEARNING_ITEMS_NOT_ENOUGH"] = "AI chưa tạo đủ học liệu nên bộ hiện tại được giữ nguyên. Bạn thử lại hoặc tự thêm nhé.",
         ["AI_OUTPUT_TRUNCATED"] = "AI trả về kết quả chưa đầy đủ. Bạn thử lại nhé.",
 
         // Truyện và phiên bản

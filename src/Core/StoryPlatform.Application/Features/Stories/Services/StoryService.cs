@@ -45,14 +45,14 @@ public class StoryService : IStoryService
     private async Task<Func<string?, string?>?> CoverResolverAsync(IEnumerable<DomainStory> stories, CancellationToken cancellationToken) =>
         _covers is null ? null : await _covers.ResolveAsync(stories.Select(story => story.CoverImageUrl), cancellationToken);
 
-    public async Task<PagedResult<StoryDto>> GetStoriesAsync(StoryFilterRequestDto filter, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<StoryDto>> GetStoriesAsync(int currentUserId, StoryFilterRequestDto filter, CancellationToken cancellationToken = default)
     {
         var (filterByAge, targetAge, targetAgeBand) = ResolveTargetAge(filter);
-        // Xây dựng biểu thức điều kiện lọc động bằng Linq Expression
+        // Chỉ truyện của chính người gọi: filter.AuthorUserId bị bỏ qua để không đọc được truyện của phụ huynh khác.
         Expression<Func<DomainStory, bool>> predicate = s =>
-            s.Scope == StoryScope.Parent && (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == "") &&
+            s.Scope == StoryScope.Parent && s.AuthorUserId == currentUserId &&
+            (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == "") &&
             (!filter.IsPublished.HasValue || s.IsPublished == filter.IsPublished.Value) &&
-            (!filter.AuthorUserId.HasValue || s.AuthorUserId == filter.AuthorUserId.Value) &&
             (string.IsNullOrEmpty(filter.Genre) || s.Genre == filter.Genre) &&
             (string.IsNullOrEmpty(filter.AgeBand) || s.AgeBand == filter.AgeBand) &&
             (!filterByAge || s.TargetAge == targetAge || (s.TargetAge == null && s.AgeBand == targetAgeBand)) &&
@@ -73,7 +73,13 @@ public class StoryService : IStoryService
 
         var cover = await CoverResolverAsync(items, cancellationToken);
         var categories = await CategoryNamesAsync(items.Select(story => story.Id).ToList(), cancellationToken);
-        var dtos = items.Select(story => WithCategories(MapToStoryDto(story, cover), categories)).ToList();
+        // Danh sách không trả nội dung truyện: màn nào cần thì gọi API chi tiết.
+        var dtos = items.Select(story =>
+        {
+            var dto = WithCategories(MapToStoryDto(story, cover), categories);
+            dto.Content = null;
+            return dto;
+        }).ToList();
 
         return new PagedResult<StoryDto>(dtos, totalCount, filter.PageIndex, filter.PageSize);
     }
@@ -323,11 +329,12 @@ public class StoryService : IStoryService
             ? ordered.ThenByDescending(s => s.CreatedAt).ThenByDescending(s => s.Id)
             : ordered.ThenBy(s => s.CreatedAt).ThenBy(s => s.Id);
 
-    public async Task<StoryDto> GetStoryByIdAsync(int id, CancellationToken cancellationToken = default)
+    public async Task<StoryDto> GetStoryByIdAsync(int id, int currentUserId, CancellationToken cancellationToken = default)
     {
         var storyRepo = _unitOfWork.Repository<DomainStory>();
+        // Truyện của phụ huynh khác trả 404 như truyện không tồn tại, để không lộ là truyện có thật.
         var story = await storyRepo.FirstOrDefaultAsync(
-            s => s.Id == id && s.Scope == StoryScope.Parent && (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == ""),
+            s => s.Id == id && s.Scope == StoryScope.Parent && s.AuthorUserId == currentUserId && (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == ""),
             includeProperties: "Author", 
             cancellationToken: cancellationToken);
 

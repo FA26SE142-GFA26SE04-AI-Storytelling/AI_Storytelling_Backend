@@ -56,6 +56,22 @@ public static class RoadmapSkillDtos
 
     public static RoadmapDomainDto? DomainOrNull(SkillDomain? domain) => domain is { } value ? Domain(value) : null;
 
+    /// <summary>Danh mục kỹ năng của một tuổi (6–10), gom theo lĩnh vực.</summary>
+    public static RoadmapSkillCatalogDto Catalog(int age)
+    {
+        var skills = RoadmapSkillCatalog.ForAge(age);
+        return new RoadmapSkillCatalogDto
+        {
+            Age = age,
+            Domains = RoadmapSkillCatalog.DomainsForAge(age).Select(domain =>
+            {
+                var dto = Domain(domain);
+                dto.Skills = skills.Where(skill => skill.Domain == domain).Select(From).ToList();
+                return dto;
+            }).ToList()
+        };
+    }
+
     /// <summary>Kỹ năng theo thứ tự danh mục; mã không còn trong danh mục bị bỏ.</summary>
     public static List<RoadmapSkillDto> ForCodes(IEnumerable<string> codes)
     {
@@ -82,6 +98,8 @@ public class RoadmapStoryDto
     public string AgeBand { get; set; } = string.Empty;
     public int? ReadingLevel { get; set; }
     public bool IsEligible { get; set; }
+    /// <summary>Link ảnh bìa đã ký (tham chiếu hỏng hoặc chưa có bìa → null).</summary>
+    public string? CoverImageUrl { get; set; }
     public string? Phase { get; set; }
     public string? FocusInteractionType { get; set; }
     /// <summary>Truyện có tương tác trọng tâm dùng được cho tuổi đích của bộ.</summary>
@@ -150,6 +168,8 @@ public class CandidateStoryDto
     public List<RoadmapCategoryDto> Labels { get; set; } = new();
     public DateTime? PublishedAt { get; set; }
     public List<string> ReadyInteractionTypes { get; set; } = new();
+    /// <summary>Link ảnh bìa đã ký (tham chiếu hỏng hoặc chưa có bìa → null).</summary>
+    public string? CoverImageUrl { get; set; }
 }
 
 public class RoadmapItemInputDto

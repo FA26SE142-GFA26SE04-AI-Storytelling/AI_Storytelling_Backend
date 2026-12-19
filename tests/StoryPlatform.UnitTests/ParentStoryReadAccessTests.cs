@@ -1,0 +1,104 @@
+using System.Linq.Expressions;
+using Moq;
+using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.Stories.DTOs;
+using StoryPlatform.Application.Features.Stories.Services;
+using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
+using Xunit;
+
+namespace StoryPlatform.UnitTests;
+
+/// <summary>
+/// GET /Story và GET /Story/{id} chỉ trả truyện phụ huynh do chính người gọi tạo; danh sách không trả nội dung.
+/// Spec: docs/superpowers/specs/2026-12-18-story-read-access-and-signing-perf-design.md (mục A).
+/// </summary>
+public sealed class ParentStoryReadAccessTests
+{
+    private const int Me = 7;
+    private const int Other = 8;
+
+    private static readonly Story[] Rows =
+    [
+        new() { Id = 1, AuthorUserId = Me, Scope = StoryScope.Parent, Title = "Của tôi", Description = "Mô tả",
+            Content = "Nội dung riêng của tôi", Status = StoryStatus.Draft, IsPublished = false },
+        new() { Id = 2, AuthorUserId = Me, Scope = StoryScope.Parent, Title = "Của tôi 2",
+            Content = "Nội dung 2", Status = StoryStatus.Ready, IsPublished = false },
+        new() { Id = 3, AuthorUserId = Other, Scope = StoryScope.Parent, Title = "Của người khác",
+            Content = "Nội dung riêng của người khác", Status = StoryStatus.Ready, IsPublished = true },
+    ];
+
+    [Fact]
+    public async Task List_ReturnsOnlyCallersStories()
+    {
+        var result = await Service().GetStoriesAsync(Me, new StoryFilterRequestDto());
+
+        Assert.Equal(new[] { 1, 2 }, result.Items.Select(item => item.Id).OrderBy(id => id));
+        Assert.Equal(2, result.TotalCount);
+    }
+
+    [Fact]
+    public async Task List_IgnoresAuthorFilterOfAnotherUser()
+    {
+        var result = await Service().GetStoriesAsync(Me, new StoryFilterRequestDto { AuthorUserId = Other });
+
+        Assert.All(result.Items, item => Assert.Equal(Me, item.AuthorUserId));
+        Assert.Equal(new[] { 1, 2 }, result.Items.Select(item => item.Id).OrderBy(id => id));
+    }
+
+    [Fact]
+    public async Task List_DoesNotReturnContent()
+    {
+        var result = await Service().GetStoriesAsync(Me, new StoryFilterRequestDto());
+
+        Assert.All(result.Items, item => Assert.Null(item.Content));
+        Assert.Equal("Của tôi", result.Items.Single(item => item.Id == 1).Title);
+        Assert.Equal("Mô tả", result.Items.Single(item => item.Id == 1).Description);
+    }
+
+    [Fact]
+    public async Task Detail_OfAnotherUsersStory_IsNotFound() =>
+        await Assert.ThrowsAsync<NotFoundException>(() => Service().GetStoryByIdAsync(3, Me));
+
+    [Fact]
+    public async Task Detail_OfOwnUnpublishedStory_ReturnsFullContent()
+    {
+        var story = await Service().GetStoryByIdAsync(1, Me);
+
+        Assert.Equal("Nội dung riêng của tôi", story.Content);
+        Assert.False(story.IsPublished);
+    }
+
+    private static StoryService Service()
+    {
+        var stories = new Mock<IGenericRepository<Story>>();
+        stories.Setup(x => x.GetPagedAsync(It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<Expression<Func<Story, bool>>>(), It.IsAny<Func<IQueryable<Story>, IOrderedQueryable<Story>>>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((int _, int _, Expression<Func<Story, bool>> filter,
+                Func<IQueryable<Story>, IOrderedQueryable<Story>>? _, string? _, CancellationToken _) =>
+            {
+                IReadOnlyList<Story> rows = Rows.AsQueryable().Where(filter).ToArray();
+                return Task.FromResult((rows, rows.Count));
+            });
+        stories.Setup(x => x.FirstOrDefaultAsync(It.IsAny<Expression<Func<Story, bool>>>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((Expression<Func<Story, bool>> filter, string? _, CancellationToken _) =>
+                Task.FromResult(Rows.AsQueryable().FirstOrDefault(filter)));
+
+        var uow = new Mock<IUnitOfWork>();
+        uow.Setup(x => x.Repository<Story>()).Returns(stories.Object);
+        uow.Setup(x => x.Repository<StoryCategory>()).Returns(Empty<StoryCategory>().Object);
+        uow.Setup(x => x.Repository<ContentCategory>()).Returns(Empty<ContentCategory>().Object);
+        return new StoryService(uow.Object);
+    }
+
+    private static Mock<IGenericRepository<T>> Empty<T>() where T : class
+    {
+        var repo = new Mock<IGenericRepository<T>>();
+        repo.Setup(x => x.FindAsync(It.IsAny<Expression<Func<T, bool>>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<T>());
+        return repo;
+    }
+}

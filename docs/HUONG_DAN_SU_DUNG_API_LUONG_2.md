@@ -279,6 +279,20 @@ Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Trường cũ
 
 Hai tập dữ liệu lọc theo kỳ khác nhau. Lần gọi AI lọc theo thời điểm ghi. Lượt lọc theo thời điểm chốt (bị trừ hoặc được trả); mỗi lượt ghi cách chốt: `Completed`, `ToppedUp`, `AbandonedCharged` hoặc `Refunded`. Lượt cũ không có ngân sách thì không tính vào các số về lượt.
 
+**Thống kê lỗi AI (Admin):** `GET /api/v1/AdminStatistics/ai-errors?from=YYYY-MM-DD&to=YYYY-MM-DD`, quyền `BusinessReportView` (Administrator). Dùng để biết người dùng hay gặp lỗi AI nào. Tham số chung: `groupBy`, `compare`, `scopes`. Tham số riêng, lặp lại được, bỏ trống là tất cả:
+
+* `steps`: `Idea`, `Outline`, `Content`, `Learning`, `Media`, `Assistance`, `SafetyCheck`.
+* `sources`: `System`, `User`, `Unknown`.
+
+Kết quả:
+
+* `summary`: `totalErrors`, `affectedUsers` và `affectedStories` (đếm khác nhau trên cả kỳ, không phải tổng các dòng), `systemErrors`.
+* `series`: mỗi mốc có `totalErrors`, `affectedUsers`.
+* `bySource`: luôn đủ 3 dòng. `byStep`: luôn đủ 7 dòng.
+* `rows`: tối đa 50 dòng, mỗi dòng là một bộ (`step`, `category`, `source`) với `count`, `users`, `stories`, `lastAt` và `codes` (tối đa 5 mã gốc nhiều nhất). Mã không đúng dạng mã cố định được trả là `UNKNOWN` để không lộ nội dung.
+
+Chỉ đếm lỗi còn được lưu: lỗi đã bị ghi đè khi thử lại không còn để đếm. Không tính việc người dùng tự huỷ và phiên bản đã bị thay thế. Job cha không được tính khi job con đã lỗi. Số `failuresBySource` của `ai-cost` chỉ gồm dàn ý và nội dung nên khác `bySource` ở đây.
+
 ---
 
 ### PHASE 3: Theo dõi AI sinh nội dung tuần tự
@@ -407,6 +421,7 @@ Sau khi dàn ý được duyệt, hệ thống nền tự động xử lý tuầ
 | **Phase 2** | Xem ngân sách token của lượt đang giữ | `GET` | `/api/v1/stories/{storyId}/ai-budget` |
 | **Phase 2** | Dùng thêm 1 lượt khi hết ngân sách | `POST` | `/api/v1/stories/{storyId}/ai-budget/top-up` |
 | **Admin** | Thống kê token và chi phí AI | `GET` | `/api/v1/AdminStatistics/ai-cost` |
+| **Admin** | Thống kê lỗi AI người dùng hay gặp | `GET` | `/api/v1/AdminStatistics/ai-errors` |
 | **Phase 2** | **Duyệt dàn ý (Chuyển sang Phase 3)** | `POST` | `/api/v1/stories/{storyId}/outline/versions/{versionNo}/approve` |
 | **Phase 3** | Theo dõi AI sinh nội dung tuần tự | `GET` | `/api/v1/stories/{storyId}/generation/progress` |
 | **Phase 4** | Xem tổng quan gói kiểm duyệt | `GET` | `/api/v1/stories/{storyId}/review` |

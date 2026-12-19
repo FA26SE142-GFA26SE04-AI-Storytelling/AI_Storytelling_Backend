@@ -313,7 +313,10 @@ public class AuthAuthorizationTests
             typeof(StoryController).GetMethod("CreateStory")!,
             typeof(StoryController).GetMethod("UpdateStory")!,
             typeof(StoryController).GetMethod("DeleteStory")!,
-            typeof(StoryController).GetMethod("PublishStory")!
+            typeof(StoryController).GetMethod("PublishStory")!,
+            // Spec 2026-12-18: đọc truyện phụ huynh không còn công khai, chỉ phụ huynh tác giả.
+            typeof(StoryController).GetMethod("GetStories")!,
+            typeof(StoryController).GetMethod("GetStoryById")!
         };
         foreach (var member in protectedMembers)
         {
@@ -325,7 +328,7 @@ public class AuthAuthorizationTests
         }
         foreach (var action in new[] { "GetStories", "GetStoryById" })
         {
-            Assert.NotEmpty(typeof(StoryController).GetMethod(action)!.GetCustomAttributes(typeof(AllowAnonymousAttribute), true));
+            Assert.Empty(typeof(StoryController).GetMethod(action)!.GetCustomAttributes(typeof(AllowAnonymousAttribute), true));
         }
     }
 

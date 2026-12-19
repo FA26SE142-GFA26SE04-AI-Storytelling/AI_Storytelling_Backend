@@ -303,6 +303,8 @@ public sealed class StableVersionArtifactHandoffServiceTests
             profile is null ? throw new NotFoundException("LearningProfile") : Task.FromResult(profile);
         public Task DeleteLearningProfileAsync(int childProfileId, int currentUserId, CancellationToken cancellationToken = default) =>
             throw new NotImplementedException();
+        public StoryPlatform.Application.Features.RoadmapTemplates.DTOs.RoadmapSkillCatalogDto GetTargetSkillCatalog(int age) =>
+            throw new NotImplementedException();
     }
 
     private sealed class StubSafetyService : ISafetyPolicyService

@@ -66,7 +66,7 @@ public sealed class StoryScopeBoundaryTests
             });
         var service = Service(repo);
 
-        var result = await service.GetStoriesAsync(new StoryFilterRequestDto { IsPublished = true, AuthorUserId = 7 });
+        var result = await service.GetStoriesAsync(7, new StoryFilterRequestDto { IsPublished = true, AuthorUserId = 7 });
 
         Assert.Equal(1, Assert.Single(result.Items).Id);
     }
@@ -135,7 +135,7 @@ public sealed class StoryScopeBoundaryTests
             new Story { Id = 4, AuthorUserId = 7, Scope = StoryScope.Parent, AgeBand = "9-10", TargetAge = null },
         };
 
-        var result = await Service(PagedStoryRepo(rows)).GetStoriesAsync(new StoryFilterRequestDto { TargetAge = 7 });
+        var result = await Service(PagedStoryRepo(rows)).GetStoriesAsync(7, new StoryFilterRequestDto { TargetAge = 7 });
 
         Assert.Equal(new[] { 1, 3 }, result.Items.Select(item => item.Id).OrderBy(id => id));
         Assert.Equal(7, result.Items.Single(item => item.Id == 1).TargetAge);
@@ -146,7 +146,7 @@ public sealed class StoryScopeBoundaryTests
     [InlineData(11)]
     public async Task StoryList_RejectsAgeOutsideSixToTen(int age) =>
         await Assert.ThrowsAsync<BadRequestException>(() =>
-            Service(PagedStoryRepo()).GetStoriesAsync(new StoryFilterRequestDto { TargetAge = age }));
+            Service(PagedStoryRepo()).GetStoriesAsync(7, new StoryFilterRequestDto { TargetAge = age }));
 
     [Fact]
     public async Task CommunityList_WithCache_SameFilterServedFromCache()
@@ -389,7 +389,7 @@ public sealed class StoryScopeBoundaryTests
         {
             switch (command)
             {
-                case "read": await service.GetStoryByIdAsync(2); break;
+                case "read": await service.GetStoryByIdAsync(2, 7); break;
                 case "update": await service.UpdateStoryAsync(2, 7, new UpdateStoryRequestDto { Content = "replace" }); break;
                 case "delete": await service.DeleteStoryAsync(2, 7); break;
                 case "publish": await service.PublishStoryAsync(2, 7); break;

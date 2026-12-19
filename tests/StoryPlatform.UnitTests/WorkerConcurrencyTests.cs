@@ -34,7 +34,7 @@ public sealed class WorkerConcurrencyTests
                 NullLogger<ParentStoryPackageProcessor>.Instance, null!, null!));
 
         await RunAsync(services, scopes => new ContentGenerationWorker(scopes, NullLogger<ContentGenerationWorker>.Instance,
-            Options.Create(new ContentGenerationWorkerOptions { MaxConcurrentJobs = 3 })), probe);
+            Options.Create(new ContentGenerationWorkerOptions { MaxConcurrentJobs = 3 }), new GenerationJobWakeSignal()), probe);
     }
 
     [Fact]
@@ -44,7 +44,7 @@ public sealed class WorkerConcurrencyTests
         var services = new ServiceCollection().AddScoped<IOutlineJobProcessor>(_ => new OutlineProcessor(probe));
 
         await RunAsync(services, scopes => new OutlineGenerationWorker(scopes, NullLogger<OutlineGenerationWorker>.Instance,
-            Options.Create(new OutlineWorkerOptions { MaxConcurrentJobs = 2 })), probe);
+            Options.Create(new OutlineWorkerOptions { MaxConcurrentJobs = 2 }), new GenerationJobWakeSignal()), probe);
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public sealed class WorkerConcurrencyTests
         var services = new ServiceCollection().AddScoped<IMediaGenerationJobProcessor>(_ => new MediaProcessor(probe));
 
         await RunAsync(services, scopes => new MediaGenerationWorker(scopes, NullLogger<MediaGenerationWorker>.Instance,
-            new MediaGenerationOptions { WorkerEnabled = true, CoordinatorConcurrency = 2 }), probe);
+            new MediaGenerationOptions { WorkerEnabled = true, CoordinatorConcurrency = 2 }, new GenerationJobWakeSignal(), TimeProvider.System), probe);
     }
 
     [Fact]
@@ -75,7 +75,8 @@ public sealed class WorkerConcurrencyTests
             });
         await using var provider = new ServiceCollection().AddScoped(_ => processor.Object).BuildServiceProvider();
         using var worker = new MediaGenerationWorker(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<MediaGenerationWorker>.Instance, new MediaGenerationOptions { WorkerEnabled = true, CoordinatorConcurrency = 3 });
+            NullLogger<MediaGenerationWorker>.Instance, new MediaGenerationOptions { WorkerEnabled = true, CoordinatorConcurrency = 3 },
+            new GenerationJobWakeSignal(), TimeProvider.System);
 
         await worker.StartAsync(default);
         Assert.True(await Task.Run(() => polled.Wait(Timeout))); // cả ba vòng đã tìm việc

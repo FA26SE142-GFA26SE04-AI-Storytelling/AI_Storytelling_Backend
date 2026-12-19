@@ -9,6 +9,50 @@ namespace StoryPlatform.AI.UnitTests;
 public sealed class AIExceptionHandlingMiddlewareTests
 {
     [Fact]
+    public async Task AbortedRequestWithTokens_LogsUndeliveredTotals()
+    {
+        // Core thôi chờ: header không về được Core, AI API ghi lại tổng token để đối soát. Không ghi nội dung.
+        using var aborted = new CancellationTokenSource();
+        var context = new DefaultHttpContext { RequestAborted = aborted.Token, TraceIdentifier = "aborted-trace" };
+        context.Request.Path = "/api/ai/outline";
+        context.Request.QueryString = new QueryString("?secret=private-query");
+        context.Response.Body = new MemoryStream();
+        var logger = new RecordingLogger<AIExceptionHandlingMiddleware>();
+
+        await new AIExceptionHandlingMiddleware(_ =>
+        {
+            StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.Add(1200, 340);
+            aborted.Cancel();
+            throw new OperationCanceledException(aborted.Token);
+        }, logger).InvokeAsync(context);
+
+        var entry = Assert.Single(logger.Entries, x => x.Message.Contains("AI_TOKENS_UNDELIVERED"));
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("/api/ai/outline", entry.Message);
+        Assert.Contains("1200", entry.Message);
+        Assert.Contains("340", entry.Message);
+        Assert.DoesNotContain("private-query", entry.Message);
+    }
+
+    [Fact]
+    public async Task AbortedRequestWithoutTokens_DoesNotLogUndelivered()
+    {
+        using var aborted = new CancellationTokenSource();
+        var context = new DefaultHttpContext { RequestAborted = aborted.Token };
+        context.Request.Path = "/api/ai/outline";
+        context.Response.Body = new MemoryStream();
+        var logger = new RecordingLogger<AIExceptionHandlingMiddleware>();
+
+        await new AIExceptionHandlingMiddleware(_ =>
+        {
+            aborted.Cancel();
+            throw new OperationCanceledException(aborted.Token);
+        }, logger).InvokeAsync(context);
+
+        Assert.DoesNotContain(logger.Entries, x => x.Message.Contains("AI_TOKENS_UNDELIVERED"));
+    }
+
+    [Fact]
     public async Task Quiz_validation_includes_item_index_without_exposing_the_question()
     {
         var context = new DefaultHttpContext(); context.Response.Body = new MemoryStream();

@@ -20,28 +20,28 @@ public class StoryController : BaseApiController
     }
 
     /// <summary>
-    /// Lấy danh sách câu chuyện có hỗ trợ bộ lọc và phân trang
+    /// Lấy danh sách truyện của chính phụ huynh đang đăng nhập (không kèm nội dung), có bộ lọc và phân trang
     /// </summary>
     [HttpGet]
-    [AllowAnonymous]
+    [HasPermission(Permissions.Parent.StoryAuthor)]
     public async Task<ActionResult<ApiResponse<PagedResult<StoryDto>>>> GetStories(
         [FromQuery] StoryFilterRequestDto filter, 
         CancellationToken cancellationToken)
     {
-        var result = await _storyService.GetStoriesAsync(filter, cancellationToken);
+        var result = await _storyService.GetStoriesAsync(GetCurrentUserId(), filter, cancellationToken);
         return HandleResult(result, "Lấy danh sách truyện thành công.");
     }
 
     /// <summary>
-    /// Lấy chi tiết câu chuyện theo ID
+    /// Lấy chi tiết truyện theo ID (chỉ truyện của chính phụ huynh đang đăng nhập)
     /// </summary>
     [HttpGet("{id:int}")]
-    [AllowAnonymous]
+    [HasPermission(Permissions.Parent.StoryAuthor)]
     public async Task<ActionResult<ApiResponse<StoryDto>>> GetStoryById(
         int id, 
         CancellationToken cancellationToken)
     {
-        var story = await _storyService.GetStoryByIdAsync(id, cancellationToken);
+        var story = await _storyService.GetStoryByIdAsync(id, GetCurrentUserId(), cancellationToken);
         return HandleResult(story, "Lấy chi tiết truyện thành công.");
     }
 

@@ -8,6 +8,10 @@ public sealed class MediaGenerationOptions
     public int AssetMaxAttempts { get; set; } = 3;
     public bool WorkerEnabled { get; set; }
     public int IdleDelaySeconds { get; set; } = 2;
+    /// <summary>Khi rảnh, thời gian nghỉ của worker media tăng dần tới mức này; lưu job mới thì worker được đánh thức ngay.</summary>
+    public int MaxIdleDelaySeconds { get; set; } = 30;
+    /// <summary>Các hàm tạo bù đã hết việc thì chỉ kiểm lại sau chừng này giây.</summary>
+    public int BackfillIntervalSeconds { get; set; } = 120;
     public int TransientFailureDelaySeconds { get; set; } = 2;
     public int PermanentFailureDelaySeconds { get; set; } = 300;
 

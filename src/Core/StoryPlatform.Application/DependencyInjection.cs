@@ -98,6 +98,7 @@ public static class DependencyInjection
         services.AddScoped<Features.AccessControl.Services.PermissionCatalogSeeder>();
         services.AddScoped<Features.ChildProfiles.Safety.Interfaces.IChildFeatureService, Features.ChildProfiles.Safety.Services.ChildFeatureService>();
         // Thay bản tĩnh do AddAppAuthorization đăng ký trước: runtime đọc quyền từ DB (đăng ký sau thắng khi resolve).
+        services.AddSingleton<Features.AccessControl.Services.RolePermissionMemoryCache>();
         services.AddScoped<Features.AccessControl.Interfaces.IPermissionService, Features.AccessControl.Services.PermissionService>();
         services.AddScoped<Features.AccessControl.Interfaces.IRolePermissionAdminService, Features.AccessControl.Services.RolePermissionAdminService>();
         services.AddScoped<Features.AccessControl.Interfaces.IAccessPolicy, Features.AccessControl.Services.AccessPolicy>();
@@ -251,6 +252,7 @@ public static class DependencyInjection
         // Story Review
         services.AddSingleton<IProposalCache, InMemoryProposalCache>();
         services.AddSingleton<IReviewCompletionStore, InMemoryReviewCompletionStore>();
+        services.AddScoped<Features.ContentGeneration.Services.LearningItemGenerator>();
         services.AddScoped<ILearningArtifactService, LearningArtifactService>();
         services.AddScoped<StoryHistoryService>();
         services.AddScoped<IStoryReviewService, StoryReviewService>();

@@ -37,7 +37,8 @@ public partial class RoadmapTemplateService
                                                   && roadmap.Status == RoadmapTemplateStatus.Draft
                                                   && roadmap.CreatedByUserId == actorId,
             RoadmapListGroup.Pending => roadmap => !roadmap.IsDeleted
-                                                   && roadmap.Status == RoadmapTemplateStatus.PendingReview,
+                                                   && roadmap.Status == RoadmapTemplateStatus.PendingReview
+                                                   && roadmap.CreatedByUserId == actorId,
             RoadmapListGroup.Published => roadmap => !roadmap.IsDeleted
                                                      && roadmap.Status == RoadmapTemplateStatus.Published,
             RoadmapListGroup.Orphaned => roadmap => !roadmap.IsDeleted

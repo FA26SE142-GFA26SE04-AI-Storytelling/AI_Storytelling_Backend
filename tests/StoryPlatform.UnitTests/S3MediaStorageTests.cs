@@ -181,6 +181,96 @@ public sealed class S3MediaStorageTests
         Assert.Equal("MEDIA_STORAGE_UPLOAD_ACCESS_DENIED", ex.ErrorCode);
     }
 
+    [Fact]
+    public async Task GetSignedUrlAsync_RoundsExpiryUpToNextTenMinuteMark()
+    {
+        using var rsa = RSA.Create(2048);
+        var now = FixedNow.AddMinutes(3).AddSeconds(20);
+        var storage = CreateStorage(new Mock<IAmazonS3>().Object, rsa.ExportRSAPrivateKeyPem(), () => now);
+
+        var url = await storage.GetSignedUrlAsync("1/a.webp", TimeSpan.FromHours(2));
+
+        var expected = new DateTimeOffset(FixedNow.AddHours(2).AddMinutes(10)).ToUnixTimeSeconds();
+        Assert.Equal(expected, ExpiresOf(url));
+        AssertVerifies(rsa, url);
+    }
+
+    [Fact]
+    public async Task GetSignedUrlAsync_SamePathInSameWindow_ReturnsCachedUrlAndSignsOnce()
+    {
+        using var rsa = RSA.Create(2048);
+        var options = CdnOptions(rsa.ExportRSAPrivateKeyPem());
+        var signer = new CloudFrontUrlSigner(options);
+        var now = FixedNow.AddMinutes(1);
+        var storage = new S3MediaStorage(new Mock<IAmazonS3>().Object, options, NullLogger<S3MediaStorage>.Instance, () => now, signer);
+
+        var first = await storage.GetSignedUrlAsync("1/a.webp", TimeSpan.FromHours(2));
+        now = FixedNow.AddMinutes(8);
+        var second = await new S3MediaStorage(new Mock<IAmazonS3>().Object, options, NullLogger<S3MediaStorage>.Instance, () => now, signer)
+            .GetSignedUrlAsync("1/a.webp", TimeSpan.FromHours(2));
+
+        Assert.Equal(first, second);
+        Assert.Equal(1, signer.SignatureCount);
+    }
+
+    [Fact]
+    public async Task GetSignedUrlAsync_NextWindow_SignsANewVerifiableUrl()
+    {
+        using var rsa = RSA.Create(2048);
+        var options = CdnOptions(rsa.ExportRSAPrivateKeyPem());
+        var signer = new CloudFrontUrlSigner(options);
+        var now = FixedNow.AddMinutes(1);
+        var storage = new S3MediaStorage(new Mock<IAmazonS3>().Object, options, NullLogger<S3MediaStorage>.Instance, () => now, signer);
+
+        var first = await storage.GetSignedUrlAsync("1/a.webp", TimeSpan.FromHours(2));
+        now = FixedNow.AddMinutes(11);
+        var second = await storage.GetSignedUrlAsync("1/a.webp", TimeSpan.FromHours(2));
+
+        Assert.NotEqual(first, second);
+        Assert.Equal(ExpiresOf(first) + 600, ExpiresOf(second));
+        Assert.Equal(2, signer.SignatureCount);
+        AssertVerifies(rsa, second);
+    }
+
+    [Fact]
+    public async Task GetSignedUrlAsync_ParallelCalls_AllProduceVerifiableSignatures()
+    {
+        using var rsa = RSA.Create(2048);
+        var options = CdnOptions(rsa.ExportRSAPrivateKeyPem());
+        var signer = new CloudFrontUrlSigner(options);
+
+        var urls = await Task.WhenAll(Enumerable.Range(0, 50).Select(i => Task.Run(() =>
+            new S3MediaStorage(new Mock<IAmazonS3>().Object, options, NullLogger<S3MediaStorage>.Instance, () => FixedNow, signer)
+                .GetSignedUrlAsync($"{i % 7}/a.webp", TimeSpan.FromHours(2)))));
+
+        foreach (var url in urls) AssertVerifies(rsa, url);
+        Assert.Equal(7, urls.Distinct().Count());
+    }
+
+    private static long ExpiresOf(string url) =>
+        long.Parse(url.Split("?Expires=")[1].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
+
+    private static void AssertVerifies(RSA rsa, string url)
+    {
+        var resource = url.Split("?Expires=")[0];
+        var signature = url.Split("&Signature=")[1].Split("&Key-Pair-Id=")[0];
+        var raw = Convert.FromBase64String(signature.Replace('-', '+').Replace('_', '=').Replace('~', '/'));
+        var policy = "{\"Statement\":[{\"Resource\":\"" + resource +
+                     "\",\"Condition\":{\"DateLessThan\":{\"AWS:EpochTime\":" + ExpiresOf(url) + "}}}]}";
+        Assert.True(rsa.VerifyData(Encoding.UTF8.GetBytes(policy), raw, HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1));
+    }
+
+    private static S3StorageOptions CdnOptions(string privateKeyPem) => new()
+    {
+        BucketName = "story-media-test",
+        CdnDomain = "media.example.net",
+        CdnKeyPairId = "K2TESTKEY",
+        CdnPrivateKey = privateKeyPem
+    };
+
+    private static S3MediaStorage CreateStorage(IAmazonS3 s3, string privateKeyPem, Func<DateTime> utcNow) =>
+        new(s3, CdnOptions(privateKeyPem), NullLogger<S3MediaStorage>.Instance, utcNow);
+
     private static S3MediaStorage CreateStorage(IAmazonS3 s3, string? privateKeyPem = null)
     {
         privateKeyPem ??= DefaultKey.Value;

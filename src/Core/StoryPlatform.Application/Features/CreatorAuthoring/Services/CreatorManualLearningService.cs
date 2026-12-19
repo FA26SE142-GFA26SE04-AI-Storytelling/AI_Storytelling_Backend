@@ -4,6 +4,8 @@ using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AIStoryInput.Interfaces;
+using StoryPlatform.Application.Features.ContentGeneration;
+using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
@@ -29,8 +31,13 @@ public sealed class CreatorManualLearningService(
     ListeningInteractionGenerator listening,
     IAIStoryInputService input,
     ITokenQuotaService? tokenQuota = null,
-    IAccountAiActivityService? aiActivity = null)
+    IAccountAiActivityService? aiActivity = null,
+    LearningItemGenerator? learningItems = null)
 {
+    private const int MinimumVocabulary = 5;
+    private const int MinimumQuiz = 3;
+    private readonly LearningItemGenerator _learningItems = learningItems ?? new LearningItemGenerator(aiClient, new LearningBatchOptions());
+
     public async Task<ManualLearningPackageDto> GetPackageAsync(int userId, int storyId, CancellationToken ct = default)
     {
         var (story, version, targetAge) = await LoadAsync(userId, storyId, ct);
@@ -40,25 +47,12 @@ public sealed class CreatorManualLearningService(
     public async Task<ManualLearningPackageDto> GenerateVocabularyAsync(int userId, int storyId, CancellationToken ct = default)
     {
         var (story, version, targetAge) = await LoadDraftForMutationAsync(userId, storyId, ct);
-        var readingLevel = EffectiveReadingLevel(story, targetAge);
-        var request = new GenerateVocabularyRequest
-        {
-            RequestId = $"manual-vocab-{story.Id}-{version.Id}-{Guid.NewGuid():N}",
-            Story = ToStoryContent(version),
-            AgeBand = story.AgeBand,
-            ReadingLevel = readingLevel.ToString(),
-            VocabularyLevel = readingLevel.ToString(),
-            Language = story.Language
-        };
+        var source = await LearningSourceAsync(story, version, targetAge, ct);
 
         var held = await AdmitAndHoldAsync(story, ct);
         try
         {
-            var response = await aiClient.GenerateVocabularyAsync(request, ct);
-            var items = (response.Items ?? [])
-                .Where(i => !string.IsNullOrWhiteSpace(i.Term) && !string.IsNullOrWhiteSpace(i.Definition))
-                .DistinctBy(i => i.Term.Trim(), StringComparer.OrdinalIgnoreCase)
-                .ToList();
+            var items = await _learningItems.VocabularyAsync(source, ct);
             if (items.Count == 0)
                 throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
 
@@ -66,16 +60,10 @@ public sealed class CreatorManualLearningService(
             {
                 var repo = uow.Repository<StoryVocabulary>();
                 var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
+                EnsureNotWorse(items.Count, existing.Count, MinimumVocabulary);
                 foreach (var old in existing) repo.Delete(old);
                 foreach (var item in items)
-                {
-                    await repo.AddAsync(new StoryVocabulary
-                    {
-                        StoryVersionId = version.Id,
-                        Term = item.Term.Trim(),
-                        Definition = item.Definition.Trim()
-                    }, ct);
-                }
+                    await repo.AddAsync(LearningArtifactDetails.NewVocabulary(version.Id, item, version.Content ?? string.Empty), ct);
             });
         }
         catch
@@ -128,21 +116,12 @@ public sealed class CreatorManualLearningService(
     {
         var (story, version, targetAge) = await LoadDraftForMutationAsync(userId, storyId, ct);
         var vocab = await uow.Repository<StoryVocabulary>().FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
-        var request = new GenerateQuizRequest
-        {
-            RequestId = $"manual-quiz-{story.Id}-{version.Id}-{Guid.NewGuid():N}",
-            Story = ToStoryContent(version),
-            Vocabulary = vocab.Select(v => new GeneratedVocabularyItemDto(v.Term, v.Definition)).ToList(),
-            AgeBand = story.AgeBand,
-            ReadingLevel = EffectiveReadingLevel(story, targetAge),
-            Language = story.Language
-        };
+        var source = await LearningSourceAsync(story, version, targetAge, ct);
 
         var held = await AdmitAndHoldAsync(story, ct);
         try
         {
-            var response = await aiClient.GenerateQuizAsync(request, ct);
-            var items = NormalizeGeneratedQuiz(response.Items ?? [], story.AgeBand, version.Id);
+            var items = await _learningItems.QuizAsync(source, vocab.Select(LearningArtifactDetails.ToGenerated).ToList(), ct);
             if (items.Count == 0)
                 throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
 
@@ -150,8 +129,10 @@ public sealed class CreatorManualLearningService(
             {
                 var repo = uow.Repository<QuizItem>();
                 var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
+                EnsureNotWorse(items.Count, existing.Count, MinimumQuiz);
                 foreach (var old in existing) repo.Delete(old);
-                foreach (var item in items) await repo.AddAsync(item, ct);
+                foreach (var item in items)
+                    await repo.AddAsync(LearningArtifactDetails.NewQuiz(version.Id, Enum.Parse<QuizType>(item.Type), item, version.Content ?? string.Empty), ct);
             });
         }
         catch
@@ -325,7 +306,7 @@ public sealed class CreatorManualLearningService(
         var content = version.Content ?? string.Empty;
         var terms = items.Select(x => x.Term.Trim()).ToArray();
         string? issue = null;
-        if (items.Count < 5)
+        if (items.Count < MinimumVocabulary)
             issue = $"Cần ít nhất 5 từ vựng (hiện có {items.Count}).";
         else if (items.Any(x => string.IsNullOrWhiteSpace(x.Term) || string.IsNullOrWhiteSpace(x.Definition)))
             issue = "Mỗi từ vựng cần có đủ từ và giải nghĩa.";
@@ -357,7 +338,7 @@ public sealed class CreatorManualLearningService(
         }).ToList();
 
         string? issue = null;
-        if (items.Count < 3)
+        if (items.Count < MinimumQuiz)
             issue = $"Cần ít nhất 3 câu hỏi đọc hiểu (hiện có {items.Count}).";
         else if (story.AgeBand == "6-8" && rows.Any(q => q.Type == QuizType.ShortAnswer))
             issue = "Nhóm tuổi 6–8 chỉ hỗ trợ câu hỏi trắc nghiệm và đúng/sai.";
@@ -507,74 +488,18 @@ public sealed class CreatorManualLearningService(
         }
     }
 
-    private static int EffectiveReadingLevel(Story story, int targetAge) =>
-        story.ReadingLevel ?? Math.Clamp(targetAge - 5, 1, 5);
+    private async Task<LearningItemSource> LearningSourceAsync(Story story, StoryVersion version, int targetAge, CancellationToken ct) =>
+        new(version.Title, version.Lesson, version.Content ?? string.Empty, story.AgeBand, EffectiveReadingLevel(story, targetAge),
+            story.Language, null, await LearningSafetyText.BlockedTermsAsync(uow, story, ct), AllowShortAnswer: story.AgeBand != "6-8");
 
-    private static StoryContentDto ToStoryContent(StoryVersion version) => new()
+    /// <summary>Chức năng này ghi ngay, không có bước xem trước: bộ mới thiếu và ít hơn bộ đang có thì giữ bộ đang có.</summary>
+    private static void EnsureNotWorse(int next, int current, int minimum)
     {
-        Title = version.Title,
-        Lesson = version.Lesson ?? string.Empty,
-        StorySections = [new StorySectionDto(1, string.Empty, version.Content ?? string.Empty)]
-    };
-
-    private static QuizType ParseQuizType(string? raw) => raw?.Trim().ToLowerInvariant() switch
-    {
-        "multiple_choice" or "multiplechoice" => QuizType.MultipleChoice,
-        "true_false" or "truefalse" => QuizType.TrueFalse,
-        "short_answer" or "shortanswer" => QuizType.ShortAnswer,
-        _ => QuizType.MultipleChoice
-    };
-
-    /// <summary>
-    /// Đưa câu hỏi AI về đúng định dạng Core kiểm: trắc nghiệm lấy đáp án theo option (hoặc correctOptionIndex),
-    /// đúng/sai quy về "true"/"false", nhóm 6–8 bỏ câu trả lời ngắn; câu vẫn không hợp lệ thì bỏ.
-    /// </summary>
-    private static List<QuizItem> NormalizeGeneratedQuiz(
-        IEnumerable<StoryPlatform.Contracts.AI.Models.QuizItemDto> generated, string? ageBand, int versionId)
-    {
-        var result = new List<QuizItem>();
-        foreach (var item in generated)
-        {
-            if (item is null || string.IsNullOrWhiteSpace(item.Question)) continue;
-            var type = ParseQuizType(item.Type);
-            if (type == QuizType.ShortAnswer && ageBand == "6-8") continue;
-
-            var options = (item.Options ?? [])
-                .Where(o => !string.IsNullOrWhiteSpace(o))
-                .Select(o => o.Trim())
-                .ToList();
-            var answer = item.CorrectAnswer?.Trim();
-            var indexed = item.CorrectOptionIndex >= 0 && item.CorrectOptionIndex < options.Count
-                ? options[item.CorrectOptionIndex]
-                : null;
-
-            answer = type switch
-            {
-                QuizType.MultipleChoice =>
-                    options.FirstOrDefault(o => string.Equals(o, answer, StringComparison.OrdinalIgnoreCase)) ?? indexed,
-                QuizType.TrueFalse => NormalizeTrueFalse(answer) ?? NormalizeTrueFalse(indexed),
-                _ => answer
-            };
-
-            var entity = new QuizItem
-            {
-                StoryVersionId = versionId,
-                Type = type,
-                Question = item.Question.Trim(),
-                CorrectAnswer = answer,
-                Choices = options.Count > 0 ? JsonSerializer.Serialize(options) : null
-            };
-            if (IsValidQuizEntity(entity)) result.Add(entity);
-        }
-        return result;
+        if (next < minimum && next < current) throw new ConflictException("LEARNING_ITEMS_NOT_ENOUGH");
     }
 
-    private static string? NormalizeTrueFalse(string? raw) => raw?.Trim().Normalize().ToLowerInvariant() switch
-    {
-        "true" or "đúng" or "dung" or "yes" or "có" => "true",
-        "false" or "sai" or "no" or "không" => "false",
-        _ => null
-    };
+    private static int EffectiveReadingLevel(Story story, int targetAge) =>
+        story.ReadingLevel ?? Math.Clamp(targetAge - 5, 1, 5);
 
     private static bool TryParseQuizType(string? raw, out QuizType type)
     {

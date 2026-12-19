@@ -11,6 +11,8 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Learning.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Safety.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.ContentGeneration;
+using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
@@ -37,6 +39,7 @@ public sealed class LearningArtifactService : ILearningArtifactService
     private readonly ILearningProfileService? _learningProfileService;
     private readonly IReviewCompletionStore? _reviewCompletionStore;
     private readonly ListeningInteractionGenerator _listening;
+    private readonly LearningItemGenerator _learningItems;
 
     public LearningArtifactService(
         IUnitOfWork unitOfWork,
@@ -45,8 +48,10 @@ public sealed class LearningArtifactService : ILearningArtifactService
         ISafetyPolicyService? safetyPolicyService = null,
         ILearningProfileService? learningProfileService = null,
         IReviewCompletionStore? reviewCompletionStore = null,
-        ListeningInteractionGenerator? listeningGenerator = null)
+        ListeningInteractionGenerator? listeningGenerator = null,
+        LearningItemGenerator? learningItems = null)
     {
+        _learningItems = learningItems ?? new LearningItemGenerator(aiClient, new LearningBatchOptions());
         _unitOfWork = unitOfWork;
         _aiClient = aiClient;
         _accessGuard = accessGuard;
@@ -143,34 +148,19 @@ public sealed class LearningArtifactService : ILearningArtifactService
         return (story, version);
     }
 
-    private async Task<int> GenerateVocabularyInternalAsync(
-        int userId, Story story, StoryVersion version, CancellationToken cancellationToken)
+    private async Task<LearningItemSource> LearningSourceAsync(int userId, Story story, StoryVersion version, CancellationToken cancellationToken)
     {
         var child = story.Scope == StoryScope.Creator ? null : await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(ParentStoryContext.RequireChildId(story), cancellationToken);
         var learning = story.Scope == StoryScope.Creator ? null : await TryGetLearningProfileAsync(ParentStoryContext.RequireChildId(story), userId, cancellationToken);
         var ageBand = story.Scope == StoryScope.Creator ? story.AgeBand : child?.AgeBand.ToString() ?? "Age_6_8";
+        return new(version.Title, version.Lesson, version.Content ?? string.Empty, ageBand, learning?.ReadingLevel ?? story.ReadingLevel ?? 2,
+            story.Language, learning?.ComprehensionGoal, await LearningSafetyText.BlockedTermsAsync(_unitOfWork, story, cancellationToken));
+    }
 
-        var request = new GenerateVocabularyRequest
-        {
-            RequestId = $"p4-vocab-{story.Id}-{version.Id}-{Guid.NewGuid():N}",
-            Story = new StoryContentDto
-            {
-                Title = version.Title,
-                Lesson = version.Lesson ?? string.Empty,
-                StorySections = [new StorySectionDto(1, string.Empty, version.Content ?? string.Empty)]
-            },
-            AgeBand = ageBand,
-            ReadingLevel = (learning?.ReadingLevel ?? story.ReadingLevel ?? 2).ToString(),
-            VocabularyLevel = (learning?.ReadingLevel ?? story.ReadingLevel ?? 2).ToString(),
-            Language = story.Language
-        };
-
-        var response = await _aiClient.GenerateVocabularyAsync(request, cancellationToken);
-        var items = response.Items
-            .Where(i => !string.IsNullOrWhiteSpace(i.Term) && !string.IsNullOrWhiteSpace(i.Definition))
-            .DistinctBy(i => i.Term.Trim(), StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
+    private async Task<int> GenerateVocabularyInternalAsync(
+        int userId, Story story, StoryVersion version, CancellationToken cancellationToken)
+    {
+        var items = await _learningItems.VocabularyAsync(await LearningSourceAsync(userId, story, version, cancellationToken), cancellationToken);
         if (items.Count == 0)
         {
             throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
@@ -190,12 +180,7 @@ public sealed class LearningArtifactService : ILearningArtifactService
 
             foreach (var item in items)
             {
-                await vocabRepo.AddAsync(new StoryVocabulary
-                {
-                    StoryVersionId = version.Id,
-                    Term = item.Term.Trim(),
-                    Definition = item.Definition.Trim()
-                }, cancellationToken);
+                await vocabRepo.AddAsync(LearningArtifactDetails.NewVocabulary(version.Id, item, version.Content ?? string.Empty), cancellationToken);
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -211,32 +196,9 @@ public sealed class LearningArtifactService : ILearningArtifactService
     private async Task<int> GenerateQuizInternalAsync(
         int userId, Story story, StoryVersion version, CancellationToken cancellationToken)
     {
-        var child = story.Scope == StoryScope.Creator ? null : await _unitOfWork.Repository<ChildProfile>().GetByIdAsync(ParentStoryContext.RequireChildId(story), cancellationToken);
-        var learning = story.Scope == StoryScope.Creator ? null : await TryGetLearningProfileAsync(ParentStoryContext.RequireChildId(story), userId, cancellationToken);
-        var safety = story.Scope == StoryScope.Creator ? null : await TryGetSafetyPolicyAsync(ParentStoryContext.RequireChildId(story), userId, cancellationToken);
-        var ageBand = story.Scope == StoryScope.Creator ? story.AgeBand : child?.AgeBand.ToString() ?? "Age_6_8";
-
-        var vocabRepo = _unitOfWork.Repository<StoryVocabulary>();
-        var currentVocab = await vocabRepo.FindAsync(v => v.StoryVersionId == version.Id, cancellationToken: cancellationToken);
-        var vocabDtos = currentVocab.Select(v => new GeneratedVocabularyItemDto(v.Term, v.Definition)).ToList();
-
-        var request = new GenerateQuizRequest
-        {
-            RequestId = $"p4-quiz-{story.Id}-{version.Id}-{Guid.NewGuid():N}",
-            Story = new StoryContentDto
-            {
-                Title = version.Title,
-                Lesson = version.Lesson ?? string.Empty,
-                StorySections = [new StorySectionDto(1, string.Empty, version.Content ?? string.Empty)]
-            },
-            Vocabulary = vocabDtos,
-            AgeBand = ageBand,
-            Language = story.Language,
-            ComprehensionGoal = learning?.ComprehensionGoal
-        };
-
-        var response = await _aiClient.GenerateQuizAsync(request, cancellationToken);
-        var items = response.Items.ToList();
+        var currentVocab = await _unitOfWork.Repository<StoryVocabulary>().FindAsync(v => v.StoryVersionId == version.Id, cancellationToken: cancellationToken);
+        var items = await _learningItems.QuizAsync(await LearningSourceAsync(userId, story, version, cancellationToken),
+            currentVocab.Select(LearningArtifactDetails.ToGenerated).ToList(), cancellationToken);
         if (items.Count == 0)
         {
             throw new InvalidOperationException("Không thể tạo câu hỏi trắc nghiệm từ câu chuyện.");
@@ -256,23 +218,7 @@ public sealed class LearningArtifactService : ILearningArtifactService
 
             foreach (var item in items)
             {
-                var type = item.Type?.ToLowerInvariant() switch
-                {
-                    "multiple_choice" or "multiplechoice" => QuizType.MultipleChoice,
-                    "true_false" or "truefalse" => QuizType.TrueFalse,
-                    "short_answer" or "shortanswer" => QuizType.ShortAnswer,
-                    _ => QuizType.MultipleChoice
-                };
-                var choicesJson = item.Options != null ? JsonSerializer.Serialize(item.Options) : null;
-
-                await quizRepo.AddAsync(new QuizItem
-                {
-                    StoryVersionId = version.Id,
-                    Type = type,
-                    Question = item.Question.Trim(),
-                    CorrectAnswer = item.CorrectAnswer.Trim(),
-                    Choices = choicesJson
-                }, cancellationToken);
+                await quizRepo.AddAsync(LearningArtifactDetails.NewQuiz(version.Id, Enum.Parse<QuizType>(item.Type), item, version.Content ?? string.Empty), cancellationToken);
             }
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
@@ -292,11 +238,6 @@ public sealed class LearningArtifactService : ILearningArtifactService
             lp => lp.ChildProfileId == childProfileId, cancellationToken: cancellationToken);
     }
 
-    private async Task<SafetyPolicy?> TryGetSafetyPolicyAsync(int childProfileId, int userId, CancellationToken cancellationToken)
-    {
-        return await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
-            sp => sp.ChildProfileId == childProfileId, cancellationToken: cancellationToken);
-    }
     /// <summary>Sinh lại cả gói theo kế hoạch, từng loại một; loại nào xong thì thay luôn. Loại ngoài kế hoạch bị dọn.</summary>
     private async Task<int> GenerateListeningInternalAsync(Story story, StoryVersion version, CancellationToken cancellationToken, int? targetAge = null)
     {

@@ -69,14 +69,18 @@ public sealed class ProposalService : IProposalService
         {
             case "story" when proposal.OperationType == "partial_edit":
                 if (targetStory?.Scope == StoryScope.Creator)
-                    await ApplyStoryProposalAsync(userId, proposal, cancellationToken);
+                    await ApplyStoryProposalAsync(userId, proposal, null, cancellationToken);
                 else
+                {
+                    // Gọi AI chấm trước khi giữ khoá truyện. Chấm lỗi thì chưa có gì thay đổi và đề xuất vẫn còn.
+                    var checkedEdit = await EvaluateParentEditAsync(proposal, cancellationToken);
                     await CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, proposal.StoryVersionId, async () =>
                     {
                         await EnsureEditableAsync(proposal, cancellationToken);
-                        await ApplyStoryProposalAsync(userId, proposal, cancellationToken);
+                        await ApplyStoryProposalAsync(userId, proposal, checkedEdit, cancellationToken);
                         return true;
                     }, cancellationToken);
+                }
                 break;
             case "vocabulary":
                 await CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, proposal.StoryVersionId, async () =>
@@ -140,32 +144,49 @@ public sealed class ProposalService : IProposalService
             throw new ConflictException("STALE_PROPOSAL_VERSION");
     }
 
-    private async Task ApplyStoryProposalAsync(int userId, AIProposalDto proposal, CancellationToken cancellationToken)
+    private sealed record CheckedEdit(string? Content, decimal? SafetyScore);
+
+    /// <summary>Nội dung sau khi sửa cần điểm an toàn của chính nó; điểm cũ thuộc về nội dung cũ.</summary>
+    private async Task<CheckedEdit> EvaluateParentEditAsync(AIProposalDto proposal, CancellationToken cancellationToken)
+    {
+        await CreatorPublicationGuard.EnsureWritableAsync(_unitOfWork, proposal.StoryId, proposal.StoryVersionId, cancellationToken, contentMutation: true);
+        await EnsureEditableAsync(proposal, cancellationToken);
+        var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == proposal.StoryVersionId, cancellationToken: cancellationToken)
+            ?? throw new NotFoundException("StoryVersion");
+        var content = version.Content;
+        // Không chấm được thì để trống: bước duyệt coi là chưa đạt và yêu cầu chấm lại.
+        var score = _reviewService is not null && NextContent(version, proposal) is { } next
+            ? await _reviewService.EvaluateParentSafetyAsync(proposal.StoryId, new UpdateStoryRequestDto
+                { VersionId = version.Id, Title = version.Title, Content = next, Lesson = version.Lesson ?? string.Empty }, cancellationToken)
+            : null;
+        return new(content, score);
+    }
+
+    private static string? NextContent(StoryVersion version, AIProposalDto proposal)
+    {
+        if (proposal.SuggestedContent is not JsonElement element || !element.TryGetProperty("content", out var contentProp)) return null;
+        var replacement = contentProp.GetString() ?? string.Empty;
+        if (proposal.OriginalContent is not JsonElement original ||
+            !original.TryGetProperty("start", out var startProperty) ||
+            !original.TryGetProperty("endExclusive", out var endProperty))
+            return replacement;
+        var currentContent = version.Content ?? string.Empty;
+        var start = startProperty.GetInt32();
+        var endExclusive = endProperty.GetInt32();
+        if (start < 0 || endExclusive <= start || endExclusive > currentContent.Length)
+            throw new BadRequestException("Truyện vừa thay đổi nên đoạn được chọn trong đề xuất không còn khớp. Bạn hãy tạo đề xuất mới.");
+        return string.Concat(currentContent.AsSpan(0, start), replacement, currentContent.AsSpan(endExclusive));
+    }
+
+    private async Task ApplyStoryProposalAsync(int userId, AIProposalDto proposal, CheckedEdit? checkedEdit, CancellationToken cancellationToken)
     {
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == proposal.StoryVersionId, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
-        if (proposal.SuggestedContent is JsonElement element && element.TryGetProperty("content", out var contentProp))
+        if (checkedEdit is not null && checkedEdit.Content != version.Content) throw new ConflictException("STALE_PROPOSAL_VERSION");
+
+        if (NextContent(version, proposal) is { } nextContent)
         {
-            var replacement = contentProp.GetString() ?? string.Empty;
-            string nextContent;
-            if (proposal.OriginalContent is JsonElement original &&
-                original.TryGetProperty("start", out var startProperty) &&
-                original.TryGetProperty("endExclusive", out var endProperty))
-            {
-                var currentContent = version.Content ?? string.Empty;
-                var start = startProperty.GetInt32();
-                var endExclusive = endProperty.GetInt32();
-                if (start < 0 || endExclusive <= start || endExclusive > currentContent.Length)
-                {
-                    throw new BadRequestException("Truyện vừa thay đổi nên đoạn được chọn trong đề xuất không còn khớp. Bạn hãy tạo đề xuất mới.");
-                }
-                nextContent = string.Concat(currentContent.AsSpan(0, start), replacement, currentContent.AsSpan(endExclusive));
-            }
-            else
-            {
-                nextContent = replacement;
-            }
             var story = await _unitOfWork.Repository<Story>().GetByIdAsync(proposal.StoryId, cancellationToken);
             if (story?.Scope == StoryScope.Creator)
             {
@@ -182,6 +203,7 @@ public sealed class ProposalService : IProposalService
             var readability = ReadabilityCalculator.Calculate(nextContent, story?.Language ?? "vi");
             version.ReadabilityFkgl = readability.Fkgl;
             version.ReadabilityFre = readability.Fre;
+            version.SafetyScore = checkedEdit?.SafetyScore;
             _versionRepo.Update(version);
             if (story is not null && version.IsCurrent)
             {
@@ -193,94 +215,62 @@ public sealed class ProposalService : IProposalService
         }
     }
 
+    private const string EmptyProposal = "Đề xuất không có mục nào dùng được. Bạn tạo đề xuất mới nhé.";
+    private static readonly JsonSerializerOptions ItemJson = new(JsonSerializerDefaults.Web);
+
+    private static List<T> ReadItems<T>(AIProposalDto proposal) where T : class
+    {
+        if (proposal.SuggestedContent is not JsonElement element || !element.TryGetProperty("items", out var items)) return [];
+        try { return items.Deserialize<List<T>>(ItemJson)?.Where(x => x is not null).ToList() ?? []; }
+        catch (JsonException) { return []; }
+    }
+
+    private async Task<string> VersionContentAsync(AIProposalDto proposal, CancellationToken cancellationToken) =>
+        (await _versionRepo.FirstOrDefaultAsync(v => v.Id == proposal.StoryVersionId, cancellationToken: cancellationToken)
+            ?? throw new NotFoundException("StoryVersion")).Content ?? string.Empty;
+
     private async Task ApplyVocabularyProposalAsync(AIProposalDto proposal, CancellationToken cancellationToken)
     {
-        // Delete all existing vocabulary
-        var existing = await _vocabRepo.FindAsync(v => v.StoryVersionId == proposal.StoryVersionId, cancellationToken: cancellationToken);
-        foreach (var item in existing)
-        {
-            _vocabRepo.Delete(item);
-        }
+        var content = await VersionContentAsync(proposal, cancellationToken);
+        var next = ReadItems<VocabularyItemDto>(proposal)
+            .Where(x => !string.IsNullOrWhiteSpace(x.Term) && !string.IsNullOrWhiteSpace(x.Definition))
+            .Select(x => LearningArtifactDetails.NewVocabulary(proposal.StoryVersionId, x, content)).ToList();
+        // Kiểm tra xong mới xoá bản cũ, để đề xuất hỏng không làm mất học liệu đang dùng.
+        if (next.Count == 0) throw new BadRequestException(EmptyProposal);
 
-        // Add new vocabulary from proposal
-        if (proposal.SuggestedContent is JsonElement element && element.TryGetProperty("items", out var itemsElement))
-        {
-            foreach (var item in itemsElement.EnumerateArray())
-            {
-                var term = item.GetProperty("term").GetString();
-                var definition = item.GetProperty("definition").GetString();
-                if (!string.IsNullOrEmpty(term) && !string.IsNullOrEmpty(definition))
-                {
-                    await _vocabRepo.AddAsync(new StoryVocabulary
-                    {
-                        StoryVersionId = proposal.StoryVersionId,
-                        Term = term,
-                        Definition = definition
-                    }, cancellationToken);
-                }
-            }
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+        foreach (var item in await _vocabRepo.FindAsync(v => v.StoryVersionId == proposal.StoryVersionId, cancellationToken: cancellationToken))
+            _vocabRepo.Delete(item);
+        foreach (var item in next) await _vocabRepo.AddAsync(item, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     private async Task ApplyQuizProposalAsync(AIProposalDto proposal, CancellationToken cancellationToken)
     {
-        // Delete all existing quiz items
-        var existing = await _quizRepo.FindAsync(q => q.StoryVersionId == proposal.StoryVersionId, cancellationToken: cancellationToken);
-        foreach (var item in existing)
-        {
-            _quizRepo.Delete(item);
-        }
-
-        // Add new quiz items from proposal
-        if (proposal.SuggestedContent is JsonElement element && element.TryGetProperty("items", out var itemsElement))
-        {
-            foreach (var item in itemsElement.EnumerateArray())
+        var content = await VersionContentAsync(proposal, cancellationToken);
+        var next = ReadItems<QuizItemDto>(proposal)
+            .Where(x => !string.IsNullOrWhiteSpace(x.Type) && !string.IsNullOrWhiteSpace(x.Question))
+            .Select(x =>
             {
-                var type = item.GetProperty("type").GetString();
-                var question = item.GetProperty("question").GetString();
-                var correctAnswer = item.TryGetProperty("correctAnswer", out var ca) ? ca.GetString() : null;
-                var choices = item.TryGetProperty("choices", out var ch) && ch.ValueKind == JsonValueKind.Array
-                    ? ch.EnumerateArray().Select(c => c.GetString()).Where(s => s != null).ToList()
-                    : null;
-
-                if (!string.IsNullOrEmpty(type) && !string.IsNullOrEmpty(question))
+                // AI trả loại dạng snake_case (multiple_choice); bỏ dấu gạch dưới rồi đọc không phân biệt hoa thường.
+                var type = Enum.TryParse<QuizType>(x.Type.Replace("_", string.Empty).Replace("-", string.Empty), true, out var parsed)
+                    ? parsed
+                    : throw new BadRequestException($"Dạng câu hỏi \"{x.Type}\" chưa được hỗ trợ.");
+                // Đúng/Sai được lưu là "true"/"false" (xem ContentGenerationService và kiểm tra IsValidQuizItem); đề xuất cũ có thể ghi "Đúng"/"Sai".
+                var answer = type != QuizType.TrueFalse ? x.CorrectAnswer : x.CorrectAnswer?.Trim().ToLowerInvariant() switch
                 {
-                    // AI trả loại dạng snake_case (multiple_choice); bỏ dấu gạch dưới rồi đọc không phân biệt hoa thường.
-                    var quizType = Enum.TryParse<QuizType>(type.Replace("_", string.Empty).Replace("-", string.Empty), true, out var parsedType)
-                        ? parsedType
-                        : throw new BadRequestException($"Dạng câu hỏi \"{type}\" chưa được hỗ trợ.");
-                    // Đúng/Sai được lưu là "true"/"false" (xem ContentGenerationService và kiểm tra IsValidQuizItem); AI trả "Đúng"/"Sai".
-                    if (quizType == QuizType.TrueFalse)
-                    {
-                        if (string.Equals(correctAnswer, "true", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(correctAnswer, "đúng", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(correctAnswer, "dung", StringComparison.OrdinalIgnoreCase))
-                        {
-                            correctAnswer = "true";
-                        }
-                        else if (string.Equals(correctAnswer, "false", StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(correctAnswer, "sai", StringComparison.OrdinalIgnoreCase))
-                        {
-                            correctAnswer = "false";
-                        }
-                    }
+                    "true" or "đúng" or "dung" => "true",
+                    "false" or "sai" => "false",
+                    _ => x.CorrectAnswer
+                };
+                return LearningArtifactDetails.NewQuiz(proposal.StoryVersionId, type, x with { CorrectAnswer = answer }, content);
+            }).ToList();
+        if (next.Count == 0) throw new BadRequestException(EmptyProposal);
 
-                    await _quizRepo.AddAsync(new QuizItem
-                    {
-                        StoryVersionId = proposal.StoryVersionId,
-                        Type = quizType,
-                        Question = question,
-                        CorrectAnswer = correctAnswer,
-                        Choices = choices != null ? JsonSerializer.Serialize(choices) : null
-                    }, cancellationToken);
-                }
-            }
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+        foreach (var item in await _quizRepo.FindAsync(q => q.StoryVersionId == proposal.StoryVersionId, cancellationToken: cancellationToken))
+            _quizRepo.Delete(item);
+        foreach (var item in next) await _quizRepo.AddAsync(item, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
-
-
 
     private static JsonElement NormalizePropertyNames(JsonElement content)
     {

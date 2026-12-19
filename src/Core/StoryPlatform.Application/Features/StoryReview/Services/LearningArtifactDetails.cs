@@ -12,6 +12,44 @@ namespace StoryPlatform.Application.Features.StoryReview.Services;
 
 internal static class LearningArtifactDetails
 {
+    /// <summary>
+    /// Từ vựng do AI sinh, lưu kèm câu trích và ví dụ. Truyện đã đổi nên câu trích không còn khớp thì vẫn giữ câu đó
+    /// nhưng không có vị trí, để bước kiểm tra đánh dấu cần xem lại.
+    /// </summary>
+    public static StoryVocabulary NewVocabulary(int versionId, VocabularyItemDto item, string content)
+    {
+        var (quote, start, end) = GeneratedQuote(content, item.SourceQuote);
+        return new StoryVocabulary
+        {
+            StoryVersionId = versionId, Term = item.Term.Trim(), Definition = item.Definition.Trim(),
+            SourceQuote = quote, SourceStart = start, SourceEnd = end, Example = GeneratedQuote(content, item.Example).Quote
+        };
+    }
+
+    /// <summary>Câu hỏi do AI sinh, lưu kèm câu trích, giải thích, gợi ý và phản hồi từng lựa chọn.</summary>
+    public static QuizItem NewQuiz(int versionId, StoryPlatform.Domain.Enums.QuizType type, QuizItemDto item, string content)
+    {
+        var (quote, start, end) = GeneratedQuote(content, item.SourceQuote);
+        return new QuizItem
+        {
+            StoryVersionId = versionId, Type = type, Question = item.Question.Trim(), CorrectAnswer = item.CorrectAnswer?.Trim(),
+            Choices = item.Choices is { } choices ? JsonSerializer.Serialize(choices) : null,
+            SourceQuote = quote, SourceStart = start, SourceEnd = end,
+            Explanation = item.Explanation, Hint = item.Hint, LearningGoal = item.LearningGoal,
+            OptionFeedbackJson = item.OptionFeedback is { Count: > 0 } feedback && feedback.Count == item.Choices?.Count
+                ? JsonSerializer.Serialize(feedback) : null
+        };
+    }
+
+    /// <summary>Từ vựng đã lưu, gửi kèm khi sinh câu đố.</summary>
+    public static GeneratedVocabularyItemDto ToGenerated(StoryVocabulary item) =>
+        new(item.Term, item.Definition) { SourceQuote = item.SourceQuote ?? string.Empty, Example = item.Example ?? string.Empty };
+
+    private static (string? Quote, int? Start, int? End) GeneratedQuote(string content, string? quote) =>
+        string.IsNullOrWhiteSpace(quote) ? (null, null, null)
+        : LearningArtifactGrounding.TryAnchor(content, quote, out var range) ? (content[range.Start..range.End], range.Start, range.End)
+        : (quote, null, null);
+
     public static void Apply(StoryVocabulary entity, VocabularyItemDto input, string content)
     {
         var changed = !string.Equals(entity.Term, input.Term.Trim(), StringComparison.OrdinalIgnoreCase);

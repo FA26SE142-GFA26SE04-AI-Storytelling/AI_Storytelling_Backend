@@ -58,6 +58,16 @@ builder.Services.AddAppAuthorization();
 // 5. Đăng ký Application use cases và Infrastructure adapters
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+// Cache kết quả trong RAM cho endpoint công khai không phụ thuộc người gọi (giảm CPU khi tải cao).
+builder.Services.AddOutputCache(options =>
+{
+    options.SizeLimit = 8 * 1024 * 1024; // pageSize và Origin do người gọi tự đặt: chặn trên dung lượng cache
+    options.AddPolicy(OutputCachePolicies.CommunityShowcase, policy => policy
+        .Expire(TimeSpan.FromSeconds(60))
+        .SetVaryByQuery("pageSize")
+        .SetVaryByHeader("Origin")
+        .Tag(OutputCachePolicies.CommunityShowcase));
+});
 builder.Services.AddHealthChecks()
     .AddCheck<MediaServicesHealthCheck>("media_services", failureStatus: HealthStatus.Degraded, tags: ["ready"]);
 
@@ -113,9 +123,12 @@ app.UseAuthentication();
 app.UseAuthorization();
 // Sau authentication để giới hạn endpoint AI theo tài khoản.
 app.UseRateLimiter();
+// Sau CORS (header CORS nằm trong bản cache, nên policy vary theo Origin) và sau rate limiter.
+app.UseOutputCache();
 
 app.MapControllers();
-app.MapHealthChecks("/health");
+// Liveness: không chạy check nào (không gọi ra mạng). Kiểm kết nối Google/Vertex ở /healthz.
+app.MapHealthChecks("/health", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/healthz", new HealthCheckOptions
 {
     Predicate = registration => registration.Tags.Contains("ready"),

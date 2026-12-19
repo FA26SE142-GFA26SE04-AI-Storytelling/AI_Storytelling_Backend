@@ -285,7 +285,7 @@ public sealed class StoryReviewServiceTests
     {
         var unitOfWork = SeedContentReview();
         var cache = new InMemoryProposalCache();
-        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache);
+        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache, assistance: new FakeAssistanceClient());
         var created = await reviewService.CreateProposalAsync(1, 1, new PartialEditRequestDto
         {
             VersionId = 1,
@@ -403,16 +403,16 @@ public sealed class StoryReviewServiceTests
 
     [Theory]
     [InlineData("{\"title\":\"Truyện nhập\",\"length\":300}", false)]
-    [InlineData("{\"topic\":\"Đi học\",\"lesson\":\"Chăm chỉ\"}", true)]
+    [InlineData("{\"topic\":\"Đi học\",\"lesson\":\"Chăm chỉ\",\"characters\":[\"Cáo Nhỏ\"],\"setting\":\"Khu rừng\"}", true)]
     public async Task Partial_edit_sends_story_parameters_only_when_the_story_has_an_accepted_brief(string inputJson, bool expected)
     {
         var store = SeedContentReview();
         store.Seed(new StoryGenerationRequest { Id = 1, StoryId = 1, Status = GenerationInputStatus.InputAccepted, AcceptedInputJson = inputJson });
-        var ai = new FakeAIClient();
+        var assistance = new FakeAssistanceClient();
 
-        await Service(store, ai).CreateProposalAsync(1, 1, SelectionEdit());
+        await Service(store, assistance: assistance).CreateProposalAsync(1, 1, SelectionEdit());
 
-        Assert.Equal(expected, ai.LastRefine!.StoryParameters is not null);
+        Assert.Equal(expected ? ["Cáo Nhỏ", "Khu rừng"] : [], assistance.Last!.Constraints.Keep);
     }
 
     [Fact]
@@ -472,7 +472,7 @@ public sealed class StoryReviewServiceTests
         unitOfWork.Seed(new StoryVocabulary { Id = 1, StoryVersionId = 1, Term = "phiêu lưu", Definition = "Đi chơi xa",
             SourceQuote = quote, SourceStart = start, SourceEnd = start + quote.Length });
         var cache = new InMemoryProposalCache();
-        var created = await new StoryReviewService(unitOfWork, new FakeAIClient(), cache).CreateProposalAsync(1, 1, new PartialEditRequestDto
+        var created = await new StoryReviewService(unitOfWork, new FakeAIClient(), cache, assistance: new FakeAssistanceClient()).CreateProposalAsync(1, 1, new PartialEditRequestDto
         {
             VersionId = 1,
             Selection = new TextSelectionDto { Start = 0, EndExclusive = 3, Text = "Đây" },
@@ -977,7 +977,7 @@ public sealed class StoryReviewServiceTests
     {
         var unitOfWork = SeedContentReview();
         var cache = new InMemoryProposalCache();
-        var service = new StoryReviewService(unitOfWork, new FakeAIClient(), cache);
+        var service = new StoryReviewService(unitOfWork, new FakeAIClient(), cache, assistance: new FakeAssistanceClient());
 
         var result = await service.CreateProposalAsync(1, 1, new PartialEditRequestDto
         {
@@ -997,7 +997,7 @@ public sealed class StoryReviewServiceTests
     {
         var unitOfWork = SeedContentReview();
         var cache = new InMemoryProposalCache();
-        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache);
+        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache, assistance: new FakeAssistanceClient());
         var created = await reviewService.CreateProposalAsync(1, 1, new PartialEditRequestDto
         {
             VersionId = 1,
@@ -1021,7 +1021,7 @@ public sealed class StoryReviewServiceTests
         var unitOfWork = SeedContentReview();
         var original = unitOfWork.Items<StoryVersion>().Single().Content;
         var cache = new InMemoryProposalCache();
-        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache);
+        var reviewService = new StoryReviewService(unitOfWork, new FakeAIClient(), cache, assistance: new FakeAssistanceClient());
         var created = await reviewService.CreateProposalAsync(1, 1, new PartialEditRequestDto
         {
             VersionId = 1,
@@ -1207,12 +1207,13 @@ public sealed class StoryReviewServiceTests
     private static StoryReviewService Service(
         FakeUnitOfWork unitOfWork,
         IAIStoryGenerationClient? aiClient = null,
-        IProposalCache? cache = null)
+        IProposalCache? cache = null,
+        FakeAssistanceClient? assistance = null)
     {
         return new StoryReviewService(
             unitOfWork,
             aiClient ?? new FakeAIClient(),
-            cache ?? new InMemoryProposalCache());
+            cache ?? new InMemoryProposalCache(), assistance: assistance ?? new FakeAssistanceClient());
     }
 
     internal static FakeUnitOfWork SeedContentReview()
@@ -1302,12 +1303,10 @@ public sealed class StoryReviewServiceTests
         public Task<GenerateStoryContentResponse> GenerateStoryContentAsync(GenerateStoryContentRequest request, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public RefineStoryContentRequest? LastRefine { get; private set; }
-
         public Task<RefineStoryContentResponse> RefineStoryContentAsync(RefineStoryContentRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new RefineStoryContentResponse
             {
-                RequestId = (LastRefine = request).RequestId,
+                RequestId = request.RequestId,
                 GenerationId = "gen-1",
                 Story = new StoryContentDto
                 {

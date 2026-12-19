@@ -10,6 +10,8 @@ using StoryPlatform.Application.Features.ContentGeneration.Quality;
 using StoryPlatform.Application.Features.ExistingStories.DTOs;
 using StoryPlatform.Application.Features.ExistingStories.Interfaces;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.ContentGeneration.Services;
+using StoryPlatform.Application.Features.ContentGeneration;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Contracts.AI.Models;
@@ -53,6 +55,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
     private readonly IGenericRepository<QuizItem> _quizRepo;
     private readonly ListeningInteractionGenerator _listening;
     private readonly IAccountAiActivityService _aiActivity;
+    private readonly StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient? _assistance;
+    private readonly LearningItemGenerator _learningItems;
+
+    /// <summary>HTTP client hỗ trợ viết không tự đặt hạn chờ, nên nơi gọi phải giới hạn.</summary>
+    public TimeSpan PartialEditTimeout { get; init; } = TimeSpan.FromSeconds(60);
 
     /// <summary>Media của truyện có sẵn / viết tay tốn 1 lượt cho cả truyện (Luồng 2); null thì không trừ lượt.</summary>
     private readonly StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? _tokenQuota;
@@ -65,8 +72,12 @@ public sealed partial class StoryReviewService : IStoryReviewService
         IExistingStoryEvaluationCache? evaluationCache = null, GrayZoneContentCheckService? moderation = null,
         ListeningInteractionGenerator? listeningGenerator = null,
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        IAccountAiActivityService? aiActivity = null)
+        IAccountAiActivityService? aiActivity = null,
+        StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient? assistance = null,
+        LearningItemGenerator? learningItems = null)
     {
+        _assistance = assistance;
+        _learningItems = learningItems ?? new LearningItemGenerator(aiClient, new LearningBatchOptions());
         _tokenQuota = tokenQuota;
         _unitOfWork = unitOfWork;
         _aiActivity = aiActivity ?? new StoryPlatform.Application.Features.AiActivity.Services.AccountAiActivityService(unitOfWork);
@@ -344,30 +355,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             throw new BadRequestException("Đoạn bạn chọn không còn khớp với nội dung truyện hiện tại. Bạn tải lại trang rồi chọn lại nhé.");
         }
 
-        // Call AI to refine the selected portion
-        var story = new StoryContentDto
-        {
-            Title = version.Title,
-            Lesson = version.Lesson ?? string.Empty,
-            StorySections = new List<StorySectionDto>
-            {
-                new(1, string.Empty, selectedText)
-            }
-        };
-
-        var audience = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story", storyId);
-        var request = new RefineStoryContentRequest
-        {
-            RequestId = Guid.NewGuid().ToString("N"),
-            Story = story,
-            Language = audience.Language,
-            AgeBand = audience.AgeBand,
-            Reasons = new List<string> { input.Instruction },
-            // Đoạn sửa vẫn dùng đúng tên nhân vật/bối cảnh đã duyệt; truyện không qua ô nhập thì để null.
-            StoryParameters = await AcceptedStoryParametersAsync(storyId, cancellationToken)
-        };
-
-        var result = await _aiClient.RefineStoryContentAsync(request, cancellationToken);
+        var replacement = await RewriteSelectionAsync(sourceStory, version, input, selectedText, cancellationToken);
 
         var proposal = new AIProposalDto
         {
@@ -383,7 +371,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 endExclusive = input.Selection.EndExclusive,
                 selectedText
             }),
-            SuggestedContent = JsonSerializer.SerializeToElement(new { content = result.Story.StorySections.FirstOrDefault()?.Content ?? string.Empty }),
+            SuggestedContent = JsonSerializer.SerializeToElement(new { content = replacement }),
             Status = "pending",
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = DateTime.UtcNow.AddHours(1)
@@ -493,29 +481,10 @@ public sealed partial class StoryReviewService : IStoryReviewService
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
-        var story = new StoryContentDto
-        {
-            Title = version.Title,
-            Lesson = version.Lesson ?? string.Empty,
-            StorySections = new List<StorySectionDto>
-            {
-                new(1, string.Empty, version.Content ?? string.Empty)
-            }
-        };
-
-        var vocabItems = await _vocabRepo.FindAsync(v => v.StoryVersionId == version.Id, cancellationToken: cancellationToken);
-        var vocabDtos = vocabItems.Select(v => new GeneratedVocabularyItemDto(v.Term, v.Definition)).ToList();
-
+        var current = (await GetVocabularyForReviewAsync(userId, storyId, cancellationToken)).Items;
         var audience = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story", storyId);
-        var request = new GenerateVocabularyRequest
-        {
-            RequestId = Guid.NewGuid().ToString("N"),
-            Story = story,
-            Language = audience.Language,
-            AgeBand = audience.AgeBand
-        };
-
-        var result = await _aiClient.GenerateVocabularyAsync(request, cancellationToken);
+        var items = await _learningItems.VocabularyAsync(await LearningSourceAsync(audience, version, cancellationToken), cancellationToken);
+        if (items.Count == 0) throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
 
         var proposal = new AIProposalDto
         {
@@ -524,8 +493,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
             StoryVersionId = version.Id,
             ArtifactType = "vocabulary",
             OperationType = "regenerate",
-            OriginalContent = JsonSerializer.SerializeToElement(new { items = vocabDtos }, ProposalJsonOptions),
-            SuggestedContent = JsonSerializer.SerializeToElement(new { items = result.Items }, ProposalJsonOptions),
+            OriginalContent = JsonSerializer.SerializeToElement(new { items = current }, ProposalJsonOptions),
+            SuggestedContent = JsonSerializer.SerializeToElement(new { items }, ProposalJsonOptions),
             Status = "pending",
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = DateTime.UtcNow.AddHours(1)
@@ -686,38 +655,12 @@ public sealed partial class StoryReviewService : IStoryReviewService
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
-        var story = new StoryContentDto
-        {
-            Title = version.Title,
-            Lesson = version.Lesson ?? string.Empty,
-            StorySections = new List<StorySectionDto>
-            {
-                new(1, string.Empty, version.Content ?? string.Empty)
-            }
-        };
-
+        var current = (await BuildQuizReviewAsync(storyId, version, cancellationToken)).Items;
         var vocabItems = await _vocabRepo.FindAsync(v => v.StoryVersionId == version.Id, cancellationToken: cancellationToken);
-        var vocabDtos = vocabItems.Select(v => new GeneratedVocabularyItemDto(v.Term, v.Definition)).ToList();
-
+        var vocabulary = vocabItems.Select(LearningArtifactDetails.ToGenerated).ToList();
         var audience = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story", storyId);
-        var request = new GenerateQuizRequest
-        {
-            RequestId = Guid.NewGuid().ToString("N"),
-            Story = story,
-            Vocabulary = vocabDtos,
-            Language = audience.Language,
-            AgeBand = audience.AgeBand
-        };
-
-        var result = await _aiClient.GenerateQuizAsync(request, cancellationToken);
-
-        var quizItems = result.Items.Select(i => new DTOs.QuizItemDto
-        {
-            Type = i.Type.ToString(),
-            Question = i.Question,
-            CorrectAnswer = i.CorrectAnswer,
-            Choices = i.Options?.ToList()
-        }).ToList();
+        var items = await _learningItems.QuizAsync(await LearningSourceAsync(audience, version, cancellationToken), vocabulary, cancellationToken);
+        if (items.Count == 0) throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
 
         var proposal = new AIProposalDto
         {
@@ -726,8 +669,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
             StoryVersionId = version.Id,
             ArtifactType = "quiz",
             OperationType = "regenerate",
-            OriginalContent = JsonSerializer.SerializeToElement(new { }),
-            SuggestedContent = JsonSerializer.SerializeToElement(new { items = quizItems }, ProposalJsonOptions),
+            OriginalContent = JsonSerializer.SerializeToElement(new { items = current }, ProposalJsonOptions),
+            SuggestedContent = JsonSerializer.SerializeToElement(new { items }, ProposalJsonOptions),
             Status = "pending",
             CreatedAt = DateTime.UtcNow,
             ExpiresAt = DateTime.UtcNow.AddHours(1)
@@ -1297,6 +1240,13 @@ public sealed partial class StoryReviewService : IStoryReviewService
     private static void EnsureContentEditable(Story story)
     {
         if (story.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
+    }
+
+    public async Task<decimal?> EvaluateParentSafetyAsync(int storyId, UpdateStoryRequestDto input, CancellationToken cancellationToken = default)
+    {
+        var story = await _storyRepo.FirstOrDefaultAsync(x => x.Id == storyId && !x.IsDeleted, cancellationToken: cancellationToken)
+            ?? throw new NotFoundException("Story", storyId);
+        return await EvaluateParentEditSafetyAsync(story, input, cancellationToken);
     }
 
     private async Task<decimal?> EvaluateParentEditSafetyAsync(Story story, UpdateStoryRequestDto input, CancellationToken ct)

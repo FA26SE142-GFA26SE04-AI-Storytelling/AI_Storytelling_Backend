@@ -300,7 +300,7 @@ public sealed class Phase1To4SequentialWorkflowTests
     {
         var (store, ai, story, stableVersion) = await RunToContentReviewAsync();
         var cache = new InMemoryProposalCache();
-        var reviewService = new StoryReviewService(store, ai, cache);
+        var reviewService = new StoryReviewService(store, ai, cache, assistance: new FakeAssistanceClient("Lan tốt bụng"));
         var selectionStart = stableVersion.Content!.IndexOf("Lan", StringComparison.Ordinal);
         Assert.True(selectionStart >= 0);
         var proposal = await reviewService.CreateProposalAsync(1, story.Id, new PartialEditRequestDto

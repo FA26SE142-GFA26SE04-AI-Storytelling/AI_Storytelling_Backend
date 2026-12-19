@@ -16,6 +16,8 @@ public interface IStoryReviewService
 
     Task<StoryReviewDto> GetStoryForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<StoryReviewDto> UpdateStoryAsync(int userId, int storyId, UpdateStoryRequestDto input, CancellationToken cancellationToken = default);
+    /// <summary>Chấm điểm an toàn cho nội dung phụ huynh sắp lưu; null khi bé chưa đặt ngưỡng. Chỉ chấm, không kiểm quyền và không lưu.</summary>
+    Task<decimal?> EvaluateParentSafetyAsync(int storyId, UpdateStoryRequestDto input, CancellationToken cancellationToken = default);
     Task<CreateProposalResponseDto> CreateProposalAsync(int userId, int storyId, PartialEditRequestDto input, CancellationToken cancellationToken = default);
 
     #endregion

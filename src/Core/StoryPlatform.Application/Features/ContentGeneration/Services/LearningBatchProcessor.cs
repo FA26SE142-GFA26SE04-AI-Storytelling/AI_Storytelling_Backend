@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
@@ -189,8 +188,7 @@ public sealed class LearningBatchProcessor(IUnitOfWork uow, IAIStoryGenerationCl
     {
         var blocked = (request.Context.BlockedCategoryTerms ?? request.Context.BlockedCategoryCodes)
             .Concat(request.Context.RestrictedCategoryTerms ?? request.Context.RestrictedCategoryCodes);
-        if (blocked.Any(term => LearningArtifactGrounding.ContainsTerm(text, term)) ||
-            Regex.IsMatch(text, @"\b[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}\b") || Regex.IsMatch(text, @"(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9,10}(?!\d)"))
+        if (!LearningSafetyText.IsAllowed(text, blocked))
             throw new JsonException("LEARNING_SAFETY_INVALID");
     }
 }

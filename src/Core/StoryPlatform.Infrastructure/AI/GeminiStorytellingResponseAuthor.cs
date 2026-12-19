@@ -62,7 +62,11 @@ public sealed class GeminiStorytellingResponseAuthor : IStorytellingResponseAuth
 
         if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey)) return null;
 
-        var body = new { contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } } };
+        var body = new
+        {
+            contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
+            generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
+        };
         var payloadJson = JsonSerializer.Serialize(body);
         MediaProviderDiagnostics.LogStarted(_logger, OperationName, provider, Model, prompt.Length, Encoding.UTF8.GetByteCount(payloadJson));
 

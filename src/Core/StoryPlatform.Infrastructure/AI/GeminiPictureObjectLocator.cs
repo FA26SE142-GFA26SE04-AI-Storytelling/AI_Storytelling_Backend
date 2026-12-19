@@ -45,7 +45,8 @@ public sealed class GeminiPictureObjectLocator : IPictureObjectLocator
             {
                 new { text = prompt },
                 new { inlineData = new { mimeType = picture.MimeType, data = Convert.ToBase64String(picture.Content) } }
-            } } }
+            } } },
+            generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, VertexUrlResolver.Resolve(_vertex, _gemini, _evaluation.Model));
         if (!_vertex.UseVertex) request.Headers.Add("x-goog-api-key", _gemini.ApiKey);

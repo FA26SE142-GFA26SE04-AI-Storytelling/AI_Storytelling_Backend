@@ -70,7 +70,11 @@ public sealed class GeminiSemanticSceneSegmentationProvider : ISemanticSceneSegm
             return Array.Empty<SceneSelection>();
         }
 
-        var body = new { contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } } };
+        var body = new
+        {
+            contents = new[] { new { role = "user", parts = new[] { new { text = prompt } } } },
+            generationConfig = new { thinkingConfig = new { thinkingLevel = "LOW" } }
+        };
         var payloadJson = JsonSerializer.Serialize(body);
         var requestBytes = Encoding.UTF8.GetByteCount(payloadJson);
         MediaProviderDiagnostics.LogStarted(_logger, OperationName, provider, SemanticModel, prompt.Length, requestBytes);

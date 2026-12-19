@@ -383,17 +383,18 @@ public class RoadmapTemplateServiceTests
     }
 
     [Fact]
-    public async Task ListAsync_ReturnsTheRequestedGroupsAndOnlyOwnDrafts()
+    public async Task ListAsync_ReturnsTheRequestedGroupsAndOnlyOwnDraftsAndPending()
     {
         _h.AddRoadmap(1, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, Moderator, 10);
         _h.AddRoadmap(2, AgeBand.Age_6_8, 5, RoadmapTemplateStatus.Draft, OtherModerator, 10);
         _h.AddRoadmap(3, AgeBand.Age_6_8, 6, RoadmapTemplateStatus.PendingReview, OtherModerator, 10, 11);
         _h.AddRoadmap(4, AgeBand.Age_9_10, 6, RoadmapTemplateStatus.Published, OtherModerator, 12);
         _h.AddRoadmap(5, AgeBand.Age_9_10, 6, RoadmapTemplateStatus.Archived, Moderator, 12);
+        _h.AddRoadmap(6, AgeBand.Age_9_10, 6, RoadmapTemplateStatus.PendingReview, Moderator, 12);
 
         var drafts = await _sut.ListAsync(Moderator,
             new RoadmapListQueryDto { Group = RoadmapListGroup.Drafts });
-        var pending = await _sut.ListAsync(RoadmapHarness.AdminId,
+        var pending = await _sut.ListAsync(OtherModerator,
             new RoadmapListQueryDto { Group = RoadmapListGroup.Pending });
         var published = await _sut.ListAsync(Moderator,
             new RoadmapListQueryDto { Group = RoadmapListGroup.Published });

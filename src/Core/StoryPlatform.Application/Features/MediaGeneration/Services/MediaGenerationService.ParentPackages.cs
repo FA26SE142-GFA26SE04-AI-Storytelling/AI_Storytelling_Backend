@@ -45,7 +45,7 @@ public sealed partial class MediaGenerationService
             IReadOnlyList<StoryScene> scenes;
             // Provider call stays outside the story lock; only needed when this package has no context yet.
             StoryPlatform.Application.Features.MediaGeneration.Interfaces.ExtractedMediaContext? guide =await _unitOfWork.Repository<MediaContext>().ExistsAsync(x => x.ParentStoryPackageId == p.Id, ct)
-                ? null : await ExtractVisualGuideAsync(version.Title, version.Content!, version.Lesson, ct);
+                ? null : await ExtractVisualGuideAsync(version.Title, version.Content!, version.Lesson, new AuthoredElements(null, null), ct);
             await _unitOfWork.BeginTransactionAsync(ct);
             try
             {

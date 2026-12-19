@@ -109,6 +109,10 @@ public sealed record VocabularyItemDto
     public int? Id { get; init; }
     public string Term { get; init; } = string.Empty;
     public string Definition { get; init; } = string.Empty;
+    /// <summary>Chỉ đọc: đoạn truyện liên quan đã bị sửa, người duyệt cần xem lại mục này.</summary>
+    public bool NeedsReview { get; init; }
+    /// <summary>Chỉ dùng khi lưu: người duyệt xác nhận mục "cần xem lại" này vẫn đúng.</summary>
+    public bool Reviewed { get; init; }
 }
 
 public sealed record UpdateVocabularyRequestDto
@@ -130,6 +134,10 @@ public sealed record QuizReviewDto
 
 public sealed record QuizItemDto
 {
+    /// <summary>Chỉ đọc: đoạn truyện liên quan đã bị sửa, người duyệt cần xem lại mục này.</summary>
+    public bool NeedsReview { get; init; }
+    /// <summary>Chỉ dùng khi lưu: người duyệt xác nhận mục "cần xem lại" này vẫn đúng.</summary>
+    public bool Reviewed { get; init; }
     public string? SourceQuote { get; init; }
     public string? Explanation { get; init; }
     public string? Hint { get; init; }

@@ -67,9 +67,7 @@ public class ChildRoadmapEligibility : IChildRoadmapEligibility
         if (!parentSelected && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
             return ChildRoadmapSkipReason.StoryUnavailable;
 
-        if (story.Status != StoryStatus.Ready
-            || story.ArchivedAt != null
-            || (story.Scope == StoryScope.Creator && !story.IsPublished))
+        if (!RoadmapNeedsUpdate.IsReadableNow(story))
         {
             return ChildRoadmapSkipReason.StoryUnavailable;
         }

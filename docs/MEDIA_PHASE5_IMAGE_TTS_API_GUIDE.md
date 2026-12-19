@@ -99,6 +99,8 @@ Progress bổ sung `issues` để định vị từng lỗi bằng scene/asset/b
 
 Log `Media stage` đo `ImageGeneration`, `ImageAlignment`, `ImageSafety`, `ImageUpload`, `TtsGeneration`, `AudioUpload`; log `Media timing` có queue/total milliseconds, task/story/version/revision/asset/attempt. Provider gate và HTTP limiter ghi thời gian chờ giới hạn request. Dùng logging scope để liên kết task với log provider; không ghi nội dung truyện hoặc credentials. Khi thử nghiệm hiệu năng, báo riêng tổng thời gian gói, thời gian đến ảnh đầu tiên, p50/p95 của từng công đoạn, số tranh, số lần gọi và tỷ lệ 429/retry trên cùng workload.
 
+Từ 2026-12-18, khi rảnh các worker (outline, content, media, image, TTS) nghỉ tăng dần từ `IdleDelaySeconds` (2) lên tối đa `MaxIdleDelaySeconds` (30). Mỗi lần một `StoryGenerationJob` được lưu qua `ApplicationDbContext`, mọi worker được đánh thức ngay, nên job mới không phải chờ. Job chèn từ ngoài app hoặc job thử lại có hẹn giờ được nhận chậm nhất sau 30 giây. Chuỗi tạo bù của worker media (audio câu hướng dẫn, audio câu đố, khung đồ vật, mốc từng chữ), khi đã hết việc, chỉ kiểm lại sau `AI:MediaGeneration:BackfillIntervalSeconds` (120). Outline và content đặt `MaxIdleDelaySeconds` trong `AI:OutlineWorker` và `AI:ContentGenerationWorker`. Spec: `docs/superpowers/specs/2026-12-18-idle-worker-and-permission-cache-design.md`.
+
 `AI:MediaGeneration:ParallelImageEvaluation` mặc định true từ thay đổi tối ưu ngày 2026-10-26. Alignment và safety chạy đồng thời trên cùng ảnh bất biến, cùng cancellation/timeout; cả hai phải đạt trước upload. Các evaluator dùng request/response riêng và không truy cập DbContext. Có thể đặt false để quay về tuần tự; không giảm số tranh mặc định hoặc bỏ kiểm tra an toàn.
 
 ### Điều tiết 429 và nghiệm thu ngày 2026-10-26

@@ -22,7 +22,9 @@ public sealed record ProviderVisualDesign(
     string Style,
     string ContinuityRule,
     IReadOnlyList<string> ProhibitedChanges,
-    string? Characters = null)
+    string? Characters = null,
+    /// <summary>Bối cảnh tác giả nhập (nơi, thời gian) để nền các tranh thống nhất.</summary>
+    string? Setting = null)
 {
     public const string DefaultStyle = "child-friendly storybook illustration";
     public const string DefaultContinuityRule =

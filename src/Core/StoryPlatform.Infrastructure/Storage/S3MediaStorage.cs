@@ -1,7 +1,4 @@
-using System.Globalization;
 using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Logging;
@@ -21,18 +18,29 @@ public sealed class S3MediaStorage : IMediaStorage
     private readonly S3StorageOptions _options;
     private readonly ILogger<S3MediaStorage> _logger;
     private readonly Func<DateTime> _utcNow;
+    private readonly CloudFrontUrlSigner _signer;
+
+    /// <summary>Signed URLs expire on a 10-minute mark (rounded up), so one file keeps the same URL for a whole window.</summary>
+    internal const long SignedUrlExpiryStepSeconds = 600;
 
     public S3MediaStorage(IAmazonS3 s3, S3StorageOptions options, ILogger<S3MediaStorage> logger)
         : this(s3, options, logger, () => DateTime.UtcNow)
     {
     }
 
-    internal S3MediaStorage(IAmazonS3 s3, S3StorageOptions options, ILogger<S3MediaStorage> logger, Func<DateTime> utcNow)
+    public S3MediaStorage(IAmazonS3 s3, S3StorageOptions options, ILogger<S3MediaStorage> logger, CloudFrontUrlSigner signer)
+        : this(s3, options, logger, () => DateTime.UtcNow, signer)
+    {
+    }
+
+    internal S3MediaStorage(IAmazonS3 s3, S3StorageOptions options, ILogger<S3MediaStorage> logger, Func<DateTime> utcNow,
+        CloudFrontUrlSigner? signer = null)
     {
         _s3 = s3;
         _options = options;
         _logger = logger;
         _utcNow = utcNow;
+        _signer = signer ?? new CloudFrontUrlSigner(options);
     }
 
     public async Task<string> UploadAsync(
@@ -116,23 +124,13 @@ public sealed class S3MediaStorage : IMediaStorage
             throw new InvalidOperationException("S3_STORAGE_NOT_CONFIGURED");
 
         var url = $"https://{domain}/{MediaObjectRules.EncodePath(key)}";
-        var expires = new DateTimeOffset(_utcNow().Add(expiry), TimeSpan.Zero).ToUnixTimeSeconds();
-        return Task.FromResult(SignCannedUrl(url, expires));
+        var expires = RoundUpToStep(new DateTimeOffset(_utcNow().Add(expiry), TimeSpan.Zero).ToUnixTimeSeconds());
+        return Task.FromResult(_signer.Sign(url, expires));
     }
 
-    // CloudFront canned policy: RSA-SHA1 over the policy JSON, URL-safe base64 ('+'->'-', '='->'_', '/'->'~').
-    // https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-creating-signed-url-canned-policy.html
-    private string SignCannedUrl(string url, long expiresEpochSeconds)
-    {
-        var epoch = expiresEpochSeconds.ToString(CultureInfo.InvariantCulture);
-        var policy = "{\"Statement\":[{\"Resource\":\"" + url +
-                     "\",\"Condition\":{\"DateLessThan\":{\"AWS:EpochTime\":" + epoch + "}}}]}";
-        using var rsa = RSA.Create();
-        rsa.ImportFromPem(NormalizePem(_options.CdnPrivateKey));
-        var signature = rsa.SignData(Encoding.UTF8.GetBytes(policy), HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1);
-        var encoded = Convert.ToBase64String(signature).Replace('+', '-').Replace('=', '_').Replace('/', '~');
-        return $"{url}?Expires={epoch}&Signature={encoded}&Key-Pair-Id={Uri.EscapeDataString(_options.CdnKeyPairId.Trim())}";
-    }
+    // Never shortens a link: the URL lives between the requested expiry and expiry + 10 minutes.
+    private static long RoundUpToStep(long epochSeconds) =>
+        (epochSeconds + SignedUrlExpiryStepSeconds - 1) / SignedUrlExpiryStepSeconds * SignedUrlExpiryStepSeconds;
 
     public async Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default)
     {
@@ -153,8 +151,4 @@ public sealed class S3MediaStorage : IMediaStorage
         string.IsNullOrWhiteSpace(_options.BucketName)
             ? throw new InvalidOperationException("S3_STORAGE_NOT_CONFIGURED")
             : _options.BucketName;
-
-    // Secrets Manager / env vars sometimes carry the PEM with literal "\n" instead of line breaks.
-    private static string NormalizePem(string pem) =>
-        pem.Contains('\n') ? pem : pem.Replace("\\n", "\n", StringComparison.Ordinal);
 }

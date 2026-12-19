@@ -309,6 +309,56 @@ public class RoadmapLibraryServiceTests
         Assert.True(detail.NeedsUpdate);
     }
 
+    private StoryPlatform.Domain.Entities.Story CreatorStory(int id)
+    {
+        var story = _h.Stories.Single(candidate => candidate.Id == id);
+        story.Scope = StoryScope.Creator;
+        story.IsPublished = true;
+        return story;
+    }
+
+    [Fact]
+    public async Task Get_UnpublishedCreatorStory_IsNotAvailable_ButTemplateDoesNotNeedUpdate()
+    {
+        Published(1, 5, 10, 11);
+        CreatorStory(10);
+        var edited = CreatorStory(11);
+        edited.IsPublished = false;
+        edited.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+
+        var detail = await _sut.GetAsync(Owner, 1);
+
+        Assert.True(detail.Stories.Single(story => story.StoryId == 10).IsAvailable);
+        Assert.False(detail.Stories.Single(story => story.StoryId == 11).IsAvailable);
+        Assert.False(detail.NeedsUpdate);
+    }
+
+    [Fact]
+    public async Task Get_RemovedAndLockedStory_IsNotAvailable_AndTemplateNeedsUpdate()
+    {
+        Published(1, 5, 10, 11);
+        var locked = CreatorStory(11);
+        locked.IsPublished = false;
+        locked.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+
+        var detail = await _sut.GetAsync(Owner, 1);
+
+        Assert.False(detail.Stories.Single(story => story.StoryId == 11).IsAvailable);
+        Assert.True(detail.NeedsUpdate);
+    }
+
+    [Fact]
+    public async Task Get_StoryInMediaProcessing_IsNotAvailable()
+    {
+        Published(1, 5, 10, 11);
+        CreatorStory(11).Status = StoryStatus.MediaProcessing;
+
+        var detail = await _sut.GetAsync(Owner, 1);
+
+        Assert.False(detail.Stories.Single(story => story.StoryId == 11).IsAvailable);
+        Assert.False(detail.NeedsUpdate);
+    }
+
     [Theory]
     [InlineData(RoadmapTemplateStatus.Draft)]
     [InlineData(RoadmapTemplateStatus.PendingReview)]

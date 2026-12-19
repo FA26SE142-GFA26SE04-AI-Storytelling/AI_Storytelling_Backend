@@ -116,6 +116,75 @@ public sealed class PermissionServiceTests : IAsyncLifetime
         Assert.Equal(typeof(PermissionService), last.ImplementationType);
     }
 
+    [Fact]
+    public async Task Memory_cache_is_shared_across_scopes_within_ttl()
+    {
+        await SeedAsync();
+        var cache = new RecordingCache();
+        var memory = new RolePermissionMemoryCache(new ManualClock());
+
+        Assert.True(await new PermissionService(new UnitOfWork(_db), cache, memory).RoleHasAsync(RoleCodes.Moderator, Permissions.Review.GrayZone));
+        Assert.True(await new PermissionService(new UnitOfWork(_db), cache, memory).RoleHasAsync(RoleCodes.Moderator, Permissions.Review.GrayZone));
+
+        Assert.Single(cache.Reads);
+    }
+
+    [Fact]
+    public async Task Memory_cache_expires_after_fifteen_seconds()
+    {
+        await SeedAsync();
+        var cache = new RecordingCache();
+        var clock = new ManualClock();
+        var memory = new RolePermissionMemoryCache(clock);
+
+        await new PermissionService(new UnitOfWork(_db), cache, memory).GetForRoleAsync(RoleCodes.Moderator);
+        clock.Advance(TimeSpan.FromSeconds(14));
+        await new PermissionService(new UnitOfWork(_db), cache, memory).GetForRoleAsync(RoleCodes.Moderator);
+        Assert.Single(cache.Reads);
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await new PermissionService(new UnitOfWork(_db), cache, memory).GetForRoleAsync(RoleCodes.Moderator);
+        Assert.Equal(2, cache.Reads.Count);
+    }
+
+    [Fact]
+    public async Task Invalidate_clears_memory_cache_so_new_permissions_apply_immediately()
+    {
+        await SeedAsync();
+        var cache = new RecordingCache();
+        var memory = new RolePermissionMemoryCache(new ManualClock());
+        Assert.True(await new PermissionService(new UnitOfWork(_db), cache, memory).RoleHasAsync(RoleCodes.Moderator, Permissions.Review.GrayZone));
+
+        var link = await _db.Set<RolePermission>()
+            .SingleAsync(x => x.Role.Code == RoleCodes.Moderator && x.Permission.Code == Permissions.Review.GrayZone);
+        _db.Remove(link);
+        await _db.SaveChangesAsync();
+        _db.ChangeTracker.Clear();
+        await new PermissionService(new UnitOfWork(_db), cache, memory).InvalidateAsync(RoleCodes.Moderator);
+
+        Assert.False(await new PermissionService(new UnitOfWork(_db), cache, memory).RoleHasAsync(RoleCodes.Moderator, Permissions.Review.GrayZone));
+        Assert.Equal(2, cache.Reads.Count);
+    }
+
+    [Fact]
+    public async Task Memory_cache_also_keeps_default_permissions_when_role_row_missing()
+    {
+        var cache = new RecordingCache();
+        var memory = new RolePermissionMemoryCache(new ManualClock());
+
+        Assert.True(await new PermissionService(new UnitOfWork(_db), cache, memory).RoleHasAsync(RoleCodes.Moderator, Permissions.Review.GrayZone));
+        Assert.True(await new PermissionService(new UnitOfWork(_db), cache, memory).RoleHasAsync(RoleCodes.Moderator, Permissions.Review.GrayZone));
+
+        Assert.Single(cache.Reads);
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 18, 0, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan by) => _now += by;
+    }
+
     private sealed class RecordingCache : IAppCache
     {
         public List<string> Reads { get; } = [];

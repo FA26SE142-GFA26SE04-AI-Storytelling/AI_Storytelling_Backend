@@ -37,6 +37,13 @@ public sealed class AIStoryInputController : ControllerBase
         [FromBody] AIStoryInputWarningsRequestDto request) =>
         Ok(ApiResponse<IReadOnlyList<AIStoryInputWarningDto>>.Ok(_service.GetInputWarnings(request)));
 
+    [HttpPost("suggest-elements")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<StoryElementSuggestionDto>>> SuggestElements(
+        [FromBody] SuggestStoryElementsRequestDto request, CancellationToken cancellationToken) =>
+        Ok(ApiResponse<StoryElementSuggestionDto>.Ok(
+            await _service.SuggestElementsAsync(GetCurrentUserId(), request, creator: false, cancellationToken), "Đã gợi ý."));
+
     [HttpPost("requests")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<AIStoryInputProgressDto>>> Submit(

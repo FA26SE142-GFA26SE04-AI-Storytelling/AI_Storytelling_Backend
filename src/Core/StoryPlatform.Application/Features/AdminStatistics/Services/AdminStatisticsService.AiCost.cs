@@ -15,7 +15,7 @@ public partial class AdminStatisticsService
     private static readonly (string Key, string Label)[] AiOperations =
     [
         ("outline", "Dàn ý"), ("content", "Nội dung"), ("vocabulary", "Từ vựng"), ("quiz", "Câu hỏi"),
-        ("listening", "Tương tác nghe"), ("grayZone", "Kiểm duyệt vùng xám"), ("other", "Khác")
+        ("listening", "Tương tác nghe"), ("grayZone", "Kiểm duyệt vùng xám"), ("assistance", "Hỗ trợ viết"), ("other", "Khác")
     ];
 
     private static readonly (string Key, string Label)[] BudgetUsageBands =
@@ -30,6 +30,9 @@ public partial class AdminStatisticsService
         var path = endpoint.Trim('/').ToLowerInvariant();
         bool Under(string prefix) => path == prefix || path.StartsWith(prefix + "/", StringComparison.Ordinal);
 
+        // Hỗ trợ viết ngoài job tạo truyện; xét trước để "outline-expansion" không lẫn với dàn ý.
+        if (Under("api/ai/creator-assistance") || Under("api/ai/outline-expansion") || Under("api/ai/story-content/suggest-elements"))
+            return "assistance";
         if (Under("api/ai/outline")) return "outline";
         if (Under("api/ai/story-content/content") || Under("api/ai/story") || Under("api/ai/refine") || Under("api/ai/evaluate"))
             return "content";
@@ -61,24 +64,25 @@ public partial class AdminStatisticsService
                     || (usage.RefundedAt >= span.From && usage.RefundedAt < span.ToExclusive)),
             cancellationToken: cancellationToken);
 
-        // Truyện hoàn thành: token tính trên mọi lượt có ngân sách của truyện, kể cả lượt cũ đã dùng thêm.
-        var completedStoryIds = settled.Where(usage => usage.Settlement == CreditSettlement.Completed)
+        // Truyện hoàn thành: token tính trên mọi dòng của truyện (mọi lượt, kể cả học liệu sinh sau khi chốt lượt
+        // và lần gọi lỗi), vì đó là chi phí thật của truyện. Ngân sách lượt vẫn chỉ tính dòng gắn lượt (callsByUsage).
+        // Truyện đã xóa hẳn: lượt và dòng token còn lại với StoryId = null. Lượt đó chỉ được đếm theo cách chốt,
+        // không đưa vào các số liệu theo truyện; dòng token vẫn tính vào tổng token và chi phí.
+        var completedStoryIds = settled.Where(usage => usage.Settlement == CreditSettlement.Completed && usage.StoryId != null)
             .Select(usage => usage.StoryId!.Value).Distinct().ToList();
-        var storyUsages = completedStoryIds.Count == 0
+        var storyCalls = completedStoryIds.Count == 0
             ? []
-            : await _unitOfWork.Repository<CreditUsage>().FindAsync(
-                usage => usage.Reason == CreditUsageReason.StoryRequest && usage.TokenBudget != null
-                    && usage.StoryId != null && completedStoryIds.Contains(usage.StoryId.Value),
+            : await _unitOfWork.Repository<StoryAiTokenUsage>().FindAsync(
+                row => row.StoryId != null && completedStoryIds.Contains(row.StoryId.Value),
                 cancellationToken: cancellationToken);
-        var usageIds = settled.Select(usage => usage.Id).Concat(storyUsages.Select(usage => usage.Id)).Distinct().ToList();
+        var callsByStory = storyCalls.GroupBy(row => row.StoryId!.Value).ToDictionary(group => group.Key, group => group.ToList());
+        var usageIds = settled.Select(usage => usage.Id).ToList();
         var usageCalls = usageIds.Count == 0
             ? []
             : await _unitOfWork.Repository<StoryAiTokenUsage>().FindAsync(
                 row => row.CreditUsageId != null && usageIds.Contains(row.CreditUsageId.Value),
                 cancellationToken: cancellationToken);
         var callsByUsage = usageCalls.GroupBy(row => row.CreditUsageId!.Value).ToDictionary(group => group.Key, group => group.ToList());
-        var usagesByStory = storyUsages.GroupBy(usage => usage.StoryId!.Value)
-            .ToDictionary(group => group.Key, group => group.Select(usage => usage.Id).ToList());
 
         var failedJobs = await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(
             job => job.Status == GenerationJobStatus.Failed
@@ -88,18 +92,19 @@ public partial class AdminStatisticsService
                 && job.CompletedAt >= window.From && job.CompletedAt < window.ToExclusive,
             cancellationToken: cancellationToken);
 
-        var storyIds = calls.Select(row => row.StoryId).Concat(settled.Select(usage => usage.StoryId!.Value))
+        var storyIds = calls.Where(row => row.StoryId != null).Select(row => row.StoryId!.Value).Concat(settled.Where(usage => usage.StoryId != null).Select(usage => usage.StoryId!.Value))
             .Concat(failedJobs.Select(job => job.StoryId)).Distinct().ToList();
         var stories = storyIds.Count == 0
             ? []
             : await _unitOfWork.Repository<Story>().FindAsync(story => storyIds.Contains(story.Id), cancellationToken: cancellationToken);
         var scopeByStory = stories.ToDictionary(story => story.Id, story => story.Scope);
         var scopes = query.Scopes;
-        bool InScope(int storyId) => scopes.Count == 0
-            || (scopeByStory.TryGetValue(storyId, out var scope) && scopes.Contains(scope));
+        // Dòng/lượt không gắn truyện (lời gọi ngoài truyện, truyện đã xoá) không biết phạm vi: chỉ tính khi không lọc phạm vi.
+        bool InScope(int? storyId) => scopes.Count == 0
+            || (storyId is { } id && scopeByStory.TryGetValue(id, out var scope) && scopes.Contains(scope));
 
         var scopedCalls = calls.Where(row => InScope(row.StoryId)).ToList();
-        var scopedSettled = settled.Where(usage => InScope(usage.StoryId!.Value)).ToList();
+        var scopedSettled = settled.Where(usage => InScope(usage.StoryId)).ToList();
         var payments = await _unitOfWork.Repository<PaymentTransaction>().FindAsync(
             payment => payment.Status == PaymentStatus.Paid && payment.PaidAt >= span.From && payment.PaidAt < span.ToExclusive,
             cancellationToken: cancellationToken);
@@ -127,11 +132,10 @@ public partial class AdminStatisticsService
             var total = rows.Sum(Tokens);
             var cost = rows.Sum(row => row.CostVnd ?? 0m);
             var usages = scopedSettled.Where(usage => period.Contains(SettledAt(usage))).ToList();
-            var completed = usages.Where(usage => usage.Settlement == CreditSettlement.Completed)
+            var measurable = usages.Where(usage => usage.StoryId != null).ToList();
+            var completed = measurable.Where(usage => usage.Settlement == CreditSettlement.Completed)
                 .Select(usage => usage.StoryId!.Value).Distinct()
-                .Select(storyId => usagesByStory.TryGetValue(storyId, out var ids)
-                    ? ids.SelectMany(id => callsByUsage.TryGetValue(id, out var list) ? list : []).ToList()
-                    : [])
+                .Select(storyId => callsByStory.TryGetValue(storyId, out var list) ? list : [])
                 .ToList();
             var storyTokens = completed.Select(list => list.Sum(Tokens)).OrderBy(tokens => tokens).ToList();
             var costedStories = completed.Where(list => list.All(row => row.CostVnd != null)).ToList();
@@ -150,7 +154,7 @@ public partial class AdminStatisticsService
                     : Money(costedStories.Sum(list => list.Sum(row => row.CostVnd!.Value)) / costedStories.Count),
                 ["medianTokensPerStory"] = NearestRank(storyTokens, 0.5m),
                 ["p90TokensPerStory"] = NearestRank(storyTokens, 0.9m),
-                ["budgetExhausted"] = usages.Count(usage => UsedTokens(usage.Id) >= usage.TokenBudget!.Value),
+                ["budgetExhausted"] = measurable.Count(usage => UsedTokens(usage.Id) >= usage.TokenBudget!.Value),
                 ["toppedUp"] = usages.Count(usage => usage.Settlement == CreditSettlement.ToppedUp),
                 ["abandonedCharged"] = usages.Count(usage => usage.Settlement == CreditSettlement.AbandonedCharged),
                 ["abandonedRefunded"] = usages.Count(usage => usage.Settlement == CreditSettlement.Refunded)
@@ -186,7 +190,7 @@ public partial class AdminStatisticsService
                 ("Creator", "Nhà sáng tạo", ScopeCost(StoryScope.Creator))
             ]),
             BudgetUsage = Rows(BudgetUsageBands.Select(band => (band.Key, band.Label,
-                (decimal)windowUsages.Count(usage => BudgetBand(UsedTokens(usage.Id), usage.TokenBudget!.Value) == band.Key))).ToList()),
+                (decimal)windowUsages.Count(usage => usage.StoryId != null && BudgetBand(UsedTokens(usage.Id), usage.TokenBudget!.Value) == band.Key))).ToList()),
             FailuresBySource = Rows(
             [
                 ("system", "Hệ thống", FailedJobs(GenerationFailureSource.System)),
@@ -205,7 +209,7 @@ public partial class AdminStatisticsService
             InScope(job.StoryId) && (job.FailureSource ?? GenerationFailureSource.Unknown) == source);
 
         decimal ScopeCost(StoryScope scope) => Money(windowCalls
-            .Where(row => scopeByStory.TryGetValue(row.StoryId, out var storyScope) && storyScope == scope)
+            .Where(row => row.StoryId is { } id && scopeByStory.TryGetValue(id, out var storyScope) && storyScope == scope)
             .Sum(row => row.CostVnd ?? 0m));
     }
 

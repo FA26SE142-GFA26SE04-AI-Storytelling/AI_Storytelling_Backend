@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<GenerateQuizHandler>();
         services.AddScoped<GenerateListeningInteractionHandler>();
         services.AddScoped<EvaluateContentSafetyHandler>();
+        services.AddScoped<SuggestStoryElementsHandler>();
         return services;
     }
 }

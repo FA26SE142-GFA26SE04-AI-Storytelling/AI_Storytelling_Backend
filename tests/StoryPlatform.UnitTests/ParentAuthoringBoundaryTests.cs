@@ -27,8 +27,8 @@ public sealed class ParentAuthoringBoundaryTests
         var s = new ParentAuthoringTestStore();
         var d = await s.Service.CreateParentDraftAsync(1, new() { OperationId = "create", ChildProfileId = 3 }, default);
         var legacy = new StoryService(s.Uow.Object);
-        Assert.Empty((await legacy.GetStoriesAsync(new())).Items);
-        await Assert.ThrowsAsync<NotFoundException>(() => legacy.GetStoryByIdAsync(d.Story.StoryId));
+        Assert.Empty((await legacy.GetStoriesAsync(1, new())).Items);
+        await Assert.ThrowsAsync<NotFoundException>(() => legacy.GetStoryByIdAsync(d.Story.StoryId, 1));
         await Assert.ThrowsAsync<NotFoundException>(() => legacy.UpdateStoryAsync(d.Story.StoryId, 1, new UpdateStoryRequestDto { Title = "Other" }));
         await Assert.ThrowsAsync<NotFoundException>(() => legacy.DeleteStoryAsync(d.Story.StoryId, 1));
         await Assert.ThrowsAsync<NotFoundException>(() => legacy.PublishStoryAsync(d.Story.StoryId, 1));

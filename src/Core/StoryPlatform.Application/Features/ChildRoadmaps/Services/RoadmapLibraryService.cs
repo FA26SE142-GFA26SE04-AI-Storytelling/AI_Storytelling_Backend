@@ -154,7 +154,7 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
                 Title = story?.Title,
                 AgeBand = story?.AgeBand ?? string.Empty,
                 ReadingLevel = story?.ReadingLevel,
-                IsAvailable = !RoadmapNeedsUpdate.IsRetired(story),
+                IsAvailable = RoadmapNeedsUpdate.IsReadableNow(story),
                 Phase = item.Phase?.ToString(),
                 FocusInteractionType = item.FocusInteractionType?.ToString()
             };
@@ -165,7 +165,9 @@ public partial class RoadmapLibraryService : IRoadmapLibraryService
                 cancellationToken: cancellationToken))
             .Select(skill => skill.SkillCode).ToList();
         var detail = new RoadmapLibraryDetailDto { Stories = stepDtos };
-        Fill(detail, roadmap, items, skillCodes, stepDtos.Any(step => !step.IsAvailable), categories);
+        // needsUpdate chỉ bật khi truyện mất hẳn; truyện tạm chưa đọc được chỉ có IsAvailable = false.
+        var needsUpdate = items.Any(item => RoadmapNeedsUpdate.IsRetired(byId.GetValueOrDefault(item.StoryId)));
+        Fill(detail, roadmap, items, skillCodes, needsUpdate, categories);
         return detail;
     }
 

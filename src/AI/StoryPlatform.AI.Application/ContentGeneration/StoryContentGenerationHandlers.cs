@@ -27,8 +27,8 @@ public sealed class GenerateStoryContentHandler
         var minimumSections = request.Snapshot is null ? 1 : Math.Clamp(request.Snapshot.Config.MinStorySections, 2, 10);
         var maximumSections = request.Snapshot is null ? int.MaxValue : Math.Clamp(request.Snapshot.Config.MaxStorySections, 3, 20);
         if (minimumSections > maximumSections) throw new ArgumentException("Invalid pinned section limits.", nameof(request));
-        var prompt = ContentWritingPrompt.Append(PromptComposer.Compose(template, request),
-            request.Constraints, request.StoryParameters.RequestedLength, language: request.Language);
+        var prompt = ContentWritingPrompt.Append(PromptComposer.Compose(template, request with { StoryParameters = ContentWritingPrompt.WithoutTopic(request.StoryParameters)! }),
+            request.Constraints, request.StoryParameters.RequestedLength, language: request.Language, parameters: request.StoryParameters);
         if (request.Snapshot is not null)
             prompt += $"\nReturn {minimumSections} to {maximumSections} non-empty story sections.";
         var generated = await _executor.ExecuteAsync(
@@ -116,8 +116,8 @@ public sealed class RefineStoryContentHandler
         var template = SnapshotPromptResolver.Resolve(request.Snapshot, PromptType.StoryContentRefinement,
             request.Language, request.AgeBand, _prompts);
         var generated = await _executor.ExecuteAsync(
-            ContentWritingPrompt.Append(PromptComposer.Compose(template, request), request.Constraints,
-                request.TargetLength, request.Feedback, request.Language), "refined_story_content", GenerationSchemas.StoryContent,
+            ContentWritingPrompt.Append(PromptComposer.Compose(template, request with { StoryParameters = ContentWritingPrompt.WithoutTopic(request.StoryParameters) }), request.Constraints,
+                request.TargetLength, request.Feedback, request.Language, request.StoryParameters, refining: true), "refined_story_content", GenerationSchemas.StoryContent,
             json => DeserializeRefinedStory(json), cancellationToken,
             executionBudgetSeconds: request.ExecutionBudgetSeconds);
         GenerateStoryContentHandler.ValidateStory(generated.Value);

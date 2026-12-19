@@ -22,6 +22,25 @@ namespace StoryPlatform.Application.Features.StoryReview.Services;
 public sealed partial class StoryReviewService : IStoryReviewService
 {
     private static readonly JsonSerializerOptions ProposalJsonOptions = new(JsonSerializerDefaults.Web);
+
+    private async Task<StoryParametersDto?> AcceptedStoryParametersAsync(int storyId, CancellationToken cancellationToken)
+    {
+        var accepted = (await _unitOfWork.Repository<StoryGenerationRequest>().FindAsync(
+            x => x.StoryId == storyId && x.Status == GenerationInputStatus.InputAccepted, cancellationToken: cancellationToken))
+            .OrderByDescending(x => x.Id).FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(accepted?.AcceptedInputJson)) return null;
+        try
+        {
+            var input = JsonSerializer.Deserialize<StoryPlatform.Application.Features.AIStoryInput.Models.AcceptedAIStoryInputSnapshot>(
+                accepted.AcceptedInputJson, ProposalJsonOptions);
+            // Truyện nhập sẵn chỉ lưu tiêu đề và độ dài, không có các ô nhập.
+            return string.IsNullOrWhiteSpace(input?.Topic) ? null : input.ToStoryParameters();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAIStoryGenerationClient _aiClient;
     private readonly IProposalCache _proposalCache;
@@ -104,7 +123,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 State = !listening.Required ? "skipped" : listening.Valid ? "completed" : "pending",
                 ItemCount = listening.Inspection?.Items.Count ?? 0
             },
-            CanEdit = story.Scope != StoryScope.Creator || story.Status == StoryStatus.ContentReview,
+            CanEdit = story.Status == StoryStatus.ContentReview,
             CanApprove = story.Scope != StoryScope.Creator && story.Status == StoryStatus.ContentReview,
             CanConfirmContent = story.Scope == StoryScope.Creator && story.Status == StoryStatus.ContentReview,
             CanReject = story.Status == StoryStatus.ContentReview
@@ -183,6 +202,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
         await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+        EnsureContentEditable(story);
 
         decimal? creatorSafetyScore = null;
         if (story.Scope == StoryScope.Creator)
@@ -222,6 +242,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             story = await _storyRepo.FirstOrDefaultAsync(x => x.Id == storyId, cancellationToken: cancellationToken)
                 ?? throw new NotFoundException("Story");
             await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+            EnsureContentEditable(story);
             var currentVersion = story.Scope == StoryScope.Creator
                 ? await RequireEditableCreatorVersionAsync(story, userId, input.VersionId, cancellationToken)
                 : await _versionRepo.FirstOrDefaultAsync(
@@ -269,11 +290,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
             story.MoralLesson = newVersion.Lesson;
             _storyRepo.Update(story);
 
-            // Artifact revalidation: vocab/quiz/tương tác lúc nghe đã sinh cho version cũ không
-            // còn phù hợp -> đánh dấu job cũ là stale. Phase 3 worker sẽ tự skip job cũ
-            // (qua StoryVersionId != current), và controller Phase 4 sẽ yêu cầu revalidate.
-            // Ở đây ta KHÔNG xoá artifact cũ để giữ audit trail; chỉ đảm bảo chúng
-            // không được dùng lại cho version mới (worker đã check version.IsCurrent).
+            // Học liệu (từ vựng, câu hỏi, tương tác lúc nghe) được chép sang bản mới, câu trích dời theo chỗ sửa.
+            // Mục nào dính tới đoạn vừa sửa sẽ không còn khớp và bị đánh dấu cần xem lại ở bước kiểm tra trước khi duyệt.
+            // Bản cũ giữ nguyên học liệu của nó để còn audit trail.
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await CarryLearningArtifactsAsync(currentVersion, newVersion, cancellationToken);
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
 
@@ -301,9 +322,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
         var sourceStory = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story");
-        if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(sourceStory)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
+        await EnsureReviewPermissionAsync(sourceStory, userId, cancellationToken);
+        EnsureContentEditable(sourceStory);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == input.VersionId && v.StoryId == storyId, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
+        if (!version.IsCurrent) throw new ConflictException("STALE_STORY_VERSION");
 
         var currentContent = version.Content ?? string.Empty;
         if (string.IsNullOrWhiteSpace(input.Instruction) ||
@@ -339,7 +362,9 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Story = story,
             Language = audience.Language,
             AgeBand = audience.AgeBand,
-            Reasons = new List<string> { input.Instruction }
+            Reasons = new List<string> { input.Instruction },
+            // Đoạn sửa vẫn dùng đúng tên nhân vật/bối cảnh đã duyệt; truyện không qua ô nhập thì để null.
+            StoryParameters = await AcceptedStoryParametersAsync(storyId, cancellationToken)
         };
 
         var result = await _aiClient.RefineStoryContentAsync(request, cancellationToken);
@@ -381,7 +406,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
         var allItems = await _vocabRepo.FindAsync(v => v.StoryVersionId == version.Id, cancellationToken: cancellationToken);
         var items = allItems.Select(v => new DTOs.VocabularyItemDto { Id = v.Id, Term = v.Term, Definition = v.Definition,
-            SourceQuote = v.SourceQuote, SourceStart = v.SourceStart, SourceEnd = v.SourceEnd, Example = v.Example }).ToList();
+            SourceQuote = v.SourceQuote, SourceStart = v.SourceStart, SourceEnd = v.SourceEnd, Example = v.Example,
+            NeedsReview = LearningArtifactDetails.NeedsReview(v, version.Content ?? string.Empty) }).ToList();
 
         return new VocabularyReviewDto
         {
@@ -398,7 +424,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
     private async Task<VocabularyReviewDto> UpdateVocabularyCoreAsync(int userId, int storyId, UpdateVocabularyRequestDto input, CancellationToken cancellationToken)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
-        await EnsureLearningModeAsync(userId, storyId, cancellationToken);
+        await EnsureLearningModeAsync(userId, storyId, cancellationToken, contentEdit: true);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == input.VersionId && v.StoryId == storyId, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
@@ -463,7 +489,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
     public async Task<CreateProposalResponseDto> CreateVocabularyProposalAsync(int userId, int storyId, CancellationToken cancellationToken = default)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
-        await EnsureLearningModeAsync(userId, storyId, cancellationToken);
+        await EnsureLearningModeAsync(userId, storyId, cancellationToken, contentEdit: true);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
@@ -554,6 +580,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Question = q.Question,
             CorrectAnswer = q.CorrectAnswer,
             SourceQuote = q.SourceQuote, SourceStart = q.SourceStart, SourceEnd = q.SourceEnd,
+            NeedsReview = LearningArtifactDetails.NeedsReview(q, version.Content ?? string.Empty),
             Explanation = q.Explanation, Hint = q.Hint, LearningGoal = q.LearningGoal,
             OptionFeedback = string.IsNullOrEmpty(q.OptionFeedbackJson) ? null : JsonSerializer.Deserialize<List<string>>(q.OptionFeedbackJson),
             Choices = string.IsNullOrEmpty(q.Choices) ? null : JsonSerializer.Deserialize<List<string>>(q.Choices)
@@ -574,7 +601,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
     private async Task<QuizReviewDto> UpdateQuizCoreAsync(int userId, int storyId, UpdateQuizRequestDto input, CancellationToken cancellationToken)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
-        await EnsureLearningModeAsync(userId, storyId, cancellationToken);
+        await EnsureLearningModeAsync(userId, storyId, cancellationToken, contentEdit: true);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == input.VersionId && v.StoryId == storyId, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
@@ -655,7 +682,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
     public async Task<CreateProposalResponseDto> CreateQuizProposalAsync(int userId, int storyId, CancellationToken cancellationToken = default)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
-        await EnsureLearningModeAsync(userId, storyId, cancellationToken);
+        await EnsureLearningModeAsync(userId, storyId, cancellationToken, contentEdit: true);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
 
@@ -944,6 +971,13 @@ public sealed partial class StoryReviewService : IStoryReviewService
         var quizValid = quizItems.Count >= 3 && quizItems.All(IsValidQuizItem);
         var hasAllTypes = Enum.GetValues<QuizType>().All(t => quizItems.Any(q => q.Type == t));
         var quizPassed = quizValid && hasAllTypes;
+        // Học liệu chép từ bản trước khi sửa chữ: mục dính tới đoạn vừa sửa phải được xem lại.
+        var outdated = vocabularyItems.Count(v => LearningArtifactDetails.NeedsReview(v, version.Content ?? string.Empty)) +
+                       quizItems.Count(q => LearningArtifactDetails.NeedsReview(q, version.Content ?? string.Empty));
+        checks.Add(new ValidationCheckDto { Name = "learning_sources_current", Passed = readingMediaOnly || outdated == 0,
+            Message = readingMediaOnly ? "Không áp dụng" : outdated == 0 ? "Học liệu khớp với nội dung truyện." : $"{outdated} mục học liệu cần xem lại." });
+        if (!readingMediaOnly && outdated > 0)
+            issues.Add($"{outdated} mục từ vựng/câu hỏi cần xem lại vì đoạn truyện liên quan đã được sửa. Hãy sửa hoặc tạo lại các mục có nhãn \"Cần xem lại\".");
         checks.Add(new ValidationCheckDto { Name = "quiz_valid", Passed = readingMediaOnly || quizPassed, Message = readingMediaOnly ? "Không áp dụng" : quizPassed ? $"{quizItems.Count} câu, đủ các dạng" : "Còn thiếu dạng câu hỏi" });
         if (!readingMediaOnly && !quizPassed) issues.Add("Câu hỏi đọc hiểu cần ít nhất 3 câu hợp lệ, có đủ các dạng câu hỏi và đáp án đúng.");
 
@@ -999,7 +1033,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                          readability.Passed && readabilityContextCurrent &&
                          safetyPassed &&
                          profilePassed &&
-                         (readingMediaOnly || vocabValid && quizPassed && bindingsPassed) &&
+                         (readingMediaOnly || vocabValid && quizPassed && bindingsPassed && outdated == 0) &&
                          listening.Valid && listeningReviewed &&
                          reviewComplete;
 
@@ -1243,7 +1277,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
         };
     }
 
-    private async Task EnsureLearningModeAsync(int userId, int storyId, CancellationToken cancellationToken)
+    private async Task EnsureLearningModeAsync(int userId, int storyId, CancellationToken cancellationToken, bool contentEdit = false)
     {
         var story = await _storyRepo.GetByIdAsync(storyId, cancellationToken)
                     ?? throw new NotFoundException("Story", storyId);
@@ -1252,6 +1286,17 @@ public sealed partial class StoryReviewService : IStoryReviewService
         await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         if (story.OutputMode != StoryOutputMode.Learning)
             throw new ConflictException("LEARNING_ARTIFACT_NOT_ENABLED");
+        if (contentEdit) EnsureContentEditable(story);
+    }
+
+    /// <summary>
+    /// Chỉ sửa nội dung (chữ truyện, học liệu, tương tác lúc nghe) khi truyện đang chờ duyệt nội dung. Truyện đã duyệt
+    /// (đang làm media hoặc bé đã đọc) mà sửa thì bản của bé đổi ngay, không được duyệt lại và lệch ảnh/giọng đọc.
+    /// Truyện của creator còn có CreatorPublicationGuard; điều kiện này áp dụng chung để phụ huynh cũng bị chặn.
+    /// </summary>
+    private static void EnsureContentEditable(Story story)
+    {
+        if (story.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
     }
 
     private async Task<decimal?> EvaluateParentEditSafetyAsync(Story story, UpdateStoryRequestDto input, CancellationToken ct)
@@ -1339,6 +1384,63 @@ public sealed partial class StoryReviewService : IStoryReviewService
         if (await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken)) return;
         if (!await ChildOwnership.IsOwnerAsync(_unitOfWork, story.ChildProfileId, userId, cancellationToken))
             throw new ForbiddenException("Bạn không có quyền duyệt hoặc lưu trữ Story này.");
+    }
+
+    /// <summary>Chép học liệu của bản cũ sang bản mới sau khi sửa chữ; không gọi AI, không tạo lại.</summary>
+    private async Task CarryLearningArtifactsAsync(StoryVersion from, StoryVersion to, CancellationToken cancellationToken)
+    {
+        var shift = new ContentShift(from.Content ?? string.Empty, to.Content ?? string.Empty);
+        foreach (var v in await _vocabRepo.FindAsync(x => x.StoryVersionId == from.Id && x.ParentStoryPackageId == null, cancellationToken: cancellationToken))
+        {
+            var (start, end) = shift.Rebind(v.SourceQuote, v.SourceStart, v.SourceEnd);
+            await _vocabRepo.AddAsync(new StoryVocabulary
+            {
+                StoryVersionId = to.Id, Term = v.Term, Definition = v.Definition, Example = v.Example,
+                SourceQuote = v.SourceQuote, SourceStart = start, SourceEnd = end
+            }, cancellationToken);
+        }
+        foreach (var q in await _quizRepo.FindAsync(x => x.StoryVersionId == from.Id && x.ParentStoryPackageId == null, cancellationToken: cancellationToken))
+        {
+            var (start, end) = shift.Rebind(q.SourceQuote, q.SourceStart, q.SourceEnd);
+            await _quizRepo.AddAsync(new QuizItem
+            {
+                StoryVersionId = to.Id, Type = q.Type, Question = q.Question, CorrectAnswer = q.CorrectAnswer, Choices = q.Choices,
+                LearningGoal = q.LearningGoal, Explanation = q.Explanation, Hint = q.Hint, OptionFeedbackJson = q.OptionFeedbackJson,
+                SourceQuote = q.SourceQuote, SourceStart = start, SourceEnd = end
+            }, cancellationToken);
+        }
+
+        var interactions = _unitOfWork.Repository<ListeningInteraction>();
+        var optionRepo = _unitOfWork.Repository<ListeningInteractionOption>();
+        foreach (var item in (await interactions.FindAsync(x => x.StoryVersionId == from.Id && x.ParentStoryPackageId == null && !x.IsDeleted,
+                     cancellationToken: cancellationToken)).OrderBy(x => x.Id))
+        {
+            var (start, end) = shift.Rebind(item.SourceQuote, item.SourceStart, item.SourceEnd);
+            var copy = new ListeningInteraction
+            {
+                StoryVersionId = to.Id, Type = item.Type, TargetAge = item.TargetAge, BlankIndex = item.BlankIndex,
+                TargetLabel = item.TargetLabel, HotspotJson = item.HotspotJson, AcceptedOrdersJson = item.AcceptedOrdersJson,
+                RelationsJson = item.RelationsJson, LayoutJson = item.LayoutJson, AnchorOffset = shift.MapAnchor(item.AnchorOffset),
+                // Cảnh minh hoạ thuộc bản cũ; bước media gắn lại cho bản mới.
+                StorySceneId = null, Kind = item.Kind, Prompt = item.Prompt, SourceQuote = item.SourceQuote, SourceStart = start, SourceEnd = end,
+                CharacterName = item.CharacterName, HiddenWord = item.HiddenWord, Hint = item.Hint,
+                RevealOffset = item.RevealOffset is { } reveal ? shift.MapAnchor(reveal) : null,
+                Explanation = item.Explanation, MatchFeedback = item.MatchFeedback, NoMatchFeedback = item.NoMatchFeedback, WaitFeedback = item.WaitFeedback
+            };
+            await interactions.AddAsync(copy, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            foreach (var o in await optionRepo.FindAsync(x => x.ListeningInteractionId == item.Id && !x.IsDeleted, cancellationToken: cancellationToken))
+            {
+                var (os, oe) = shift.Rebind(o.SourceQuote, o.SourceStart, o.SourceEnd);
+                await optionRepo.AddAsync(new ListeningInteractionOption
+                {
+                    ListeningInteractionId = copy.Id, SortOrder = o.SortOrder, Role = o.Role, HotspotJson = o.HotspotJson, Text = o.Text,
+                    Feedback = o.Feedback, Counterpoint = o.Counterpoint, IsMatch = o.IsMatch, CorrectOrder = o.CorrectOrder,
+                    SourceQuote = o.SourceQuote, SourceStart = os, SourceEnd = oe, ImageDescription = o.ImageDescription,
+                    Speaker = o.Speaker, Emotion = o.Emotion
+                }, cancellationToken);
+            }
+        }
     }
 
     private static bool IsValidQuizItem(QuizItem item)

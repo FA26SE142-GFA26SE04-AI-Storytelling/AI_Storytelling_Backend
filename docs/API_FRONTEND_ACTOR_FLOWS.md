@@ -201,7 +201,7 @@ Hồ sơ dùng enum Age_6_8/Age_9_10; API sáng tác có chuỗi 6-8/9-10. Khôn
 1. GET /api/v1/ChildRoadmap/{childProfileId}: cần quyền chủ hồ sơ hiện hành; trả openItems (mọi truyện đang mở của chặng hiện tại, rỗng khi không có), currentStage (số chặng đang đọc hoặc null), waiting/history và số lượng (đếm theo truyện). Lộ trình chia theo chặng: item.position là số chặng, các truyện cùng chặng có cùng số. Dùng item.id cho thao tác lộ trình, storyId để nhận diện truyện.
 2. POST /api/v1/ChildRoadmap/stories: storyId, childProfileIds (1–20 trẻ phân biệt), position ("NextUp" = chặng mới ngay sau chặng đang đọc, "End" = chặng mới ở cuối, "Stage" = gộp vào chặng đã chọn), stageNumber (bắt buộc khi position = "Stage": chặng đang đọc hoặc một chặng chờ; Stage chỉ dùng khi thêm cho đúng 1 trẻ), expectedDays (1–90 nếu có), note (tối đa 500 ký tự). position không hợp lệ, Stage cho nhiều trẻ, Stage thiếu stageNumber hoặc chặng đã xong/không tồn tại trả 400. Backend xét quyền chủ hồ sơ và eligibility cho từng trẻ; hiển thị results[].outcome (Added, MovedToNext khi NextUp đưa truyện đang chờ lên chặng kế, Moved khi Stage chuyển truyện đang chờ sang chặng đã chọn, Skipped)/skipCode/message/warnings, không coi 200 là tất cả thành công. Cập nhật 26/10/2026: phụ huynh chủ động chọn giao một truyện khác nhóm tuổi vẫn được thêm; khác tuổi là cảnh báo đọc được trong warnings, không phải wrong_age. Thao tác Thêm vào lộ trình chính là lựa chọn giao của phụ huynh, không cần thêm checkbox hoặc tham số mới. Quyền, chủ đề chặn, trạng thái truyện và giới hạn độ dài vẫn được kiểm tra.
 3. PUT /{childProfileId}/order gửi stages: danh sách chặng, mỗi chặng là danh sách itemId, gộp lại đúng toàn bộ item Waiting, mỗi ID một lần, không có chặng rỗng; không kéo thả Open (chặng thứ i nhận position = chặng hiện tại + i). DELETE /items/{itemId} chỉ Open/Waiting; gỡ Open có thể tiến sang bước tiếp theo. DELETE /items gỡ Open/Waiting, giữ lịch sử.
-4. GET /api/v1/RoadmapLibrary theo ageBand/readingLevel/contentCategoryId và phân trang → GET /{roadmapId} xem bộ cùng isAvailable.
+4. GET /api/v1/RoadmapLibrary theo ageBand/readingLevel/contentCategoryId và phân trang → GET /{roadmapId} xem bộ cùng isAvailable. `isAvailable = false` khi bé không nhận được truyện ngay lúc này (dùng cùng điều kiện với bước thêm truyện cho bé), gồm cả truyện bị gỡ tạm thời chờ Creator sửa hoặc đang xử lý media. `needsUpdate` chỉ bật khi có truyện mất hẳn: đã xóa, bị từ chối, đã lưu trữ, hoặc bị gỡ và khóa.
 5. POST /{roadmapId}/preview với childProfileIds/position (chỉ "NextUp" hoặc "End"; "Stage" trả 400)/daysPerStory → hiển thị children[].steps[].action và cảnh báo → POST /copy cùng hình dạng request. Preview không giữ chỗ; copy kiểm lại quyền, tuổi, policy và khả dụng. Không dùng API template của Moderator để giao trực tiếp cho trẻ.
 
 Nguồn: [ChildRoadmapService](../src/Core/StoryPlatform.Application/Features/ChildRoadmaps/Services/ChildRoadmapService.cs), [thao tác lộ trình](../src/Core/StoryPlatform.Application/Features/ChildRoadmaps/Services/ChildRoadmapService.Manage.cs), [RoadmapLibraryService](../src/Core/StoryPlatform.Application/Features/ChildRoadmaps/Services/RoadmapLibraryService.Copy.cs).
@@ -2994,7 +2994,7 @@ Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLoca
 <a id="controller-story"></a>
 ### Story — 9 route
 
-GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`.
+GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`. `GET /Story/community/showcase` (trang giới thiệu, không cần đăng nhập) được cache 60 giây trong RAM của server khi gọi không kèm token, nên kết quả có thể chậm tối đa 60 giây (từ 2026-12-18).
 
 | Method + route | Mapping |
 |---|---|
@@ -3012,7 +3012,7 @@ GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PU
 #### GET /api/v1/Story
 
 - Action/chức năng: **GetStories** — Lấy danh sách câu chuyện có hỗ trợ bộ lọc và phân trang. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs#L25).
-- Quyền: AllowAnonymous
+- Quyền: (User) `Parent.StoryAuthor`; chỉ truyện của chính người gọi, truyện người khác trả 404; danh sách không trả `Content`.
 - Request: **query** filter: [StoryFilterRequestDto](#dto-storyfilterrequestdto).
 - Response: ApiResponse.data: [PagedResult&lt;StoryDto&gt;](#dto-pagedresult). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStories](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L15); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx#L58); [readingService.ts](../../AI_Storytelling_Frontend/src/app/services/readingService.ts#L68)
@@ -3050,7 +3050,7 @@ GET list/detail AllowAnonymous; không bảo đảm policy child manual. POST/PU
 #### GET /api/v1/Story/{id}
 
 - Action/chức năng: **GetStoryById** — Lấy chi tiết câu chuyện theo ID. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs#L38).
-- Quyền: AllowAnonymous
+- Quyền: (User) `Parent.StoryAuthor`; chỉ truyện của chính người gọi, truyện người khác trả 404.
 - Request: **path** id: `int`; bắt buộc.
 - Response: ApiResponse.data: [StoryDto](#dto-storydto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStoryById](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L24); nơi dùng: [LibraryWorkspace.tsx](../../AI_Storytelling_Frontend/src/app/features/library/LibraryWorkspace.tsx#L44); [ModerationDialogs.tsx](../../AI_Storytelling_Frontend/src/app/features/library/ModerationDialogs.tsx#L76)

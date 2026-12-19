@@ -380,10 +380,11 @@ public sealed class CreatorMediaUploadTests
             foreach(var segment in scene.Audio) await f.Media.SelectCreatorMediaAsync(1,1,segment.SegmentId,false,f.Command("quota-audio-"+segment.SegmentId),null,null);
         }
         f.Providers.FailAudioOnce=true;
+        var before=DateTime.UtcNow; // mốc trước khi xử lý: không phụ thuộc máy chạy test nhanh hay chậm
         var failed=await f.Media.ProcessBranchNextAsync(MediaType.TtsAudio);
         Assert.False(failed.Success); Assert.Equal("GEMINI_TTS_HTTP_429",failed.ErrorCode);
         var task=f.Store.Items<MediaAssetGenerationTask>().Single(x=>x.Kind==MediaTaskKind.GenerateChosenAudio);
-        Assert.Equal(GenerationJobStatus.Pending,task.Status); Assert.True(task.NextAttemptAt>DateTime.UtcNow.AddSeconds(119));
+        Assert.Equal(GenerationJobStatus.Pending,task.Status); Assert.True(task.NextAttemptAt>=before.AddSeconds(119)); // 120s của nhà cung cấp, chừa phần làm tròn khi lưu
         var progress=await f.Media.GetProgressAsync(1,1); Assert.Equal("GEMINI_TTS_HTTP_429",progress.Audio.ErrorCode); Assert.NotNull(progress.Audio.NextRetryAt);
         task.NextAttemptAt=DateTime.UtcNow.AddMinutes(-1);
         Assert.True((await f.Media.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
@@ -539,11 +540,12 @@ public sealed class CreatorMediaUploadTests
         await f.Media.SelectCreatorMediaAsync(1,1,f.Package.Scenes[0].Illustrations[0].BeatId,true,f.Command("cooldown"),null,null);
         for(var i=0;i<4;i++)
         {
+            var before=DateTime.UtcNow; // mốc trước khi xử lý: không phụ thuộc máy chạy test nhanh hay chậm
             Assert.False((await f.Media.ProcessBranchNextAsync(MediaType.Illustration)).Success);
             var task=Assert.Single(f.Store.Items<MediaAssetGenerationTask>());
             Assert.Equal(GenerationJobStatus.Pending,task.Status); Assert.Equal(0,task.AttemptNo);
             Assert.Equal(0,f.Store.Items<MediaAsset>().Single(x=>x.Id==task.MediaAssetId).AttemptCount);
-            Assert.True(task.NextAttemptAt>DateTime.UtcNow.AddSeconds(119));
+            Assert.True(task.NextAttemptAt>=before.AddSeconds(119)); // 120s của nhà cung cấp, chừa phần làm tròn khi lưu
             task.NextAttemptAt=DateTime.UtcNow.AddMinutes(-1);
         }
         Assert.True((await f.Media.ProcessBranchNextAsync(MediaType.Illustration)).Success);

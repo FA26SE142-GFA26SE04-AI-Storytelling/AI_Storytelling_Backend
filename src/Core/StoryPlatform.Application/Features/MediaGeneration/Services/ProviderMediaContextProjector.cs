@@ -142,7 +142,10 @@ public sealed class ProviderMediaContextProjector : IProviderMediaContextProject
         var characters = ReadOptionalString(visualElement, "characters");
         if (string.IsNullOrWhiteSpace(characters)) characters = null;
 
-        return new ProviderVisualDesign(style, continuityRule, prohibitedChanges, characters);
+        var setting = ReadOptionalString(visualElement, "setting");
+        if (string.IsNullOrWhiteSpace(setting)) setting = null;
+
+        return new ProviderVisualDesign(style, continuityRule, prohibitedChanges, characters, setting);
     }
 
     private static string ReadRequiredString(

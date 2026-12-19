@@ -59,8 +59,118 @@ public sealed class StoryContentGenerationHandlerTests
         foreach (var prompt in new[] { first, llm.LastPrompt })
         {
             Assert.Contains("direct dialogue inside double quotation marks", prompt);
-            Assert.Contains("never turn them into reported speech", prompt);
+            Assert.Contains("Never turn speech into reported speech", prompt);
+            // Lời thoại do AI viết từ ô Nhân vật, không chép lời thoại trong ô Ý tưởng.
+            Assert.DoesNotContain("keep those lines verbatim", prompt);
+            // Từ bước nội dung, sự kiện lấy từ dàn ý đã duyệt; ô Ý tưởng không còn gửi sang AI.
+            Assert.Contains("the events come only from the approved outline", prompt);
         }
+        // Refine không có ô nhập kèm: giữ nguyên nhân vật cũ, không tự nghĩ nhân vật mới.
+        Assert.Contains("keep the existing story's named characters", llm.LastPrompt);
+        Assert.DoesNotContain("Invent original characters", llm.LastPrompt);
+    }
+
+    [Fact]
+    public async Task Refine_prompt_keeps_listed_character_names_without_forcing_every_character_into_the_text()
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        var handler = new RefineStoryContentHandler(executor, new StubPromptProvider());
+        var story = new StoryContentDto { Title = "A toy", Lesson = "Be kind", StorySections = [new(1, "", "Na repaired a toy.")] };
+
+        await handler.HandleAsync(new() { RequestId = "r1", Story = story, AgeBand = "6-8", Language = "vi", Reasons = ["Ngắn hơn"],
+            StoryParameters = new StoryParametersDto { Topic = "Sửa đồ chơi", Lesson = "Tốt bụng", CharacterMode = "specified",
+                Characters = ["Mít – cậu bé tò mò", "Na – cô bé chăm chỉ"], Setting = "Sân trường" } });
+        var listed = llm.LastPrompt;
+        await handler.HandleAsync(new() { RequestId = "r2", Story = story, AgeBand = "6-8", Language = "vi", Reasons = ["Ngắn hơn"],
+            StoryParameters = new StoryParametersDto { Topic = "Sửa đồ chơi", Lesson = "Tốt bụng" } });
+        var unlisted = llm.LastPrompt;
+
+        Assert.Contains("named characters are only these: Mít – cậu bé tò mò; Na – cô bé chăm chỉ", listed);
+        Assert.DoesNotContain("Use exactly these", listed);
+        Assert.Contains("Keep the story in this setting", listed);
+        Assert.Contains("keep the existing story's named characters", unlisted);
+        Assert.Contains("keep the existing story's setting", unlisted);
+        Assert.DoesNotContain("Invent original characters", unlisted);
+    }
+
+    [Fact]
+    public async Task Character_dropped_from_the_form_never_reaches_the_content_or_refine_prompt()
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        // Ô Ý tưởng vẫn nhắc "Hươu Sao Nhỏ" nhưng người dùng đã bỏ khỏi ô Nhân vật.
+        var parameters = ValidRequest().StoryParameters with
+        {
+            Topic = "Chú Hươu Sao Nhỏ cùng bác Ong Vàng và Giun Đất Đỏ chăm hạt mầm", CharacterMode = "specified",
+            Characters = ["Bác Ong Vàng", "Giun Đất Đỏ"]
+        };
+
+        var generated = await new GenerateStoryContentHandler(executor, new StoryPlatform.AI.Infrastructure.PromptCatalog.PromptTemplateProvider())
+            .HandleAsync(ValidRequest() with { StoryParameters = parameters });
+        var content = llm.LastPrompt;
+        await new RefineStoryContentHandler(executor, new StoryPlatform.AI.Infrastructure.PromptCatalog.PromptTemplateProvider()).HandleAsync(new()
+        {
+            RequestId = "r1", Story = generated.Story, AgeBand = "6-8", Language = "vi", Reasons = ["Ngắn hơn"], StoryParameters = parameters
+        });
+
+        foreach (var prompt in new[] { content, llm.LastPrompt })
+        {
+            Assert.DoesNotContain("Hươu Sao", System.Text.RegularExpressions.Regex.Unescape(prompt));
+            Assert.Contains("Giun Đất Đỏ", prompt);
+        }
+        Assert.Contains("give that part to a listed character or leave it out", content);
+    }
+
+    [Fact]
+    public async Task Excluded_characters_are_named_as_forbidden_for_content_and_refinement()
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        var parameters = ValidRequest().StoryParameters with { Characters = ["Mít", "Na"], ExcludedCharacters = ["Cáo Nhỏ"] };
+
+        var generated = await new GenerateStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(ValidRequest() with { StoryParameters = parameters });
+        var content = llm.LastPrompt;
+        await new RefineStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(new()
+        {
+            RequestId = "r1", Story = generated.Story, AgeBand = "6-8", Language = "vi", Reasons = ["Ngắn hơn"], StoryParameters = parameters
+        });
+
+        Assert.Contains("removed by the author: Cáo Nhỏ.", content);
+        Assert.Contains("removed by the author: Cáo Nhỏ.", llm.LastPrompt);
+    }
+
+    [Fact]
+    public async Task Content_prompt_uses_only_listed_characters_and_requires_dialogue_only_for_learning()
+    {
+        const string payload = """{"title":"A toy","storySections":[{"order":1,"heading":"","content":"Na repaired a toy."}],"lesson":"Be kind"}""";
+        var llm = new StubLlmClient(payload, payload);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions()));
+        var handler = new GenerateStoryContentHandler(executor, new StubPromptProvider());
+        var learning = ValidRequest() with
+        {
+            StoryParameters = ValidRequest().StoryParameters with { Characters = ["Mít – cậu bé tò mò", "Na – cô bé chăm chỉ"], Setting = "Sân trường" },
+            Constraints = ValidRequest().Constraints with { RequiresDialogue = true }
+        };
+
+        await handler.HandleAsync(learning);
+        var learningPrompt = llm.LastPrompt;
+        await handler.HandleAsync(ValidRequest());
+        var readingPrompt = llm.LastPrompt;
+
+        Assert.Contains("Use exactly these 2 names as written", learningPrompt);
+        Assert.Contains("dialogue: REQUIRED", learningPrompt);
+        Assert.Contains("at least two different listed characters must speak", learningPrompt);
+        Assert.Contains("Include at least four spoken lines", learningPrompt);
+        Assert.Contains("Keep the story in this setting", learningPrompt);
+        Assert.Contains("dialogue: optional", readingPrompt);
+        Assert.DoesNotContain("Include at least four spoken lines", readingPrompt);
+        Assert.Contains("use only the characters of the approved outline", readingPrompt);
+        Assert.DoesNotContain("Invent original characters", readingPrompt);
+        Assert.Contains("Choose one simple, familiar place", readingPrompt);
     }
 
     [Theory]
@@ -80,6 +190,66 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Contains("highest observed risk", llm.LastPrompt);
         Assert.Contains("safetyScore", llm.LastSchema.GetProperty("required").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(1, llm.CallCount);
+    }
+
+    [Theory]
+    [InlineData(2, 2, new[] { "Gấu Trúc Nhỏ" })]
+    [InlineData(2, 4, new[] { "Gấu Trúc Nhỏ", "Bác Gấu Vườn" })]
+    [InlineData(4, 4, new[] { "Gấu Trúc Nhỏ", "Bác Gấu Vườn", "Thỏ Bông" })]
+    public async Task Suggest_elements_prioritizes_topic_characters_and_only_adds_new_ones_when_needed(
+        int minimum, int maximum, string[] expected)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            characters = new[]
+            {
+                new { name = "Thỏ Bông", description = "chú thỏ thích trồng hoa" },
+                new { name = "Gấu Trúc Mẹ", description = "đã có" },
+                new { name = "Gấu Trúc Nhỏ", description = "chú gấu trúc nhút nhát" },
+                new { name = "Bác Gấu Vườn", description = "bác gấu hay tặng hoa" },
+                new { name = "Bác Gấu Vườn", description = "tên trùng" },
+                new { name = "Bác Hươu", description = "chỉ có trong bài học" }
+            },
+            setting = "Khu vườn sau nhà, buổi chiều"
+        });
+        var llm = new StubLlmClient(payload);
+        var handler = new SuggestStoryElementsHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions())),
+            new StoryPlatform.AI.Infrastructure.PromptCatalog.PromptTemplateProvider());
+        var result = await handler.HandleAsync(new()
+        {
+            RequestId = "suggest-1", AgeBand = "6-8", Language = "vi",
+            Topic = "Gấu Trúc Nhỏ nép sau Gấu Trúc Mẹ. Bác Gấu Vườn tặng chú một bông hoa.",
+            Lesson = "Chào hỏi lễ phép như Bác Hươu.",
+            Fields = ["characters"], ExistingCharacters = ["Gấu Trúc Mẹ – mẹ dịu dàng"],
+            MinimumCharacters = minimum, MaximumCharacters = maximum
+        });
+        Assert.Equal(expected, result.Characters.Select(x => x.Name));
+        Assert.Contains("first identify the characters explicitly mentioned in topic", llm.LastPrompt);
+        Assert.Null(result.Setting);
+        Assert.Equal(1, llm.CallCount);
+    }
+
+    [Fact]
+    public async Task Suggest_elements_keeps_a_character_only_mentioned_in_another_characters_description()
+    {
+        var llm = new StubLlmClient(JsonSerializer.Serialize(new { characters = new[] { new { name = "Tin", description = "anh trai vui tính" } } }));
+        var handler = new SuggestStoryElementsHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions())),
+            new StoryPlatform.AI.Infrastructure.PromptCatalog.PromptTemplateProvider());
+        var result = await handler.HandleAsync(new()
+        {
+            RequestId = "suggest-2", AgeBand = "6-8", Language = "vi", Topic = "Mít và Tin chia bánh.", Lesson = "Biết chia sẻ.",
+            Fields = ["characters"], ExistingCharacters = ["Mít – em gái của Tin"], MinimumCharacters = 2, MaximumCharacters = 4
+        });
+        Assert.Equal(["Tin"], result.Characters.Select(x => x.Name));
+    }
+
+    [Theory]
+    [InlineData("", "Dám nhận lỗi", "characters")]
+    [InlineData("Làm vỡ bình", "Dám nhận lỗi", "plot")]
+    public async Task Suggest_elements_rejects_invalid_requests(string topic, string lesson, string field)
+    {
+        var handler = new SuggestStoryElementsHandler(new StoryContentGenerationExecutor(new StubLlmClient("{}"), Options.Create(new StoryContentGenerationOptions())), new StubPromptProvider());
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(new() { RequestId = "bad", AgeBand = "6-8", Topic = topic, Lesson = lesson, Fields = [field] }));
     }
 
     [Theory]

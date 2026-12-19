@@ -400,6 +400,7 @@ Enum NotificationType {
   PublicStoryReviewRequested
   CreatorPeriodEarningCredited
   CreatorEarningPeriodClosed
+  CreatorPayoutAccountRequired
 }
 
 Enum PaymentStatus {

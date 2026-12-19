@@ -23,9 +23,10 @@ public sealed class AIExceptionHandlingMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
+        StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsageCounter? usage = null;
         if (context.Request.Path.StartsWithSegments("/api/ai", StringComparison.OrdinalIgnoreCase))
         {
-            var usage = StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.BeginRequest();
+            usage = StoryPlatform.AI.Application.Abstractions.LLM.LlmTokenUsage.BeginRequest();
             // Registered before the pipeline runs so both success and error responses carry the totals,
             // including tokens from attempts that were later rejected.
             context.Response.OnStarting(() =>
@@ -112,6 +113,15 @@ public sealed class AIExceptionHandlingMiddleware
         {
             _logger.LogError(exception, "Unhandled AI service error.");
             await WriteErrorAsync(context, HttpStatusCode.InternalServerError, "An internal AI service error occurred.");
+        }
+        finally
+        {
+            // Core đã thôi chờ nên không nhận được header token: ghi lại tổng để đối soát với hoá đơn.
+            // Chỉ ghi path, số token và trace id; không ghi body hay query string.
+            if (context.RequestAborted.IsCancellationRequested && usage is { } spent && spent.InputTokens + spent.OutputTokens > 0)
+                _logger.LogWarning("AI_TOKENS_UNDELIVERED Path={Path} InputTokens={InputTokens} OutputTokens={OutputTokens} TraceId={TraceId}",
+                    context.Request.Path.Value, spent.InputTokens, spent.OutputTokens,
+                    System.Diagnostics.Activity.Current?.TraceId.ToString() ?? context.TraceIdentifier);
         }
     }
 

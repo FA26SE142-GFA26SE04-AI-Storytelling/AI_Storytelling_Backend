@@ -116,3 +116,13 @@ public sealed record EvaluateContentSafetyResponse
     public double? SafetyScore { get; init; }
     public GenerationMetadataDto Metadata { get; init; } = new();
 }
+
+public sealed record SuggestedCharacterDto(string Name, string Description);
+
+public sealed record SuggestStoryElementsResponse
+{
+    public string RequestId { get; init; } = string.Empty;
+    public IReadOnlyList<SuggestedCharacterDto> Characters { get; init; } = [];
+    public string? Setting { get; init; }
+    public GenerationMetadataDto Metadata { get; init; } = new();
+}

@@ -14,6 +14,9 @@
   "AIStoryInputController.Submit#POST requests": [
     "User"
   ],
+  "AIStoryInputController.SuggestElements#POST suggest-elements": [
+    "User"
+  ],
   "AdminAuditLogController.Get#GET {auditLogId:int}": [
     "Administrator"
   ],
@@ -602,6 +605,9 @@
     "ContentCreator"
   ],
   "CreatorAIStoryInputController.Submit#POST requests": [
+    "ContentCreator"
+  ],
+  "CreatorAIStoryInputController.SuggestElements#POST suggest-elements": [
     "ContentCreator"
   ],
   "CreatorAccountController.Deactivate#POST {creatorUserId:int}/deactivate": [
@@ -1423,6 +1429,13 @@
     "Moderator",
     "User"
   ],
+  "OutlineController.UpdateStoryElements#PUT story-elements": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
   "ParentAccountController.Get#GET {parentUserId:int}": [
     "Administrator"
   ],
@@ -2097,21 +2110,9 @@
     "User"
   ],
   "StoryController.GetStories#GET ": [
-    "anonymous",
-    "child",
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "StoryController.GetStoryById#GET {id:int}": [
-    "anonymous",
-    "child",
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "StoryController.PublishStory#PATCH {id:int}/publish": [

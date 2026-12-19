@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using StoryPlatform.Application.Features.StoryReview.Services;
+using StoryPlatform.Application.Features.Moderation.DTOs;
+using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.ParentAuthoring;
@@ -12,6 +15,18 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/parent/stories")]
 public sealed class ParentAuthoringController(ParentAuthoringService service) : BaseApiController
 {
+    [HttpGet("{storyId:int}/history")]
+    public async Task<ActionResult<ApiResponse<List<SavedStoryVersion>>>> History(
+        int storyId, [FromServices] StoryHistoryService history, CancellationToken ct) =>
+        Ok(ApiResponse<List<SavedStoryVersion>>.Ok(
+            await history.ListAsync(GetCurrentUserId(), storyId, StoryScope.Parent, ct)));
+
+    [HttpGet("{storyId:int}/history/compare")]
+    public async Task<ActionResult<ApiResponse<PublicVersionComparisonDto>>> CompareSaved(
+        int storyId, [FromQuery] int from, [FromQuery] int to, [FromServices] StoryHistoryService history, CancellationToken ct) =>
+        Ok(ApiResponse<PublicVersionComparisonDto>.Ok(
+            await history.CompareAsync(GetCurrentUserId(), storyId, StoryScope.Parent, from, to, ct)));
+
     [HttpPost("manual")]
     public async Task<ActionResult<ApiResponse<ParentDraftDto>>> Create(CreateParentDraftRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<ParentDraftDto>.Ok(await service.CreateParentDraftAsync(GetCurrentUserId(), request, ct)));

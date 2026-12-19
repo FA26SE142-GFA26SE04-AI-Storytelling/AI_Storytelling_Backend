@@ -219,13 +219,13 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
             if (!string.IsNullOrWhiteSpace(spec.BeatText))
             {
                 sb.AppendLine("Illustrate ONLY this visual beat, while preserving the scene's continuity:");
-                sb.AppendLine(spec.BeatText);
+                sb.AppendLine(IllustrationTextPolicy.WithoutQuotedWords(spec.BeatText));
                 sb.AppendLine("Specific visual focus:");
                 sb.AppendLine(spec.BeatVisualFocus);
                 sb.AppendLine(BeatSceneContextLabel);
-                sb.AppendLine(spec.SceneText);
+                sb.AppendLine(IllustrationTextPolicy.WithoutQuotedWords(spec.SceneText));
             }
-            else sb.AppendLine(spec.VisualDescription ?? spec.SceneText);
+            else sb.AppendLine(IllustrationTextPolicy.WithoutQuotedWords(spec.VisualDescription ?? spec.SceneText));
         }
         sb.AppendLine("--- Must show ---");
         foreach (var must in spec.MustShow) sb.AppendLine($"- {must}");

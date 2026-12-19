@@ -1318,6 +1318,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         foreach (var (code, reason) in failureHistory)
         {
             sb.AppendLine($"- [{code}] {reason}");
+            if (reason == "ILLUSTRATION_CONTAINS_TEXT")
+                sb.AppendLine("  The previous picture had writing in it. Leave out every book page, sign, poster, label, banner, screen and speech bubble, " +
+                    "or turn it so that its surface is not visible, and show the moment only through faces, poses and scenery.");
         }
         sb.AppendLine();
         sb.AppendLine("STRICT requirements: Apply the corrections above and do not repeat the same mistakes.");

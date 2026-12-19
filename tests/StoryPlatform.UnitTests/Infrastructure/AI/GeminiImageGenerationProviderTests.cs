@@ -191,6 +191,35 @@ public sealed class GeminiImageGenerationProviderTests
         Assert.True(prompt.IndexOf(GeminiImageGenerationProvider.BeatSceneContextLabel) < prompt.IndexOf("Later the fox hugs the closed umbrella."));
     }
 
+    [Theory]
+    [InlineData("Minh reo lên: “Đi thôi!” rồi chạy ra sân.", "Minh reo lên:  rồi chạy ra sân.")]
+    [InlineData("Lan nói \"Chào bạn\" với chú mèo.", "Lan nói  với chú mèo.")]
+    [InlineData("“Chào bạn!”", "“Chào bạn!”")]
+    [InlineData("Mưa rơi trên mái nhà.", "Mưa rơi trên mái nhà.")]
+    public void WithoutQuotedWords_RemovesDialogueButNeverLeavesAnEmptyScene(string text, string expected) =>
+        Assert.Equal(expected, IllustrationTextPolicy.WithoutQuotedWords(text));
+
+    [Fact]
+    public async Task GenerateAsync_DoesNotSendQuotedDialogueToTheImageModel()
+    {
+        string? capturedBody = null;
+        var json = CreateGeminiImageResponseJson(ValidPngBytes);
+        var handler = new MockHttpMessageHandler(async (req, ct) =>
+        {
+            capturedBody = await req.Content!.ReadAsStringAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        });
+        var spec = new SceneSpecification(1, 2, 0, "The fox runs. “SCENE_QUOTE” The rain stops.", null, CreateTestSpec().MediaContext, [], [])
+            .ForBeat("The fox runs. “BEAT_QUOTE”", "a running fox");
+
+        await CreateProvider(handler, new ImageGenerationOptions()).GenerateAsync(spec);
+
+        Assert.DoesNotContain("SCENE_QUOTE", capturedBody);
+        Assert.DoesNotContain("BEAT_QUOTE", capturedBody);
+        Assert.Contains("The rain stops.", capturedBody);
+        Assert.Contains("a running fox", capturedBody);
+    }
+
     [Fact]
     public async Task GenerateAsync_CharacterPortrait_DrawsOnlyThatCharacterAndLeavesOutTheSceneText()
     {

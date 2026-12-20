@@ -35,6 +35,18 @@ public sealed class ListeningHttpContractTests
     }
 
     [Fact]
+    public void CauseEffect_prompt_states_core_limits_and_quote_rules()
+    {
+        var template = ListeningGenerationContract.Template("CauseEffect").Template;
+        Assert.Contains("each Vietnamese syllable is one unit", template);
+        Assert.Contains("hard limit 10", template);
+        Assert.Contains("up to and including afterBlockId", template);
+        Assert.Contains("LENGTH_LIMIT", template);
+        Assert.Contains("QUOTE_NOT_FOUND", template);
+        Assert.Contains("PAIR_INVALID", template);
+    }
+
+    [Fact]
     public void Age9_band_has_a_separate_type_catalog()
     {
         Assert.Equal(["CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf"],

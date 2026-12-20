@@ -1431,6 +1431,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc<br>**body** input: [GenerateArtifactsRequestDto?](#dto-generateartifactsrequestdto); nullable; field/validation/ví dụ tại schema.
 - Response: ApiResponse.data: [ArtifactGenerationResultDto](#dto-artifactgenerationresultdto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
+- Lỗi 409 khi AI không tạo được một loại tương tác khi nghe (`<LOẠI>_VALIDATION_FAILED`): message nêu tên loại và việc nên làm, ví dụ "AI chưa tạo được tương tác “Nối nguyên nhân và kết quả” đạt yêu cầu. …". Lý do chi tiết nằm ở log `Listening output rejected`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.generateArtifacts](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L110); nơi dùng: [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L131)
 
 <a id="ep-review-generateartifacts-post-alias"></a>

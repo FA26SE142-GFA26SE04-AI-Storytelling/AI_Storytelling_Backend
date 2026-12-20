@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common;
@@ -29,14 +30,16 @@ public sealed class ListeningInteractionGenerator
     private readonly int _maxAttempts;
     private readonly IReadOnlyCollection<string> _gradingWords;
     private readonly ILearningRequestGate? _gate;
+    private readonly ILogger<ListeningInteractionGenerator>? _logger;
 
     public ListeningInteractionGenerator(IUnitOfWork unitOfWork, IAIStoryGenerationClient aiClient, ContentGenerationOptions? options = null,
-        ILearningRequestGate? gate = null)
+        ILearningRequestGate? gate = null, ILogger<ListeningInteractionGenerator>? logger = null)
     {
         options ??= new ContentGenerationOptions();
         _unitOfWork = unitOfWork;
         _aiClient = aiClient;
         _gate = gate;
+        _logger = logger;
         _maxAttempts = Math.Clamp(options.ArtifactMaxAttempts, 1, 3);
         _gradingWords = options.ListeningGradingWords is { Length: > 0 } words ? words : ListeningInteractionRules.DefaultGradingWords;
     }
@@ -134,6 +137,7 @@ public sealed class ListeningInteractionGenerator
             {
                 state.ValidationFailures++;
                 state.PreviousErrors = [new("SCHEMA_INVALID", null, null)];
+                LogRejected(scope, type, state);
                 if (checkpoint is not null) await checkpoint(state, ct);
                 if (state.ValidationFailures >= state.MaximumValidationAttempts) throw Failure(type, new("SCHEMA_INVALID"));
                 continue;
@@ -150,10 +154,19 @@ public sealed class ListeningInteractionGenerator
             if (errors.Length == 0) return new(mapped.Items.Select(d => d with { TargetAge = scope.TargetAge }).ToArray(), response.Metadata);
             state.ValidationFailures++;
             state.PreviousErrors = errors.Select(e => new ListeningPreviousErrorDto(e.Code, e.ItemIndex, e.Field)).ToArray();
+            LogRejected(scope, type, state);
             if (checkpoint is not null) await checkpoint(state, ct);
             if (state.ValidationFailures >= state.MaximumValidationAttempts) throw Failure(type, errors[0]);
         }
     }
+
+    // Chỉ ghi mã luật và tên trường, không ghi nội dung truyện hay văn bản AI sinh ra.
+    private void LogRejected(ListeningScope scope, ListeningInteractionType type, ListeningJobState state) =>
+        _logger?.LogWarning(
+            "Listening output rejected StoryId={StoryId} VersionId={VersionId} Type={Type} TargetAge={TargetAge} Attempt={Attempt} Errors={Errors}",
+            scope.Version.StoryId, scope.Version.Id, type, scope.TargetAge, state.ProviderCalls,
+            string.Join(", ", state.PreviousErrors.Select(e =>
+                $"{e.Code}{(e.ItemIndex is { } index ? $"@{index}" : "")}{(e.Field is { } field ? $":{field}" : "")}")));
 
     public ListeningRuleContext RuleContext(ListeningScope scope, ListeningPlanItem item, IReadOnlyCollection<int> occupiedAnchorOffsets) => new()
     {

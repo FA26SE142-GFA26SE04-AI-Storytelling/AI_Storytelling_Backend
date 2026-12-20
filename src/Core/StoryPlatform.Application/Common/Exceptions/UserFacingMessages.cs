@@ -329,6 +329,50 @@ public static partial class UserFacingMessages
         ["AI_STORY_CONCURRENCY_LIMIT"] = "Bạn đang tạo 2 truyện. Hãy hoàn tất một truyện trước khi bắt đầu truyện khác.",
     };
 
+    private const string ValidationFailedSuffix = "_VALIDATION_FAILED";
+
+    /// <summary>Tên các loại tương tác khi nghe, khớp LISTENING_TYPE_LABELS của Frontend; khóa là phần đầu của mã &lt;LOẠI&gt;_VALIDATION_FAILED.</summary>
+    private static readonly Dictionary<string, string> ListeningTypeNames = new(StringComparer.Ordinal)
+    {
+        ["CHECKPOINT"] = "Điểm dừng hỏi bé",
+        ["ROLE_PLAY"] = "Nhập vai",
+        ["FILL_BLANK"] = "Điền từ còn thiếu",
+        ["EVENT_ORDERING"] = "Sắp xếp thẻ tranh",
+        ["PICTURE_PREDICTION"] = "Đoán tiếp bằng tranh",
+        ["READ_ALOUD"] = "Đọc to",
+        ["CHARACTER_LETTER"] = "Chữ cái trong tên nhân vật",
+        ["WHO_SAID_IT"] = "Ai đã nói câu này",
+        ["PICTURE_SEARCH"] = "Tìm chi tiết trong tranh",
+        ["TRUE_FALSE"] = "Phân biệt đúng sai",
+        ["FOLLOW_ACTION"] = "Làm theo lời kể",
+        ["SENTENCE_BUILDER"] = "Ghép từ thành câu",
+        ["ALTERNATE_READING"] = "Đọc luân phiên",
+        ["INFERENCE_QUESTION"] = "Suy luận từ chi tiết",
+        ["CAUSE_EFFECT"] = "Nối nguyên nhân và kết quả",
+        ["SCENE_TITLE"] = "Đặt tên cho cảnh",
+        ["THOUGHT_BUBBLE"] = "Bong bóng suy nghĩ",
+        ["CHARACTER_TRIAL"] = "Phiên tòa nhân vật",
+        ["FIND_WRONG_DETAIL"] = "Tìm chi tiết vô lý",
+        ["RELATIONSHIP_MAP"] = "Sơ đồ quan hệ nhân vật",
+        ["STORY_EDITOR"] = "Biên tập viên nhí",
+        ["WHAT_IF"] = "Nếu… thì…",
+        ["LOGIC_PUZZLE"] = "Câu đố logic",
+        ["COMPARE_TABLE"] = "Bảng so sánh giống và khác",
+        ["PROBLEM_PLAN"] = "Lập kế hoạch giải quyết vấn đề",
+        ["CONSEQUENCE_CHAIN"] = "Khám phá chuỗi hệ quả",
+        ["PARALLEL_TRACKS"] = "Ghép các tuyến truyện",
+    };
+
+    private static string? ListeningFailure(string code)
+    {
+        if (!code.EndsWith(ValidationFailedSuffix, StringComparison.Ordinal) ||
+            !ListeningTypeNames.TryGetValue(code[..^ValidationFailedSuffix.Length], out var name)) return null;
+        var next = code == "CAUSE_EFFECT_VALIDATION_FAILED"
+            ? "sửa truyện để có vài câu nêu rõ nguyên nhân, ví dụ “Vì hơi nhút nhát, Thỏ đi phía sau.”"
+            : "liên hệ quản trị viên.";
+        return $"AI chưa tạo được tương tác “{name}” đạt yêu cầu. Bạn hãy thử tạo lại; nếu vẫn lỗi, hãy {next}";
+    }
+
     /// <summary>Message đã thân thiện (có tiếng Việt) thì giữ nguyên; mã lỗi / câu tiếng Anh được dịch.</summary>
     public static string Translate(string? message)
     {
@@ -343,7 +387,7 @@ public static partial class UserFacingMessages
             var detail = match.Groups["detail"].Value.Trim();
             if (detail.Length > 0 && VietnamesePattern().IsMatch(detail)) return detail;
             if (Codes.TryGetValue(code, out var known)) return known;
-            return ByShape(code);
+            return ListeningFailure(code) ?? ByShape(code);
         }
         return Generic;
     }

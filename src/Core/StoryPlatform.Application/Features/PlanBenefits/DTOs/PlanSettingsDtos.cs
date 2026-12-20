@@ -46,6 +46,8 @@ public class PlanSettingsDto
     public int ImageRegenerationLimit { get; set; }
     /// <summary>Số lần sinh lại audio trong một truyện, mặc định 2.</summary>
     public int AudioRegenerationLimit { get; set; }
+    /// <summary>Số lần sinh lại mỗi phần học liệu trong một truyện, mặc định 3.</summary>
+    public int LearningRegenerationLimit { get; set; }
     /// <summary>Ngân sách token cho mỗi lượt tạo truyện AI, mặc định 250000.</summary>
     public int AiTokenBudgetPerCredit { get; set; }
     /// <summary>Đơn giá (VND) cho 1 triệu token vào; 0 là chưa nhập giá.</summary>
@@ -91,6 +93,8 @@ public class UpdatePlanSettingsRequestDto
     public int ContentRegenerationLimit { get; set; } = 2;
     public int ImageRegenerationLimit { get; set; } = 3;
     public int AudioRegenerationLimit { get; set; } = 2;
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public int? LearningRegenerationLimit { get; set; }
     /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
     public int? AiTokenBudgetPerCredit { get; set; }
     /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>

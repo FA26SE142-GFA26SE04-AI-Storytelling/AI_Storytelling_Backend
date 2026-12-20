@@ -64,6 +64,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.ContentRegenerationLimit = request.ContentRegenerationLimit;
         settings.ImageRegenerationLimit = request.ImageRegenerationLimit;
         settings.AudioRegenerationLimit = request.AudioRegenerationLimit;
+        settings.LearningRegenerationLimit = request.LearningRegenerationLimit ?? settings.LearningRegenerationLimit;
         settings.AiTokenBudgetPerCredit = request.AiTokenBudgetPerCredit ?? settings.AiTokenBudgetPerCredit;
         settings.AiInputPricePerMillionTokensVnd = request.AiInputPricePerMillionTokensVnd ?? settings.AiInputPricePerMillionTokensVnd;
         settings.AiOutputPricePerMillionTokensVnd = request.AiOutputPricePerMillionTokensVnd ?? settings.AiOutputPricePerMillionTokensVnd;
@@ -195,10 +196,10 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
             throw new BadRequestException("Số lượt và số lần không được âm.");
         }
 
-        int[] regenerationLimits =
+        int?[] regenerationLimits =
         [
             request.OutlineRegenerationLimit, request.ContentRegenerationLimit, request.ImageRegenerationLimit,
-            request.AudioRegenerationLimit
+            request.AudioRegenerationLimit, request.LearningRegenerationLimit
         ];
         if (regenerationLimits.Any(value => value is < 0 or > MaxRegenerationLimit))
         {
@@ -250,6 +251,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         ContentRegenerationLimit = settings.ContentRegenerationLimit,
         ImageRegenerationLimit = settings.ImageRegenerationLimit,
         AudioRegenerationLimit = settings.AudioRegenerationLimit,
+        LearningRegenerationLimit = settings.LearningRegenerationLimit,
         AiTokenBudgetPerCredit = settings.AiTokenBudgetPerCredit,
         AiInputPricePerMillionTokensVnd = settings.AiInputPricePerMillionTokensVnd,
         AiOutputPricePerMillionTokensVnd = settings.AiOutputPricePerMillionTokensVnd,

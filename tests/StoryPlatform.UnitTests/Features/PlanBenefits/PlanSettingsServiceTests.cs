@@ -287,6 +287,23 @@ public sealed class PlanSettingsServiceTests
             It.Is<object?>(after => ((PlanSettingsDto)after!).OutlineRegenerationLimit == 5), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(20)]
+    public async Task LearningRegenerationLimit_DefaultsTo3_IsSaved_AndKeptWhenOmitted(int limit)
+    {
+        Assert.Equal(3, (await _sut.GetAsync()).LearningRegenerationLimit);
+        var request = Defaults();
+        request.LearningRegenerationLimit = limit;
+        Assert.Equal(limit, (await _sut.UpdateAsync(AdminId, request)).LearningRegenerationLimit);
+
+        // Trang quản trị cũ chưa gửi trường này.
+        Assert.Null(Defaults().LearningRegenerationLimit);
+        await _sut.UpdateAsync(AdminId, Defaults());
+
+        Assert.Equal(limit, Assert.Single(_uow.Items<PlanSettings>()).LearningRegenerationLimit);
+    }
+
     [Fact]
     public async Task Update_NoRowYet_CreatesTheSingletonRow()
     {
@@ -349,7 +366,9 @@ public sealed class PlanSettingsServiceTests
         r => r.OutlineRegenerationLimit = -1,
         r => r.ContentRegenerationLimit = 21,
         r => r.ImageRegenerationLimit = -1,
-        r => r.AudioRegenerationLimit = 21
+        r => r.AudioRegenerationLimit = 21,
+        r => r.LearningRegenerationLimit = -1,
+        r => r.LearningRegenerationLimit = 21
     };
 
     [Theory]

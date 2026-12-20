@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.StoryReview.DTOs;
 
@@ -95,6 +96,8 @@ public sealed record TextSelectionDto
 
 public sealed record VocabularyReviewDto
 {
+    /// <summary>Số lần sinh lại bằng AI đã dùng và còn lại của truyện.</summary>
+    public RegenerationCounterDto? Regeneration { get; init; }
     public int StoryId { get; init; }
     public int VersionId { get; init; }
     public List<VocabularyItemDto> Items { get; init; } = new();
@@ -127,6 +130,8 @@ public sealed record UpdateVocabularyRequestDto
 
 public sealed record QuizReviewDto
 {
+    /// <summary>Số lần sinh lại bằng AI đã dùng và còn lại của truyện; null ở bản xem trước công khai.</summary>
+    public RegenerationCounterDto? Regeneration { get; init; }
     public int StoryId { get; init; }
     public int VersionId { get; init; }
     public List<QuizItemDto> Items { get; init; } = new();
@@ -181,8 +186,13 @@ public sealed record ValidationCheckDto
 
 #region Listening Review
 
+/// <summary>Số lần sinh lại của một loại tương tác nghe ở một tuổi.</summary>
+public sealed record ListeningRegenerationDto(string Type, int TargetAge, int Used, int Limit, int Remaining);
+
 public sealed record ListeningReviewDto
 {
+    /// <summary>Bộ đếm sinh lại của từng loại trong kế hoạch; null ở bản xem trước công khai.</summary>
+    public IReadOnlyList<ListeningRegenerationDto>? Regenerations { get; init; }
     public string? ShortfallReason { get; init; }
     public int StoryId { get; init; }
     public int VersionId { get; init; }

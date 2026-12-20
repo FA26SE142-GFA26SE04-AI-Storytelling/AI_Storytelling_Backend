@@ -39,6 +39,7 @@ internal static class ReportedContentBuilder
         PublicVersionSnapshot snapshot, Func<string?, string?> mask) =>
         snapshot.Scenes.Select(scene => new ReportedSceneDto
         {
+            SceneId = scene.Id,
             SceneIndex = scene.SceneIndex,
             Text = mask(scene.SceneText) ?? string.Empty,
             ImageUrls = snapshot.ImageUrls(scene.Id).ToList(),
@@ -49,6 +50,7 @@ internal static class ReportedContentBuilder
         PublicVersionSnapshot snapshot, Func<string?, string?> mask) =>
         snapshot.Vocabulary.Select(word => new ReportedVocabularyDto
         {
+            Id = word.Id,
             Term = mask(word.Term) ?? string.Empty,
             Definition = mask(word.Definition) ?? string.Empty
         }).ToList();
@@ -57,6 +59,7 @@ internal static class ReportedContentBuilder
         PublicVersionSnapshot snapshot, Func<string?, string?> mask) =>
         snapshot.Quizzes.Select(quiz => new ReportedQuizDto
         {
+            Id = quiz.Id,
             Type = quiz.Type.ToString(),
             Question = mask(quiz.Question) ?? string.Empty,
             CorrectAnswer = mask(quiz.CorrectAnswer),
@@ -67,6 +70,7 @@ internal static class ReportedContentBuilder
         PublicVersionSnapshot snapshot, Func<string?, string?> mask) =>
         snapshot.Listening.Select(interaction => new ReportedListeningDto
         {
+            Id = interaction.Id,
             Type = interaction.Type.ToString(),
             Kind = interaction.Kind?.ToString(),
             Prompt = mask(interaction.Prompt),

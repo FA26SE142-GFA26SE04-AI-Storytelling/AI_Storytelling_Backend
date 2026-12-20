@@ -105,6 +105,8 @@ public class ReportedVersionDto
 
 public class ReportedSceneDto
 {
+    /// <summary>Id cảnh, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int SceneId { get; set; }
     public int SceneIndex { get; set; }
     public string Text { get; set; } = string.Empty;
     public List<string> ImageUrls { get; set; } = new();
@@ -113,12 +115,16 @@ public class ReportedSceneDto
 
 public class ReportedVocabularyDto
 {
+    /// <summary>Id mục, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int Id { get; set; }
     public string Term { get; set; } = string.Empty;
     public string Definition { get; set; } = string.Empty;
 }
 
 public class ReportedQuizDto
 {
+    /// <summary>Id mục, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int Id { get; set; }
     public string Type { get; set; } = string.Empty;
     public string Question { get; set; } = string.Empty;
     public string? CorrectAnswer { get; set; }
@@ -127,6 +133,8 @@ public class ReportedQuizDto
 
 public class ReportedListeningDto
 {
+    /// <summary>Id mục, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int Id { get; set; }
     public string Type { get; set; } = string.Empty;
     public string? Kind { get; set; }
     public string? Prompt { get; set; }

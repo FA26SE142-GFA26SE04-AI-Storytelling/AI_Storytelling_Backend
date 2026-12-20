@@ -59,6 +59,8 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
         builder.Property(x => x.PartnerMinValidReads).HasDefaultValue(PlanSettings.DefaultPartnerMinValidReads)
             .HasSentinel(PlanSettings.DefaultPartnerMinValidReads);
         builder.Property(x => x.PartnerMaxViolationRemovals).HasDefaultValue(PlanSettings.DefaultPartnerMaxViolationRemovals);
+        builder.Property(x => x.LearningRegenerationLimit).HasDefaultValue(PlanSettings.DefaultLearningRegenerationLimit)
+            .HasSentinel(PlanSettings.DefaultLearningRegenerationLimit);
         builder.Property(x => x.AiTokenBudgetPerCredit).HasDefaultValue(PlanSettings.DefaultAiTokenBudgetPerCredit)
             .HasSentinel(PlanSettings.DefaultAiTokenBudgetPerCredit);
         builder.Property(x => x.AiCreditRefundMaxUsedPercent).HasDefaultValue(PlanSettings.DefaultAiCreditRefundMaxUsedPercent)

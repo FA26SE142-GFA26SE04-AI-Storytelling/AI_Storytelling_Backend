@@ -2,7 +2,7 @@
 
 Ngày: 2026-12-20. Phạm vi: Backend (Core API, AI API) và Frontend.
 
-Trạng thái: đã duyệt và đã code ngày 2026-12-20 (Claude code theo yêu cầu của người dùng); chưa commit, chưa deploy.
+Trạng thái: đã duyệt và đã code ngày 2026-12-20 (Claude code theo yêu cầu của người dùng); đã deploy cùng ngày (PR Backend #344, Frontend #209).
 
 Tiếp theo spec `2026-12-20-cause-effect-listening-failure-design.md` (PR Backend #343, đã deploy).
 

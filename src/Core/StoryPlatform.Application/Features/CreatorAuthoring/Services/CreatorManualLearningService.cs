@@ -10,7 +10,9 @@ using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
+using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Application.Features.StoryReview.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Contracts.AI.Models;
@@ -32,7 +34,8 @@ public sealed class CreatorManualLearningService(
     IAIStoryInputService input,
     ITokenQuotaService? tokenQuota = null,
     IAccountAiActivityService? aiActivity = null,
-    LearningItemGenerator? learningItems = null)
+    LearningItemGenerator? learningItems = null,
+    ILearningRegenerationLedger? regenerations = null)
 {
     private const int MinimumVocabulary = 5;
     private const int MinimumQuiz = 3;
@@ -49,28 +52,34 @@ public sealed class CreatorManualLearningService(
         var (story, version, targetAge) = await LoadDraftForMutationAsync(userId, storyId, ct);
         var source = await LearningSourceAsync(story, version, targetAge, ct);
 
-        var held = await AdmitAndHoldAsync(story, ct);
-        try
+        // Chỉ tính khi thay bộ đang dùng được; tạo phần thiếu hoặc lỗi thì miễn phí.
+        var ledger = regenerations is not null && (await BuildVocabularyStateAsync(version, ct)).Valid ? regenerations : null;
+        await ledger.CountAsync(storyId, userId, LearningPart.Vocabulary, async () =>
         {
-            var items = await _learningItems.VocabularyAsync(source, ct);
-            if (items.Count == 0)
-                throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
-
-            await ReplaceInVersionLockAsync(story.Id, version, ct, async () =>
+            var held = await AdmitAndHoldAsync(story, ct);
+            try
             {
-                var repo = uow.Repository<StoryVocabulary>();
-                var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
-                EnsureNotWorse(items.Count, existing.Count, MinimumVocabulary);
-                foreach (var old in existing) repo.Delete(old);
-                foreach (var item in items)
-                    await repo.AddAsync(LearningArtifactDetails.NewVocabulary(version.Id, item, version.Content ?? string.Empty), ct);
-            });
-        }
-        catch
-        {
-            if (held) await ReleaseAsync(story);
-            throw;
-        }
+                var items = await _learningItems.VocabularyAsync(source, ct);
+                if (items.Count == 0)
+                    throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
+
+                await ReplaceInVersionLockAsync(story.Id, version, ct, async () =>
+                {
+                    var repo = uow.Repository<StoryVocabulary>();
+                    var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
+                    EnsureNotWorse(items.Count, existing.Count, MinimumVocabulary);
+                    foreach (var old in existing) repo.Delete(old);
+                    foreach (var item in items)
+                        await repo.AddAsync(LearningArtifactDetails.NewVocabulary(version.Id, item, version.Content ?? string.Empty), ct);
+                });
+            }
+            catch
+            {
+                if (held) await ReleaseAsync(story);
+                throw;
+            }
+            return true;
+        }, ct);
 
         return await GetPackageAsync(userId, storyId, ct);
     }
@@ -118,28 +127,34 @@ public sealed class CreatorManualLearningService(
         var vocab = await uow.Repository<StoryVocabulary>().FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
         var source = await LearningSourceAsync(story, version, targetAge, ct);
 
-        var held = await AdmitAndHoldAsync(story, ct);
-        try
+        // Chỉ tính khi thay bộ đang dùng được; tạo phần thiếu hoặc lỗi thì miễn phí.
+        var ledger = regenerations is not null && (await BuildQuizStateAsync(story, version, ct)).Valid ? regenerations : null;
+        await ledger.CountAsync(storyId, userId, LearningPart.Quiz, async () =>
         {
-            var items = await _learningItems.QuizAsync(source, vocab.Select(LearningArtifactDetails.ToGenerated).ToList(), ct);
-            if (items.Count == 0)
-                throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
-
-            await ReplaceInVersionLockAsync(story.Id, version, ct, async () =>
+            var held = await AdmitAndHoldAsync(story, ct);
+            try
             {
-                var repo = uow.Repository<QuizItem>();
-                var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
-                EnsureNotWorse(items.Count, existing.Count, MinimumQuiz);
-                foreach (var old in existing) repo.Delete(old);
-                foreach (var item in items)
-                    await repo.AddAsync(LearningArtifactDetails.NewQuiz(version.Id, Enum.Parse<QuizType>(item.Type), item, version.Content ?? string.Empty), ct);
-            });
-        }
-        catch
-        {
-            if (held) await ReleaseAsync(story);
-            throw;
-        }
+                var items = await _learningItems.QuizAsync(source, vocab.Select(LearningArtifactDetails.ToGenerated).ToList(), ct);
+                if (items.Count == 0)
+                    throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
+
+                await ReplaceInVersionLockAsync(story.Id, version, ct, async () =>
+                {
+                    var repo = uow.Repository<QuizItem>();
+                    var existing = await repo.FindAsync(x => x.StoryVersionId == version.Id, cancellationToken: ct);
+                    EnsureNotWorse(items.Count, existing.Count, MinimumQuiz);
+                    foreach (var old in existing) repo.Delete(old);
+                    foreach (var item in items)
+                        await repo.AddAsync(LearningArtifactDetails.NewQuiz(version.Id, Enum.Parse<QuizType>(item.Type), item, version.Content ?? string.Empty), ct);
+                });
+            }
+            catch
+            {
+                if (held) await ReleaseAsync(story);
+                throw;
+            }
+            return true;
+        }, ct);
 
         return await GetPackageAsync(userId, storyId, ct);
     }
@@ -198,27 +213,33 @@ public sealed class CreatorManualLearningService(
         if (scope.Plan.Items.All(x => x.Type != type))
             throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
 
-        var held = await AdmitAndHoldAsync(story, ct);
-        try
+        // Chỉ tính khi thay bộ đang dùng được; tạo phần thiếu hoặc lỗi thì miễn phí.
+        var ledger = regenerations is not null && await HasUsableListeningAsync(scope, type, ct) ? regenerations : null;
+        await ledger.CountAsync(storyId, userId, LearningPart.Listening(type, targetAge), async () =>
         {
-            ListeningGenerationResult result;
+            var held = await AdmitAndHoldAsync(story, ct);
             try
             {
-                result = await listening.GenerateAsync(scope, type, $"creator-manual-{storyId}-a{targetAge}", ct);
-            }
-            catch (InvalidOperationException ex) when (ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
-            {
-                throw new ConflictException(ex.Message);
-            }
+                ListeningGenerationResult result;
+                try
+                {
+                    result = await listening.GenerateAsync(scope, type, $"creator-manual-{storyId}-a{targetAge}", ct);
+                }
+                catch (InvalidOperationException ex) when (ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
+                {
+                    throw new ConflictException(ex.Message);
+                }
 
-            await ReplaceInVersionLockAsync(story.Id, version, ct, async () =>
-                await listening.ReplaceAsync(version.Id, type, result.Drafts, ct, targetAge: targetAge));
-        }
-        catch
-        {
-            if (held) await ReleaseAsync(story);
-            throw;
-        }
+                await ReplaceInVersionLockAsync(story.Id, version, ct, async () =>
+                    await listening.ReplaceAsync(version.Id, type, result.Drafts, ct, targetAge: targetAge));
+            }
+            catch
+            {
+                if (held) await ReleaseAsync(story);
+                throw;
+            }
+            return true;
+        }, ct);
 
         return await GetPackageAsync(userId, storyId, ct);
     }
@@ -315,7 +336,10 @@ public sealed class CreatorManualLearningService(
         else if (terms.Any(term => !content.Contains(term, StringComparison.OrdinalIgnoreCase)))
             issue = "Mỗi từ vựng phải xuất hiện trong nội dung truyện.";
 
-        return new ManualVocabularyStateDto(items, issue is null, issue);
+        return new ManualVocabularyStateDto(items, issue is null, issue)
+        {
+            Regeneration = await RegenerationAsync(version.StoryId, LearningPart.Vocabulary, ct)
+        };
     }
 
     private async Task<ManualQuizStateDto> BuildQuizStateAsync(Story story, StoryVersion version, CancellationToken ct)
@@ -345,7 +369,10 @@ public sealed class CreatorManualLearningService(
         else if (rows.Any(q => !IsValidQuizEntity(q)))
             issue = "Có câu hỏi chưa đủ lựa chọn hoặc chưa có đáp án đúng.";
 
-        return new ManualQuizStateDto(items, issue is null, issue);
+        return new ManualQuizStateDto(items, issue is null, issue)
+        {
+            Regeneration = await RegenerationAsync(version.StoryId, LearningPart.Quiz, ct)
+        };
     }
 
     private async Task<ManualListeningStateDto> BuildListeningStateAsync(
@@ -392,8 +419,20 @@ public sealed class CreatorManualLearningService(
             items,
             issues,
             scope.Plan.ShortfallReason,
-            complete);
+            complete)
+        {
+            Regenerations = regenerations is null ? null : StoryReviewService.ToRegenerations(plan, await regenerations.GetUsageAsync(story.Id, ct))
+        };
     }
+
+    private async Task<bool> HasUsableListeningAsync(ListeningScope scope, ListeningInteractionType type, CancellationToken ct)
+    {
+        var inspection = await listening.InspectAsync(scope, ct);
+        return inspection.Items.Any(x => x.Interaction.Type == type) && inspection.Issues.All(x => x.Type != type);
+    }
+
+    private async Task<RegenerationCounterDto?> RegenerationAsync(int storyId, LearningPart part, CancellationToken ct) =>
+        regenerations is null ? null : RegenerationCounterDto.From((await regenerations.GetUsageAsync(storyId, ct)).For(part));
 
     private async Task<ListeningScope> BuildListeningScopeAsync(
         int userId, Story story, StoryVersion version, int targetAge, CancellationToken ct)

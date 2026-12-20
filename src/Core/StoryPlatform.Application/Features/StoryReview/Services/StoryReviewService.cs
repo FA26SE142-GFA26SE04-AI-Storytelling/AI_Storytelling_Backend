@@ -12,6 +12,7 @@ using StoryPlatform.Application.Features.ExistingStories.Interfaces;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.ContentGeneration;
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Contracts.AI.Models;
@@ -64,6 +65,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
     /// <summary>Media của truyện có sẵn / viết tay tốn 1 lượt cho cả truyện (Luồng 2); null thì không trừ lượt.</summary>
     private readonly StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? _tokenQuota;
 
+    private readonly ILearningRegenerationLedger? _regenerations;
+
     public StoryReviewService(
         IUnitOfWork unitOfWork,
         IAIStoryGenerationClient aiClient,
@@ -74,8 +77,10 @@ public sealed partial class StoryReviewService : IStoryReviewService
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
         IAccountAiActivityService? aiActivity = null,
         StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient? assistance = null,
-        LearningItemGenerator? learningItems = null)
+        LearningItemGenerator? learningItems = null,
+        ILearningRegenerationLedger? regenerations = null)
     {
+        _regenerations = regenerations;
         _assistance = assistance;
         _learningItems = learningItems ?? new LearningItemGenerator(aiClient, new LearningBatchOptions());
         _tokenQuota = tokenQuota;
@@ -401,9 +406,14 @@ public sealed partial class StoryReviewService : IStoryReviewService
         {
             StoryId = storyId,
             VersionId = version.Id,
-            Items = items
+            Items = items,
+            Regeneration = await RegenerationAsync(storyId, LearningPart.Vocabulary, cancellationToken)
         };
     }
+
+    /// <summary>null khi chưa gắn sổ đếm.</summary>
+    private async Task<RegenerationCounterDto?> RegenerationAsync(int storyId, LearningPart part, CancellationToken cancellationToken) =>
+        _regenerations is null ? null : RegenerationCounterDto.From((await _regenerations.GetUsageAsync(storyId, cancellationToken)).For(part));
 
     public Task<VocabularyReviewDto> UpdateVocabularyAsync(int userId, int storyId, UpdateVocabularyRequestDto input, CancellationToken cancellationToken = default) =>
         CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, input.VersionId,
@@ -483,25 +493,29 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
         var current = (await GetVocabularyForReviewAsync(userId, storyId, cancellationToken)).Items;
         var audience = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story", storyId);
-        var items = await _learningItems.VocabularyAsync(await LearningSourceAsync(audience, version, cancellationToken), cancellationToken);
-        if (items.Count == 0) throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
-
-        var proposal = new AIProposalDto
+        var source = await LearningSourceAsync(audience, version, cancellationToken);
+        return await _regenerations.CountAsync(storyId, userId, LearningPart.Vocabulary, async () =>
         {
-            RequestedByUserId = userId,
-            StoryId = storyId,
-            StoryVersionId = version.Id,
-            ArtifactType = "vocabulary",
-            OperationType = "regenerate",
-            OriginalContent = JsonSerializer.SerializeToElement(new { items = current }, ProposalJsonOptions),
-            SuggestedContent = JsonSerializer.SerializeToElement(new { items }, ProposalJsonOptions),
-            Status = "pending",
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddHours(1)
-        };
+            var items = await _learningItems.VocabularyAsync(source, cancellationToken);
+            if (items.Count == 0) throw new InvalidOperationException("Không thể trích xuất từ vựng phù hợp từ câu chuyện.");
 
-        var proposalId = await _proposalCache.CreateAsync(proposal);
-        return new CreateProposalResponseDto { ProposalId = proposalId, Message = "AI đã đề xuất từ vựng. Bạn xem trước rồi quyết định nhé." };
+            var proposal = new AIProposalDto
+            {
+                RequestedByUserId = userId,
+                StoryId = storyId,
+                StoryVersionId = version.Id,
+                ArtifactType = "vocabulary",
+                OperationType = "regenerate",
+                OriginalContent = JsonSerializer.SerializeToElement(new { items = current }, ProposalJsonOptions),
+                SuggestedContent = JsonSerializer.SerializeToElement(new { items }, ProposalJsonOptions),
+                Status = "pending",
+                CreatedAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddHours(1)
+            };
+
+            var proposalId = await _proposalCache.CreateAsync(proposal);
+            return new CreateProposalResponseDto { ProposalId = proposalId, Message = "AI đã đề xuất từ vựng. Bạn xem trước rồi quyết định nhé." };
+        }, cancellationToken);
     }
 
     #endregion
@@ -514,7 +528,10 @@ public sealed partial class StoryReviewService : IStoryReviewService
         await EnsureLearningModeAsync(userId, storyId, cancellationToken);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
-        return await BuildQuizReviewAsync(storyId, version, cancellationToken);
+        return await BuildQuizReviewAsync(storyId, version, cancellationToken) with
+        {
+            Regeneration = await RegenerationAsync(storyId, LearningPart.Quiz, cancellationToken)
+        };
     }
 
     /// <summary>Truyện Creator đã công khai (Ready, chưa lưu trữ): tương tác + câu đố của bản hiện hành cho mọi tài khoản xem thư viện.</summary>
@@ -659,25 +676,29 @@ public sealed partial class StoryReviewService : IStoryReviewService
         var vocabItems = await _vocabRepo.FindAsync(v => v.StoryVersionId == version.Id, cancellationToken: cancellationToken);
         var vocabulary = vocabItems.Select(LearningArtifactDetails.ToGenerated).ToList();
         var audience = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story", storyId);
-        var items = await _learningItems.QuizAsync(await LearningSourceAsync(audience, version, cancellationToken), vocabulary, cancellationToken);
-        if (items.Count == 0) throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
-
-        var proposal = new AIProposalDto
+        var source = await LearningSourceAsync(audience, version, cancellationToken);
+        return await _regenerations.CountAsync(storyId, userId, LearningPart.Quiz, async () =>
         {
-            RequestedByUserId = userId,
-            StoryId = storyId,
-            StoryVersionId = version.Id,
-            ArtifactType = "quiz",
-            OperationType = "regenerate",
-            OriginalContent = JsonSerializer.SerializeToElement(new { items = current }, ProposalJsonOptions),
-            SuggestedContent = JsonSerializer.SerializeToElement(new { items }, ProposalJsonOptions),
-            Status = "pending",
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddHours(1)
-        };
+            var items = await _learningItems.QuizAsync(source, vocabulary, cancellationToken);
+            if (items.Count == 0) throw new InvalidOperationException("Không thể tạo câu hỏi đọc hiểu từ câu chuyện.");
 
-        var proposalId = await _proposalCache.CreateAsync(proposal);
-        return new CreateProposalResponseDto { ProposalId = proposalId, Message = "AI đã đề xuất câu hỏi. Bạn xem trước rồi quyết định nhé." };
+            var proposal = new AIProposalDto
+            {
+                RequestedByUserId = userId,
+                StoryId = storyId,
+                StoryVersionId = version.Id,
+                ArtifactType = "quiz",
+                OperationType = "regenerate",
+                OriginalContent = JsonSerializer.SerializeToElement(new { items = current }, ProposalJsonOptions),
+                SuggestedContent = JsonSerializer.SerializeToElement(new { items }, ProposalJsonOptions),
+                Status = "pending",
+                CreatedAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddHours(1)
+            };
+
+            var proposalId = await _proposalCache.CreateAsync(proposal);
+            return new CreateProposalResponseDto { ProposalId = proposalId, Message = "AI đã đề xuất câu hỏi. Bạn xem trước rồi quyết định nhé." };
+        }, cancellationToken);
     }
 
     #endregion

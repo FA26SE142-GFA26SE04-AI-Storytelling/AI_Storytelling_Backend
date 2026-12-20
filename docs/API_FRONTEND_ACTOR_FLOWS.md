@@ -246,6 +246,12 @@ GET /review và từng artifact áp dụng. PUT story/vocabulary/quiz/tương t�
 
 Partial edit gửi selection khớp nội dung. Partial edit/regenerate trả proposalId, chưa apply. GET proposal → xem so sánh → apply/discard; xử lý expiry/version đã đổi, không tự rebase.
 
+**Giới hạn sinh lại học liệu.** Mỗi truyện được AI sinh lại từng phần tối đa `learningRegenerationLimit` lần (cài đặt gói, mặc định 3, 0–20). Từ vựng, câu hỏi và mỗi cặp (loại tương tác nghe, tuổi) đếm riêng; đếm theo truyện, sửa ra phiên bản mới không đặt lại.
+- Tính một lần: mỗi đề xuất từ vựng / câu hỏi / tương tác nghe tạo thành công, kể cả khi sau đó discard; `artifacts/generate` hoặc nút tạo của truyện tự viết khi thay phần đang dùng được.
+- Không tính và không bị chặn: tạo phần thiếu hoặc lỗi (`missingListeningOnly: true`, 0 từ, 0 câu hỏi). Lần AI lỗi hoặc bị ngắt không tính. Sửa đoạn bằng AI không thuộc giới hạn này.
+- Hết lần: 409 "đã dùng hết N lần sinh lại … miễn phí của truyện này." trước khi gọi AI và trước khi giữ lượt. `artifacts/generate` nhiều phần mà có một phần hết lần thì cả yêu cầu nhận 409.
+- Số còn lại: `regeneration { used, limit, remaining }` trong GET từ vựng và câu hỏi; `regenerations[] { type, targetAge, used, limit, remaining }` trong GET tương tác nghe; gói học liệu truyện tự viết có cùng các trường. Bản xem trước công khai trả null.
+
 Complete từng artifact → GET /review/validation. Với Creator, dùng `canConfirmContent` cho nút xác nhận; `canApprove=false`. Trường tương ứng trong GET /review cũng tách quyền; không coi nút xác nhận là quyền Moderator. Parent generation dùng `/review/approve`; Creator dùng API `POST /api/v1/creator/stories/{storyId}/generation/confirm-content` với `versionId` hiện tại. Bỏ learning endpoints nếu chỉ đọc. Creator xác nhận nội dung để chuẩn bị media, không tự duyệt tác phẩm công khai.
 
 **Phân quyền:** `/review/approve` và `/review/reject` vẫn chỉ dành cho Parent,Administrator. Creator gọi `generation/confirm-content` riêng; service cũng từ chối Creator qua `ApproveAsync`. Moderator quyết định kiểm duyệt/công khai trong Public Story Review; không chuyển quyền đó cho Creator.

@@ -363,6 +363,10 @@ public static partial class UserFacingMessages
         ["PARALLEL_TRACKS"] = "Ghép các tuyến truyện",
     };
 
+    /// <summary>Tên tiếng Việt của loại tương tác nghe từ tên enum (ví dụ CauseEffect); không có thì trả nguyên tên.</summary>
+    public static string ListeningTypeName(string type) =>
+        ListeningTypeNames.FirstOrDefault(x => string.Equals(x.Key.Replace("_", ""), type, StringComparison.OrdinalIgnoreCase)).Value ?? type;
+
     private static string? ListeningFailure(string code)
     {
         if (!code.EndsWith(ValidationFailedSuffix, StringComparison.Ordinal) ||

@@ -5,6 +5,7 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
+using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -23,7 +24,7 @@ public sealed partial class StoryReviewService
     public async Task<ListeningReviewDto> GetListeningForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default)
     {
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
-        var dto = await BuildListeningReviewAsync(story, version, cancellationToken);
+        var dto = await WithRegenerationsAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
         var packageReviewed = await _unitOfWork.Repository<StoryAuthoringOperation>().ExistsAsync(
             x => x.StoryId == storyId && x.StoryVersionId == version.Id && x.Kind == "package-confirm", cancellationToken);
         return dto with { Reviewed = dto.Reviewed || packageReviewed };
@@ -161,8 +162,20 @@ public sealed partial class StoryReviewService
         await _listening.RetireMediaAsync([interaction.Id], options.Select(x => x.Id).ToArray(), cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         _reviewCompletionStore?.ClearListeningReviewed(storyId, version.Id);
-        return await BuildListeningReviewAsync(story, version, cancellationToken);
+        return await WithRegenerationsAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
     }
+
+    /// <summary>Gắn bộ đếm sinh lại cho người duyệt. Bản xem trước công khai không đi qua đây.</summary>
+    private async Task<ListeningReviewDto> WithRegenerationsAsync(ListeningReviewDto dto, CancellationToken ct) =>
+        _regenerations is null ? dto : dto with { Regenerations = ToRegenerations(dto.Plan, await _regenerations.GetUsageAsync(dto.StoryId, ct)) };
+
+    internal static IReadOnlyList<ListeningRegenerationDto> ToRegenerations(
+        IReadOnlyList<ListeningPlanItemDto> plan, LearningRegenerationUsage usage) =>
+        plan.Where(x => x.TargetAge.HasValue).Select(x => (x.Type, Age: x.TargetAge!.Value)).Distinct().Select(x =>
+        {
+            var counter = usage.For(LearningPart.Listening(Enum.Parse<ListeningInteractionType>(x.Type), x.Age));
+            return new ListeningRegenerationDto(x.Type, x.Age, counter.Used, counter.Limit, counter.Remaining);
+        }).ToList();
 
     private async Task<ListeningReviewDto> BuildListeningReviewAsync(Story story, StoryVersion version, CancellationToken ct)
     {
@@ -363,32 +376,37 @@ public sealed partial class StoryReviewService
         if (story.Source != StorySource.Ai) throw new ConflictException("LISTENING_NOT_SUPPORTED");
         var ages = ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand), story.ListeningTargetAge);
         if (ages.Count == 0 || targetAge.HasValue && !ListeningAgeSets.TargetAgesFor(ListeningInteractionGenerator.ToAgeBand(story.AgeBand)).Contains(targetAge.Value)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
-        var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, targetAge ?? ages[0]);
-        IReadOnlyList<ListeningInteractionDraft> drafts;
-        try
+        var age = targetAge ?? ages[0];
+        var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age);
+        if (scope.Plan.Find(type) is null) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        return await _regenerations.CountAsync(storyId, userId, LearningPart.Listening(type, age), async () =>
         {
-            drafts = (await _listening.GenerateAsync(scope, type, $"listening-review-{storyId}-{Guid.NewGuid():N}", cancellationToken)).Drafts;
-        }
-        catch (InvalidOperationException ex) when (ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
-        {
-            throw new ConflictException(ex.Message);
-        }
+            IReadOnlyList<ListeningInteractionDraft> drafts;
+            try
+            {
+                drafts = (await _listening.GenerateAsync(scope, type, $"listening-review-{storyId}-{Guid.NewGuid():N}", cancellationToken)).Drafts;
+            }
+            catch (InvalidOperationException ex) when (ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
+            {
+                throw new ConflictException(ex.Message);
+            }
 
-        var proposal = new AIProposalDto
-        {
-            RequestedByUserId = userId,
-            StoryId = storyId,
-            StoryVersionId = version.Id,
-            ArtifactType = ListeningArtifactPrefix + type,
-            OperationType = "regenerate",
-            OriginalContent = JsonSerializer.SerializeToElement(new { }),
-            SuggestedContent = JsonSerializer.SerializeToElement(new { items = drafts }, ListeningProposalJsonOptions),
-            Status = "pending",
-            CreatedAt = DateTime.UtcNow,
-            ExpiresAt = DateTime.UtcNow.AddHours(1)
-        };
-        var proposalId = await _proposalCache.CreateAsync(proposal);
-        return new CreateProposalResponseDto { ProposalId = proposalId, Message = "Đã tạo đề xuất tương tác lúc nghe để xem trước." };
+            var proposal = new AIProposalDto
+            {
+                RequestedByUserId = userId,
+                StoryId = storyId,
+                StoryVersionId = version.Id,
+                ArtifactType = ListeningArtifactPrefix + type,
+                OperationType = "regenerate",
+                OriginalContent = JsonSerializer.SerializeToElement(new { }),
+                SuggestedContent = JsonSerializer.SerializeToElement(new { items = drafts }, ListeningProposalJsonOptions),
+                Status = "pending",
+                CreatedAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddHours(1)
+            };
+            var proposalId = await _proposalCache.CreateAsync(proposal);
+            return new CreateProposalResponseDto { ProposalId = proposalId, Message = "Đã tạo đề xuất tương tác lúc nghe để xem trước." };
+        }, cancellationToken);
     }
 
     public Task ApplyListeningProposalAsync(int userId, AIProposalDto proposal, CancellationToken cancellationToken = default) =>

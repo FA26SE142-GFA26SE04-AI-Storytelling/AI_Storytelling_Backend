@@ -26,7 +26,9 @@ public sealed partial class MediaGenerationServiceTests
         var progress=await service.GetProgressAsync(1,1);
         Assert.Equal("Pending",progress.Audio.Status);Assert.NotNull(progress.Audio.NextRetryAt);
         Assert.False(progress.IsGenerated);Assert.False(progress.IsAwaitingConfirmation);
-        Assert.Equal(1,store.Items<MediaAsset>().Single(x=>x.Type==MediaType.TtsAudio&&x.AttemptCount>0).AttemptCount);
+        var timedOut = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.Equal(2, timedOut.Length);
+        Assert.All(timedOut, x => Assert.Equal((1, MediaStatus.Failed), (x.AttemptCount, x.Status)));
     }
 
     [Fact]
@@ -34,7 +36,7 @@ public sealed partial class MediaGenerationServiceTests
     {
         var store=Seed();
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var tts=new BudgetTts(async (_,ct)=>{entered.SetResult();await Task.Delay(Timeout.Infinite,ct);return new GeneratedMedia([1],"audio/wav");});
+        var tts=new BudgetTts(async (_,ct)=>{entered.TrySetResult();await Task.Delay(Timeout.Infinite,ct);return new GeneratedMedia([1],"audio/wav");});
         var service=Create(store,tts:tts);
         Assert.True((await service.ProcessNextAsync()).Success);
         using var stop=new CancellationTokenSource();

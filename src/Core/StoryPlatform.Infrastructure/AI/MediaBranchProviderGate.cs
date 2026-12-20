@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 namespace StoryPlatform.Infrastructure.AI;
 
 /// <summary>One singleton per modality. Also covers SDK providers outside the HTTP pipeline.</summary>
-internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogger? logger = null, string modality = "Media", TimeProvider? clock = null)
+internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogger? logger = null, string modality = "Media",
+    TimeProvider? clock = null, ImageRequestPacer? imagePacer = null)
 {
     private readonly MediaRequestRateLimiter _limiter = new(new MediaGenerationOptions { RateLimit = options.RateLimit });
     private readonly object _sync = new();
@@ -20,6 +21,7 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
 
     private void CheckAvailability()
     {
+        imagePacer?.CheckAvailability();
         lock (_sync)
         {
             var now = _clock.GetUtcNow();
@@ -36,11 +38,14 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
         CheckAvailability();
         var wait = Stopwatch.StartNew();
         await _limiter.WaitAsync(ct);
+        CheckAvailability();
+        var generation = imagePacer is null ? 0 : await imagePacer.WaitAsync(ct);
         logger?.LogInformation("Media provider wait Modality={Modality} DurationMs={DurationMs}", modality, wait.Elapsed.TotalMilliseconds);
         CheckAvailability();
         try
         {
             var result = await call(ct);
+            imagePacer?.OnSuccess(generation);
             lock (_sync)
             {
                 _failures = 0;
@@ -52,6 +57,7 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
         catch (TransientMediaGenerationException ex) when (!ct.IsCancellationRequested &&
             (ex.ErrorCode is "GEMINI_IMAGE_HTTP_429" or "GEMINI_TTS_HTTP_429" or "GOOGLE_CLOUD_TTS_HTTP_429"))
         {
+            var spacing = imagePacer?.OnQuota(modality);
             TimeSpan delay;
             lock (_sync)
             {
@@ -64,8 +70,8 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
                 if (until > _cooldownUntil) _cooldownUntil = until;
                 delay = _cooldownUntil - _clock.GetUtcNow();
             }
-            logger?.LogWarning("Media provider cooldown Modality={Modality} Code={Code} RetryDelayMs={RetryDelayMs}",
-                modality, ex.ErrorCode, delay.TotalMilliseconds);
+            logger?.LogWarning("Media provider cooldown Modality={Modality} Code={Code} RetryDelayMs={RetryDelayMs} SharedSpacingMs={SharedSpacingMs} SharedPauseMs={SharedPauseMs}",
+                modality, ex.ErrorCode, delay.TotalMilliseconds, spacing?.TotalMilliseconds, Math.Max(0, imagePacer?.PauseRemaining.TotalMilliseconds ?? 0));
             throw new TransientMediaGenerationException(ex.ErrorCode, ex, delay);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested &&
@@ -96,17 +102,23 @@ internal sealed class GatedImageProvider(IImageGenerationProvider inner, MediaBr
 /// TRƯỚC khi vẽ (hết lượt hoặc đang nghỉ), nên một lượt gọi không bao giờ vẽ hai ảnh. Lỗi khác giữ nguyên cách xử lý cũ.
 /// </summary>
 internal sealed class RegionalImageProvider(
-    IReadOnlyList<(string Location, IImageGenerationProvider Provider)> regions, ILogger? logger = null, bool roundRobin = true) : IImageGenerationProvider
+    IReadOnlyList<(string Location, IImageGenerationProvider Provider)> regions, ILogger? logger = null, bool roundRobin = true,
+    ImageRequestPacer? pacer = null) : IImageGenerationProvider
 {
     private const string QuotaCode = "GEMINI_IMAGE_HTTP_429";
     private int _cursor;
+    private int _resumeRegion = -1;
 
     public async Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
     {
-        var refusals = new List<TransientMediaGenerationException>();
+        cancellationToken.ThrowIfCancellationRequested();
+        pacer?.CheckAvailability();
+        var refusals = new List<(TransientMediaGenerationException Error, long At)>();
         var start = roundRobin && regions.Count > 1
             ? (int)(((uint)Interlocked.Increment(ref _cursor) - 1) % (uint)regions.Count)
             : 0;
+        var resume = Interlocked.Exchange(ref _resumeRegion, -1);
+        if (resume >= 0) start = resume;
         for (var offset = 0; offset < regions.Count; offset++)
         {
             var (location, provider) = regions[(start + offset) % regions.Count];
@@ -119,13 +131,26 @@ internal sealed class RegionalImageProvider(
             catch (TransientMediaGenerationException ex) when (!cancellationToken.IsCancellationRequested &&
                 ex.ErrorCode is QuotaCode or "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_CIRCUIT_OPEN")
             {
-                refusals.Add(ex);
+                refusals.Add((ex, Stopwatch.GetTimestamp()));
+                if (pacer?.PauseRemaining > TimeSpan.Zero)
+                {
+                    // Keep the first untried region for the recovery probe. A locally
+                    // blocked worker must not rotate the cursor during the pause.
+                    if (roundRobin && ex.ErrorCode == QuotaCode && offset + 1 < regions.Count)
+                        Interlocked.Exchange(ref _resumeRegion, (start + offset + 1) % regions.Count);
+                    break;
+                }
             }
         }
-        // Mọi khu vực đều từ chối: chờ khu vực mở lại sớm nhất.
-        var soonest = refusals.MinBy(x => x.RetryAfter ?? TimeSpan.MaxValue)!;
+        // Wait for both the shared pause and the earliest regional retry deadline.
+        var now = Stopwatch.GetTimestamp();
+        var soonest = refusals.Select(x => (x.Error, Remaining: x.Error.RetryAfter - Stopwatch.GetElapsedTime(x.At, now)))
+            .MinBy(x => x.Remaining ?? TimeSpan.MaxValue);
+        var retry = soonest.Remaining < TimeSpan.Zero ? TimeSpan.Zero : soonest.Remaining;
+        if (pacer?.PauseRemaining is { } pause && pause > (retry ?? TimeSpan.Zero)) retry = pause;
         throw new TransientMediaGenerationException(
-            refusals.Any(x => x.ErrorCode == QuotaCode) ? QuotaCode : soonest.ErrorCode, soonest, soonest.RetryAfter);
+            refusals.Any(x => x.Error.ErrorCode == QuotaCode) ? QuotaCode : soonest.Error.ErrorCode,
+            soonest.Error, retry);
     }
 
     /// <summary>Khu vực chính rồi tới các khu vực dự phòng, bỏ mục trống và mục trùng.</summary>

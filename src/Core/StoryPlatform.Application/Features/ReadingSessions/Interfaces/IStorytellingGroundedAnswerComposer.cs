@@ -25,11 +25,17 @@ public sealed record GroundedConversationTurn(
     string ChildUtterance,
     string NarratorReply);
 
+/// <param name="AnswerFocus">Điều bé hỏi (<see cref="StorytellingAnswerFocus"/>); HYPOTHETICAL là câu "nếu… thì sao".</param>
+/// <param name="CurrentSceneIndex">Cảnh bé đang nghe: "đang làm gì" là hỏi về cảnh này trước.</param>
+/// <param name="AvoidRepeating">Câu vừa trả lời cho một câu hỏi khác; chỉ có khi soạn lại vì lần đầu bị lặp.</param>
 public sealed record GroundedAnswerRequest(
     string Utterance,
     IReadOnlyList<GroundedFactInput> Facts,
     IReadOnlyList<GroundedSentenceInput>? HeardSentences = null,
-    IReadOnlyList<GroundedConversationTurn>? RecentTurns = null);
+    IReadOnlyList<GroundedConversationTurn>? RecentTurns = null,
+    IReadOnlyList<string>? AnswerFocus = null,
+    string? AvoidRepeating = null,
+    int? CurrentSceneIndex = null);
 
 public sealed record GroundedAnswerClaim(
     string Text,
@@ -55,10 +61,12 @@ public interface IStorytellingGroundedAnswerComposer
     Task<GroundedAnswerDraft?> ComposeAsync(GroundedAnswerRequest request, CancellationToken ct = default);
 }
 
+/// <param name="ImaginedFor">Câu "nếu… thì sao" của bé: lời đáp là tưởng tượng nên kiểm tra an toàn và bám nhân vật, không kiểm tra có trong truyện.</param>
 public sealed record ClaimVerificationRequest(
     IReadOnlyList<GroundedAnswerClaim> Claims,
     IReadOnlyList<GroundedFactInput> Facts,
-    IReadOnlyList<GroundedSentenceInput>? HeardSentences = null);
+    IReadOnlyList<GroundedSentenceInput>? HeardSentences = null,
+    string? ImaginedFor = null);
 
 public sealed record ClaimVerificationResult(
     bool Supported,

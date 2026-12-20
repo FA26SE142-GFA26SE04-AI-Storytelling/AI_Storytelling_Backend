@@ -43,14 +43,19 @@ public sealed partial class MediaGenerationService
 
     // Nhánh TTS đọc mọi câu tương tác sau audio truyện và từ vựng.
     private async Task EnsureListeningAudioAsync(
-        int jobId, string claimedToken, int storyId, int versionId, MediaContext mediaContext, CancellationToken ct)
+        int jobId, string claimedToken, int storyId, int versionId, MediaContext mediaContext, CancellationToken ct,
+        Dictionary<string, Func<Task>>? work = null)
     {
         var interactions = await LoadListeningInteractionsAsync(versionId, ct);
         if (interactions.Count == 0) return;
         var options = await LoadListeningOptionsAsync(interactions, ct);
         foreach (var interaction in interactions.OrderBy(x => x.AnchorOffset))
             foreach (var part in ListeningAudioParts.For(interaction, options))
-                await EnsureListeningAudioPartAsync(jobId, claimedToken, storyId, versionId, mediaContext, interaction, part, ct);
+            {
+                Task Consume() => EnsureListeningAudioPartAsync(jobId, claimedToken, storyId, versionId, mediaContext, interaction, part, ct);
+                if (work is null) await Consume();
+                else work.Add(ListeningClipKey(interaction.Id, part), Consume);
+            }
     }
 
     private async Task EnsureListeningAudioPartAsync(
@@ -125,7 +130,7 @@ public sealed partial class MediaGenerationService
         {
             asset.LastValidationReason = PublicErrorCode(exception);
             asset.ValidationStatus = ValidationStatus.Failed;
-            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, ct);
+            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, ct, AudioDeferred(exception));
             _logger.LogWarning(exception,
                 "Listening audio failed Story={StoryId} Version={VersionId} Interaction={InteractionId} Part={PartKey} Asset={AssetId} Attempt={Attempt}",
                 storyId, versionId, interaction.Id, part.PartKey, asset.Id, asset.AttemptCount);

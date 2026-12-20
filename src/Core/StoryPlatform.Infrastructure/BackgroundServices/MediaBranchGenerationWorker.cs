@@ -31,7 +31,14 @@ public abstract class MediaBranchGenerationWorker(IServiceScopeFactory scopes, M
                 var result = await processor.ProcessBranchNextAsync(type, ct);
                 if (!result.JobFound)
                 {
-                    await wake.WaitAsync(seen, backoff.Next(), ct);
+                    var wait = backoff.Next();
+                    if (result.NextPollAtUtc is DateTime deadline)
+                    {
+                        var remaining = deadline - DateTime.UtcNow;
+                        if (remaining <= TimeSpan.Zero) continue;
+                        if (remaining < wait) wait = remaining;
+                    }
+                    await wake.WaitAsync(seen, wait, ct);
                     if (wake.Version != seen) backoff.Reset();
                 }
                 else

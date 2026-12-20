@@ -19,10 +19,12 @@ public sealed class TtsServiceOptions
     /// <summary>Giọng Google Cloud không tạo sinh đọc câu ngắn (số trang, tên truyện) khi AI tạo sinh trực tiếp bị tắt.</summary>
     public string StorytellingPlainVoiceName { get; set; } = "vi-VN-Neural2-A";
 
-    internal TtsServiceOptions WithVoice(string voiceName)
+    /// <summary>Giọng đọc lời đáp cho bé: dùng WAV (LINEAR16) vì các câu đọc cùng lúc chỉ ghép được khi là WAV.</summary>
+    internal TtsServiceOptions ForReply(string voiceName)
     {
         var copy = (TtsServiceOptions)MemberwiseClone();
         copy.VoiceName = voiceName;
+        copy.AudioEncoding = "LINEAR16";
         copy.EnableWordTimings = false;
         return copy;
     }

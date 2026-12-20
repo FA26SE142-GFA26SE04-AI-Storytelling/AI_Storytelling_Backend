@@ -73,7 +73,8 @@ public sealed class RegionalImageProviderTests
         var provider = Create(new(Refused("MEDIA_PROVIDER_COOLDOWN", 40)), new(Refused("GEMINI_IMAGE_HTTP_429", 15)),
             new(Refused("MEDIA_PROVIDER_COOLDOWN", 8)));
         var error = await Assert.ThrowsAsync<TransientMediaGenerationException>(() => provider.GenerateAsync(null!));
-        Assert.Equal(("GEMINI_IMAGE_HTTP_429", TimeSpan.FromSeconds(8)), (error.ErrorCode, error.RetryAfter!.Value));
+        Assert.Equal("GEMINI_IMAGE_HTTP_429", error.ErrorCode);
+        Assert.InRange(error.RetryAfter!.Value.TotalSeconds, 7.9, 8);
     }
 
     [Fact]
@@ -86,6 +87,44 @@ public sealed class RegionalImageProviderTests
             Assert.Same(error, await Assert.ThrowsAnyAsync<Exception>(() => Create(global, us, new()).GenerateAsync(null!)));
             Assert.Equal(0, us.Calls);
         }
+    }
+
+    private sealed class RecoveryClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Now += dueTime;
+            callback(state);
+            return Moq.Mock.Of<ITimer>();
+        }
+    }
+
+    [Fact]
+    public async Task TwoThrottledRegionsPauseWorkersWithoutSpendingAThirdRequest()
+    {
+        var quota = new MediaBranchOptions
+        {
+            RateLimit = new() { BurstSize = 10, RequestsPerMinute = 6000 },
+            QuotaRetryBaseDelaySeconds = 15, QuotaRetryMaxDelaySeconds = 30, Concurrency = 3
+        };
+        var clock = new RecoveryClock();
+        var pacer = new ImageRequestPacer(quota, 3, clock);
+        Region global = new(Refused("GEMINI_IMAGE_HTTP_429", 90)), us = new(Refused("GEMINI_IMAGE_HTTP_429", 20)), eu = new();
+        GatedImageProvider Gate(Region region, string name) => new(region,
+            new MediaBranchProviderGate(quota, modality: name, imagePacer: pacer, clock: clock));
+        var provider = new RegionalImageProvider([
+            ("global", Gate(global, "global")), ("us", Gate(us, "us")), ("eu", Gate(eu, "eu"))], pacer: pacer);
+        var first = await Assert.ThrowsAsync<TransientMediaGenerationException>(() => provider.GenerateAsync(null!));
+        Assert.Equal("GEMINI_IMAGE_HTTP_429", first.ErrorCode);
+        Assert.InRange(first.RetryAfter!.Value.TotalSeconds, 29, 30);
+        var next = await Assert.ThrowsAsync<TransientMediaGenerationException>(() => provider.GenerateAsync(null!));
+        Assert.Equal("MEDIA_PROVIDER_COOLDOWN", next.ErrorCode);
+        Assert.Equal((1, 1, 0), (global.Calls, us.Calls, eu.Calls));
+        clock.Now += first.RetryAfter.Value;
+        await provider.GenerateAsync(null!);
+        Assert.Equal((1, 1, 1), (global.Calls, us.Calls, eu.Calls));
     }
 
     [Fact]

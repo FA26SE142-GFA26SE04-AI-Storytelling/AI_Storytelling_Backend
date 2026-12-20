@@ -138,6 +138,49 @@ public sealed class MediaGenerationDependencyInjectionTests
         Assert.Equal(plainVoice, sent?.Voice.Name);
     }
 
+    [Theory]
+    [InlineData("GeminiTTS", "Kore", "false", "vi-VN-Neural2-A")]
+    [InlineData("GoogleCloudTTS", "vi-VN-Wavenet-B", "false", "vi-VN-Wavenet-B")]
+    [InlineData("GoogleCloudTTS", "vi-VN-Chirp3-HD-Kore", "false", "vi-VN-Neural2-A")]
+    [InlineData("GoogleCloudTTS", "vi-VN-Chirp3-HD-Kore", "true", "vi-VN-Chirp3-HD-Kore")]
+    public async Task CloudReplyVoice_AsksForWav_SoSentencesCanBeJoined(string ttsProvider, string voice, string live, string expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AI:Vertex:UseVertex"] = "false",
+                ["AI:MediaGeneration:WorkerEnabled"] = "false",
+                ["AI:TTS:Provider"] = ttsProvider,
+                ["AI:TTS:VoiceName"] = voice,
+                ["AI:TTS:AudioEncoding"] = "MP3",
+                ["AI:StorytellingIntent:LiveGenerativeAiEnabled"] = live
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddInfrastructure(configuration);
+        var cloudVoice = new Mock<TextToSpeechClient>();
+        var sent = new System.Collections.Concurrent.ConcurrentQueue<SynthesizeSpeechRequest>();
+        // WAV PCM 24 kHz, 16 bit, mono như Google trả về khi xin LINEAR16.
+        byte[] wav = [.. "RIFF"u8, 100, 0, 0, 0, .. "WAVEfmt "u8, 16, 0, 0, 0, 1, 0, 1, 0, 0xC0, 0x5D, 0, 0, 0x80, 0xBB, 0, 0, 2, 0, 16, 0,
+            .. "data"u8, 64, 0, 0, 0, .. new byte[64]];
+        cloudVoice.Setup(c => c.SynthesizeSpeechAsync(It.IsAny<SynthesizeSpeechRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((SynthesizeSpeechRequest request, CancellationToken _) => sent.Enqueue(request))
+            .ReturnsAsync(new SynthesizeSpeechResponse { AudioContent = Google.Protobuf.ByteString.CopyFrom(wav) });
+        services.AddSingleton(cloudVoice.Object);
+        using var provider = services.BuildServiceProvider();
+
+        var audio = await StoryPlatform.Application.Features.ReadingSessions.StorytellingReplySpeech.SynthesizeAsync(
+            "Thỏ Trắng gõ cửa nhà bạn. Sóc Nhỏ chạy ra đón.",
+            provider.GetRequiredService<IStorytellingSpeechSynthesizer>().SynthesizeAsync, CancellationToken.None);
+
+        Assert.Equal(44 + 128, audio.Content.Length);
+        Assert.Equal(2, sent.Count); // Mỗi câu một lượt, không đọc lại cả lời.
+        Assert.All(sent, request => Assert.Equal(
+            (expected, AudioEncoding.Linear16), (request.Voice.Name, request.AudioConfig.AudioEncoding)));
+    }
+
     [Fact]
     public async Task LiveGenerativeAiOff_NeverUsesAChirpVoice_EvenWhenConfigured()
     {

@@ -195,7 +195,14 @@ public sealed partial class MediaGenerationService
             throw new ConflictException("MEDIA_REPLACEMENT_UNRESOLVED");
     }
 
-    private async Task PersistReadyAssetAsync(int jobId, string token, int contextId, MediaAsset asset, CancellationToken ct)
+    private Task PersistReadyAssetAsync(int jobId, string token, int contextId, MediaAsset asset, CancellationToken ct) =>
+        MeasureMediaStageAsync("PersistReadyAsset", jobId, asset, async () =>
+        {
+            await PersistReadyAssetCoreAsync(jobId, token, contextId, asset, ct);
+            return true;
+        });
+
+    private async Task PersistReadyAssetCoreAsync(int jobId, string token, int contextId, MediaAsset asset, CancellationToken ct)
     {
         await _unitOfWork.BeginTransactionAsync(ct);
         try

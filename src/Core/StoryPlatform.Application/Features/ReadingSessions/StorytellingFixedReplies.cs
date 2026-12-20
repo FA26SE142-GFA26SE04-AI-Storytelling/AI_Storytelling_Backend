@@ -35,6 +35,13 @@ public static class StorytellingFixedReplies
     public static readonly StorytellingFixedReply SectionUnfinished = new("section-unfinished", "Đoạn này mình chưa kể xong. Mình nghe hết đoạn rồi cùng nhắc lại nhé.");
     public static readonly StorytellingFixedReply NotHeardAgain = new("not-heard-again", "Mình vẫn chưa nghe rõ. Em thử nói: nghe lại đoạn này, hoặc: đoạn này kể gì.");
 
+    /// <summary>Bé hỏi "nếu… thì sao": truyện không có câu trả lời và không được dựng thêm tình tiết như thật.</summary>
+    public const string ImagineText = "Truyện không kể chuyện đó. Em thử tưởng tượng rồi kể cho ba mẹ nghe nhé.";
+    /// <summary>Luôn đứng trước lời AI tưởng tượng để bé biết đó không phải chuyện trong truyện.</summary>
+    public const string ImaginePrefix = "Truyện không kể chuyện đó, mình cùng tưởng tượng nhé.";
+    /// <summary>Câu hỏi trống không ("cái đó là gì"). Hai câu này chưa có bản thu nên đọc bằng giọng tạo tại chỗ.</summary>
+    public const string UnclearText = "Mình chưa rõ em hỏi điều gì. Em nói tên bạn trong truyện giúp mình nhé.";
+
     /// <summary>Bé gọi tên lần nữa trong lúc người kể đang chờ câu hỏi. Màn đọc dùng bản thu "Tale nghe đây" sẵn có.</summary>
     public static readonly StorytellingFixedReply Listening = new(ListeningKey, StorytellingAudioCatalog.WakeText);
     private const string ListeningKey = "listening";

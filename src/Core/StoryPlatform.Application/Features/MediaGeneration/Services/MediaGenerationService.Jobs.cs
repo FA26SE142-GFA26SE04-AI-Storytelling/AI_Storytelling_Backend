@@ -159,11 +159,22 @@ public sealed partial class MediaGenerationService
                 .OrderBy(x => x.Id).ToArray();
             await using var prefetch = await PlanAudioPrefetchAsync(child, versionId, segments, vocabulary, ct);
             _audioPrefetch = prefetch;
+            _logger.LogInformation("Audio branch Job={JobId} Attempt={Attempt} AgeMs={AgeMs} Segments={Segments} Words={Words}",
+                child.Id, child.AttemptNo, (now - child.CreatedAt).TotalMilliseconds, segments.Count, vocabulary.Length);
+            var work = new Dictionary<string, Func<Task>>(StringComparer.Ordinal);
             foreach (var (scene, segment) in segments)
-                await EnsureSegmentAudioAsync(child.Id, token, child.StoryId, versionId, context, scene, segment, ct);
+            {
+                // Bind the response to the exact queued asset before any provider call starts.
+                var target = await GetOrCreateSegmentAudioAssetAsync(versionId, segment, ct);
+                work.Add(SegmentClipKey(segment.Id), () =>
+                    EnsureSegmentAudioAsync(child.Id, token, child.StoryId, versionId, context, scene, segment, ct, target.Id));
+            }
             foreach (var word in vocabulary)
-                await EnsureVocabularyAudioAsync(child.Id, token, child.StoryId, versionId, context, word, ct);
-            await EnsureListeningAudioAsync(child.Id, token, child.StoryId, versionId, context, ct);
+                work.Add(VocabularyClipKey(word.Id), () =>
+                    EnsureVocabularyAudioAsync(child.Id, token, child.StoryId, versionId, context, word, ct));
+            await EnsureListeningAudioAsync(child.Id, token, child.StoryId, versionId, context, ct, work);
+            if (prefetch is not null) await prefetch.RunAsync(work);
+            else foreach (var consume in work.Values) await consume();
             await CompleteBranchAsync(child, token, context.Id, ct);
             return MediaJobProcessResult.Completed;
         }
@@ -220,13 +231,6 @@ public sealed partial class MediaGenerationService
             var attempts = assets.Where(x => x.Status != MediaStatus.Ready).Select(x => x.AttemptCount).DefaultIfEmpty(0).Max();
             var invalidated = IsStale(ex) || ex is ForbiddenException or ConflictException or NotFoundException;
             var retry = !invalidated && !IsTerminalBranchFailure(ex) && attempts < _assetMaxAttempts;
-            if (!invalidated && ex is TransientMediaGenerationException { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" })
-            {
-                // No upstream request was made; do not consume the generation budget.
-                var blocked = assets.FirstOrDefault(x => x.Status != MediaStatus.Ready && x.AttemptCount > 0);
-                if (blocked is not null) { blocked.AttemptCount--; _unitOfWork.Repository<MediaAsset>().Update(blocked); }
-                retry = true;
-            }
             fresh.Status = retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed;
             fresh.ErrorCode = PublicErrorCode(ex);
             fresh.LeaseExpiresAt = null;
@@ -237,6 +241,8 @@ public sealed partial class MediaGenerationService
                 fresh.NextAttemptAt < _clock.GetUtcNow().UtcDateTime.Add(retryAfter))
                 fresh.NextAttemptAt = _clock.GetUtcNow().UtcDateTime.Add(retryAfter);
             fresh.CompletedAt = retry ? null : _clock.GetUtcNow().UtcDateTime;
+            _logger.LogInformation("Media branch retry Job={JobId} Attempt={Attempt} Code={Code} Retry={Retry} RetryDelayMs={RetryDelayMs}",
+                fresh.Id, fresh.AttemptNo, fresh.ErrorCode, retry, (fresh.NextAttemptAt - _clock.GetUtcNow().UtcDateTime)?.TotalMilliseconds);
             _unitOfWork.Repository<StoryGenerationJob>().Update(fresh);
             RotateToken(fresh);
             if (invalidated)

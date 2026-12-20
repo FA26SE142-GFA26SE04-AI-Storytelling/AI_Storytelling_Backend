@@ -65,7 +65,7 @@ public sealed partial class MediaGenerationService
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {
-            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
+            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken, AudioDeferred(exception));
             _logger.LogWarning(exception,
                 "Vocabulary audio failed Story={StoryId} Version={VersionId} Vocabulary={VocabularyId} Asset={AssetId} Attempt={Attempt} Code={Code} Required={Required}",
                 storyId, versionId, word.Id, asset.Id, asset.AttemptCount, PublicErrorCode(exception), required);

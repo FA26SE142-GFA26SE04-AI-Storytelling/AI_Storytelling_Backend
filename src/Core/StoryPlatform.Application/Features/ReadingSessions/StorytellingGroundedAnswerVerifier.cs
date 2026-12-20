@@ -91,7 +91,8 @@ public static partial class StorytellingGroundedAnswerVerifier
         string sanitizedUtterance,
         string normalizedHeardStoryText = "",
         IReadOnlyList<GroundedSentenceInput>? heardSentences = null,
-        bool allowAntecedentContext = false)
+        bool allowAntecedentContext = false,
+        bool causeIsCheckedLater = false)
     {
         if (draft is null)
             return Fail("EMPTY_DRAFT");
@@ -108,6 +109,13 @@ public static partial class StorytellingGroundedAnswerVerifier
         if (!string.IsNullOrWhiteSpace(normalizedHeardStoryText))
             heardKnownTokens.UnionWith(SubstantiveTokens(normalizedHeardStoryText));
         var unheardTokens = BuildUnheardTokenSet(unheardFacts, normalizedUnheardStoryText, heardKnownTokens);
+
+        // Chữ chính bé vừa nói ("khóc") mà truyện kể bằng chữ khác ở phần đã nghe thì không phải lộ truyện. Chỉ bỏ qua khi còn bộ
+        // kiểm tra độc lập, vốn chỉ đọc phần đã nghe.
+        if (allowAntecedentContext)
+            unheardTokens = unheardTokens.Except(SubstantiveTokens(StorytellingIntentResolver.NormalizeText(sanitizedUtterance)))
+                .Except(ConnectingWords)
+                .ToHashSet(StringComparer.Ordinal);
 
         var cleanedClaims = new List<string>(draft.Claims.Count);
         var verifiedClaims = new List<GroundedAnswerClaim>(draft.Claims.Count);
@@ -152,42 +160,65 @@ public static partial class StorytellingGroundedAnswerVerifier
                 }
             }
 
+            var namedBefore = new List<string>();
             if (allowAntecedentContext && heardSentences is { Count: > 1 } && citedSentences.Count > 0)
             {
                 var citedText = StorytellingIntentResolver.NormalizeText(string.Join(' ',
                     citedFacts.Select(f => $"{f.Title} {f.Statement}").Concat(citedSentences.Select(s => s.Text))));
                 var missingNames = ExtractCapitalizedEntities(cleanText)
-                    .Select(StorytellingIntentResolver.NormalizeText)
+                    .Select(StorytellingIntentResolver.NormalizeText).Distinct(StringComparer.Ordinal)
                     .Where(name => !StorytellingIntentResolver.ContainsPhrase(citedText, name))
                     .ToArray();
 
-                // Supply the preceding heard sentence to the independent verifier for pronoun resolution.
-                // Keep the cited action and let that verifier establish which character performed it.
+                // Truyện gọi "cậu", "bác" suốt nhiều câu sau khi nêu tên. Tên gần nhất phía trước (cùng cảnh hoặc cảnh liền trước)
+                // được chấp nhận, và mọi câu từ đó tới câu dẫn được đưa cho bộ kiểm tra độc lập để xác định ai làm việc đó.
                 var directlyCited = citedSentences.Select(s => s.SentenceId).ToHashSet(StringComparer.Ordinal);
-                for (var i = 1; i < heardSentences.Count && missingNames.Length > 0; i++)
+                var context = new SortedSet<int>();
+                foreach (var name in missingNames)
                 {
-                    var current = heardSentences[i];
-                    var previous = heardSentences[i - 1];
-                    if (previous.SceneIndex != current.SceneIndex || !directlyCited.Contains(current.SentenceId)
-                        || trimmedIds.Contains(previous.SentenceId, StringComparer.Ordinal))
-                        continue;
+                    var nearest = Enumerable.Range(0, heardSentences.Count)
+                        .Where(at => directlyCited.Contains(heardSentences[at].SentenceId))
+                        .Select(at => (At: at, From: LastMention(heardSentences, name, at)))
+                        .Where(found => found.From >= 0).OrderBy(found => found.At - found.From).FirstOrDefault((At: -1, From: -1));
+                    if (nearest.From < 0) continue;
+                    namedBefore.Add(name);
+                    context.UnionWith(Enumerable.Range(nearest.From, nearest.At - nearest.From));
+                }
 
-                    var contextText = StorytellingIntentResolver.NormalizeText(previous.Text);
-                    if (!missingNames.Any(name => StorytellingIntentResolver.ContainsPhrase(contextText, name)))
-                        continue;
-
-                    citedSentences.Add(previous);
-                    trimmedIds.Add(previous.SentenceId);
-                    if (allCitedSet.Add(previous.SentenceId)) allCitedIds.Add(previous.SentenceId);
+                foreach (var id in context.Select(at => heardSentences[at].SentenceId).Where(id => !trimmedIds.Contains(id, StringComparer.Ordinal)))
+                {
+                    trimmedIds.Add(id);
+                    if (allCitedSet.Add(id)) allCitedIds.Add(id);
                 }
             }
 
-            var claimCheck = VerifyClaimSupport(cleanText, citedFacts, citedSentences, unheardTokens);
+            // Có bộ kiểm tra độc lập thì nó đọc cả cảnh có câu dẫn và cảnh liền trước: chữ nằm trong đó được tính là đã kể. Phủ định,
+            // nguyên nhân, bài học và tên vẫn xét theo đúng câu dẫn như cũ.
+            var citedScenes = citedSentences.Select(s => s.SceneIndex).ToHashSet();
+            var passage = allowAntecedentContext && citedScenes.Count > 0
+                ? SubstantiveTokens(StorytellingIntentResolver.NormalizeText(string.Join(' ', heardSentences!
+                    .Where(s => citedScenes.Contains(s.SceneIndex) || citedScenes.Contains(s.SceneIndex + 1)).Select(s => s.Text))))
+                : [];
+            var claimCheck = VerifyClaimSupport(
+                cleanText, citedFacts, citedSentences, namedBefore, passage, unheardTokens, causeIsCheckedLater,
+                // Phủ định do chính bé hỏi ("vì sao không thắp được") hoặc có trong đoạn được dẫn: bộ kiểm tra độc lập xét có đảo nghĩa không.
+                passage.Count == 0 ? [] : NegationTokens.Where(neg => passage.Contains(neg) || (neg == "không" && passage.Contains("đừng"))
+                    || StorytellingIntentResolver.ContainsPhrase(StorytellingIntentResolver.NormalizeText(sanitizedUtterance), neg)).ToHashSet(StringComparer.Ordinal));
+            // Vế sau nối thêm nguyên nhân chưa chắc thì bỏ riêng vế đó, giữ vế đầu đã đủ căn cứ. Lỗi khác vẫn bỏ cả câu.
+            if (claimCheck == "UNSUPPORTED_CAUSE" && cleanedClaims.Count > 0) break;
             if (claimCheck is not null)
                 return Fail(claimCheck);
 
             cleanedClaims.Add(cleanText);
             verifiedClaims.Add(new GroundedAnswerClaim(cleanText, trimmedIds));
+        }
+
+        // Dài quá thì bỏ ý sau, giữ ý đầu đã đủ căn cứ, thay vì không trả lời gì.
+        while (cleanedClaims.Count > 1 && string.Join(' ', cleanedClaims).Trim().Length > MaxAnswerLength)
+        {
+            cleanedClaims.RemoveAt(cleanedClaims.Count - 1);
+            verifiedClaims.RemoveAt(verifiedClaims.Count - 1);
+            allCitedIds = verifiedClaims.SelectMany(claim => claim.FactIds).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         var combined = string.Join(' ', cleanedClaims).Trim();
@@ -203,18 +234,69 @@ public static partial class StorytellingGroundedAnswerVerifier
         return new GroundedVerificationResult(true, combined, allCitedIds, string.Empty, verifiedClaims);
     }
 
+    private static int LastMention(IReadOnlyList<GroundedSentenceInput> sentences, string name, int before)
+    {
+        for (var at = before - 1; at >= 0 && sentences[at].SceneIndex >= sentences[before].SceneIndex - 1; at--)
+            if (StorytellingIntentResolver.ContainsPhrase(StorytellingIntentResolver.NormalizeText(sentences[at].Text), name)) return at;
+        return -1;
+    }
+
+    /// <summary>
+    /// Lời tưởng tượng cho câu "nếu… thì sao": không thể đòi có trong truyện, nên chỉ nhận lời an toàn, nói rõ là có thể, và
+    /// không nhắc nhân vật chưa gặp. Core tự thêm lời báo trước đây là tưởng tượng.
+    /// </summary>
+    public static GroundedVerificationResult VerifyImagined(
+        GroundedAnswerDraft? draft, IReadOnlyList<GroundedSentenceInput> heardSentences)
+    {
+        if (draft is null) return Fail("EMPTY_DRAFT");
+        if (!string.Equals(draft.Status, GroundedAnswerStatuses.Answered, StringComparison.Ordinal)) return Fail($"STATUS_{draft.Status}");
+        if (draft.Claims is null || draft.Claims.Count is 0 or > MaxClaims) return Fail("INVALID_CLAIM_COUNT");
+
+        var heard = StorytellingIntentResolver.NormalizeText(string.Join(' ', heardSentences.Select(sentence => sentence.Text)));
+        var known = heardSentences.Select(sentence => sentence.SentenceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var claims = new List<GroundedAnswerClaim>(draft.Claims.Count);
+        foreach (var claim in draft.Claims)
+        {
+            if (CleanAndCheckSafety(claim?.Text) is not { } text || StorytellingUnsafeWords.Find(text) is not null)
+                return Fail("CLAIM_UNSAFE_OR_EMPTY");
+            if (ExtractCapitalizedEntities(text).Select(StorytellingIntentResolver.NormalizeText)
+                .Any(name => !DiscourseFillers.Contains(name) && !ImaginedOpeners.Contains(name) && !StorytellingIntentResolver.ContainsPhrase(heard, name)))
+                return Fail("UNSUPPORTED_CHARACTER_OR_ENTITY");
+            var words = StorytellingIntentResolver.NormalizeText(text);
+            if (!PossibilityWords.Any(word => StorytellingIntentResolver.ContainsPhrase(words, word))) return Fail("IMAGINED_AS_FACT");
+            claims.Add(new GroundedAnswerClaim(text, (claim!.FactIds ?? []).Where(known.Contains).ToArray()));
+        }
+
+        while (claims.Count > 1 && StorytellingFixedReplies.ImaginePrefix.Length + 1 + string.Join(' ', claims.Select(claim => claim.Text)).Length > MaxAnswerLength)
+            claims.RemoveAt(claims.Count - 1);
+        var answer = string.Join(' ', claims.Select(claim => claim.Text));
+        var spoken = $"{StorytellingFixedReplies.ImaginePrefix} {answer}";
+        if (spoken.Length > MaxAnswerLength) return Fail("ANSWER_LENGTH_OUT_OF_RANGE");
+        return new GroundedVerificationResult(true, spoken,
+            claims.SelectMany(claim => claim.FactIds).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), string.Empty, claims);
+    }
+
+    private static readonly string[] PossibilityWords = ["có lẽ", "có thể", "chắc là", "biết đâu"];
+
+    /// <summary>Chữ thường mở đầu câu, viết hoa vì đứng đầu câu chứ không phải tên.</summary>
+    private static readonly IReadOnlySet<string> ImaginedOpeners = new HashSet<string>(StringComparer.Ordinal) { "có", "biết", "chắc", "rồi", "thế", "lúc" };
+
     private static string? VerifyClaimSupport(
         string claimText,
         IReadOnlyList<StorytellingFactState> citedFacts,
         IReadOnlyList<GroundedSentenceInput> citedSentences,
-        IReadOnlySet<string> unheardTokens)
+        IReadOnlyList<string> namedBefore,
+        IReadOnlySet<string> passageTokens,
+        IReadOnlySet<string> unheardTokens,
+        bool causeIsCheckedLater,
+        IReadOnlySet<string> negationsHeard)
     {
         var normalizedClaim = StorytellingIntentResolver.NormalizeText(claimText);
         if (normalizedClaim.Length == 0) return "CLAIM_EMPTY";
 
         var citedTextRaw = string.Join(' ',
             citedFacts.Select(f => $"{f.Title} {f.Statement} {string.Join(' ', f.Keywords ?? [])}")
-                .Concat(citedSentences.Select(s => s.Text)));
+                .Concat(citedSentences.Select(s => s.Text)).Concat(namedBefore));
         var normalizedCited = StorytellingIntentResolver.NormalizeText(citedTextRaw);
         var citedTokens = SubstantiveTokens(normalizedCited);
         var claimTokens = SubstantiveTokens(normalizedClaim);
@@ -236,7 +318,8 @@ public static partial class StorytellingGroundedAnswerVerifier
         foreach (var neg in NegationTokens)
         {
             if (StorytellingIntentResolver.ContainsPhrase(normalizedClaim, neg)
-                && !StorytellingIntentResolver.ContainsPhrase(normalizedCited, neg))
+                && !StorytellingIntentResolver.ContainsPhrase(normalizedCited, neg)
+                && !negationsHeard.Contains(neg))
             {
                 return "UNSUPPORTED_NEGATION";
             }
@@ -266,11 +349,15 @@ public static partial class StorytellingGroundedAnswerVerifier
         var hasCauseOrEffectFact = citedFacts.Any(f =>
             f.Category is StorytellingFactCategories.Cause or StorytellingFactCategories.Effect);
         var citedHasCausal = CausalMarkers.Any(m => StorytellingIntentResolver.ContainsPhrase(normalizedCited, m));
-        var claimHasCausal = CausalMarkers.Any(m => StorytellingIntentResolver.ContainsPhrase(normalizedClaim, m));
-        if (claimHasCausal && !hasCauseOrEffectFact && !citedHasCausal && unsupportedTokens.Count > 0)
+        // "Mèo Bông hỏi vì sao cậu đứng một mình" là kể lại câu hỏi, không phải nêu nguyên nhân.
+        var withoutAskedWhy = $" {normalizedClaim} ".Replace(" vì sao ", " ", StringComparison.Ordinal).Replace(" tại sao ", " ", StringComparison.Ordinal);
+        var claimHasCausal = CausalMarkers.Any(m => StorytellingIntentResolver.ContainsPhrase(withoutAskedWhy.Trim(), m));
+        // Bé hỏi "vì sao" thì câu đáp phải có chữ "vì"; truyện thường chỉ kể hai việc nối nhau, nên bộ kiểm tra độc lập xét nguyên nhân.
+        if (!causeIsCheckedLater && claimHasCausal && !hasCauseOrEffectFact && !citedHasCausal && unsupportedTokens.Count > 0)
         {
             return "UNSUPPORTED_CAUSE";
         }
+        unsupportedTokens.RemoveAll(passageTokens.Contains);
         if (unsupportedTokens.Contains("bị") && unsupportedTokens.Count >= 2)
         {
             return "UNSUPPORTED_ADDED_DETAIL";
@@ -319,6 +406,9 @@ public static partial class StorytellingGroundedAnswerVerifier
         tokens.ExceptWith(heardFactTokens);
         return tokens;
     }
+
+    /// <summary>Chữ nối câu: tình cờ chỉ xuất hiện ở phần sau của truyện thì cũng không tiết lộ điều gì.</summary>
+    private static readonly string[] ConnectingWords = ["khiến", "họ", "bè", "nên", "khi", "lúc", "sau", "trước", "vẫn", "cũng", "đều", "đã", "là", "để", "cùng", "nhau"];
 
     internal static HashSet<string> SubstantiveTokens(string normalized) =>
         normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries)

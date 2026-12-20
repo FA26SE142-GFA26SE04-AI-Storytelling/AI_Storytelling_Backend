@@ -4471,7 +4471,8 @@ Nguồn: [ReviewDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRev
 | `vocabularyCount` | `int` | Không | — |
 | `quizCount` | `int` | Không | — |
 | `listeningCount` | `int` | Không | — |
-| `listeningRemaining` | `int?` | Có | số loại tương tác nghe (theo từng tuổi) còn phải tạo; `null` khi không gửi `missingListeningOnly: true` |
+| `listeningRemaining` | `int?` | Có | số loại tương tác nghe (theo từng tuổi) còn phải tạo; `null` khi không gửi `missingListeningOnly: true`; khi có gửi `skipListening` thì không tính loại bị bỏ qua và loại vừa hỏng |
+| `listeningFailed` | `{ type: string, targetAge: int, message: string }` | Có | chỉ có khi gửi `skipListening`: loại AI chưa làm đạt yêu cầu trong request này (HTTP vẫn 200, không lưu gì cho loại đó); `message` là câu hiển thị cho người dùng |
 | `success` | `bool` | Không | — |
 | `message` | `string` | Không | default `string.Empty` |
 
@@ -5711,6 +5712,7 @@ Nguồn: [ReviewDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRev
 | `includeQuiz` | `bool` | Không | default `true` |
 | `includeListening` | `bool` | Không | default `true` |
 | `missingListeningOnly` | `bool` | Không | default `false`; `true`: mỗi request chỉ tạo một loại tương tác nghe còn thiếu hoặc lỗi, gọi lại tới khi `listeningRemaining` = 0 |
+| `skipListening` | `{ type: string, targetAge: int }[]` | Có | chỉ dùng với `missingListeningOnly: true`, tối đa 50 mục; bỏ qua các loại này trong lần gọi. Có gửi (kể cả `[]`) thì loại AI làm không đạt được trả ở `listeningFailed`; không gửi thì trả 409. `type` lạ trả 400 |
 
 Ví dụ JSON minh họa shape request:
 

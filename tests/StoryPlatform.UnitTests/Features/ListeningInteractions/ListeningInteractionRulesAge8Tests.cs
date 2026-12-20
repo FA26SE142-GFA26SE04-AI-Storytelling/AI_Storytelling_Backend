@@ -95,10 +95,12 @@ public sealed class ListeningInteractionRulesAge8Tests
     private static ListeningOptionDraft Card(string text, string quote, ListeningOptionRole role, int pair) =>
         new() { Text = text, SourceQuote = quote, Role = role, CorrectOrder = pair };
 
-    private static string[] Codes(ListeningInteractionDraft item)
+    private static string[] Codes(ListeningInteractionDraft item) => Errors(item).Select(e => e.Code).Distinct().ToArray();
+
+    private static ListeningValidationError[] Errors(ListeningInteractionDraft item)
     {
         var mapped = ListeningInteractionMapper.Resolve([item], Content, Blocks);
-        return mapped.Errors.Concat(ListeningInteractionRules.Validate(mapped.Items, Ctx(item.Type))).Select(e => e.Code).Distinct().ToArray();
+        return mapped.Errors.Concat(ListeningInteractionRules.Validate(mapped.Items, Ctx(item.Type))).ToArray();
     }
 
     private static ListeningInteractionDraft Replace(ListeningInteractionDraft item, int index, ListeningOptionDraft option)
@@ -262,6 +264,39 @@ public sealed class ListeningInteractionRulesAge8Tests
     [Fact]
     public void CauseEffect_FiveCards_Rejected() =>
         Assert.Contains("PAIR_INVALID", Codes(Base(T.CauseEffect) with { Options = Base(T.CauseEffect).Options.Take(5).ToArray() }));
+
+    private static string[] PairFields(ListeningInteractionDraft item) =>
+        Errors(item).Where(e => e.Code == "PAIR_INVALID").Select(e => e.Field!).ToArray();
+
+    [Fact]
+    public void CauseEffect_SameQuoteOnBothCards_NamesTheQuoteField()
+    {
+        var item = Base(T.CauseEffect);
+        Assert.Equal(["options.sourceQuote"], PairFields(Replace(item, 3, item.Options[3] with { SourceQuote = item.Options[0].SourceQuote })));
+    }
+
+    [Fact]
+    public void CauseEffect_DuplicateText_NamesTheTextField()
+    {
+        var item = Base(T.CauseEffect);
+        Assert.Equal(["options.text"], PairFields(Replace(item, 1, item.Options[1] with { Text = item.Options[0].Text })));
+    }
+
+    [Fact]
+    public void CauseEffect_WrongPairCount_KeepsTheOptionsField()
+    {
+        var item = Base(T.CauseEffect);
+        Assert.Equal(["options"], PairFields(item with { Options = item.Options.Take(5).ToArray() }));
+        Assert.Equal(["options", "options.text"], PairFields(item with { Options = [.. item.Options.Take(4), item.Options[0]] }));
+    }
+
+    [Fact]
+    public void CauseEffect_OneSentenceSplitIntoTwoQuotes_IsAccepted()
+    {
+        var item = Base(T.CauseEffect);
+        item = Replace(item, 2, item.Options[2] with { SourceQuote = "Sói bỏ đi" });
+        Assert.Empty(Errors(Replace(item, 5, item.Options[5] with { SourceQuote = "trời mưa to" })));
+    }
 
     // ---- Đặt tên cho một cảnh ----
     [Fact]

@@ -2,7 +2,7 @@
 
 Ngày: 2026-12-20. Phạm vi: Backend (`AI_Storytelling_Backend`, Core API và AI API). Frontend không đổi.
 
-Trạng thái: đã duyệt và đã code ngày 2026-12-20 (Claude code theo yêu cầu của người dùng); chưa commit, chưa deploy.
+Trạng thái: đã duyệt và đã code ngày 2026-12-20 (Claude code theo yêu cầu của người dùng); đã deploy (PR #343). Kết quả kiểm trên prod và phần sửa tiếp: `2026-12-20-listening-prompt-limits-and-skip-failed-type-design.md`.
 
 ## 1. Lý do
 

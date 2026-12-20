@@ -5,7 +5,7 @@ using StoryPlatform.Application.Abstractions.AI;
 namespace StoryPlatform.Infrastructure.AI;
 
 /// <summary>
-/// Đọc số token AI API báo về qua header (kể cả phản hồi lỗi) và ghi vào truyện đang chạy trong <see cref="AiUsageContext"/>;
+/// Đọc số token AI API báo về qua header (kể cả phản hồi lỗi) và ghi vào truyện của <see cref="AiUsageContext"/> (job nền hoặc API bước duyệt);
 /// ngoài ngữ cảnh truyện thì ghi dòng không gắn truyện để chi phí AI không bị thiếu.
 /// Không bao giờ làm hỏng lời gọi AI: lỗi ghi chỉ log cảnh báo.
 /// </summary>

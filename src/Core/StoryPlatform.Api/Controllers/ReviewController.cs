@@ -14,6 +14,7 @@ namespace StoryPlatform.Api.Controllers;
 
 [ApiController]
 [Authorize]
+[StoryAiUsage]
 [Route("api/v1/stories/{storyId:int}/review")]
 public sealed class ReviewController : ControllerBase
 {

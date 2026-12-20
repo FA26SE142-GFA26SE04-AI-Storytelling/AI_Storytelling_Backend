@@ -4469,6 +4469,8 @@ Nguồn: [ReviewDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRev
 | `storyVersionId` | `int` | Không | — |
 | `vocabularyCount` | `int` | Không | — |
 | `quizCount` | `int` | Không | — |
+| `listeningCount` | `int` | Không | — |
+| `listeningRemaining` | `int?` | Có | số loại tương tác nghe (theo từng tuổi) còn phải tạo; `null` khi không gửi `missingListeningOnly: true` |
 | `success` | `bool` | Không | — |
 | `message` | `string` | Không | default `string.Empty` |
 
@@ -5706,6 +5708,8 @@ Nguồn: [ReviewDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRev
 | `storyVersionId` | `int?` | Có | — |
 | `includeVocabulary` | `bool` | Không | default `true` |
 | `includeQuiz` | `bool` | Không | default `true` |
+| `includeListening` | `bool` | Không | default `true` |
+| `missingListeningOnly` | `bool` | Không | default `false`; `true`: mỗi request chỉ tạo một loại tương tác nghe còn thiếu hoặc lỗi, gọi lại tới khi `listeningRemaining` = 0 |
 
 Ví dụ JSON minh họa shape request:
 

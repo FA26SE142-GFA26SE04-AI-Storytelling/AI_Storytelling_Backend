@@ -87,8 +87,14 @@ public sealed class LearningArtifactService : ILearningArtifactService
         }
 
         var listeningCount = 0;
+        int? listeningRemaining = request?.MissingListeningOnly == true ? 0 : null;
         if ((request?.IncludeListening ?? true) && story.Source == StorySource.Ai && ListeningInteractionGenerator.HasPlan(version.Content, ListeningInteractionGenerator.ToAgeBand(story.AgeBand)))
-            listeningCount = await GenerateListeningInternalAsync(story, version, cancellationToken, request?.TargetAge);
+        {
+            if (request?.MissingListeningOnly == true)
+                (listeningCount, listeningRemaining) = await GenerateNextMissingListeningAsync(story, version, cancellationToken, request.TargetAge);
+            else
+                listeningCount = await GenerateListeningInternalAsync(story, version, cancellationToken, request?.TargetAge);
+        }
 
         return new ArtifactGenerationResultDto
         {
@@ -97,6 +103,7 @@ public sealed class LearningArtifactService : ILearningArtifactService
             VocabularyCount = vocabCount,
             QuizCount = quizCount,
             ListeningCount = listeningCount,
+            ListeningRemaining = listeningRemaining,
             Success = true,
             Message = "Đã sinh thành công các learning artifacts cho Phase 4."
         };
@@ -243,45 +250,104 @@ public sealed class LearningArtifactService : ILearningArtifactService
     {
         // Gói sắp đổi: bỏ xác nhận cũ ngay từ đầu, kể cả khi giữa chừng có loại hỏng.
         _reviewCompletionStore?.ClearListeningReviewed(story.Id, version.Id);
-        var band = ListeningInteractionGenerator.ToAgeBand(story.AgeBand);
-        if (targetAge is { } requested && !ListeningAgeSets.TargetAgesFor(band).Contains(requested))
-            throw new ConflictException("LISTENING_TARGET_AGE_INVALID");
-        var ages = targetAge is int ageRequested ? new[] { ageRequested }
-            : ListeningAgeSets.RequiredAgesFor(band, story.ListeningTargetAge);
         var count = 0;
-        foreach (var age in ages.Where(a => targetAge is null || a == targetAge))
+        foreach (var age in ListeningAges(story, targetAge))
         {
-        var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age);
-        foreach (var item in scope.Plan.Items)
-        {
-            IReadOnlyList<ListeningInteractionDraft> drafts;
-            try
-            {
-                drafts = (await _listening.GenerateAsync(scope, item.Type,
-                    $"listening-artifacts-{story.Id}-{version.Id}-{Guid.NewGuid():N}", cancellationToken)).Drafts;
-            }
-            catch (InvalidOperationException ex) when (ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
-            {
-                throw new ConflictException(ex.Message);
-            }
-            count += await ReplaceListeningAsync(story.Id, version.Id, item.Type, drafts, cancellationToken, age);
+            var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age);
+            foreach (var item in scope.Plan.Items)
+                count += await GenerateListeningTypeAsync(story, version, scope, item.Type, age, cancellationToken);
+            var outsidePlan = (await _listening.LoadSavedAsync(version.Id, cancellationToken, targetAge: age))
+                .Select(x => x.Type).Distinct().Where(t => scope.Plan.Items.All(p => p.Type != t)).ToArray();
+            foreach (var type in outsidePlan)
+                await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, age);
         }
-        var outsidePlan = (await _listening.LoadSavedAsync(version.Id, cancellationToken, targetAge: age))
-            .Select(x => x.Type).Distinct().Where(t => scope.Plan.Items.All(p => p.Type != t)).ToArray();
-        foreach (var type in outsidePlan)
-            await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, age);
-        }
-        if (targetAge is null && count > 0 && story.Scope == StoryScope.Creator &&
-            story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit &&
-            version.EditType == VersionEditType.HumanEdited && version.BaseVersionId.HasValue)
-        {
-            // Earlier revisions copied untagged rows. Retire them after rebuilding all required age sets
-            // so the media worker only processes the replacement interactions.
-            var legacy = await _listening.LoadSavedAsync(version.Id, cancellationToken);
-            foreach (var type in legacy.Select(x => x.Type).Distinct())
-                await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, targetAge: null);
-        }
+        if (targetAge is null && count > 0)
+            await RetireUntaggedListeningAsync(story, version, cancellationToken);
         return count;
+    }
+
+    /// <summary>
+    /// Chỉ tạo loại đầu tiên còn thiếu hoặc lỗi để mỗi request ngắn và bị ngắt thì không mất phần đã xong.
+    /// Trả số tương tác vừa tạo và số loại (theo từng tuổi) còn phải tạo.
+    /// </summary>
+    private async Task<(int Count, int Remaining)> GenerateNextMissingListeningAsync(
+        Story story, StoryVersion version, CancellationToken cancellationToken, int? targetAge)
+    {
+        var scopes = new List<(int Age, ListeningScope Scope)>();
+        foreach (var age in ListeningAges(story, targetAge))
+            scopes.Add((age, await _listening.LoadScopeAsync(story, version, cancellationToken, age)));
+
+        var (missing, outsidePlan) = await InspectMissingAsync(scopes, cancellationToken);
+        if (missing.Count > 0 || outsidePlan.Count > 0)
+            _reviewCompletionStore?.ClearListeningReviewed(story.Id, version.Id);
+        foreach (var (age, type) in outsidePlan)
+            await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, age);
+
+        var count = 0;
+        if (missing.Count > 0)
+        {
+            var next = missing[0];
+            count = await GenerateListeningTypeAsync(
+                story, version, scopes.Single(x => x.Age == next.Age).Scope, next.Type, next.Age, cancellationToken);
+            // Neo mới có thể làm đổi kết quả kiểm của loại khác nên phải kiểm lại, không trừ 1.
+            (missing, _) = await InspectMissingAsync(scopes, cancellationToken);
+        }
+        if (targetAge is null && missing.Count == 0)
+            await RetireUntaggedListeningAsync(story, version, cancellationToken);
+        return (count, missing.Count);
+    }
+
+    /// <summary>Các loại phải tạo (thiếu, lỗi thời hoặc sai luật) theo thứ tự kế hoạch, và các loại đã lưu nằm ngoài kế hoạch.</summary>
+    private async Task<(List<(int Age, ListeningInteractionType Type)> Missing, List<(int Age, ListeningInteractionType Type)> OutsidePlan)>
+        InspectMissingAsync(IReadOnlyList<(int Age, ListeningScope Scope)> scopes, CancellationToken cancellationToken)
+    {
+        List<(int, ListeningInteractionType)> missing = [], outsidePlan = [];
+        foreach (var (age, scope) in scopes)
+        {
+            var saved = (await _listening.LoadSavedAsync(scope.Version.Id, cancellationToken, targetAge: age)).Select(x => x.Type).ToHashSet();
+            var planned = scope.Plan.ItemsWithSaved(saved).Select(x => x.Type).ToArray();
+            var invalid = (await _listening.InspectAsync(scope, cancellationToken)).Issues.Select(x => x.Type).ToHashSet();
+            missing.AddRange(planned.Where(type => invalid.Contains(type)).Select(type => (age, type)));
+            outsidePlan.AddRange(saved.Except(planned).Select(type => (age, type)));
+        }
+        return (missing, outsidePlan);
+    }
+
+    private static IReadOnlyList<int> ListeningAges(Story story, int? targetAge)
+    {
+        var band = ListeningInteractionGenerator.ToAgeBand(story.AgeBand);
+        if (targetAge is not { } requested) return ListeningAgeSets.RequiredAgesFor(band, story.ListeningTargetAge);
+        return ListeningAgeSets.TargetAgesFor(band).Contains(requested)
+            ? [requested]
+            : throw new ConflictException("LISTENING_TARGET_AGE_INVALID");
+    }
+
+    private async Task<int> GenerateListeningTypeAsync(
+        Story story, StoryVersion version, ListeningScope scope, ListeningInteractionType type, int age, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<ListeningInteractionDraft> drafts;
+        try
+        {
+            drafts = (await _listening.GenerateAsync(scope, type,
+                $"listening-artifacts-{story.Id}-{version.Id}-{Guid.NewGuid():N}", cancellationToken)).Drafts;
+        }
+        catch (InvalidOperationException ex) when (ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
+        {
+            throw new ConflictException(ex.Message);
+        }
+        return await ReplaceListeningAsync(story.Id, version.Id, type, drafts, cancellationToken, age);
+    }
+
+    private async Task RetireUntaggedListeningAsync(Story story, StoryVersion version, CancellationToken cancellationToken)
+    {
+        if (story.Scope != StoryScope.Creator || story.ModerationOutcome != StoryModerationOutcome.RequestEditAndResubmit ||
+            version.EditType != VersionEditType.HumanEdited || !version.BaseVersionId.HasValue)
+            return;
+        // Earlier revisions copied untagged rows. Retire them after rebuilding all required age sets
+        // so the media worker only processes the replacement interactions.
+        var legacy = await _listening.LoadSavedAsync(version.Id, cancellationToken);
+        foreach (var type in legacy.Select(x => x.Type).Distinct())
+            await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, targetAge: null);
     }
 
     private async Task<int> ReplaceListeningAsync(

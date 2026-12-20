@@ -93,6 +93,39 @@ public sealed class GenerateOutlineHandlerTests
         Assert.Equal(2, response.Metadata.AttemptCount);
     }
 
+    private static string ForeignJson => ValidJson.Replace("\"B\"", "\"Hai bạn hào hứng准备chạy đua\"");
+
+    [Fact]
+    public async Task Handle_Retries_outline_with_foreign_script()
+    {
+        var llmClient = new StubLlmClient(ForeignJson, ValidJson);
+        // Dàn ý trước dính chữ lạ không làm chữ đó thành hợp lệ khi viết lại.
+        var response = await CreateHandler(llmClient).HandleAsync(ValidRequest() with
+        { PreviousOutline = new StoryOutlineDto("A", "Hai bạn准备chạy", "C") });
+
+        Assert.Equal("B", response.Outline.Development);
+        Assert.Equal(2, llmClient.CallCount);
+    }
+
+    [Fact]
+    public async Task Handle_Fails_without_leaking_text_when_every_outline_has_foreign_script()
+    {
+        var llmClient = new StubLlmClient(ForeignJson, ForeignJson, ForeignJson);
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => CreateHandler(llmClient).HandleAsync(ValidRequest()));
+
+        Assert.IsType<JsonException>(exception.InnerException);
+        Assert.DoesNotContain("准备", exception.ToString());
+    }
+
+    [Fact]
+    public async Task Handle_Keeps_foreign_name_typed_by_the_user()
+    {
+        var llmClient = new StubLlmClient(ForeignJson);
+        var request = ValidRequest();
+        await CreateHandler(llmClient).HandleAsync(request with { StoryParameters = request.StoryParameters with { Characters = ["准备"] } });
+        Assert.Equal(1, llmClient.CallCount);
+    }
+
     [Fact]
     public async Task Handle_Does_not_retry_policy_blocked_output()
     {

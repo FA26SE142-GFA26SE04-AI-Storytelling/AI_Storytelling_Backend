@@ -725,6 +725,21 @@ public sealed class StoryContentGenerationHandlerTests
         await Assert.ThrowsAnyAsync<Exception>(() => handler.HandleAsync(ReadAloudRequest()));
     }
 
+    [Fact]
+    public async Task Generation_and_refinement_retry_content_with_foreign_script()
+    {
+        const string clean = """{"title":"A toy","storySections":[{"order":1,"heading":"Start","content":"Na sửa đồ chơi."}],"lesson":"Be kind"}""";
+        var foreign = clean.Replace("Na sửa", "Na准备sửa");
+        var llm = new StubLlmClient(foreign, clean, foreign, clean);
+        var executor = new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 }));
+        var generated = await new GenerateStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(ValidRequest());
+        Assert.Equal(2, llm.CallCount);
+        var refined = await new RefineStoryContentHandler(executor, new StubPromptProvider()).HandleAsync(new()
+        { RequestId = "foreign", Story = generated.Story, AgeBand = "6-8", Language = "vi", Reasons = ["Readability"] });
+        Assert.Equal(4, llm.CallCount);
+        Assert.Equal("Na sửa đồ chơi.", refined.Story.StorySections.Single().Content);
+    }
+
     private static GenerateListeningInteractionRequest ReadAloudRequest() => new()
     {
         RequestId = "read-aloud-1",

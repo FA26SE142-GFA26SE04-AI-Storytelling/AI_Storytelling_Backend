@@ -775,6 +775,32 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
+    public async Task Retried_reading_along_without_enough_lines_completes_without_ai_and_story_reaches_review()
+    {
+        // Đoạn 2 chỉ còn một câu thoại; mẹ Thỏ nói ở đoạn 5 nên truyện vẫn có hai người nói.
+        var store = SeedListening(ListeningInteractionType.AlternateReading);
+        store.Items<Story>().Single().ListeningTargetAge = 8;
+        store.Items<StoryVersion>().Single().Content = ListeningTestStory.Content
+            .Replace("Bác Gấu đáp: \"Bác đây, đừng sợ nhé!\"", "Bác Gấu bước ra vẫy tay.")
+            .Replace("Mẹ Thỏ ôm Thỏ vào lòng.", "Mẹ Thỏ ôm Thỏ vào lòng. Mẹ Thỏ nói: \"Con về rồi!\"");
+        var job = store.Items<StoryGenerationJob>().Single();
+        job.OperationKey = $"p3:1:{job.StoryVersionId}:listening:a8:AlternateReading";
+        job.GenerationMetadataJson = JsonSerializer.Serialize(new StoryPlatform.Application.Features.ListeningInteractions.Models.ListeningJobState { TargetAge = 8 }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        var ai = new FakeAIClient { Listening = request => ListeningTestStory.Age8AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType)) };
+        var service = Service(store, ai);
+
+        Assert.True(await service.ProcessNextAsync());
+        Assert.Empty(ai.ListeningRequests);
+        Assert.Equal(GenerationJobStatus.Completed, store.Items<StoryGenerationJob>().Single(x => x.Id == job.Id).Status);
+
+        while (await service.ProcessNextAsync()) { }
+        Assert.DoesNotContain(store.Items<StoryGenerationJob>(), x => x.Status == GenerationJobStatus.Failed);
+        Assert.Equal(4, store.Items<ListeningInteraction>().Count);
+        Assert.DoesNotContain(ai.ListeningRequests, x => x.InteractionType == nameof(ListeningInteractionType.AlternateReading));
+        Assert.Equal(StoryStatus.ContentReview, store.Items<Story>().Single().Status);
+    }
+
+    [Fact]
     public async Task Listening_rerun_after_save_skips_ai_and_queues_missing_types()
     {
         var store = SeedListening();

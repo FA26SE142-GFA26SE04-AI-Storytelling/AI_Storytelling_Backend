@@ -23,22 +23,28 @@ public static class ListeningInteractionPlanner
             _ => ListeningInteractionPlan.Empty with { TargetAge = targetAge }
         };
         if (!ListeningAgeSets.HasOwnSet(targetAge)) return plan;
-        // Bỏ loại không đủ nhân vật sau khi đã chia vùng: các loại còn lại giữ nguyên vùng nên truyện đã tạo dở hoặc đã xong không lệch chỗ.
+        // Bỏ loại truyện không làm được (thiếu nhân vật, thiếu lượt thoại) sau khi đã chia vùng: các loại còn lại giữ nguyên vùng nên truyện đã tạo dở hoặc đã xong không lệch chỗ.
         var characters = StoryCharacterNames.Find(blocks);
-        var byCharacters = plan.Items.ToLookup(item => HasEnoughCharacters(item, characters, blocks));
-        plan = plan with { Items = byCharacters[true].ToArray(), Optional = byCharacters[false].ToArray() };
+        var feasible = plan.Items.ToLookup(item => IsFeasible(item, characters, blocks));
+        plan = plan with { Items = feasible[true].ToArray(), Optional = feasible[false].ToArray() };
+        // Truyện quá ngắn chỉ có chỗ cho "Đọc luân phiên": hỏi một câu suy luận thay vào, vì kế hoạch rỗng làm job nghe dừng hẳn.
+        if (plan.Items.Count == 0 && plan.Optional.FirstOrDefault(x => x.Type == ListeningInteractionType.AlternateReading) is { } only)
+            plan = plan with { Items = [only with { Type = ListeningInteractionType.InferenceQuestion }] };
         var advice = Advice(targetAge, plan, blocks, characters);
         return advice is null ? plan : plan with { ShortfallReason = advice };
     }
 
-    /// <summary>Loại đã đủ điều kiện ở bước chọn có thật sự làm được với số nhân vật của truyện không.</summary>
-    private static bool HasEnoughCharacters(ListeningPlanItem item, IReadOnlyList<IReadOnlyList<string>> characters, IReadOnlyList<StoryTextBlock> blocks) =>
+    /// <summary>Loại đã đủ điều kiện ở bước chọn có thật sự làm được với nhân vật và vùng được giao không.</summary>
+    private static bool IsFeasible(ListeningPlanItem item, IReadOnlyList<IReadOnlyList<string>> characters, IReadOnlyList<StoryTextBlock> blocks) =>
         item.Type switch
         {
             ListeningInteractionType.RelationshipMap => CanMapRelationships(characters,
                 blocks.TakeWhile(block => block.BlockId != item.Zones[^1][^1]).Append(blocks.First(block => block.BlockId == item.Zones[^1][^1])).ToArray()),
             ListeningInteractionType.ParallelTracks => HasTwoJourneys(characters, blocks),
-            ListeningInteractionType.WhoSaidIt or ListeningInteractionType.AlternateReading => !HasOneSpeakerOnly(characters, blocks),
+            ListeningInteractionType.WhoSaidIt => !HasOneSpeakerOnly(characters, blocks),
+            // AI chỉ được lấy các lượt thoại trong một đoạn của vùng; thiếu lượt thì lần thử nào cũng bị loại.
+            ListeningInteractionType.AlternateReading => !HasOneSpeakerOnly(characters, blocks) && item.Zones.SelectMany(zone => zone)
+                .Any(id => DialogueLineCount(blocks.First(block => block.BlockId == id).Text) >= ListeningInteractionRules.AlternateMinLines),
             _ => true
         };
 
@@ -100,7 +106,7 @@ public static class ListeningInteractionPlanner
             parts.Add($"Truyện có {blocks.Count} đoạn nên chỉ đủ chỗ cho {Math.Max(0, blocks.Count - 1)} tương tác. Muốn đủ 5 tương tác, hãy viết ít nhất {FullSetBlockCount} đoạn.");
         var present = plan.Items.Select(x => x.Type).ToHashSet();
         var unmet = SetTypes[targetAge].Where(type => !present.Contains(type))
-            .Select(type => (Type: type, Need: UnmetRequirement(type, blocks, characters)))
+            .Select(type => (Type: type, Need: UnmetRequirement(type, plan, blocks, characters)))
             .Where(x => x.Need is not null)
             .GroupBy(x => x.Need!, x => TypeLabels.GetValueOrDefault(x.Type, x.Type.ToString()));
         foreach (var group in unmet)
@@ -113,7 +119,7 @@ public static class ListeningInteractionPlanner
     }
 
     // Điều truyện còn thiếu để loại này được đưa vào kế hoạch; null khi truyện đã đủ điều kiện của loại đó.
-    private static string? UnmetRequirement(ListeningInteractionType type, IReadOnlyList<StoryTextBlock> blocks,
+    private static string? UnmetRequirement(ListeningInteractionType type, ListeningInteractionPlan plan, IReadOnlyList<StoryTextBlock> blocks,
         IReadOnlyList<IReadOnlyList<string>> characters)
     {
         var dialogue = FindDialogueBlockIds(blocks).Count > 0;
@@ -124,7 +130,9 @@ public static class ListeningInteractionPlanner
                 !dialogue ? "hãy thêm lời thoại trong dấu ngoặc kép (nằm ở đoạn không phải đoạn cuối)" :
                 named == 0 ? "hãy thêm nhân vật có tên (viết hoa) vào truyện" :
                 type == ListeningInteractionType.WhoSaidIt && HasOneSpeakerOnly(characters, blocks) ? SecondSpeakerNeed : null,
-            ListeningInteractionType.AlternateReading => dialogue ? HasOneSpeakerOnly(characters, blocks) ? SecondSpeakerNeed : null : "hãy thêm lời thoại trong dấu ngoặc kép giữa hai nhân vật (nằm ở đoạn không phải đoạn cuối)",
+            ListeningInteractionType.AlternateReading =>
+                !dialogue ? "hãy thêm lời thoại trong dấu ngoặc kép giữa hai nhân vật (nằm ở đoạn không phải đoạn cuối)" :
+                HasOneSpeakerOnly(characters, blocks) ? SecondSpeakerNeed : MoreLinesNeed(plan, blocks),
             ListeningInteractionType.CharacterLetter or ListeningInteractionType.FollowAction or ListeningInteractionType.ThoughtBubble
                 or ListeningInteractionType.CharacterTrial => named == 0 ? "hãy thêm nhân vật có tên (viết hoa) vào truyện" : null,
             ListeningInteractionType.RelationshipMap => characters.Count < 3 ? "truyện cần ít nhất 3 nhân vật có tên (viết hoa)" :
@@ -133,6 +141,15 @@ public static class ListeningInteractionPlanner
             ListeningInteractionType.ParallelTracks => HasTwoJourneys(characters, blocks) ? null : "hãy để hai nhân vật có tên cùng xuất hiện trong ít nhất 3 đoạn, mỗi người có hành trình riêng",
             _ => null
         };
+    }
+
+    private static string? MoreLinesNeed(ListeningInteractionPlan plan, IReadOnlyList<StoryTextBlock> blocks)
+    {
+        if (plan.Optional.FirstOrDefault(x => x.Type == ListeningInteractionType.AlternateReading) is not { } dropped) return null;
+        var zone = dropped.Zones.SelectMany(x => x).ToArray();
+        var target = zone.FirstOrDefault(plan.DialogueBlockIds.Contains) ?? zone[0];
+        var number = blocks.TakeWhile(block => block.BlockId != target).Count() + 1;
+        return $"hãy thêm vào đoạn {number} ít nhất hai câu thoại ngắn trong dấu ngoặc kép của hai nhân vật";
     }
 
     private const string SecondSpeakerNeed = "hãy thêm nhân vật thứ hai có lời thoại vào truyện";

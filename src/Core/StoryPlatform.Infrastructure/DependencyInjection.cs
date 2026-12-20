@@ -277,14 +277,15 @@ public static class DependencyInjection
             var provider = sp.GetRequiredService<GeminiImageGenerationProvider>();
             var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("MediaProviderTiming");
             var vertex = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VertexOptions>>().Value;
-            IImageGenerationProvider Gate(IImageGenerationProvider inner, string modality) =>
-                new GatedImageProvider(inner, new MediaBranchProviderGate(mediaOptions.Images, logger, modality));
             var locations = RegionalImageProvider.Locations(vertex.Location, vertex.UseVertex ? imageOptions.FallbackLocations : []);
+            var pacer = new ImageRequestPacer(mediaOptions.Images, locations.Count);
+            IImageGenerationProvider Gate(IImageGenerationProvider inner, string modality) =>
+                new GatedImageProvider(inner, new MediaBranchProviderGate(mediaOptions.Images, logger, modality, imagePacer: pacer));
             return locations.Count < 2
                 ? Gate(provider, "Image")
                 : new RegionalImageProvider(locations.Select((location, index) =>
                     (location, Gate(index == 0 ? provider : provider.At(location), $"Image:{location}"))).ToArray(),
-                    logger, roundRobin: !imageOptions.UsePriorityPayGo);
+                    logger, roundRobin: !imageOptions.UsePriorityPayGo, pacer: pacer);
         });
         services.AddSingleton<GoogleCloudTtsProvider>();
         ITtsProvider ResolveRawTtsProvider(IServiceProvider sp) =>

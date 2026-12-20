@@ -99,7 +99,10 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
             if (!response.IsSuccessStatusCode)
             {
                 // Drain body without logging or embedding it in exceptions.
-                _ = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                var errorBody = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                if (httpStatus == 429)
+                    _logger.LogWarning("Image throttled Model={Model} Region={Region} Detail={Detail} RetryAfterSeconds={RetryAfterSeconds}",
+                        _image.Model, _vertex.UseVertex ? _vertex.Location : "Gemini", ThrottleDetail(errorBody), retryAfterSeconds);
                 var errorCode = $"GEMINI_IMAGE_HTTP_{(int)response.StatusCode}";
                 MediaProviderDiagnostics.LogFailed(
                     _logger, OperationName, provider, _image.Model, elapsed.Elapsed.TotalMilliseconds,
@@ -202,6 +205,27 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
     // Cả đoạn văn của cảnh chỉ để giữ bối cảnh; không được vẽ thêm khoảnh khắc khác ngoài beat (tránh một tranh có cả ô mở lẫn ô gập).
     internal const string BeatSceneContextLabel =
         "Full scene text, for setting and continuity ONLY. Do NOT draw any event, pose or object state from it that is not part of the visual beat above:";
+
+    // Do not log arbitrary provider messages, quota subjects or request contents.
+    internal static string ThrottleDetail(byte[] body)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                !json.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object)
+                return "Unknown";
+            if (error.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Array)
+                foreach (var detail in details.EnumerateArray())
+                    if (detail.ValueKind == JsonValueKind.Object && detail.TryGetProperty("@type", out var type) &&
+                        type.ValueKind == JsonValueKind.String && type.ValueEquals("type.googleapis.com/google.rpc.QuotaFailure"))
+                        return "QuotaFailure";
+            if (error.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String &&
+                status.ValueEquals("RESOURCE_EXHAUSTED")) return "ResourceExhausted";
+        }
+        catch (JsonException) { }
+        return "Unknown";
+    }
 
     private static string BuildPrompt(SceneSpecification spec, ImageGenerationOptions options)
     {

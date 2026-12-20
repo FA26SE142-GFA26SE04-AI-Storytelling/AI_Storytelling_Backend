@@ -215,9 +215,13 @@ public sealed partial class MediaGenerationService
     private async Task<MediaJobProcessResult> ProcessImageTaskNextAsync(CancellationToken ct)
     {
         var now = _clock.GetUtcNow().UtcDateTime;
-        var candidates = await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x =>
-            x.Kind == MediaTaskKind.GenerateImage && (x.NextAttemptAt == null || x.NextAttemptAt <= now) && (x.Status == GenerationJobStatus.Pending ||
+        // Include upcoming retries in this poll so idle backoff cannot sleep past their deadline.
+        var horizon = now.AddSeconds(Math.Clamp(_options.MaxIdleDelaySeconds, 1, 300));
+        var pending = await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x =>
+            x.Kind == MediaTaskKind.GenerateImage && (x.NextAttemptAt == null || x.NextAttemptAt <= horizon) && (x.Status == GenerationJobStatus.Pending ||
                 x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt <= now), cancellationToken: ct);
+        var candidates = pending.Where(x => x.NextAttemptAt == null || x.NextAttemptAt <= now).ToArray();
+        var nextPoll = pending.Where(x => x.NextAttemptAt > now).Min(x => x.NextAttemptAt);
         var opening = await OpeningSceneImagesAsync(candidates, ct);
         foreach (var candidate in candidates.OrderBy(x => opening.Contains(x.MediaAssetId) ? 0 : 1)
                      .ThenBy(x => x.NextAttemptAt ?? x.QueuedAt).ThenBy(x => x.Id))
@@ -321,7 +325,7 @@ public sealed partial class MediaGenerationService
                 _claimedImageTask = null;
             }
         }
-        return MediaJobProcessResult.NoJob;
+        return MediaJobProcessResult.NoJob with { NextPollAtUtc = nextPoll };
     }
 
     private async Task FinishImageTaskAsync(MediaAssetGenerationTask observed, StoryGenerationJob branch, string token, Exception? error, CancellationToken ct)

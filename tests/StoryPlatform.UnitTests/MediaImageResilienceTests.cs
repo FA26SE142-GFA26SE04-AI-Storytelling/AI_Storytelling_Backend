@@ -48,6 +48,10 @@ public sealed partial class MediaGenerationServiceTests
             Assert.Equal(0, task.AttemptNo);
             Assert.Equal(0, store.Items<MediaAsset>().Single(x => x.Id == task.MediaAssetId).AttemptCount);
             Assert.True(task.NextAttemptAt >= task.QueuedAt.AddSeconds(45));
+            MediaTestPump.ClockOf(service).AdvanceTo(task.NextAttemptAt!.Value.AddSeconds(-4));
+            var idle = await service.ProcessBranchNextAsync(MediaType.Illustration);
+            Assert.False(idle.JobFound);
+            Assert.Equal(task.NextAttemptAt, idle.NextPollAtUtc);
             task.NextAttemptAt = null;
         }
         provider.Block = false;

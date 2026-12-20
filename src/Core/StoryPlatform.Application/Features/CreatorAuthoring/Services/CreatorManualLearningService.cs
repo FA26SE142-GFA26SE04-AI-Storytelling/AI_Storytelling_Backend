@@ -208,7 +208,7 @@ public sealed class CreatorManualLearningService(
     {
         var (story, version, targetAge) = await LoadDraftForMutationAsync(userId, storyId, ct);
         var scope = await BuildListeningScopeAsync(userId, story, version, targetAge, ct);
-        if (scope.Plan.Items.Count < ListeningInteractionPlanner.SetSize(targetAge))
+        if (!ListeningInteractionPlanner.HasRoomForFullSet(scope.Blocks, scope.Plan))
             throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
         if (scope.Plan.Items.All(x => x.Type != type))
             throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
@@ -295,7 +295,7 @@ public sealed class CreatorManualLearningService(
         if (!vocabState.Valid && vocabState.Issue is not null) blockers.Add(vocabState.Issue);
         if (!quizState.Valid && quizState.Issue is not null) blockers.Add(quizState.Issue);
         if (listeningState.Required && !listeningState.Complete)
-            blockers.Add(listeningState.ShortfallReason ?? "Cần sinh đủ bộ tương tác khi nghe.");
+            blockers.Add((listeningState.CanGenerate ? null : listeningState.ShortfallReason) ?? "Cần sinh đủ bộ tương tác khi nghe.");
 
         return new ManualLearningPackageDto(
             story.Id,
@@ -406,9 +406,10 @@ public sealed class CreatorManualLearningService(
             Field = i.Field
         }).ToList();
 
-        var expectedSize = ListeningInteractionPlanner.SetSize(targetAge);
+        // Loại truyện không làm được thì bỏ qua; truyện ít đoạn vẫn phải viết thêm, trừ bộ đã đủ từ trước.
+        var canGenerate = ListeningInteractionPlanner.HasRoomForFullSet(scope.Blocks, scope.Plan);
         var expectedItems = planItems.Sum(p => p.Count);
-        var complete = planItems.Count >= expectedSize &&
+        var complete = (canGenerate || planItems.Count >= ListeningInteractionPlanner.SetSize(targetAge)) &&
                        inspection.Valid &&
                        items.Count >= expectedItems;
 
@@ -421,6 +422,7 @@ public sealed class CreatorManualLearningService(
             scope.Plan.ShortfallReason,
             complete)
         {
+            CanGenerate = canGenerate,
             Regenerations = regenerations is null ? null : StoryReviewService.ToRegenerations(plan, await regenerations.GetUsageAsync(story.Id, ct))
         };
     }

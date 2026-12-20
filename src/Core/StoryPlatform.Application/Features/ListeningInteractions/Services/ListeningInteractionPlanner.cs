@@ -81,6 +81,13 @@ public static class ListeningInteractionPlanner
     /// <summary>Số loại tương tác của bộ đầy đủ cho một tuổi (0 nếu tuổi chưa có bộ riêng).</summary>
     public static int SetSize(int targetAge) => SetTypes.TryGetValue(targetAge, out var types) ? types.Length : 0;
 
+    /// <summary>
+    /// Truyện tự viết tạo được bộ nghe khi đủ đoạn cho bộ đầy đủ. Đếm theo đoạn vì loại thiếu điều kiện có thể không được xếp vào
+    /// kế hoạch ngay từ đầu; loại truyện không làm được thì bỏ qua.
+    /// </summary>
+    public static bool HasRoomForFullSet(IReadOnlyList<StoryTextBlock> blocks, ListeningInteractionPlan plan) =>
+        blocks.Count >= FullSetBlockCount && plan.Items.Count > 0;
+
     /// <summary>Loại này có thuộc bộ của tuổi không, kể cả khi truyện hiện không đủ điều kiện để có nó.</summary>
     public static bool BelongsToSet(int targetAge, ListeningInteractionType type) =>
         SetTypes.TryGetValue(targetAge, out var types) && types.Contains(type);

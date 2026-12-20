@@ -69,6 +69,7 @@ public sealed class StoryAiUsageAttributeTests
     [Theory]
     [InlineData(typeof(ReviewController))]
     [InlineData(typeof(StoryPackageConfirmationController))]
+    [InlineData(typeof(CreatorAuthoringController))]
     public void ReviewControllers_HaveStoryAiUsage(Type controller) =>
         Assert.Single(controller.GetCustomAttributes(typeof(StoryAiUsageAttribute), true));
 }

@@ -302,4 +302,17 @@ public sealed class ListeningInteractionPlannerTests
         Assert.Equal(plan.Items.Count, plan.Items.SelectMany(item => item.Zones).SelectMany(zone => zone).Distinct().Count());
         Assert.DoesNotContain(plan.Items, item => ListeningInteractionRules.IsEndOfStory(item.Type, 9));
     }
+
+    [Theory]
+    [InlineData(5, false)]
+    [InlineData(6, true)]
+    [InlineData(8, true)]
+    public void HasRoomForFullSet_depends_on_paragraphs_not_on_feasible_types(int blocks, bool expected)
+    {
+        // Không có thoại nên tuổi 8 thiếu "Đọc luân phiên".
+        var story = new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blocks).Select(i => $"Đoạn số {i} kể chuyện.")));
+        var plan = ListeningInteractionPlanner.Create(8, story);
+        Assert.True(plan.Items.Count < ListeningInteractionPlanner.SetSize(8));
+        Assert.Equal(expected, ListeningInteractionPlanner.HasRoomForFullSet(story, plan));
+    }
 }

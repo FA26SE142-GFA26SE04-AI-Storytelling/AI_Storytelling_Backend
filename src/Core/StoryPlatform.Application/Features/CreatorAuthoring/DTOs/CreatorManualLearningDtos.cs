@@ -30,6 +30,8 @@ public sealed record ManualListeningStateDto(
     bool Complete)
 {
     public IReadOnlyList<ListeningRegenerationDto>? Regenerations { get; init; }
+    /// <summary>Truyện đủ đoạn để tạo bộ nghe; thiếu vài loại mà truyện không làm được thì vẫn tạo được các loại còn lại.</summary>
+    public bool CanGenerate { get; init; }
 }
 
 public sealed record ManualLearningPackageDto(

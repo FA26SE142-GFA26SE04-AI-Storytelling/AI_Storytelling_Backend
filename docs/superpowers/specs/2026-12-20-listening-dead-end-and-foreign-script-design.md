@@ -88,6 +88,8 @@ Các hệ quả sau đã có sẵn trong code, chỉ cần test xác nhận:
 
 Với truyện tự viết của nhà sáng tạo, `CreatorManualLearningService` và `CreatorManualListeningService` đòi đủ 5 trò. Truyện thiếu lượt thoại sẽ bị chặn ngay từ đầu kèm lời nhắn trên, thay vì gọi AI rồi lỗi. Đây là hành vi đã có với truyện thiếu nhân vật.
 
+> **Đã thay thế:** quy tắc "đòi đủ 5 trò" ở đoạn trên được thay bằng mục 4.1 của `2026-12-20-creator-manual-learning-fairness-design.md`. Truyện từ 6 đoạn bỏ qua trò không làm được; chỉ truyện 2–5 đoạn bị chặn.
+
 ### 4.3. Chặn chữ ngoài hệ Latin (AI API)
 
 File mới: `src/AI/StoryPlatform.AI.Application/ContentGeneration/ForeignScriptCheck.cs`

@@ -157,6 +157,10 @@ public sealed record CreatorVersionDto(int VersionId, int StoryId, int VersionNo
 public sealed record CreatorContentSavedDto(CreatorDraftDto Story, CreatorVersionDto Version);
 public sealed record ManualListeningTypeDto(string Type, bool Done);
 public sealed record ManualListeningStatusDto(int StoryId, int VersionId, int Age,
-    IReadOnlyList<ManualListeningTypeDto> Types, bool Complete, string? ShortfallReason = null);
+    IReadOnlyList<ManualListeningTypeDto> Types, bool Complete, string? ShortfallReason = null)
+{
+    /// <summary>Truyện đủ đoạn để tạo bộ nghe; thiếu vài loại mà truyện không làm được thì vẫn tạo được các loại còn lại.</summary>
+    public bool CanGenerate { get; init; }
+}
 public sealed record CreatorImportPreviewDto(string PreviewToken, int StoryId, string Content,
     string InputMethod, string? FileName, string SourceHash, DateTime ExpiresAt);

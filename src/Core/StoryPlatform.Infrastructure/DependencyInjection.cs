@@ -324,15 +324,16 @@ public static class DependencyInjection
         ITtsProvider ResolveLiveReplyVoice(IServiceProvider sp)
         {
             var opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TtsServiceOptions>>().Value;
-            if (sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorytellingIntentOptions>>().Value.LiveGenerativeAiEnabled)
+            var live = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<StorytellingIntentOptions>>().Value.LiveGenerativeAiEnabled;
+            var cloud = opts.Provider.Trim().ToUpperInvariant() is "GOOGLECLOUD" or "GOOGLECLOUDTTS";
+            if (live && !cloud)
                 return ResolveStorytellingReplyTtsProvider(sp);
-            if (opts.Provider.Trim().ToUpperInvariant() is "GOOGLECLOUD" or "GOOGLECLOUDTTS" && IsPlainCloudVoice(opts.VoiceName))
-                return sp.GetRequiredService<GoogleCloudTtsProvider>();
-            if (!IsPlainCloudVoice(opts.StorytellingPlainVoiceName))
+            var voice = cloud && (live || IsPlainCloudVoice(opts.VoiceName)) ? opts.VoiceName : opts.StorytellingPlainVoiceName;
+            if (!live && !IsPlainCloudVoice(voice))
                 throw new PermanentMediaGenerationException("LIVE_GENERATIVE_AI_DISABLED");
             return new GoogleCloudTtsProvider(
                 sp.GetRequiredService<Google.Cloud.TextToSpeech.V1Beta1.TextToSpeechClient>(),
-                Microsoft.Extensions.Options.Options.Create(opts.WithVoice(opts.StorytellingPlainVoiceName)),
+                Microsoft.Extensions.Options.Options.Create(opts.ForReply(voice)),
                 sp.GetRequiredService<ILogger<GoogleCloudTtsProvider>>(),
                 sp.GetService<IMediaOutboundPrivacyGuard>());
         }

@@ -23,6 +23,12 @@ public static class StorytellingResponseBankMatcher
         "hỏi", "biết", "hiểu", "nói", "kể", "nghe", "thế", "như", "vậy", "nhé", "nha", "ạ"
     };
 
+    /// <summary>Chữ chung chung: trùng mỗi "đôi", "bác", "điều" thì chưa phải cùng hỏi một việc.</summary>
+    private static readonly IReadOnlySet<string> GenericWords = new HashSet<string>(StringComparer.Ordinal)
+        { "bác", "chú", "cô", "ông", "bà", "cậu", "anh", "chị", "điều", "cái", "chiếc", "đôi", "việc", "nhân", "vật", "làm" };
+
+    private static readonly IReadOnlySet<string> VagueDeeds = new HashSet<string>(StringComparer.Ordinal) { "làm", "cảm", "thấy", "bác", "chú", "cô", "cậu", "chị", "anh" };
+
     public const double MinQuestionScore = 0.65;
     public const int MinSharedTokens = 2;
     /// <summary>Trùng từ ngang nhau thì ưu tiên câu cùng loại câu hỏi.</summary>
@@ -54,13 +60,23 @@ public static class StorytellingResponseBankMatcher
         var normalized = StorytellingIntentResolver.NormalizeText(utterance);
         if (normalized.Length == 0) return null;
         var queryTokens = ContentTokens(normalized).ToHashSet(StringComparer.Ordinal);
+        // Trùng mỗi tên nhân vật thì chưa phải cùng một câu hỏi: "vì sao Sóc Nhỏ chạy" khác "vì sao Sóc Nhỏ khóc".
+        var nameTokens = items.Where(item => StorytellingAudioCatalog.IsCharacterPart(item.PartKey) && item.MatchPhrases is { Count: > 0 })
+            .SelectMany(item => ContentTokens(StorytellingIntentResolver.NormalizeText(item.MatchPhrases![0]))).ToHashSet(StringComparer.Ordinal);
+        var asked = queryTokens.Where(token => !nameTokens.Contains(token)).ToHashSet(StringComparer.Ordinal);
 
+        // "Cua đã làm gì", "cảm thấy sao" không nói lúc nào: là chuyện của đoạn đang nghe, không lấy câu của đoạn khác.
+        var aboutNow = asked.Count > 0 && asked.All(VagueDeeds.Contains);
+
+        var names = StorytellingItemLabels.NamesOf(items);
         StorytellingPackageItemState? best = null;
         var bestScore = 0.0;
         foreach (var item in EligibleItems(items, context))
         {
+            if (aboutNow && StorytellingAudioCatalog.IsQuestionPart(item.PartKey) && item.SceneIndex != context.CurrentSceneIndex) continue;
+            if (!StorytellingItemLabels.Fits(normalized, item, names)) continue;
             var score = StorytellingAudioCatalog.IsQuestionPart(item.PartKey)
-                ? item.MatchPhrases!.Max(phrase => QuestionScore(normalized, queryTokens, phrase))
+                ? item.MatchPhrases!.Max(phrase => QuestionScore(normalized, queryTokens, asked, phrase))
                 : item.MatchPhrases!.Max(label =>
                     CharacterScore(normalized, queryTokens, StorytellingIntentResolver.NormalizeText(label), intent));
 
@@ -100,12 +116,16 @@ public static class StorytellingResponseBankMatcher
         }
     }
 
-    private static double QuestionScore(string normalizedQuery, IReadOnlySet<string> queryTokens, string phrase)
+    private static double QuestionScore(
+        string normalizedQuery, IReadOnlySet<string> queryTokens, IReadOnlySet<string> asked, string phrase)
     {
         if (queryTokens.Count == 0) return 0;
         var normalizedPhrase = StorytellingIntentResolver.NormalizeText(phrase);
         var phraseTokens = ContentTokens(normalizedPhrase);
-        if (phraseTokens.Count == 0) return 0;
+        if (phraseTokens.Count == 0 || (asked.Count > 0 && !phraseTokens.Any(asked.Contains))) return 0;
+        // "Đôi cánh bị làm sao" không phải "đôi mắt trông thế nào": ít nhất nửa số chữ nói rõ điều được hỏi phải trùng.
+        var specific = asked.Where(token => !GenericWords.Contains(token)).ToList();
+        if (specific.Count > 0 && specific.Count(phraseTokens.Contains) * 2 < specific.Count) return 0;
 
         // Không để câu hỏi hành động/mô tả ("Bút Chì Nhỏ làm gì?") chặn câu hỏi nguyên nhân ("Vì sao Bút Chì Nhỏ ân hận?")
         // hay ngược lại chỉ vì trùng tên nhân vật nhiều từ.
@@ -114,7 +134,19 @@ public static class StorytellingResponseBankMatcher
         // "Nhím Nâu gặp ai?" và "Nhím Nâu gặp ở đâu?" trùng hết từ nội dung nhưng hỏi hai điều khác nhau.
         var queryKind = StorytellingQuestionKinds.Of(normalizedQuery);
         var phraseKind = StorytellingQuestionKinds.Of(normalizedPhrase);
-        if (StorytellingQuestionKinds.Conflict(queryKind, phraseKind)) return 0;
+        if (StorytellingQuestionKinds.Conflict(queryKind, phraseKind)
+            || StorytellingQuestionKinds.AsksForAThingButGetsPlaceOrTime(queryKind, phraseKind)
+            || StorytellingQuestionKinds.AsksAnotherDeed(normalizedQuery, normalizedPhrase)) return 0;
+        if (StorytellingQuestionKinds.IsNegative(normalizedQuery) != StorytellingQuestionKinds.IsNegative(normalizedPhrase)) return 0;
+        if (StorytellingQuestionKinds.AsksWhatCameAfter(normalizedQuery) && !StorytellingQuestionKinds.AsksWhatCameAfter(normalizedPhrase)
+            && !StorytellingIntentResolver.ContainsPhrase(normalizedPhrase, "khi")) return 0;
+        // "Cảm thấy sao khi về nhà" cần câu về cảm xúc, không phải câu "có thấy nhà không".
+        if (StorytellingAnswerFocus.Of(normalizedQuery).Contains(StorytellingAnswerFocus.Emotion)
+            && !StorytellingAnswerFocus.Of(normalizedPhrase).Contains(StorytellingAnswerFocus.Emotion)
+            && !StorytellingIntentResolver.ContainsPhrase(normalizedPhrase, "cảm")) return 0;
+        // "Bạn ấy có sợ không" không được trả lời bằng câu "nép ở đâu khi sợ".
+        if (normalizedQuery.EndsWith(" không", StringComparison.Ordinal) && StorytellingIntentResolver.ContainsPhrase(normalizedQuery, "có")
+            && StorytellingQuestionKinds.IsSpecific(phraseKind)) return 0;
         if (IsLessonQuestion(normalizedQuery)
             && !IsLessonQuestion(normalizedPhrase)
             && !StorytellingIntentResolver.ContainsPhrase(normalizedPhrase, "hiểu")
@@ -140,7 +172,7 @@ public static class StorytellingResponseBankMatcher
         && !StorytellingQuestionKinds.Conflict(StorytellingQuestionKinds.Of(left), StorytellingQuestionKinds.Of(right));
 
     private static bool IsCausalQuestion(string normalized) =>
-        normalized.StartsWith("sao ", StringComparison.Ordinal)
+        StorytellingQuestionKinds.AsksWhyWithBareSao(normalized)
         || CausalQuestionMarkers.Any(m => StorytellingIntentResolver.ContainsPhrase(normalized, m));
 
     private static bool IsLessonQuestion(string normalized) =>

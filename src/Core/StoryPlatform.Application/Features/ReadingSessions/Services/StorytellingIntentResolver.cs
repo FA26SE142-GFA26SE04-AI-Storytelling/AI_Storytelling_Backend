@@ -17,8 +17,10 @@ public static partial class StorytellingIntentResolver
     [
         "chuyện gì sẽ xảy ra", "tiếp theo là gì", "sau đó chuyện gì",
         "kết thúc", "cuối truyện", "đoạn sau", "cảnh sau", "về sau", "sắp xảy ra",
-        "rồi sao nữa", "sau đó thì sao"
+        "rồi sao nữa", "sau đó thì sao", "tiếp theo thế nào", "tiếp theo thì sao", "tiếp theo sẽ"
     ];
+
+    private static readonly string[] AfterSomethingEndings = [" rồi sao nữa", " sau đó thì sao"];
 
     private static readonly string[] RepeatPatterns =
     [
@@ -145,7 +147,7 @@ public static partial class StorytellingIntentResolver
     public static bool ContainsFutureSpoilerCue(string? text)
     {
         var normalized = NormalizeText(text);
-        return normalized.Length > 0 && ContainsAnyPhrase(normalized, FutureSpoilerPatterns);
+        return normalized.Length > 0 && AsksAboutTheFuture(normalized);
     }
 
     public static (string Intent, string? TargetText) ResolveFromSpeech(
@@ -179,7 +181,7 @@ public static partial class StorytellingIntentResolver
         if (StorytellingTopicMatcher.MatchSafety(normalized) is { } safety)
             return (StorytellingIntents.FixedReply, safety.Key);
 
-        if (ContainsAnyPhrase(normalized, FutureSpoilerPatterns))
+        if (AsksAboutTheFuture(normalized))
             return (StorytellingIntents.FutureSpoiler, normalized);
 
         var command = IsStoryQuestion(normalized) ? null : ResolveCommand(normalized);
@@ -208,7 +210,7 @@ public static partial class StorytellingIntentResolver
         if (new[] { "con sợ", "em sợ", "con hơi sợ", "em hơi sợ", "con đoán", "em đoán" }
             .Any(phrase => $"{normalized} ".StartsWith($"{phrase} ", StringComparison.Ordinal)))
             return false;
-        if (normalized.StartsWith("sao ", StringComparison.Ordinal) || normalized.StartsWith("ai ", StringComparison.Ordinal)
+        if (StorytellingQuestionKinds.AsksWhyWithBareSao(normalized) || normalized.StartsWith("ai ", StringComparison.Ordinal)
             || ContainsAnyPhrase(normalized, QuestionMarkers))
             return true;
 
@@ -244,10 +246,23 @@ public static partial class StorytellingIntentResolver
         if (normalized.Length == 0) return null;
         if (StorytellingTopicMatcher.MatchSafety(normalized) is { } safety)
             return (StorytellingIntents.FixedReply, safety.Key);
-        if (ContainsAnyPhrase(normalized, FutureSpoilerPatterns)) return null;
+        if (AsksAboutTheFuture(normalized)) return null;
         if (!IsStoryQuestion(normalized) && ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent))
             return command;
         return StorytellingTopicMatcher.Match(normalized) is { } reply ? (StorytellingIntents.FixedReply, reply.Key) : null;
+    }
+
+    /// <summary>
+    /// "Rồi sao nữa" trống không là hỏi phần sau. "Chạm vào giọt sương rồi sao nữa" là hỏi kết quả của một việc cụ thể: để bước
+    /// trả lời tìm trong phần đã nghe, chưa nghe thì cũng không có gì để lộ.
+    /// </summary>
+    private static bool AsksAboutTheFuture(string normalized)
+    {
+        foreach (var ending in AfterSomethingEndings)
+            if (normalized.EndsWith(ending, StringComparison.Ordinal)
+                && StorytellingResponseBankMatcher.ContentTokens(normalized[..^ending.Length]).Distinct().Count() >= 2)
+                normalized = normalized[..^ending.Length].Trim();
+        return ContainsAnyPhrase(normalized, FutureSpoilerPatterns);
     }
 
     /// <summary>Câu chỉ có nghĩa khi nói với người kể: lệnh phát, hỏi đoạn, tên truyện, số trang, nhân vật.</summary>
@@ -255,12 +270,14 @@ public static partial class StorytellingIntentResolver
         normalized.Length > 0
         && (ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent)
             || StorytellingTopicMatcher.AsksSectionContent(normalized) || StorytellingTopicMatcher.AsksTitle(normalized)
+            || StorytellingTopicMatcher.AsksStoryContent(normalized)
             || StorytellingTopicMatcher.AsksProgress(normalized) || StorytellingTopicMatcher.AsksCharacters(normalized));
 
     private static (string Intent, string? TargetText)? ResolveTopic(string normalized)
     {
         if (StorytellingTopicMatcher.AsksSectionContent(normalized)) return (StorytellingIntents.SectionContent, normalized);
         if (StorytellingTopicMatcher.AsksTitle(normalized)) return (StorytellingIntents.StoryTitle, null);
+        if (StorytellingTopicMatcher.AsksStoryContent(normalized)) return (StorytellingIntents.StoryContent, null);
         if (StorytellingTopicMatcher.AsksProgress(normalized)) return (StorytellingIntents.StoryProgress, null);
         if (StorytellingTopicMatcher.Match(normalized) is { } reply) return (StorytellingIntents.FixedReply, reply.Key);
         return StorytellingTopicMatcher.AsksCharacters(normalized) ? (StorytellingIntents.StoryCharacters, null) : null;
@@ -370,7 +387,7 @@ public static partial class StorytellingIntentResolver
             return (StorytellingIntents.CharacterInfo, string.IsNullOrWhiteSpace(target) ? null : target);
         }
 
-        if (ContainsAnyPhrase(normalized, ExplainMarkers) || normalized.StartsWith("sao ", StringComparison.Ordinal))
+        if (ContainsAnyPhrase(normalized, ExplainMarkers) || StorytellingQuestionKinds.AsksWhyWithBareSao(normalized))
         {
             var target = StripLeadingAskPrefixes(normalized);
             return (StorytellingIntents.Explain, string.IsNullOrWhiteSpace(target) ? normalized : target);

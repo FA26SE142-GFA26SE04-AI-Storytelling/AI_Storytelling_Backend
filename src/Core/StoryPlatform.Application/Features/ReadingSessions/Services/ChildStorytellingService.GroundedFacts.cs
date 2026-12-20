@@ -3,6 +3,7 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
 
@@ -18,6 +19,10 @@ public sealed partial class ChildStorytellingService
         TimeSpan.FromMilliseconds(Math.Clamp(_conversationOptions.GroundedVerifyTimeoutMs, 1000, 15000));
     private TimeSpan GroundedTtsLimit =>
         TimeSpan.FromMilliseconds(Math.Clamp(_conversationOptions.GroundedTtsTimeoutMs, 1000, 20000));
+
+    /// <summary>Bình thường soạn câu mất khoảng 1 giây, kiểm tra khoảng nửa giây; lâu hơn mức này thì gọi thêm một lần.</summary>
+    private static readonly TimeSpan ComposePatience = TimeSpan.FromMilliseconds(1800);
+    private static readonly TimeSpan VerifyPatience = TimeSpan.FromMilliseconds(1200);
 
     private async Task<StorytellingInteractResponseDto> TryResolveGroundedFactsAsync(
         ReadingSession session,
@@ -35,7 +40,8 @@ public sealed partial class ChildStorytellingService
         IntentTrace trace,
         long startedAt,
         CancellationToken ct,
-        bool sentencesOnly = false)
+        bool sentencesOnly = false,
+        bool imagine = false)
     {
         // Hỏi một đoạn kể gì: chỉ dựa vào câu của đoạn đó, không lẫn dữ kiện và lượt hỏi của đoạn khác.
         if (sentencesOnly) package = package with { Facts = [] };
@@ -54,7 +60,7 @@ public sealed partial class ChildStorytellingService
         }
 
         if (!_aiIntentEnabled || _groundedAnswerComposer is null || _aiDispatchLimiter is null
-            || _aiConsent is null || (_groundedSpeechSynthesizer is null && _ttsProvider is null))
+            || _aiConsent is null || (imagine && _claimVerifier is null) || (_groundedSpeechSynthesizer is null && _ttsProvider is null))
             return fallback;
 
         var remaining = GroundedTurnBudget - ResponseReserve - Stopwatch.GetElapsedTime(startedAt);
@@ -110,11 +116,14 @@ public sealed partial class ChildStorytellingService
                 .ToArray();
             trace.SelectedFactIds = factInputs.Select(f => f.FactId).ToArray();
 
+            var focus = StorytellingAnswerFocus.Of(utterance);
             var request = new GroundedAnswerRequest(
                 utterance,
                 factInputs,
                 heardSentences,
-                recentTurns.Count > 0 ? recentTurns : null);
+                !imagine && recentTurns.Count > 0 ? recentTurns : null,
+                focus.Count > 0 ? focus : null,
+                CurrentSceneIndex: scenes.FirstOrDefault(scene => scene.Id == currentSceneId)?.SceneIndex);
             if (!_groundedAnswerComposer.CanDispatch(request))
                 return fallback;
 
@@ -145,7 +154,8 @@ public sealed partial class ChildStorytellingService
             var aiStartedAt = Stopwatch.GetTimestamp();
             try
             {
-                draft = await _groundedAnswerComposer.ComposeAsync(request, composeDeadline.Token)
+                draft = await StorytellingHedge.RunAsync(
+                        token => _groundedAnswerComposer.ComposeAsync(request, token), ComposePatience, composeDeadline.Token)
                     .WaitAsync(composeDeadline.Token);
                 composeDeadline.Token.ThrowIfCancellationRequested();
             }
@@ -176,9 +186,26 @@ public sealed partial class ChildStorytellingService
 
             // 3. Core kiểm tra trước khi phát (quy tắc xác định: mã hợp lệ, không rò rỉ chưa nghe,
             //    không tự thêm nhân vật/nguyên nhân/bài học, an toàn cho trẻ).
-            var detCheck = StorytellingGroundedAnswerVerifier.VerifyDeterministic(
-                draft, selection.SelectedHeardFacts, selection.UnheardFacts, normalizedFutureText, utterance, normalizedHeardStory,
-                heardSentences, allowAntecedentContext: _claimVerifier is not null);
+            GroundedVerificationResult Check(GroundedAnswerDraft? answer) => imagine
+                ? StorytellingGroundedAnswerVerifier.VerifyImagined(answer, heardSentences)
+                : StorytellingGroundedAnswerVerifier.VerifyDeterministic(
+                    answer, selection.SelectedHeardFacts, selection.UnheardFacts, normalizedFutureText, utterance, normalizedHeardStory,
+                    heardSentences, allowAntecedentContext: _claimVerifier is not null,
+                    causeIsCheckedLater: _claimVerifier is not null
+                        && (focus.Contains(StorytellingAnswerFocus.Reason) || focus.Contains(StorytellingAnswerFocus.Relationship)));
+            var detCheck = Check(draft);
+
+            // Hỏi điều khác mà lại đọc gần y câu trước: soạn lại đúng một lần, và chỉ khi còn đủ giờ. Không có câu tốt hơn thì giữ câu đầu.
+            if (!imagine && detCheck is { IsValid: true, VerifiedText: { } firstText }
+                && StorytellingAnswerFocus.RepeatsForAnotherQuestion(utterance, firstText, recentTurns.LastOrDefault())
+                && GroundedTurnBudget - ResponseReserve - Stopwatch.GetElapsedTime(startedAt) > GroundedComposeLimit + GroundedVerifyLimit
+                && await RecomposeAsync(request with { AvoidRepeating = recentTurns[^1].NarratorReply }, budget) is { } other
+                && Check(other) is { IsValid: true } otherCheck)
+            {
+                draft = other;
+                detCheck = otherCheck;
+            }
+
             if (!detCheck.IsValid || string.IsNullOrWhiteSpace(detCheck.VerifiedText))
             {
                 trace.Source = "grounded_rejected";
@@ -186,6 +213,22 @@ public sealed partial class ChildStorytellingService
                 await EnsureGroundedTurnStillDeliverableAsync(session, package, initiator, ct);
                 return fallback;
             }
+
+            // Kiểm tra lại quyền, phiên, chế độ hội thoại và revision gói TRƯỚC KHI gọi TTS (dùng ct để timeout không che 403/409).
+            if (await CheckGroundedDeliveryBlockAsync(session, child, package, initiator, ct) is { } preBlock)
+            {
+                trace.Source = preBlock;
+                return fallback;
+            }
+
+            // Tạo giọng cùng lúc với bước kiểm tra độc lập để bé không phải chờ hai việc nối nhau. Câu không qua kiểm tra thì giọng
+            // bị huỷ và không bao giờ được gửi đi.
+            using var ttsDeadline = CancellationTokenSource.CreateLinkedTokenSource(budget);
+            using var dropSpeech = new SpeechDropper(ttsDeadline);
+            ttsDeadline.CancelAfter(GroundedTtsLimit);
+            var ttsStartedAt = Stopwatch.GetTimestamp();
+            var speaking = SynthesizeReplyAsync(detCheck.VerifiedText, ttsDeadline.Token);
+            dropSpeech.Watch(speaking);
 
             // 4. Kiểm tra hỗ trợ độc lập (nếu có đăng ký verifier): không chắc chắn -> dùng lời dự phòng.
             if (_claimVerifier is not null)
@@ -200,8 +243,12 @@ public sealed partial class ChildStorytellingService
                 }
                 var citedSet = detCheck.CitedFactIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var citedInputs = factInputs.Where(f => citedSet.Contains(f.FactId)).ToArray();
-                var citedSentences = heardSentences.Where(s => citedSet.Contains(s.SentenceId)).ToArray();
-                var verifyReq = new ClaimVerificationRequest(detCheck.VerifiedClaims ?? draft.Claims, citedInputs, citedSentences);
+                // Bộ kiểm tra đọc cả cảnh có câu dẫn (và cảnh liền trước) để biết "bác", "họ" là ai và việc nào xảy ra trước.
+                var citedScenes = heardSentences.Where(s => citedSet.Contains(s.SentenceId)).Select(s => s.SceneIndex).ToHashSet();
+                var citedSentences = heardSentences
+                    .Where(s => imagine || citedScenes.Contains(s.SceneIndex) || citedScenes.Contains(s.SceneIndex + 1)).ToArray();
+                var verifyReq = new ClaimVerificationRequest(detCheck.VerifiedClaims ?? draft.Claims, citedInputs, citedSentences,
+                    imagine ? utterance : null);
                 if (!_claimVerifier.CanDispatch(verifyReq))
                 {
                     trace.Source = "grounded_rejected";
@@ -216,7 +263,8 @@ public sealed partial class ChildStorytellingService
                 var verifyStartedAt = Stopwatch.GetTimestamp();
                 try
                 {
-                    verifyResult = await _claimVerifier.VerifyAsync(verifyReq, verifyDeadline.Token)
+                    verifyResult = await StorytellingHedge.RunAsync(
+                            token => _claimVerifier.VerifyAsync(verifyReq, token), VerifyPatience, verifyDeadline.Token)
                         .WaitAsync(verifyDeadline.Token);
                     verifyDeadline.Token.ThrowIfCancellationRequested();
                 }
@@ -236,31 +284,12 @@ public sealed partial class ChildStorytellingService
                 }
             }
 
-            // 5. Kiểm tra lại quyền, phiên hoạt động, chế độ hội thoại và revision gói TRƯỚC KHI gọi TTS (dùng ct để timeout không che 403/409).
-            if (await CheckGroundedDeliveryBlockAsync(session, child, package, initiator, ct) is { } preBlock)
-            {
-                trace.Source = preBlock;
-                return fallback;
-            }
-
-            var ttsRemaining = GroundedTurnBudget - ResponseReserve - Stopwatch.GetElapsedTime(startedAt);
-            if (ttsRemaining <= TimeSpan.Zero)
-            {
-                trace.Source = "grounded_timeout";
-                return fallback;
-            }
-            using var ttsDeadline = CancellationTokenSource.CreateLinkedTokenSource(budget);
-            ttsDeadline.CancelAfter(ttsRemaining < GroundedTtsLimit ? ttsRemaining : GroundedTtsLimit);
-
+            // 5. Câu đã qua kiểm tra: chờ giọng đọc xong.
             byte[] audioBytes;
             string mimeType;
-            var ttsStartedAt = Stopwatch.GetTimestamp();
             try
             {
-                var generated = await (_groundedSpeechSynthesizer is not null
-                    ? _groundedSpeechSynthesizer.SynthesizeAsync(detCheck.VerifiedText, ttsDeadline.Token)
-                    : _ttsProvider!.GenerateAsync(detCheck.VerifiedText, ttsDeadline.Token))
-                    .WaitAsync(ttsDeadline.Token);
+                var generated = await speaking.WaitAsync(ttsDeadline.Token);
                 ttsDeadline.Token.ThrowIfCancellationRequested();
                 if (_audioQualityGate is not null)
                 {
@@ -340,6 +369,37 @@ public sealed partial class ChildStorytellingService
             if (asyncWorkStarted)
                 await EnsureGroundedTurnStillDeliverableAsync(session, package, initiator, ct);
             return fallback;
+        }
+    }
+
+    private Task<GeneratedMedia> SynthesizeReplyAsync(string text, CancellationToken ct) =>
+        StorytellingReplySpeech.SynthesizeAsync(text,
+            (sentence, token) => _groundedSpeechSynthesizer is not null
+                ? _groundedSpeechSynthesizer.SynthesizeAsync(sentence, token)
+                : _ttsProvider!.GenerateAsync(sentence, token), ct);
+
+    /// <summary>Rời lượt mà chưa dùng giọng thì huỷ việc tạo giọng; lỗi của việc đã bỏ không ảnh hưởng gì.</summary>
+    private sealed class SpeechDropper(CancellationTokenSource speech) : IDisposable
+    {
+        public void Watch(Task speaking) => _ = speaking.ContinueWith(
+            task => _ = task.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+
+        public void Dispose() => speech.Cancel();
+    }
+
+    /// <summary>Lần soạn lại hỏng hay quá giờ thì bỏ qua, câu đầu vẫn dùng được.</summary>
+    private async Task<GroundedAnswerDraft?> RecomposeAsync(GroundedAnswerRequest request, CancellationToken budget)
+    {
+        if (!_groundedAnswerComposer!.CanDispatch(request)) return null;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(budget);
+        deadline.CancelAfter(GroundedComposeLimit);
+        try
+        {
+            return await _groundedAnswerComposer.ComposeAsync(request, deadline.Token).WaitAsync(deadline.Token);
+        }
+        catch (Exception) when (!budget.IsCancellationRequested)
+        {
+            return null;
         }
     }
 

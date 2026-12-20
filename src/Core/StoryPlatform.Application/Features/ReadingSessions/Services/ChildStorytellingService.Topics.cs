@@ -10,6 +10,7 @@ public sealed partial class ChildStorytellingService
     private const string FixedReplySource = "fixed_reply";
     /// <summary>Câu gửi AI khi bé hỏi một đoạn kể gì; AI chỉ nhận các câu bé đã nghe của đoạn đó.</summary>
     private const string SectionContentQuestion = "Đoạn này vừa kể chuyện gì?";
+    private const string StoryContentQuestion = "Tóm tắt nội dung truyện từ đầu tới giờ bằng hai hoặc ba câu ngắn, dùng đúng chữ trong truyện.";
     private const int MaxListedCharacters = 6;
     private const int MaxSpokenInfoCache = 200;
     private static readonly TimeSpan SpokenInfoLimit = TimeSpan.FromSeconds(8);
@@ -74,14 +75,17 @@ public sealed partial class ChildStorytellingService
             case StorytellingIntents.SectionContent:
                 return await ResolveSectionContentAsync(targetText, context, ct);
 
+            case StorytellingIntents.StoryContent:
+                return await ResolveStoryContentAsync(context, ct);
+
             default:
                 return null;
         }
     }
 
     /// <summary>
-    /// "Nội dung đoạn 3 là gì": đoạn đã nghe hết thì đọc tóm tắt đã duyệt của đúng đoạn đó; đang nghe dở thì chỉ nhắc phần đã
-    /// nghe; chưa tới thì không kể trước.
+    /// "Nội dung đoạn 3 là gì": đoạn đã nghe hết hoặc đã lật qua thì đọc câu đã duyệt của đúng đoạn đó: câu về hoạt động, cảm xúc,
+    /// bài học nếu bé hỏi riêng điều đó, không thì tóm tắt. Đang nghe dở thì chỉ nhắc phần đã nghe; chưa tới thì không kể trước.
     /// </summary>
     private async Task<StorytellingInteractResponseDto> ResolveSectionContentAsync(
         string? question, TopicContext context, CancellationToken ct)
@@ -99,8 +103,11 @@ public sealed partial class ChildStorytellingService
         var segmentCount = context.Segments.Count(segment => segment.StorySceneId == scene.Id);
         var isCurrent = scene.Id == context.CurrentScene.Id;
         var partial = isCurrent ? context.PartialHeard : string.Empty;
-        if (segmentCount > 0 && heardOfScene.Count == segmentCount)
+        var heardToTheEnd = segmentCount > 0 && (heardOfScene.Count == segmentCount || context.Heard.HasMovedPast(scene.SceneIndex));
+        if (heardToTheEnd)
         {
+            if (StorytellingSectionAspects.Find(context.Package.Items, scene.Id, question) is { } asked)
+                return ApprovedResponse(context.TurnId, intent, context.Resume, await SignItemAsync(asked, ct));
             if (await ResolveApprovedItemAsync(context.Package, scene.Id, StorytellingAudioCatalog.Recap, ct) is { } recap)
                 return ApprovedResponse(context.TurnId, intent, context.Resume, recap);
         }
@@ -111,12 +118,52 @@ public sealed partial class ChildStorytellingService
                 context.CurrentScene.Id, StorytellingAudioCatalog.FallbackFuture, ct);
         }
 
-        var unfinished = Reply(StorytellingFixedReplies.SectionUnfinished, context.TurnId, context.Resume, intent, isFallback: true);
+        // Đoạn đã nghe hết mà chưa có tóm tắt thì không được báo là chưa kể xong.
+        var unfinished = heardToTheEnd
+            ? await ResolveFallbackAsync(context.TurnId, intent, context.Resume, context.Package, context.CurrentScene.Id, StorytellingAudioCatalog.FallbackNoAnswer, ct)
+            : Reply(StorytellingFixedReplies.SectionUnfinished, context.TurnId, context.Resume, intent, isFallback: true);
         if (heardOfScene.Count == 0 && partial.Length == 0) return unfinished;
         return await TryResolveGroundedFactsAsync(
             context.Session, context.Package, context.Scenes, context.CurrentScene.Id, context.Initiator, heardOfScene,
             isCurrent ? context.PartialScene : null, partial, context.NormalizedHeard, context.NormalizedFuture,
             SectionContentQuestion, unfinished, context.Trace, context.StartedAt, ct, sentencesOnly: true);
+    }
+
+    /// <summary>
+    /// "Nội dung của truyện này là gì": kể gọn phần bé đã nghe, không kể trước phần sau. Ghép câu mở đầu của các tóm tắt đã duyệt
+    /// (đoạn đầu, đoạn giữa, đoạn mới nghe nhất); chưa nghe hết đoạn nào hoặc truyện chưa có tóm tắt thì AI soạn từ câu đã nghe.
+    /// </summary>
+    private async Task<StorytellingInteractResponseDto> ResolveStoryContentAsync(TopicContext context, CancellationToken ct)
+    {
+        const string intent = StorytellingIntents.StoryContent;
+        var finished = context.Scenes.OrderBy(scene => scene.SceneIndex)
+            .Where(scene => context.Segments.Count(segment => segment.StorySceneId == scene.Id) is > 0 and var all
+                && (context.HeardSegments.Count(segment => segment.StorySceneId == scene.Id) == all || context.Heard.HasMovedPast(scene.SceneIndex)))
+            .ToList();
+        var recaps = finished
+            .Select(scene => context.Package.Items.FirstOrDefault(item => item.SceneId == scene.Id && item.PartKey == StorytellingAudioCatalog.Recap)?.Text)
+            .OfType<string>().Select(text => text.Trim()).Where(text => text.Length > 0).ToList();
+        if (recaps.Count > 0)
+        {
+            int[] picked = [0, recaps.Count / 2, recaps.Count - 1];
+            return await SpeakInfoAsync(intent, recaps.Count == 1 ? recaps[0] : string.Join(' ', picked.Distinct().Select(index => FirstSentence(recaps[index]))), context, ct);
+        }
+
+        // Đã nghe hết đoạn nào đó thì không được báo là chưa kể xong.
+        var unanswered = finished.Count > 0
+            ? await ResolveFallbackAsync(context.TurnId, intent, context.Resume, context.Package, context.CurrentScene.Id, StorytellingAudioCatalog.FallbackNoAnswer, ct)
+            : Reply(StorytellingFixedReplies.SectionUnfinished, context.TurnId, context.Resume, intent, isFallback: true);
+        if (context.HeardSegments.Count == 0 && context.PartialHeard.Length == 0) return unanswered;
+        return await TryResolveGroundedFactsAsync(
+            context.Session, context.Package, context.Scenes, context.CurrentScene.Id, context.Initiator, context.HeardSegments,
+            context.PartialScene, context.PartialHeard, context.NormalizedHeard, context.NormalizedFuture,
+            StoryContentQuestion, unanswered, context.Trace, context.StartedAt, ct, sentencesOnly: true);
+    }
+
+    private static string FirstSentence(string text)
+    {
+        var end = text.IndexOfAny(['.', '!', '?']);
+        return (end < 0 ? text : text[..(end + 1)]).Trim();
     }
 
     private static List<int> SceneOfPages(TopicContext context) => SceneOfPages(context.Scenes, context.PagesPerScene);
@@ -155,9 +202,7 @@ public sealed partial class ChildStorytellingService
         deadline.CancelAfter(SpokenInfoLimit);
         try
         {
-            var generated = await (_groundedSpeechSynthesizer is not null
-                ? _groundedSpeechSynthesizer.SynthesizeAsync(text, deadline.Token)
-                : _ttsProvider!.GenerateAsync(text, deadline.Token)).WaitAsync(deadline.Token);
+            var generated = await SynthesizeReplyAsync(text, deadline.Token).WaitAsync(deadline.Token);
             if (generated is null || generated.Content.Length == 0
                 || _audioQualityGate?.Validate(generated, SsmlTokenizer.Tokenize(text)).IsPass == false) return null;
             var audio = $"data:{(string.IsNullOrWhiteSpace(generated.MimeType) ? "audio/wav" : generated.MimeType)};base64,{Convert.ToBase64String(generated.Content)}";

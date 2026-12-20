@@ -27,6 +27,10 @@ public sealed class StorytellingHeardContext
         || _visitedSceneIndexes.Contains(sceneIndex)
         || _heardSegmentKeys.Any(key => key.SceneIndex == sceneIndex);
 
+    /// <summary>Cảnh bé đã mở và đã lật sang cảnh sau: hỏi lại cảnh này không còn là hỏi trước phần chưa tới.</summary>
+    public bool HasMovedPast(int sceneIndex) =>
+        IsSceneAccessible(sceneIndex) && _visitedSceneIndexes.Any(visited => visited > sceneIndex);
+
     /// <summary>
     /// Mọi đoạn bé đã nghe hết trong phiên. Không cắt theo trang đang mở: bé lật về trang trước vẫn nhớ phần đã nghe.
     /// </summary>

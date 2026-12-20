@@ -474,7 +474,7 @@ public class StorytellingGroundedFactsTests
     }
 
     [Fact]
-    public async Task UncertainClaimVerifier_FallsBackWithoutCallingTts()
+    public async Task UncertainClaimVerifier_FallsBack_AndTheSpeechStartedEarlyIsDropped()
     {
         var (session, scene1, seg1, _, _, _) = SeedFriendshipPaintingStory();
         MarkSegmentListened(session, scene1, seg1, playedFull: true);
@@ -485,6 +485,10 @@ public class StorytellingGroundedFactsTests
             .ReturnsAsync(new GroundedAnswerDraft(
                 GroundedAnswerStatuses.Answered,
                 [new GroundedAnswerClaim("Miu buồn vì làm gãy cây bút màu vàng.", ["f2"])]));
+        // Giọng được tạo cùng lúc với bước kiểm tra để bé đỡ chờ; câu không qua kiểm tra thì phải huỷ và không tới bé.
+        var speech = CancellationToken.None;
+        _tts.Setup(t => t.GenerateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, CancellationToken token) => { speech = token; return new TaskCompletionSource<GeneratedMedia>().Task; });
         _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ClaimVerificationResult?)null); // Không chắc chắn -> fail closed!
 
@@ -501,7 +505,9 @@ public class StorytellingGroundedFactsTests
         });
 
         Assert.True(res.IsFallback);
-        _tts.Verify(t => t.GenerateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        Assert.DoesNotContain("gãy cây bút", res.ResponseText);
+        Assert.DoesNotContain("data:", res.ResponseAudioUrl ?? "");
+        Assert.True(speech.IsCancellationRequested);
     }
 
     [Fact]
@@ -1105,6 +1111,56 @@ public class StorytellingGroundedFactsTests
     }
 
     [Fact]
+    public void Verifier_FindsTheNameSeveralSentencesBack_AndHandsOverEverythingInBetween()
+    {
+        GroundedSentenceInput[] heard =
+        [
+            new("s1", 0, "Bút Chì mở cửa."), new("s2", 0, "Cậu nhìn ra vườn."), new("s3", 0, "Trời đầy sao."), new("s4", 0, "Cậu mỉm cười rạng rỡ."),
+            new("s5", 2, "Cậu ngủ say.")
+        ];
+        GroundedVerificationResult Verify(string text, string cited) => StorytellingGroundedAnswerVerifier.VerifyDeterministic(
+            new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new GroundedAnswerClaim(text, [cited])]),
+            [], [], "", "", heardSentences: heard, allowAntecedentContext: true);
+
+        var named = Verify("Bút Chì mỉm cười rạng rỡ.", "s4");
+        Assert.True(named.IsValid);
+        Assert.Equal(["s1", "s2", "s3", "s4"], named.VerifiedClaims!.Single().FactIds.Order());
+
+        Assert.Equal("UNSUPPORTED_CHARACTER_OR_ENTITY", Verify("Tẩy Trắng mỉm cười rạng rỡ.", "s4").FailureReason);
+        // Chữ không có trong cả đoạn thì không được nhận.
+        Assert.Equal("INSUFFICIENT_CLAIM_GROUNDING", Verify("Bút Chì mỉm cười rồi nướng bánh quy thơm.", "s4").FailureReason);
+        // Tên chỉ có ở cảnh xa phía trước thì không đoán.
+        Assert.Equal("UNSUPPORTED_CHARACTER_OR_ENTITY", Verify("Bút Chì ngủ say.", "s5").FailureReason);
+    }
+
+    [Fact]
+    public void Verifier_DropsOnlyALaterClaimWithAnUnsureCause_AndNeverALeadingOne()
+    {
+        GroundedSentenceInput[] heard = [new("s1", 0, "Hiệp Sĩ phun bọt trắng."), new("s2", 0, "Lũ sâu trượt ngã.")];
+        GroundedVerificationResult Verify(params GroundedAnswerClaim[] claims) => StorytellingGroundedAnswerVerifier.VerifyDeterministic(
+            new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, claims), [], [], "", "hiệp sĩ đánh lũ sâu thế nào",
+            heardSentences: heard, allowAntecedentContext: true);
+        var sure = new GroundedAnswerClaim("Hiệp Sĩ phun bọt trắng.", ["s1"]);
+        var unsure = new GroundedAnswerClaim("Bọt trắng khiến lũ sâu trượt ngã.", ["s2"]);
+
+        Assert.Equal("Hiệp Sĩ phun bọt trắng.", Verify(sure, unsure).VerifiedText);
+        Assert.Equal("UNSUPPORTED_CAUSE", Verify(unsure).FailureReason);
+    }
+
+    [Fact]
+    public void Verifier_LeavesTheCauseToTheIndependentCheck_OnlyWhenTheChildAsksWhy()
+    {
+        var draft = new GroundedAnswerDraft(GroundedAnswerStatuses.Answered,
+            [new GroundedAnswerClaim("Đuôi Đom Đóm sáng trở lại vì cậu chạm khẽ giọt sương.", ["s1", "s2"])]);
+        GroundedSentenceInput[] heard = [new("s1", 0, "Đom Đóm chạm khẽ vào giọt nước."), new("s2", 0, "Chiếc đuôi bừng sáng trở lại.")];
+
+        Assert.Equal("UNSUPPORTED_CAUSE", StorytellingGroundedAnswerVerifier.VerifyDeterministic(
+            draft, [], [], "", "", heardSentences: heard, allowAntecedentContext: true).FailureReason);
+        Assert.True(StorytellingGroundedAnswerVerifier.VerifyDeterministic(
+            draft, [], [], "", "", heardSentences: heard, allowAntecedentContext: true, causeIsCheckedLater: true).IsValid);
+    }
+
+    [Fact]
     public async Task GroundedAnswer_VerbatimSentence_StillBlocksAddedHallucinatedEntityAndNegation()
     {
         var (session, scene1, seg1, _, _, _) = SeedFriendshipPaintingStory();
@@ -1344,5 +1400,20 @@ public class StorytellingGroundedFactsTests
             });
         repo.Setup(r => r.Update(It.IsAny<T>()));
         return repo.Object;
+    }
+
+    [Fact]
+    public void ATooLongAnswer_KeepsTheFirstClaimAndItsEvidence()
+    {
+        var first = "Thỏ Trắng " + string.Join(' ', Enumerable.Repeat("ngắm trăng sáng", 9)) + ".";
+        var second = "Thỏ Trắng " + string.Join(' ', Enumerable.Repeat("cầm đèn lồng", 10)) + ".";
+        var draft = new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new(first, ["s1"]), new(second, ["s2"])]);
+        GroundedSentenceInput[] heard = [new("s1", 0, first), new("s2", 0, second)];
+
+        var checkedAnswer = StorytellingGroundedAnswerVerifier.VerifyDeterministic(draft, [], [], "", "thỏ trắng làm gì", "", heard, allowAntecedentContext: true);
+
+        Assert.True(checkedAnswer.IsValid, checkedAnswer.FailureReason);
+        Assert.Equal(first, checkedAnswer.VerifiedText);
+        Assert.Equal(["s1"], checkedAnswer.CitedFactIds);
     }
 }

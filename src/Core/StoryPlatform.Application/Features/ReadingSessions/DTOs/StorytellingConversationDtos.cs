@@ -68,6 +68,7 @@ public static class StorytellingIntents
     public const string FixedReply = "FIXED_REPLY";
     /// <summary>Hỏi một đoạn kể gì: "nội dung đoạn 3 là gì".</summary>
     public const string SectionContent = "SECTION_CONTENT";
+    public const string StoryContent = "STORY_CONTENT";
     public const string StoryTitle = "STORY_TITLE";
     public const string StoryProgress = "STORY_PROGRESS";
     public const string StoryCharacters = "STORY_CHARACTERS";

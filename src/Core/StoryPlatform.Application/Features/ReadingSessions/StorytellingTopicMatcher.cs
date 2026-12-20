@@ -27,6 +27,9 @@ public static partial class StorytellingTopicMatcher
     private const string Number = @"(?:\d{1,2}|một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín|mười)(?: mươi| mốt| một| hai| ba| bốn| tư| lăm| năm| sáu| bảy| tám| chín)*";
     private const string Section = "(?:đoạn|trang|cảnh|phần)(?: số| thứ)? (?:" + Number + "|đầu tiên|đầu|này)";
 
+    /// <summary>Điều bé hỏi riêng về một đoạn; <see cref="StorytellingSectionAspects"/> chọn câu đã duyệt cho từng điều.</summary>
+    private const string Aspect = "(?:hoạt động|hành động|việc làm|cảm xúc|tâm trạng|cảm giác|bài học|ý nghĩa|thông điệp)";
+
     private const RegexOptions Options = RegexOptions.CultureInvariant;
 
     [GeneratedRegex(@"\b" + Hurt + " " + Me + AfterMe
@@ -113,10 +116,22 @@ public static partial class StorytellingTopicMatcher
     [GeneratedRegex("^(?:tale có biết |có biết )?(?:nhà (?:của )?" + Me + " ở đâu|" + Self + " tên (?:là )?gì|" + Self + " (?:mấy|bao nhiêu) tuổi|" + Self + " (?:đang )?ở đâu|" + Family + " " + Me + @" (?:tên|ở|đang|làm)\b.*(?:gì|đâu))" + End, Options)]
     private static partial Regex Private();
 
-    [GeneratedRegex(Section + " (?:(?:thì|là|nó|đang|vừa) )*(?:kể|nói|có|viết|xảy ra|diễn ra|là)(?: về| ra)?(?: (?:những|cái|chuyện|điều|câu chuyện))* (?:gì|sao)"
+    [GeneratedRegex(Section + " (?:(?:thì|là|nó|đang|vừa) )*(?:kể|nói|có|viết|xảy ra|diễn ra|là)(?: về| ra)?(?: (?:những|cái|chuyện|điều|câu chuyện|" + Aspect + "))* (?:gì|sao)"
         + "|" + Section + " (?:như thế nào|thế nào|ra sao|là sao|là gì)"
-        + @"|\b(?:nội dung|tóm tắt|nhắc lại nội dung)(?: (?:của|lại|cho|giúp|nội dung|về|" + Me + "))* " + Section, Options)]
+        + @"|\b(?:nội dung|tóm tắt|nhắc lại nội dung)(?: (?:của|lại|cho|giúp|nội dung|về|" + Me + "))* " + Section
+        + @"|\b(?:" + Aspect + @"|làm (?:những )?gì)(?: (?:của|ở|trong|tại|các|nhân vật|chính))* " + Section, Options)]
     private static partial Regex SectionContent();
+
+    private const string WholeStory = "(?:(?:cả|toàn bộ|hết|của) )*(?:câu )?(?:truyện|chuyện)(?: (?:này|đó|trên|vừa rồi|mình|đang|nghe|kể))*";
+    private const string AsksWhat = "(?:là gì|là sao|là chi|thế nào|như thế nào|ra sao|(?:(?:nói|kể|viết) )?(?:về )?(?:(?:cái|điều|những|chuyện) )*gì)";
+
+    /// <summary>"Nội dung của truyện này là gì", "truyện này kể về gì": hỏi cả truyện, không phải một đoạn hay một nhân vật.</summary>
+    [GeneratedRegex(Lead + "(?:" + Me + " (?:muốn )?(?:hỏi|biết) )?(?:"
+        + "(?:(?:nội dung|tóm tắt|ý chính|tóm lại|nhắc lại|kể lại) ?)(?:(?:của|lại|cho|giúp|về|chính|nội dung|" + Me + ") )*" + WholeStory + "(?: (?:nói |kể |có )?(?:" + AsksWhat + "))?"
+        + "|" + WholeStory + " (?:có )?nội dung(?: (?:là|chính|nó|thì))* (?:" + AsksWhat + "|gì)"
+        + "|" + WholeStory + " (?:thì )?(?:nói|kể|viết|về)(?: (?:lại|về|ra))*(?: (?:cái|điều|những|chuyện))* gì"
+        + "|từ đầu (?:tới|đến) (?:giờ|bây giờ|đây)(?: (?:truyện|chuyện|tale|mình))*(?: đã)? (?:nói|kể)(?: về)?(?: (?:cái|điều|những|chuyện))* gì)" + End, Options)]
+    private static partial Regex StoryContent();
 
     [GeneratedRegex("^(?:" + Me + " (?:muốn )?hỏi )?(?:(?:câu )?(?:truyện|chuyện)(?: này)?(?: có)? tên (?:là )?(?:gì|chi)|tên (?:của )?(?:câu )?(?:truyện|chuyện)(?: này)? là gì|(?:đây|này) là (?:truyện|chuyện) gì)" + End, Options)]
     private static partial Regex Title();
@@ -133,6 +148,9 @@ public static partial class StorytellingTopicMatcher
     /// <summary>"Đoạn 2 có những ai" chỉ hỏi một đoạn, không trả lời bằng danh sách của cả truyện.</summary>
     [GeneratedRegex(@"\b" + Section, Options)]
     private static partial Regex ScopedSection();
+
+    /// <summary>Câu hỏi đã bỏ phần "đoạn 3", còn lại điều bé hỏi và tên nhân vật.</summary>
+    internal static string WithoutSection(string normalized) => ScopedSection().Replace(normalized, " ");
 
     /// <summary>Bé kể mình bị đau, bị hại hoặc đang nguy hiểm: xét trước mọi ý định khác.</summary>
     public static StorytellingFixedReply? MatchSafety(string normalized) =>
@@ -161,6 +179,7 @@ public static partial class StorytellingTopicMatcher
         : Private().IsMatch(normalized) ? StorytellingFixedReplies.Private : null;
 
     public static bool AsksSectionContent(string normalized) => SectionContent().IsMatch(normalized);
+    public static bool AsksStoryContent(string normalized) => StoryContent().IsMatch(normalized) && !ScopedSection().IsMatch(normalized);
     public static bool AsksTitle(string normalized) => Title().IsMatch(normalized);
     public static bool AsksProgress(string normalized) => Progress().IsMatch(normalized);
     public static bool AsksCharacters(string normalized) => Characters().IsMatch(normalized)

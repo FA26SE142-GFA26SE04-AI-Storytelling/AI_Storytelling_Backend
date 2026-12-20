@@ -332,6 +332,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             {
                 await UpdateSessionMemoryAfterTurnAsync(
                     session, versionId, approvedPackage.PackageRevision, response, trace, readTranscript, ct);
+                if (response.Action != StorytellingActions.Stop) RememberFocus(session, approvedPackage, readTranscript?.Invoke(), response);
             }
             // A duplicate must not replay a response picked under consent that may since have been withdrawn.
             var replay = trace.Source is "ai" or "grounded_ai"
@@ -525,10 +526,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             return await ResolvePageReplayAsync(safeTurnId, requestedPages, pagesPerScene, catalog.Scenes, currentScene,
                 sceneFullyHeard ? null : currentPage, currentSceneAccessible, heardContext, defaultResume, approvedPackage, ct);
         }
-        if (approvedPackage is not null && await ResolveTopicAsync(intent, targetText, new TopicContext(
-                session, safeTurnId, initiator, catalog.Scenes, currentScene, currentSegment, currentSceneAccessible, heardContext,
-                catalog.Segments, heardSegments, partialHeard, partialScene, normalizedHeard, normalizedFuture, approvedPackage,
-                defaultResume, pagesPerScene, currentPage, trace, startedAt), ct) is { } topicReply)
+        var topicContext = approvedPackage is null ? null : new TopicContext(
+            session, safeTurnId, initiator, catalog.Scenes, currentScene, currentSegment, currentSceneAccessible, heardContext,
+            catalog.Segments, heardSegments, partialHeard, partialScene, normalizedHeard, normalizedFuture, approvedPackage,
+            defaultResume, pagesPerScene, currentPage, trace, startedAt);
+        if (topicContext is not null && await ResolveTopicAsync(intent, targetText, topicContext, ct) is { } topicReply)
             return topicReply;
         // Không có sẵn danh sách nhân vật, tên truyện…: hỏi như câu hỏi nội dung bình thường.
         if (intent is StorytellingIntents.StoryCharacters or StorytellingIntents.StoryTitle)
@@ -561,6 +563,25 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         var bank = new BankContext(
             currentScene.SceneIndex, heardScenes.Select(scene => scene.SceneIndex).ToHashSet(), normalizedHeard, partialScene);
 
+        var question = currentSceneAccessible && topicContext is not null
+                       && intent is StorytellingIntents.Unknown or StorytellingIntents.WordMeaning or StorytellingIntents.Explain
+                           or StorytellingIntents.CharacterInfo
+            ? StorytellingIntentResolver.NormalizeText(readTranscript?.Invoke()) : string.Empty;
+        StorytellingInteractResponseDto? known = null;
+        if (question.Length > 0 && topicContext is not null)
+        {
+            // "Nếu… thì sao": mời em tự tưởng tượng. Không để AI nghĩ tình tiết mới vì chưa có người lớn duyệt.
+            if (StorytellingChildQuestion.IsWhatIf(question) && approvedPackage is not null)
+            {
+                if (StorytellingUnsafeWords.Find(question) is not null)
+                    return Reply(StorytellingFixedReplies.WordUnknown, safeTurnId, defaultResume, StorytellingIntents.Explain, isFallback: true);
+                return await SpeakInfoAsync(StorytellingIntents.Explain, StorytellingFixedReplies.ImagineText, topicContext, ct);
+            }
+
+            (var understood, known) = await ResolveApprovedQuestionAsync(question, topicContext, bank, ct);
+            if (understood is not null) return understood;
+        }
+
         var response = await BuildGroundedResponseAsync(
             safeTurnId,
             intent,
@@ -588,6 +609,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                 or StorytellingIntents.Explain or StorytellingIntents.CharacterInfo or StorytellingIntents.Recap))
             return response;
 
+        // Bạo lực, tự hại, tình dục, ma tuý: không để AI soạn lời, nhờ người lớn giải thích.
+        if (StorytellingUnsafeWords.Find(transcript) is not null)
+            return Reply(StorytellingFixedReplies.WordUnknown, safeTurnId, defaultResume, response.ResolvedIntent, isFallback: true);
+
         var hasGroundingContext = approvedPackage.Facts is { Count: > 0 }
             || heardSegments.Count > 0 || partialHeard.Length > 0;
         if (hasGroundingContext)
@@ -599,7 +624,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             // Không thử tiếp khi bé hỏi phần chưa nghe, đã hết giờ, hết lượt AI hoặc bị thu hồi quyền.
             if (!response.IsFallback || trace.Source is not ("keyword" or "grounded_insufficient"
                     or "grounded_out_of_story" or "grounded_rejected"))
-                return response;
+                return response.IsFallback ? known ?? response : response;
         }
 
         var groundedSource = trace.Source;
@@ -612,7 +637,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             transcript, response, trace, turnBudget, startedAt, ct);
         // Không tìm thêm được gì thì nhật ký giữ lý do của bước dữ kiện.
         if (answer.IsFallback && groundedSource != "keyword") trace.Source = groundedSource;
-        return answer;
+        return answer.IsFallback ? known ?? answer : answer;
     }
 
     /// <summary>
@@ -1068,7 +1093,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         var normalizedTerm = StorytellingIntentResolver.NormalizeText(term);
         if (normalizedTerm.Length == 0 || string.IsNullOrWhiteSpace(normalizedQuery))
             return false;
-        if (normalizedQuery.StartsWith("sao ", StringComparison.Ordinal)
+        if (StorytellingQuestionKinds.AsksWhyWithBareSao(normalizedQuery)
             || NonVocabularyQuestionMarkers.Any(marker => StorytellingIntentResolver.ContainsPhrase(normalizedQuery, marker)))
             return false;
 

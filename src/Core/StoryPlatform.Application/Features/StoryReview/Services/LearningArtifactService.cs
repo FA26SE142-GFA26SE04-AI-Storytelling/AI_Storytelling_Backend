@@ -32,6 +32,7 @@ namespace StoryPlatform.Application.Features.StoryReview.Services;
 /// </summary>
 public sealed class LearningArtifactService : ILearningArtifactService
 {
+    private const int MaxSkipListening = 50;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAIStoryGenerationClient _aiClient;
     private readonly IChildProfileAccessGuard _accessGuard;
@@ -67,6 +68,7 @@ public sealed class LearningArtifactService : ILearningArtifactService
         GenerateArtifactsRequestDto? request = null,
         CancellationToken cancellationToken = default)
     {
+        var skipListening = ParseSkipListening(request);
         var (story, version) = await ResolveAuthorizedStoryAndVersionAsync(userId, storyId, request?.StoryVersionId, cancellationToken);
         if (story.OutputMode != StoryOutputMode.Learning)
             throw new ConflictException("LEARNING_ARTIFACT_NOT_ENABLED");
@@ -88,10 +90,12 @@ public sealed class LearningArtifactService : ILearningArtifactService
 
         var listeningCount = 0;
         int? listeningRemaining = request?.MissingListeningOnly == true ? 0 : null;
+        ListeningFailedTypeDto? listeningFailed = null;
         if ((request?.IncludeListening ?? true) && story.Source == StorySource.Ai && ListeningInteractionGenerator.HasPlan(version.Content, ListeningInteractionGenerator.ToAgeBand(story.AgeBand)))
         {
             if (request?.MissingListeningOnly == true)
-                (listeningCount, listeningRemaining) = await GenerateNextMissingListeningAsync(story, version, cancellationToken, request.TargetAge);
+                (listeningCount, listeningRemaining, listeningFailed) = await GenerateNextMissingListeningAsync(
+                    story, version, cancellationToken, request.TargetAge, skipListening);
             else
                 listeningCount = await GenerateListeningInternalAsync(story, version, cancellationToken, request?.TargetAge);
         }
@@ -104,6 +108,7 @@ public sealed class LearningArtifactService : ILearningArtifactService
             QuizCount = quizCount,
             ListeningCount = listeningCount,
             ListeningRemaining = listeningRemaining,
+            ListeningFailed = listeningFailed,
             Success = true,
             Message = "Đã sinh thành công các learning artifacts cho Phase 4."
         };
@@ -269,9 +274,11 @@ public sealed class LearningArtifactService : ILearningArtifactService
     /// <summary>
     /// Chỉ tạo loại đầu tiên còn thiếu hoặc lỗi để mỗi request ngắn và bị ngắt thì không mất phần đã xong.
     /// Trả số tương tác vừa tạo và số loại (theo từng tuổi) còn phải tạo.
+    /// Có <paramref name="skip"/>: bỏ qua các loại đó, và loại AI làm không đạt được trả về thay vì ném lỗi; số còn lại không tính cả hai.
     /// </summary>
-    private async Task<(int Count, int Remaining)> GenerateNextMissingListeningAsync(
-        Story story, StoryVersion version, CancellationToken cancellationToken, int? targetAge)
+    private async Task<(int Count, int Remaining, ListeningFailedTypeDto? Failed)> GenerateNextMissingListeningAsync(
+        Story story, StoryVersion version, CancellationToken cancellationToken, int? targetAge,
+        IReadOnlySet<(int Age, ListeningInteractionType Type)>? skip)
     {
         var scopes = new List<(int Age, ListeningScope Scope)>();
         foreach (var age in ListeningAges(story, targetAge))
@@ -284,17 +291,47 @@ public sealed class LearningArtifactService : ILearningArtifactService
             await ReplaceListeningAsync(story.Id, version.Id, type, [], cancellationToken, age);
 
         var count = 0;
-        if (missing.Count > 0)
+        ListeningFailedTypeDto? failed = null;
+        var pending = Pending(missing);
+        if (pending.Count > 0)
         {
-            var next = missing[0];
-            count = await GenerateListeningTypeAsync(
-                story, version, scopes.Single(x => x.Age == next.Age).Scope, next.Type, next.Age, cancellationToken);
-            // Neo mới có thể làm đổi kết quả kiểm của loại khác nên phải kiểm lại, không trừ 1.
-            (missing, _) = await InspectMissingAsync(scopes, cancellationToken);
+            var next = pending[0];
+            try
+            {
+                count = await GenerateListeningTypeAsync(
+                    story, version, scopes.Single(x => x.Age == next.Age).Scope, next.Type, next.Age, cancellationToken);
+                // Neo mới có thể làm đổi kết quả kiểm của loại khác nên phải kiểm lại, không trừ 1.
+                (missing, _) = await InspectMissingAsync(scopes, cancellationToken);
+                pending = Pending(missing);
+            }
+            catch (ConflictException ex) when (skip is not null && ex.Message.EndsWith("_VALIDATION_FAILED", StringComparison.Ordinal))
+            {
+                failed = new() { Type = next.Type.ToString(), TargetAge = next.Age, Message = UserFacingMessages.Translate(ex.Message) };
+                pending.RemoveAt(0);
+            }
         }
+        // Loại bị bỏ qua hoặc vừa hỏng vẫn là thiếu: chưa được dọn bộ cũ.
         if (targetAge is null && missing.Count == 0)
             await RetireUntaggedListeningAsync(story, version, cancellationToken);
-        return (count, missing.Count);
+        return (count, pending.Count, failed);
+
+        List<(int Age, ListeningInteractionType Type)> Pending(List<(int Age, ListeningInteractionType Type)> all) =>
+            all.Where(x => skip?.Contains(x) != true).ToList();
+    }
+
+    private static IReadOnlySet<(int Age, ListeningInteractionType Type)>? ParseSkipListening(GenerateArtifactsRequestDto? request)
+    {
+        if (request is not { MissingListeningOnly: true, SkipListening: { } items }) return null;
+        if (items.Count > MaxSkipListening) throw new BadRequestException("Danh sách tương tác nghe cần bỏ qua quá dài.");
+        var result = new HashSet<(int, ListeningInteractionType)>();
+        foreach (var item in items)
+        {
+            // So đúng tên: Enum.TryParse còn nhận cả số.
+            if (item is null || !Enum.GetNames<ListeningInteractionType>().Contains(item.Type, StringComparer.Ordinal))
+                throw new BadRequestException("Loại tương tác nghe cần bỏ qua không hợp lệ.");
+            result.Add((item.TargetAge, Enum.Parse<ListeningInteractionType>(item.Type)));
+        }
+        return result;
     }
 
     /// <summary>Các loại phải tạo (thiếu, lỗi thời hoặc sai luật) theo thứ tự kế hoạch, và các loại đã lưu nằm ngoài kế hoạch.</summary>

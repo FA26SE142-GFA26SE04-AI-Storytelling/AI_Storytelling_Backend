@@ -404,6 +404,26 @@ public sealed record GenerateArtifactsRequestDto
     public bool IncludeListening { get; init; } = true;
     /// <summary>Chỉ tạo một loại tương tác nghe còn thiếu hoặc lỗi; gọi lại tới khi <see cref="ArtifactGenerationResultDto.ListeningRemaining"/> = 0.</summary>
     public bool MissingListeningOnly { get; init; }
+    /// <summary>
+    /// Chỉ dùng với <see cref="MissingListeningOnly"/>: các loại bỏ qua trong lần này. Có gửi (kể cả rỗng) thì loại AI làm không đạt
+    /// được trả ở <see cref="ArtifactGenerationResultDto.ListeningFailed"/> thay vì lỗi 409, để người gọi làm tiếp loại sau.
+    /// </summary>
+    public IReadOnlyList<ListeningTypeRefDto>? SkipListening { get; init; }
+}
+
+/// <summary>Một loại tương tác nghe trong bộ của một tuổi.</summary>
+public sealed record ListeningTypeRefDto
+{
+    public string Type { get; init; } = string.Empty;
+    public int TargetAge { get; init; }
+}
+
+/// <summary>Loại tương tác nghe AI chưa làm đạt yêu cầu; không có gì được lưu cho loại này.</summary>
+public sealed record ListeningFailedTypeDto
+{
+    public string Type { get; init; } = string.Empty;
+    public int TargetAge { get; init; }
+    public string Message { get; init; } = string.Empty;
 }
 
 public sealed record ArtifactGenerationResultDto
@@ -414,7 +434,9 @@ public sealed record ArtifactGenerationResultDto
     public int QuizCount { get; init; }
     public int ListeningCount { get; init; }
     /// <summary>Số loại tương tác nghe (theo từng tuổi) còn thiếu hoặc lỗi; null khi không dùng <see cref="GenerateArtifactsRequestDto.MissingListeningOnly"/>.</summary>
+    /// <remarks>Khi có <see cref="GenerateArtifactsRequestDto.SkipListening"/>: không tính loại bị bỏ qua và loại vừa hỏng.</remarks>
     public int? ListeningRemaining { get; init; }
+    public ListeningFailedTypeDto? ListeningFailed { get; init; }
     public bool Success { get; init; }
     public string Message { get; init; } = string.Empty;
 }

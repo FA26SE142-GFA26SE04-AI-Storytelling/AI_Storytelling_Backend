@@ -89,8 +89,12 @@ public static partial class ListeningInteractionRules
     private static void ValidateCauseEffect(ListeningInteractionDraft item, int index, ListeningRuleContext context,
         List<ListeningValidationError> errors)
     {
-        if (!CausePairs.IsValid(item.Options.Select(o => (o.Role, o.CorrectOrder)).ToArray()) || HasDuplicateText(item))
-        { errors.Add(new("PAIR_INVALID", index, "options")); return; }
+        // Cùng một mã, khác tên trường: để log và lượt thử lại biết phải sửa số cặp, chữ trên thẻ hay câu trích.
+        var pairsValid = CausePairs.IsValid(item.Options.Select(o => (o.Role, o.CorrectOrder)).ToArray());
+        var duplicateText = HasDuplicateText(item);
+        if (!pairsValid) errors.Add(new("PAIR_INVALID", index, "options"));
+        if (duplicateText) errors.Add(new("PAIR_INVALID", index, "options.text"));
+        if (!pairsValid || duplicateText) return;
         if (item.Options.Any(o => o.IsMatch)) errors.Add(new("MATCH_RULE_INVALID", index, "options"));
         for (var j = 0; j < item.Options.Count; j++)
         {
@@ -99,8 +103,8 @@ public static partial class ListeningInteractionRules
             if (string.IsNullOrWhiteSpace(card.SourceQuote) || PositionBefore(context.Content, card.SourceQuote.Trim(), item.AnchorOffset) < 0)
                 errors.Add(new("QUOTE_NOT_FOUND", index, $"options[{j}].sourceQuote"));
         }
-        foreach (var pair in item.Options.GroupBy(o => o.CorrectOrder))
-            if (pair.Select(o => o.SourceQuote?.Trim()).Distinct().Count() < 2) errors.Add(new("PAIR_INVALID", index, "options"));
+        if (item.Options.GroupBy(o => o.CorrectOrder).Any(pair => pair.Select(o => o.SourceQuote?.Trim()).Distinct().Count() < 2))
+            errors.Add(new("PAIR_INVALID", index, "options.sourceQuote"));
     }
 
     private static void ValidateSceneTitle(ListeningInteractionDraft item, int index, ListeningRuleContext context,

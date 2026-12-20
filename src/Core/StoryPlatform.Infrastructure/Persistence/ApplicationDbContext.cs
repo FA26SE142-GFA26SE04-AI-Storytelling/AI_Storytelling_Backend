@@ -68,6 +68,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ModerationRubricAuditLog> ModerationRubricAuditLogs => Set<ModerationRubricAuditLog>();
     public DbSet<ContentReport> ContentReports => Set<ContentReport>();
     public DbSet<ModerationItem> ModerationItems => Set<ModerationItem>();
+    public DbSet<ModerationReviewFinding> ModerationReviewFindings => Set<ModerationReviewFinding>();
     public DbSet<StoryIdeaReuseReview> StoryIdeaReuseReviews => Set<StoryIdeaReuseReview>();
     public DbSet<StoryRating> StoryRatings => Set<StoryRating>();
     public DbSet<StoryRatingReport> StoryRatingReports => Set<StoryRatingReport>();

@@ -872,7 +872,13 @@
   "CreatorPublicationController.ListContentReports#GET /api/v1/creator/content-reports": [
     "ContentCreator"
   ],
+  "CreatorPublicationController.ListFindings#GET /api/v1/creator/stories/{storyId:int}/findings": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.RequestRemoval#POST /api/v1/creator/stories/{storyId:int}/removal-requests": [
+    "ContentCreator"
+  ],
+  "CreatorPublicationController.RespondToFinding#PUT /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/response": [
     "ContentCreator"
   ],
   "CreatorStatisticsController.GetContent#GET content": [

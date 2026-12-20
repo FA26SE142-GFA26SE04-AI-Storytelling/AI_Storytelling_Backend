@@ -8,8 +8,10 @@ using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -23,9 +25,12 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     IGrayZoneEvaluator? moderation = null, INotificationService? notifications = null,
     INotificationRealtimePublisher? publisher = null, ILogger<CreatorPublicationService>? logger = null,
     IEventIntegrationHooks? eventHooks = null, IAccessPolicy? accessPolicy = null,
-    IRealtimeActivityPublisher? activityPublisher = null, TimeProvider? clock = null) : ICreatorPublicationService
+    IRealtimeActivityPublisher? activityPublisher = null, TimeProvider? clock = null,
+    IMediaStorage? mediaStorage = null, IStoryCoverResolver? covers = null) : ICreatorPublicationService
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    /// <summary>Cùng thời hạn link xem trước media của creator (MediaGenerationService.PreviewUrlAsync).</summary>
+    private static readonly TimeSpan FindingMediaUrlLifetime = TimeSpan.FromMinutes(10);
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
     public async Task<CreatorPublicationStatus> GetStatusAsync(int userId, int storyId, CancellationToken ct = default)
     {
@@ -139,6 +144,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             ? targetVer.VersionNo
             : null;
 
+        var latestRound = await new ModerationFindingService(uow).ListLatestRoundAsync(storyId, ct);
         var hasSavedInput = await HasSavedInputAsync(story, ct);
         var utcNow = _clock.GetUtcNow().UtcDateTime;
         var isTrashed = story.TrashedAt.HasValue;
@@ -178,6 +184,8 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
 
         return new(storyId, version.Id, story.IsPublished && !isLocked, version.Moderation.ReviewStatus.ToString(), open?.Id, open?.ItemType.ToString(), open?.Status.ToString())
         {
+            FindingCount = latestRound.Count,
+            AnsweredFindingCount = latestRound.Count(x => x.CreatorResponse != null),
             SafetyCheck = await new CreatorSafetyCheckService(uow, moderation).GetAsync(story, version, ct),
             CanResubmitWithdrawn = !isTrashed && !isLocked && open == null && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null,
             CanResubmitLabels = canResubmitLabels,
@@ -472,19 +480,17 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             await EnsureNoOpenReview(storyId, ct);
             var versions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
             var current = versions.FirstOrDefault(x => x.IsCurrent) ?? throw new NotFoundException("StoryVersion");
-            if (current.Id != input.SourceVersionId)
-                throw new ConflictException("STALE_STORY_VERSION");
-
-            var source = current;
+            // Bản gốc có thể là version bất kỳ của truyện; các kiểm trạng thái xét bản hiện tại (bản đang bị báo cáo/khóa).
+            var source = versions.FirstOrDefault(x => x.Id == input.SourceVersionId) ?? throw new NotFoundException("StoryVersion");
             var isTargetRevisionFromModeration = story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit
-                && story.ModerationTargetVersionId == source.Id;
-            if (source.Moderation.ReviewStatus == VersionReviewStatus.Approved && !isTargetRevisionFromModeration && !await uow.Repository<ModerationItem>().ExistsAsync(x =>
-                x.ItemType == ModerationItemType.PublicStoryRemoval && x.StoryId == storyId && x.StoryVersionId == source.Id &&
+                && story.ModerationTargetVersionId == current.Id;
+            if (current.Moderation.ReviewStatus == VersionReviewStatus.Approved && !isTargetRevisionFromModeration && !await uow.Repository<ModerationItem>().ExistsAsync(x =>
+                x.ItemType == ModerationItemType.PublicStoryRemoval && x.StoryId == storyId && x.StoryVersionId == current.Id &&
                 x.Status == ModerationItemStatus.Approved && x.RemovedAt != null, ct))
                 throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
             var submitted = isTargetRevisionFromModeration || await uow.Repository<ModerationItem>().ExistsAsync(x =>
-                x.ItemType == ModerationItemType.PublicStoryReview && x.StoryVersionId == source.Id, ct);
-            if (!submitted && source.Moderation.ReviewStatus == VersionReviewStatus.None && story.Status != StoryStatus.Ready)
+                x.ItemType == ModerationItemType.PublicStoryReview && x.StoryVersionId == current.Id, ct);
+            if (!submitted && current.Moderation.ReviewStatus == VersionReviewStatus.None && story.Status != StoryStatus.Ready)
                 throw new ConflictException("REVISION_NOT_REQUIRED");
             var allVersions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId, cancellationToken: ct);
             var revision = new StoryVersion
@@ -632,6 +638,12 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         var versionNos = versionIds.Count == 0
             ? new Dictionary<int, int>()
             : (await uow.Repository<StoryVersion>().FindAsync(x => versionIds.Contains(x.Id), cancellationToken: ct)).ToDictionary(x => x.Id, x => x.VersionNo);
+        var itemIds = items.Values.Select(x => x.Id).ToList();
+        var findingsByItem = itemIds.Count == 0
+            ? new Dictionary<int, List<ModerationReviewFinding>>()
+            : (await uow.Repository<ModerationReviewFinding>().FindAsync(
+                    x => itemIds.Contains(x.ModerationItemId) && !x.IsDeleted, cancellationToken: ct))
+                .GroupBy(x => x.ModerationItemId).ToDictionary(g => g.Key, g => g.ToList());
 
         return reports.Select(r =>
         {
@@ -641,6 +653,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             var decided = state != "UnderReview";
             var versionId = item?.TargetVersionId ?? r.StoryVersionId ?? item?.StoryVersionId;
             int? versionNo = versionId.HasValue && versionNos.TryGetValue(versionId.Value, out var no) ? no : null;
+            var itemFindings = decided && item != null && findingsByItem.TryGetValue(item.Id, out var found) ? found : [];
             return new CreatorContentReportDto(
                 r.Id,
                 story.Id,
@@ -657,10 +670,27 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 state == "RemovedAndLocked" ? story.ArchivedReason?.ToString() : null,
                 StoryModerationPolicy.IsRemovedAndLocked(story))
             {
-                RejectionReasons = decided && item != null ? ResolveRejectionReasons(item) : []
+                RejectionReasons = decided && item != null ? ResolveRejectionReasons(item) : [],
+                FindingCount = itemFindings.Count,
+                AnsweredFindingCount = itemFindings.Count(x => x.CreatorResponse != null)
             };
         }).ToList();
     }
+
+    public async Task<List<ModerationFindingDto>> ListFindingsAsync(int userId, int storyId, CancellationToken ct = default)
+    {
+        await AuthorizeCreator(userId, storyId, ct);
+        var findings = await new ModerationFindingService(uow).ListLatestRoundAsync(storyId, ct);
+        return await ModerationFindingService.ToViewerDtosAsync(findings, mediaStorage, FindingMediaUrlLifetime, logger, covers, ct);
+    }
+
+    public Task<ModerationFindingDto> RespondToFindingAsync(int userId, int storyId, int findingId, FindingResponseRequest input, CancellationToken ct = default) =>
+        Locked(storyId, async () =>
+        {
+            await AuthorizeCreator(userId, storyId, ct);
+            var finding = await new ModerationFindingService(uow).RespondAsync(storyId, findingId, input, ct);
+            return (await ModerationFindingService.ToViewerDtosAsync([finding], mediaStorage, FindingMediaUrlLifetime, logger, covers, ct))[0];
+        }, ct);
 
     private static List<string> ResolveRejectionReasons(ModerationItem item)
     {

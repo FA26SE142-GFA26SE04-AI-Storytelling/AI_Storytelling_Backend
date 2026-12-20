@@ -9,6 +9,23 @@ public class UserFacingMessagesTests
     public void Translate_KnownCode_ReturnsVietnamese() =>
         Assert.Equal("Bạn cần lưu truyện trước khi thực hiện thao tác này.", UserFacingMessages.Translate("SAVED_VERSION_REQUIRED"));
 
+    [Theory]
+    [InlineData("FINDINGS_REQUIRED", "Cần chỉ ra ít nhất một vị trí cần sửa.")]
+    [InlineData("FINDING_QUOTE_NOT_FOUND", "Không tìm thấy đoạn trích trong nội dung cảnh đã chọn.")]
+    [InlineData("FINDING_VERDICTS_INCOMPLETE", "Cần kết luận Đạt hoặc Chưa đạt cho tất cả mục lỗi của lần trước.")]
+    [InlineData("FINDING_RESPONSE_TEXT_REQUIRED", "Cần nhập lời giải trình.")]
+    [InlineData("FINDING_NOT_EDITABLE", "Không thể sửa phản hồi cho mục lỗi này nữa.")]
+    [InlineData("FINDINGS_UNANSWERED", "Cần phản hồi tất cả mục lỗi trước khi gửi duyệt lại.")]
+    public void Translate_ModerationFindingCodes_ReturnSpecificVietnamese(string code, string expected) =>
+        Assert.Equal(expected, UserFacingMessages.Translate(code));
+
+    [Fact]
+    public void BadRequestException_WithErrorCode_CarriesCode()
+    {
+        Assert.Equal("FINDING_VERDICTS_INCOMPLETE", new BadRequestException("FINDING_VERDICTS_INCOMPLETE", "FINDING_VERDICTS_INCOMPLETE").ErrorCode);
+        Assert.Null(new BadRequestException("Tối đa 5 phần.").ErrorCode);
+    }
+
     [Fact]
     public void Translate_VietnameseMessage_IsKept() =>
         Assert.Equal("Tên đăng nhập hoặc mật khẩu không chính xác.", UserFacingMessages.Translate("Tên đăng nhập hoặc mật khẩu không chính xác."));

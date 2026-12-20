@@ -74,6 +74,7 @@ public static class StoryModerationParts
                     or PublicReviewRequirements.VocabularyPart
                     or PublicReviewRequirements.ListeningPart
                     or PublicReviewRequirements.MetadataPart => Content,
+                PublicReviewRequirements.CoverPart => Cover,
                 _ => null
             };
             if (mappedPart != null && seen.Add(mappedPart))

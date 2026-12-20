@@ -26,6 +26,7 @@ public sealed class PublicStoryReviewHarness
     public readonly List<UserAccount> Users = new();
     public readonly List<StoryGenerationJob> Jobs = new();
     public readonly List<ModerationItem> Items = new();
+    public readonly List<ModerationReviewFinding> Findings = new();
     public readonly List<ParentStoryOperation> ParentOperations = new();
     public readonly List<Story> Stories = new();
     public readonly List<StoryVersion> Versions = new();
@@ -69,7 +70,7 @@ public sealed class PublicStoryReviewHarness
     {
         Back(Users);
         Back(Reports);
-        Back(Items); Back(ParentOperations);
+        Back(Items); Back(Findings); Back(ParentOperations);
         Back(Jobs);
         Back(Stories);
         Back(Versions);

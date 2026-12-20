@@ -44,12 +44,14 @@ public static class PublicReviewRequirements
     public const string VocabularyPart = "vocabulary";
     public const string ListeningPart = "listening";
     public const string MetadataPart = "metadata";
+    public const string CoverPart = "cover";
 
     public static readonly string[] UnsupportedChangeParts =
         { "stop_point", "character_card", "summary" };
 
     public const int MaxGeneralNoteLength = 2000;
     public const int MaxPartNoteLength = 1000;
+    public const int MaxQuoteLength = 500;
     public const int MaxChangeParts = 50;
     public const int MaxDecisionReasonLength = 1000;
 

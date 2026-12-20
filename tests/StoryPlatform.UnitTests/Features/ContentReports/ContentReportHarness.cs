@@ -30,6 +30,7 @@ public sealed class ContentReportHarness
     public readonly List<ChildProfile> Children = new();
     public readonly List<ContentReport> Reports = new();
     public readonly List<ModerationItem> Items = new();
+    public readonly List<ModerationReviewFinding> Findings = new();
     public readonly List<StoryScene> Scenes = new();
     public readonly List<StorySegment> Segments = new();
     public readonly List<IllustrationBeat> Beats = new();
@@ -79,6 +80,7 @@ public sealed class ContentReportHarness
         Back(Children);
         Back(Reports);
         Back(Items);
+        Back(Findings);
         Back(Scenes);
         Back(Segments);
         Back(Beats);

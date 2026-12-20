@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ContentReports.DTOs;
@@ -60,6 +61,8 @@ public class ContentReportDetailDto
     public List<ReportedVocabularyDto> Vocabulary { get; set; } = new();
     public List<ReportedQuizDto> Quizzes { get; set; } = new();
     public List<ReportedListeningDto> Listening { get; set; } = new();
+    /// <summary>Mục lỗi đã ghi cho mục này (rỗng khi mục chưa quyết định).</summary>
+    public List<ModerationFindingDto> Findings { get; set; } = new();
 }
 
 public class ReportedStoryDto
@@ -192,6 +195,9 @@ public class ContentReportStoryDecisionDto
     /// Có giá trị thì Phần vi phạm không bắt buộc.
     /// </summary>
     public List<string>? RejectionReasons { get; set; }
+
+    /// <summary>Vị trí lỗi: bắt buộc ≥ 1 khi RequestEditAndResubmit, tùy chọn khi RemoveAndLock.</summary>
+    public List<ChangeRequestPartDto>? Parts { get; set; }
 
     /// <summary>Lý do chi tiết (bắt buộc, 1..1000 ký tự).</summary>
     public string Reason { get; set; } = string.Empty;

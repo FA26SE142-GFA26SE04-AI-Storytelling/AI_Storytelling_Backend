@@ -130,8 +130,10 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
             x.StoryId == story.Id && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed), cancellationToken))
             throw new ConflictException("REMOVAL_REQUEST_PENDING");
         var labels = await PublicStoryLabels.NormalizeAsync(_unitOfWork, request.ContentCategoryIds, cancellationToken);
+        await new ModerationFindingService(_unitOfWork).EnsureLatestRoundAnsweredAsync(story.Id, cancellationToken);
         var returned = await FindReturnedItemAsync(story.Id, cancellationToken);
         var labelsOnly = returned != null && returned.StoryVersionId == version.Id
+            && returned.ItemType == ModerationItemType.PublicStoryReview
             && returned.Status == ModerationItemStatus.ChangesRequested
             && PublicStoryLabels.HasOnlyMetadataFeedback(returned.Feedback);
         if (labelsOnly && labels.SequenceEqual(PublicStoryLabels.Parse(returned!.ProposedContentCategoryIds)))
@@ -207,11 +209,12 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
 
         // Lượt gửi duyệt (Luồng 2, 2f): trừ 1 lượt, hết lượt thì 409 và cả yêu cầu bị huỷ cùng transaction.
         // Gửi lại sau khi bị yêu cầu sửa không trừ thêm; sự kiện V2 miễn trừ quota lượt nộp.
+        // Yêu cầu sửa từ báo cáo nội dung không mang theo lượt (không có lượt gửi duyệt nào gắn với item báo cáo).
         if (!waiveSubmitQuota && _tokenQuotaService != null)
         {
             await _tokenQuotaService.ChargeSubmissionAsync(
                 actor.Id, item.Id,
-                returned?.Status == ModerationItemStatus.ChangesRequested ? returned.Id : null,
+                returned is { ItemType: ModerationItemType.PublicStoryReview, Status: ModerationItemStatus.ChangesRequested } ? returned.Id : null,
                 cancellationToken,
                 eventId);
         }
@@ -426,15 +429,14 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         int storyId, CancellationToken cancellationToken)
     {
         var decided = await _unitOfWork.Repository<ModerationItem>().FindAsync(
-            item => item.ItemType == ModerationItemType.PublicStoryReview
+            item => (item.ItemType == ModerationItemType.PublicStoryReview || item.ItemType == ModerationItemType.ContentReport)
                     && item.StoryId == storyId
-                    && item.DecidedAt != null
-                    && (item.Status == ModerationItemStatus.Approved
-                        || item.Status == ModerationItemStatus.ChangesRequested
-                        || item.Status == ModerationItemStatus.Rejected),
+                    && item.DecidedAt != null,
             cancellationToken: cancellationToken);
 
-        var latest = decided.OrderByDescending(item => item.DecidedAt)
+        // Cùng tập quyết định với ModerationFindingService.FindLatestChangesRequestedAsync (một predicate dùng chung).
+        var latest = decided.Where(ModerationFindingService.IsReviewDecision)
+            .OrderByDescending(item => item.DecidedAt)
             .ThenByDescending(item => item.Id).FirstOrDefault();
         return latest != null
                && latest.Status is ModerationItemStatus.ChangesRequested or ModerationItemStatus.Rejected
@@ -466,13 +468,15 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         StoryVersion version,
         CancellationToken cancellationToken)
     {
-        if (!returned.StoryVersionId.HasValue)
+        // Báo cáo nội dung gắn mục lỗi với TargetVersionId; StoryVersionId của mục báo cáo chỉ là phiên bản đang hiển thị.
+        var returnedVersionId = returned.TargetVersionId ?? returned.StoryVersionId;
+        if (!returnedVersionId.HasValue)
         {
             return;
         }
 
         var returnedVersion = await _unitOfWork.Repository<StoryVersion>()
-            .GetByIdAsync(returned.StoryVersionId.Value, cancellationToken);
+            .GetByIdAsync(returnedVersionId.Value, cancellationToken);
         if (returnedVersion == null)
         {
             return;

@@ -3746,6 +3746,100 @@ namespace StoryPlatform.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ModerationReviewFinding", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("CreatedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CreatorResponse")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("CreatorResponseText")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("ModerationItemId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int?>("PartId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PartType")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<int?>("PreviousFindingId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Quote")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTime?>("RespondedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("SceneIndex")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("StoryVersionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TargetSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Verdict")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("VerdictAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("VerdictByUserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("ModerationItemId");
+
+                    b.HasIndex("PreviousFindingId");
+
+                    b.HasIndex("StoryId");
+
+                    b.HasIndex("StoryVersionId");
+
+                    b.HasIndex("VerdictByUserId");
+
+                    b.ToTable("moderation_findings", (string)null);
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ModerationReviewView", b =>
                 {
                     b.Property<int>("Id")
@@ -8842,6 +8936,55 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("StoryVersion");
 
                     b.Navigation("TargetVersion");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.ModerationReviewFinding", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.UserAccount", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.ModerationItem", "ModerationItem")
+                        .WithMany()
+                        .HasForeignKey("ModerationItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.ModerationReviewFinding", "PreviousFinding")
+                        .WithMany()
+                        .HasForeignKey("PreviousFindingId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryVersion", "StoryVersion")
+                        .WithMany()
+                        .HasForeignKey("StoryVersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("StoryPlatform.Domain.Entities.UserAccount", "VerdictByUser")
+                        .WithMany()
+                        .HasForeignKey("VerdictByUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("CreatedByUser");
+
+                    b.Navigation("ModerationItem");
+
+                    b.Navigation("PreviousFinding");
+
+                    b.Navigation("Story");
+
+                    b.Navigation("StoryVersion");
+
+                    b.Navigation("VerdictByUser");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ModerationReviewView", b =>

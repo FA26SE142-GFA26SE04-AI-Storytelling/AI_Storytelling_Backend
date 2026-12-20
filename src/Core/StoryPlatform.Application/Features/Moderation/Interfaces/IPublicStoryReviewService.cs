@@ -17,7 +17,7 @@ public interface IPublicStoryReviewService
         int actorUserId, int itemId, PublicReviewChecklistDto input, CancellationToken cancellationToken = default);
 
     Task<PublicReviewDecisionResultDto> ApproveAsync(
-        int actorUserId, int itemId, CancellationToken cancellationToken = default);
+        int actorUserId, int itemId, ApproveRequestDto? request = null, CancellationToken cancellationToken = default);
 
     Task<PublicReviewDecisionResultDto> RequestChangesAsync(
         int actorUserId, int itemId, RequestChangesDto request, CancellationToken cancellationToken = default);

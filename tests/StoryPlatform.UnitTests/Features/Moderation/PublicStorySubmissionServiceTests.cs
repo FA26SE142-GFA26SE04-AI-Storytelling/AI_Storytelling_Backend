@@ -255,10 +255,101 @@ public class PublicStorySubmissionServiceTests
         Assert.Contains(_h.Items, item => item.Id == result.ItemId && item.IsResubmission && item.PreviousItemId == 90);
     }
 
+    private ModerationItem GivenContentReportChangesRequested()
+    {
+        var item = new ModerationItem
+        {
+            Id = 300, ItemType = ModerationItemType.ContentReport, Status = ModerationItemStatus.ChangesRequested,
+            StoryId = StoryId, DecidedAt = DateTime.UtcNow
+        };
+        _h.Items.Add(item);
+        return item;
+    }
+
+    [Fact]
+    public async Task SubmitAsync_LatestContentReportChangesRequested_LinksPreviousItem()
+    {
+        GivenContentReportChangesRequested();
+
+        var result = await SubmitAsync();
+
+        Assert.True(result.IsResubmission);
+        Assert.Equal(300, result.PreviousItemId);
+        Assert.Contains(_h.Items, item => item.Id == result.ItemId && item.IsResubmission && item.PreviousItemId == 300);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_UnansweredFinding_IsConflict()
+    {
+        GivenContentReportChangesRequested();
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 1, ModerationItemId = 300, StoryId = StoryId, StoryVersionId = V1, PartType = "metadata",
+            Note = "Sửa mô tả", TargetSnapshotJson = "{}", CreatorResponse = null
+        });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => SubmitAsync());
+
+        Assert.Equal("FINDINGS_UNANSWERED", error.Message);
+        Assert.DoesNotContain(_h.Items, item => item.ItemType == ModerationItemType.PublicStoryReview);
+    }
+
+    [Theory]
+    [InlineData(ModerationItemType.ContentReport, ModerationItemStatus.Dismissed)]
+    [InlineData(ModerationItemType.ContentReport, ModerationItemStatus.Archived)]
+    [InlineData(ModerationItemType.PublicStoryReview, ModerationItemStatus.Withdrawn)]
+    public async Task SubmitAsync_UnansweredFindingThenLaterNonReturningDecision_IsStillConflict(ModerationItemType laterType, ModerationItemStatus laterStatus)
+    {
+        var reported = GivenContentReportChangesRequested();
+        reported.DecidedAt = DateTime.UtcNow.AddHours(-2);
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 1, ModerationItemId = 300, StoryId = StoryId, StoryVersionId = V1, PartType = "metadata",
+            Note = "Sửa mô tả", TargetSnapshotJson = "{}", CreatorResponse = null
+        });
+        _h.Items.Add(new ModerationItem
+        {
+            Id = 301, ItemType = laterType, Status = laterStatus, StoryId = StoryId, StoryVersionId = V1, DecidedAt = DateTime.UtcNow
+        });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => SubmitAsync());
+
+        Assert.Equal("FINDINGS_UNANSWERED", error.Message);
+    }
+
+    [Fact]
+    public async Task SubmitAsync_AfterContentReportChangesRequested_StillTakesANewCredit()
+    {
+        GivenContentReportChangesRequested();
+
+        await SubmitAsync();
+
+        Assert.Equal(4, Assert.Single(_h.CreditLots, lot => lot.CreditType == CreditType.Submit).Remaining);
+    }
+
     [Fact]
     public async Task SubmitAsync_IdenticalResubmission_IsRejected()
     {
         var version = GivenReturnedV1AndIdenticalV2(ModerationItemStatus.ChangesRequested);
+
+        var exception = await Assert.ThrowsAsync<BadRequestException>(() => SubmitAsync(version.Id));
+
+        Assert.Contains("y nguyên", exception.Message);
+        Assert.DoesNotContain(_h.Items, item => item.StoryVersionId == version.Id);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(52)]
+    public async Task SubmitAsync_IdenticalToContentReportTargetVersion_IsRejected(int? displayedVersionId)
+    {
+        // Mục lỗi của báo cáo nội dung gắn với TargetVersionId; StoryVersionId chỉ là bản đang hiển thị.
+        var displayed = displayedVersionId is int id ? _h.CloneVersion(V1, id) : null;
+        if (displayed != null) displayed.Content += " Bản khác đang hiển thị.";
+        var report = GivenContentReportChangesRequested();
+        report.StoryVersionId = displayed?.Id;
+        report.TargetVersionId = V1;
+        var version = _h.CloneVersion(V1, 51);
 
         var exception = await Assert.ThrowsAsync<BadRequestException>(() => SubmitAsync(version.Id));
 

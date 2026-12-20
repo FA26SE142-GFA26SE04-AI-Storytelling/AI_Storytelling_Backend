@@ -1126,6 +1126,60 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
+    public async Task RequestChangesAsync_OnlyViolatedParts_IsFindingsRequired()
+    {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _h.Sut.RequestChangesAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RequestChangesDto { GeneralNote = "Sửa", ViolatedParts = ["content"] }));
+        Assert.Equal("FINDINGS_REQUIRED", ex.Message);
+        Assert.Empty(_h.Findings);
+    }
+
+    [Fact]
+    public async Task RequestChangesAsync_WithParts_SavesFindingsAndQuoteInFeedback()
+    {
+        _h.AddScene(1, 1);
+        _h.Scenes[0].SceneText = "Mọi người cùng gỡ lưới.";
+        _h.MarkAllViewed();
+        string? payload = null;
+        _h.Notifications.Setup(x => x.CreateAsync(
+                It.IsAny<int>(), NotificationType.ContentModerationResult, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, NotificationType, string?, CancellationToken>((_, _, p, _) => payload = p);
+
+        await _h.Sut.RequestChangesAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RequestChangesDto
+            {
+                GeneralNote = "Sửa",
+                Parts = [new ChangeRequestPartDto { PartType = "scene_text", PartId = 1, Quote = "cùng gỡ lưới", Note = "Thêm người lớn" }]
+            });
+
+        var finding = Assert.Single(_h.Findings);
+        Assert.Equal(PublicStoryReviewHarness.ItemId, finding.ModerationItemId);
+        Assert.Equal("cùng gỡ lưới", finding.Quote);
+        using var feedback = JsonDocument.Parse(_h.Items[0].Feedback!);
+        Assert.Equal("cùng gỡ lưới", feedback.RootElement.GetProperty("parts")[0].GetProperty("quote").GetString());
+        Assert.Equal("[\"content\"]", _h.Items[0].ViolatedPartsJson);
+        Assert.NotNull(payload);
+        Assert.Equal(1, JsonDocument.Parse(payload!).RootElement.GetProperty("findingCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task RejectAsync_WithParts_SavesFindings()
+    {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
+        await _h.Sut.RejectAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto
+            {
+                Reason = "Bạo lực", RejectionReasons = ["severe_violence"],
+                Parts = [new ChangeRequestPartDto { PartType = "scene_image", PartId = 1, Note = "Tranh bạo lực" }]
+            });
+        Assert.Single(_h.Findings);
+    }
+
+    [Fact]
     public async Task RequestChangesAsync_IncompleteViews_IsBadRequestAndLeavesItemClaimed()
     {
         _h.AddScene(1, 1);
@@ -1365,7 +1419,7 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
-    public async Task RequestChangesAsync_WithViolatedPartsOnlyAndExplicitTargetVersion_RecordsOutcomeAndVersion()
+    public async Task RequestChangesAsync_WithPartsAndExplicitTargetVersion_RecordsOutcomeAndVersion()
     {
         _h.AddScene(1, 1);
         var v2 = _h.CloneVersion(PublicStoryReviewHarness.VersionId, 51);
@@ -1374,7 +1428,11 @@ public class PublicStoryReviewServiceTests
         var result = await RequestChangesDecisionAsync(new RequestChangesDto
         {
             GeneralNote = "Cần sửa ảnh bìa và audio.",
-            ViolatedParts = ["cover", "audio"],
+            Parts =
+            [
+                new ChangeRequestPartDto { PartType = "cover", Note = "Ảnh bìa" },
+                new ChangeRequestPartDto { PartType = "scene_audio", PartId = 1, Note = "Audio" }
+            ],
             TargetVersionId = v2.Id
         });
 
@@ -1394,12 +1452,12 @@ public class PublicStoryReviewServiceTests
         await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(new RequestChangesDto
         {
             GeneralNote = "Cần sửa.",
-            ViolatedParts = ["invalid_part"]
+            Parts = [new ChangeRequestPartDto { PartType = "invalid_part", Note = "x" }]
         }));
         await Assert.ThrowsAsync<BadRequestException>(() => RequestChangesDecisionAsync(new RequestChangesDto
         {
             GeneralNote = "Cần sửa.",
-            ViolatedParts = ["content"],
+            Parts = [new ChangeRequestPartDto { PartType = "metadata", Note = "Sửa" }],
             TargetVersionId = 9999
         }));
     }
@@ -1449,6 +1507,174 @@ public class PublicStoryReviewServiceTests
         _h.AddScene(1, 1);
 
         await Assert.ThrowsAsync<BadRequestException>(() => RejectDecisionAsync(new string('a', 1001)));
+    }
+
+    private void GivenPreviousRoundFinding(int findingId = 900)
+    {
+        _h.Items.Add(new ModerationItem
+        {
+            Id = 90, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+            StoryId = PublicStoryReviewHarness.StoryId, StoryVersionId = PublicStoryReviewHarness.VersionId, DecidedAt = DateTime.UtcNow.AddDays(-1)
+        });
+        _h.Items[0].IsResubmission = true;
+        _h.Items[0].PreviousItemId = 90;
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = findingId, ModerationItemId = 90, StoryId = PublicStoryReviewHarness.StoryId, StoryVersionId = PublicStoryReviewHarness.VersionId,
+            PartType = "metadata", Note = "Đổi tiêu đề", TargetSnapshotJson = "{}", CreatedByUserId = PublicStoryReviewHarness.ModeratorId,
+            CreatorResponse = FindingCreatorResponse.Fixed
+        });
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_Resubmission_IncludesPreviousFindingsWithCreatorResponse()
+    {
+        _h.AddScene(1, 1);
+        GivenPreviousRoundFinding();
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        var previous = Assert.Single(package.PreviousFindings);
+        Assert.Equal(FindingCreatorResponse.Fixed, previous.CreatorResponse);
+        Assert.Empty(package.Findings);
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_FirstSubmission_HasNoFindings()
+    {
+        _h.AddScene(1, 1);
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        Assert.Empty(package.Findings);
+        Assert.Empty(package.PreviousFindings);
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_DecidedItem_ExposesOwnFindings()
+    {
+        _h.AddScene(1, 1);
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 901, ModerationItemId = PublicStoryReviewHarness.ItemId, StoryId = PublicStoryReviewHarness.StoryId,
+            StoryVersionId = PublicStoryReviewHarness.VersionId, PartType = "metadata", Note = "Đổi tiêu đề",
+            TargetSnapshotJson = "{}", CreatedByUserId = PublicStoryReviewHarness.ModeratorId
+        });
+        var package = await _h.Sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+        Assert.Equal(901, Assert.Single(package.Findings).Id);
+        Assert.Empty(package.PreviousFindings);
+    }
+
+    [Fact]
+    public async Task GetPackageAsync_PreviousFindings_SignMediaAndResolveCoverForModerator()
+    {
+        _h.AddScene(1, 1);
+        UseStoragePaths();
+        GivenPreviousRoundFinding();
+        var image = _h.Findings.Single();
+        image.PartType = "scene_image";
+        image.TargetSnapshotJson = "{\"sceneIndex\":1,\"mediaAssetId\":7,\"url\":\"stories/10/scene-1.png\"}";
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 901, ModerationItemId = 90, StoryId = PublicStoryReviewHarness.StoryId, StoryVersionId = PublicStoryReviewHarness.VersionId,
+            PartType = "cover", Note = "Bìa tối", CreatedByUserId = PublicStoryReviewHarness.ModeratorId,
+            TargetSnapshotJson = "{\"coverImageUrl\":\"scene:7#crop=1\"}"
+        });
+        var storage = new Mock<StoryPlatform.Application.Features.MediaStorage.Interfaces.IMediaStorage>();
+        storage.Setup(x => x.GetSignedUrlAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string p, TimeSpan _, CancellationToken _) => $"https://signed.test/{p}");
+        var covers = new Mock<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver>();
+        covers.Setup(x => x.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Func<string?, string?>)(value => value == "scene:7#crop=1" ? "https://cover.test/7?crop=1" : value));
+        var sut = new StoryPlatform.Application.Features.Moderation.Services.PublicStoryReviewService(
+            _h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object, storage.Object, _h.Quota, coverResolver: covers.Object);
+
+        var package = await sut.GetPackageAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId);
+
+        Assert.Equal(2, package.PreviousFindings.Count);
+        Assert.Equal("https://signed.test/stories/10/scene-1.png",
+            package.PreviousFindings.Single(x => x.PartType == "scene_image").Snapshot.GetProperty("url").GetString());
+        Assert.Equal("https://cover.test/7?crop=1",
+            package.PreviousFindings.Single(x => x.PartType == "cover").Snapshot.GetProperty("coverImageUrl").GetString());
+        Assert.Contains("stories/10/scene-1.png", image.TargetSnapshotJson); // bản lưu trong DB giữ nguyên
+    }
+
+    [Fact]
+    public async Task ApproveAsync_PreviousFindingsWithoutVerdicts_IsBadRequest()
+    {
+        _h.MakeApprovable();
+        GivenPreviousRoundFinding();
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _h.Sut.ApproveAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId));
+        Assert.Equal("FINDING_VERDICTS_INCOMPLETE", ex.Message);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_AllPassed_RecordsVerdicts()
+    {
+        _h.MakeApprovable();
+        GivenPreviousRoundFinding();
+        await _h.Sut.ApproveAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new ApproveRequestDto { FindingVerdicts = [new FindingVerdictDto { FindingId = 900, Verdict = FindingVerdict.Passed }] });
+        Assert.Equal(FindingVerdict.Passed, _h.Findings.Single().Verdict);
+    }
+
+    [Fact]
+    public async Task RequestChangesAsync_NotPassedOnly_CarriesFindingWithoutNewParts()
+    {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
+        GivenPreviousRoundFinding();
+        await _h.Sut.RequestChangesAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RequestChangesDto
+            {
+                GeneralNote = "Chưa sửa xong",
+                FindingVerdicts = [new FindingVerdictDto { FindingId = 900, Verdict = FindingVerdict.NotPassed }]
+            });
+        var carried = _h.Findings.Single(f => f.ModerationItemId == PublicStoryReviewHarness.ItemId);
+        Assert.Equal(900, carried.PreviousFindingId);
+        Assert.Equal("[\"content\"]", _h.Items[0].ViolatedPartsJson);
+    }
+
+    [Fact]
+    public async Task RejectAsync_PreviousFindings_RecordsVerdictsAndCreatesNoNewFindings()
+    {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
+        GivenPreviousRoundFinding();
+        await _h.Sut.RejectAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RejectRequestDto
+            {
+                Reason = "Vi phạm nghiêm trọng",
+                RejectionReasons = ["severe_violence"],
+                FindingVerdicts = [new FindingVerdictDto { FindingId = 900, Verdict = FindingVerdict.NotPassed }]
+            });
+        var finding = Assert.Single(_h.Findings);
+        Assert.Equal(FindingVerdict.NotPassed, finding.Verdict);
+        Assert.Equal(PublicStoryReviewHarness.ModeratorId, finding.VerdictByUserId);
+    }
+
+    [Fact]
+    public async Task RequestChangesAsync_AllPassedAndNoNewParts_IsFindingsRequiredAndVerdictsNotSaved()
+    {
+        _h.AddScene(1, 1);
+        _h.MarkAllViewed();
+        GivenPreviousRoundFinding();
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _h.Sut.RequestChangesAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RequestChangesDto
+            {
+                GeneralNote = "Đã ổn",
+                FindingVerdicts = [new FindingVerdictDto { FindingId = 900, Verdict = FindingVerdict.Passed }]
+            }));
+        Assert.Equal("FINDINGS_REQUIRED", ex.Message);
+        Assert.Null(_h.Findings.Single().Verdict);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_BlockedByOtherCondition_DoesNotRecordVerdicts()
+    {
+        GivenPreviousRoundFinding();
+        await Assert.ThrowsAsync<BadRequestException>(() => _h.Sut.ApproveAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new ApproveRequestDto { FindingVerdicts = [new FindingVerdictDto { FindingId = 900, Verdict = FindingVerdict.Passed }] }));
+        Assert.Null(_h.Findings.Single().Verdict);
     }
 
     private Task<PublicReviewDecisionResultDto> ApproveDecisionAsync() =>
@@ -1549,6 +1775,36 @@ public class PublicStoryReviewServiceTests
         _h.Audit.Verify(audit => audit.LogAsync(
             PublicStoryReviewHarness.ModeratorId, "PublicStoryReviewCompared", nameof(ModerationItem),
             PublicStoryReviewHarness.ItemId, null, It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(48)]
+    public async Task CompareAsync_Previous_ContentReportItem_UsesTargetVersion(int? displayedVersionId)
+    {
+        // Mục báo cáo nội dung: bản được so sánh là TargetVersionId, không phải bản đang hiển thị (StoryVersionId).
+        var target = _h.CloneVersion(PublicStoryReviewHarness.VersionId, 49);
+        target.Content = "Mở đầu cũ. Kết thúc.";
+        var displayed = displayedVersionId is int id ? _h.CloneVersion(PublicStoryReviewHarness.VersionId, id) : null;
+        var previous = new ModerationItem
+        {
+            Id = 90,
+            ItemType = ModerationItemType.ContentReport,
+            Status = ModerationItemStatus.ChangesRequested,
+            StoryId = PublicStoryReviewHarness.StoryId,
+            StoryVersionId = displayed?.Id,
+            TargetVersionId = target.Id,
+            DecidedByUserId = PublicStoryReviewHarness.ModeratorId,
+            DecidedAt = DateTime.UtcNow.AddHours(-2)
+        };
+        _h.Items.Add(previous);
+        _h.Items[0].IsResubmission = true;
+        _h.Items[0].PreviousItemId = previous.Id;
+
+        var result = await _h.Sut.CompareAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, "previous");
+
+        Assert.Equal(target.Id, result.BaseVersionId);
     }
 
     [Fact]

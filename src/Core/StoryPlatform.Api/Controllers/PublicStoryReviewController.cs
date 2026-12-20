@@ -80,21 +80,27 @@ public class PublicStoryReviewController : BaseApiController
     /// Lưu ý: server luôn kiểm tra lại các điều kiện trong ApproveBlockers. Nội dung do chính người
     /// duyệt tạo trả 403; các điều kiện khác chưa đủ trả 400. Quyết định, audit và thông báo cho
     /// Content Creator được thực hiện trong cùng transaction và thao tác tăng RowVersion.
+    /// Bản gửi lại sau yêu cầu sửa phải kèm findingVerdicts: kết luận Passed cho mọi mục lỗi của lần trước
+    /// (thiếu, thừa, trùng, kết luận không hợp lệ hoặc có NotPassed → 400 FINDING_VERDICTS_INCOMPLETE).
     /// </remarks>
     [HttpPost("{itemId:int}/approve")]
     public async Task<ActionResult<ApiResponse<PublicReviewDecisionResultDto>>> Approve(
-        int itemId, CancellationToken cancellationToken)
+        int itemId, [FromBody] ApproveRequestDto? request, CancellationToken cancellationToken)
     {
-        var result = await _reviewService.ApproveAsync(GetCurrentUserId(), itemId, cancellationToken);
+        var result = await _reviewService.ApproveAsync(GetCurrentUserId(), itemId, request, cancellationToken);
         return HandleResult(result, "Đã duyệt và công khai truyện.");
     }
 
     /// <summary>Yêu cầu Content Creator sửa các phần cụ thể của phiên bản.</summary>
     /// <remarks>
-    /// Lưu ý: bắt buộc ghi chú chung và từ 1 đến 50 phần cần sửa. Mỗi phần phải có loại, vị trí
+    /// Lưu ý: bắt buộc ghi chú chung và từ 1 đến 50 phần cần sửa (thiếu phần → 400 FINDINGS_REQUIRED;
+    /// ViolatedParts được tự suy ra). scene_text có thể kèm quote (phải nằm trong cảnh); thêm loại cover
+    /// cho ảnh bìa. Mỗi phần phải có loại, vị trí
     /// hợp lệ thuộc đúng phiên bản và ghi chú tối đa 1000 ký tự. Quyết định không gỡ bản truyện
     /// đã công khai trước đó và được ghi audit, gửi thông báo trong cùng transaction.
     /// Khi nhãn đề xuất sai, chọn phần metadata để Creator sửa và gửi lại.
+    /// Bản gửi lại phải kèm findingVerdicts (Passed/NotPassed) cho mọi mục lỗi của lần trước; thiếu, thừa,
+    /// trùng hoặc kết luận không hợp lệ → 400 FINDING_VERDICTS_INCOMPLETE. Mục NotPassed được kế thừa sang lượt này.
     /// </remarks>
     [HttpPost("{itemId:int}/request-changes")]
     public async Task<ActionResult<ApiResponse<PublicReviewDecisionResultDto>>> RequestChanges(
@@ -109,6 +115,8 @@ public class PublicStoryReviewController : BaseApiController
     /// <remarks>
     /// Lưu ý: lý do là bắt buộc và tối đa 1000 ký tự. Quyết định không thay đổi Story.Status và
     /// không gỡ bản truyện đã công khai trước đó; audit và thông báo được ghi trong cùng transaction.
+    /// Bản gửi lại phải kèm findingVerdicts (Passed/NotPassed) cho mọi mục lỗi của lần trước; thiếu, thừa,
+    /// trùng hoặc kết luận không hợp lệ → 400 FINDING_VERDICTS_INCOMPLETE.
     /// </remarks>
     [HttpPost("{itemId:int}/reject")]
     public async Task<ActionResult<ApiResponse<PublicReviewDecisionResultDto>>> Reject(

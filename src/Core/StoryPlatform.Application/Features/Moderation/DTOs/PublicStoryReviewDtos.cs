@@ -38,6 +38,10 @@ public class PublicReviewPackageDto
     public string? PreviousModeratorName { get; set; }
     public List<PublicReviewHistoryEntryDto> ReviewHistory { get; set; } = new();
     public List<ModerationItemEventSubmissionDto> EventSubmissions { get; set; } = new();
+    /// <summary>Mục lỗi đã ghi cho chính mục duyệt này (rỗng khi mục chưa quyết định).</summary>
+    public List<ModerationFindingDto> Findings { get; set; } = new();
+    /// <summary>Mục lỗi vòng trước kèm phản hồi của creator, để moderator chọn Đạt / Chưa đạt khi duyệt lại (rỗng nếu không phải lần gửi lại).</summary>
+    public List<ModerationFindingDto> PreviousFindings { get; set; } = new();
 }
 
 public class PublicReviewSafetyScanDto
@@ -276,6 +280,8 @@ public class ChangeRequestPartDto
 {
     public string PartType { get; set; } = string.Empty;
     public int? PartId { get; set; }
+    /// <summary>Câu trích trong cảnh (chỉ với scene_text, tối đa 500 ký tự).</summary>
+    public string? Quote { get; set; }
     public string Note { get; set; } = string.Empty;
 }
 
@@ -286,6 +292,8 @@ public class RequestChangesDto
     public List<ChangeRequestPartDto> Parts { get; set; } = new();
     public List<string>? ViolatedParts { get; set; }
     public int? TargetVersionId { get; set; }
+    /// <summary>Kết luận cho từng mục lỗi của vòng trước (bắt buộc đủ khi item là lần gửi lại có mục lỗi).</summary>
+    public List<FindingVerdictDto>? FindingVerdicts { get; set; }
 }
 
 public class RejectRequestDto
@@ -295,9 +303,13 @@ public class RejectRequestDto
     /// <summary>Mã lý do từ chối (bắt buộc ít nhất một, xem <c>StoryRejectionReasons</c>).</summary>
     public List<string>? RejectionReasons { get; set; }
     public List<string>? ViolatedParts { get; set; }
+    /// <summary>Các vị trí lỗi (tùy chọn) để creator hiểu lý do; không có vòng phản hồi.</summary>
+    public List<ChangeRequestPartDto>? Parts { get; set; }
     public int? TargetVersionId { get; set; }
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ArchivedReason? ArchiveReason { get; set; }
+    /// <summary>Kết luận cho từng mục lỗi của vòng trước (bắt buộc đủ khi item là lần gửi lại có mục lỗi).</summary>
+    public List<FindingVerdictDto>? FindingVerdicts { get; set; }
 }
 
 public class SubmitPublicStoryRequestDto

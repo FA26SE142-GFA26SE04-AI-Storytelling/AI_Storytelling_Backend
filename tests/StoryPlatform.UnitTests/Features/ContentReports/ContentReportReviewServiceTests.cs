@@ -9,6 +9,7 @@ using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.ContentReports.Services;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -717,7 +718,7 @@ public class ContentReportReviewServiceTests
         await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            ViolatedParts = ["content"],
+            Parts = [new ChangeRequestPartDto { PartType = "metadata", Note = "Sửa" }],
             TargetVersionId = 50,
             Reason = "Cần chỉnh sửa nội dung."
         });
@@ -956,7 +957,7 @@ public class ContentReportReviewServiceTests
         var result = await sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            ViolatedParts = ["illustration", "audio"],
+            Parts = [new ChangeRequestPartDto { PartType = "cover", Note = "Bìa cần chỉnh" }],
             TargetVersionId = 50,
             Reason = "Minh họa và audio cần chỉnh lại."
         });
@@ -971,7 +972,7 @@ public class ContentReportReviewServiceTests
         Assert.Null(story.ArchivedAt);
         Assert.Equal(StoryStatus.Ready, story.Status);
         Assert.Equal(StoryModerationOutcome.RequestEditAndResubmit, story.ModerationOutcome);
-        Assert.Equal(["illustration", "audio"], result.ViolatedParts);
+        Assert.Equal(["cover"], result.ViolatedParts);
         Assert.Equal(50, story.ModerationTargetVersionId);
         Assert.Equal(ModerationItemStatus.ChangesRequested, item.Status);
         Assert.Equal("RequestEditAndResubmit", item.DecisionOutcome);
@@ -979,6 +980,103 @@ public class ContentReportReviewServiceTests
         Assert.Equal(VersionReviewStatus.ChangesRequested, _h.Versions.Single(v => v.Id == 50).Moderation.ReviewStatus);
         _consequences.Verify(c => c.ApplyAsync(It.IsAny<StoryArchiveContext>(), It.IsAny<CancellationToken>()), Times.Never);
         Assert.Contains(sent, n => n.Recipient == ContentReportHarness.CreatorId && n.Type == NotificationType.ContentModerationResult);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_WithoutParts_IsFindingsRequired()
+    {
+        var item = _h.AddReportItem(ContentReportReason.SafetyConcern);
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id,
+            new ContentReportStoryDecisionDto { Outcome = StoryModerationOutcome.RequestEditAndResubmit, ViolatedParts = ["content"], TargetVersionId = 50, Reason = "Sửa" }));
+        Assert.Equal("FINDINGS_REQUIRED", ex.Message);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_WithParts_SavesFindingsAgainstReportedVersion()
+    {
+        var item = _h.AddReportItem(ContentReportReason.SafetyConcern);
+        var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
+        CaptureNotifications(sent);
+
+        await _sut.DecideStoryAsync(Moderator, item.Id,
+            new ContentReportStoryDecisionDto
+            {
+                Outcome = StoryModerationOutcome.RequestEditAndResubmit, Reason = "Sửa", TargetVersionId = 50,
+                Parts = [new ChangeRequestPartDto { PartType = "cover", Note = "Bìa tối" }]
+            });
+
+        var finding = Assert.Single(_h.Findings);
+        Assert.Equal(item.Id, finding.ModerationItemId);
+        Assert.Equal(item.TargetVersionId, finding.StoryVersionId);
+        Assert.Equal(50, finding.StoryVersionId);
+        Assert.Equal("[\"cover\"]", item.ViolatedPartsJson);
+        var version = _h.Versions.Single(v => v.Id == 50);
+        using var feedback = JsonDocument.Parse(version.Moderation.ReviewFeedback!);
+        var feedbackPart = Assert.Single(feedback.RootElement.GetProperty("parts").EnumerateArray());
+        Assert.Equal("cover", feedbackPart.GetProperty("partType").GetString());
+        var notification = Assert.Single(sent, n => n.Type == NotificationType.ContentModerationResult);
+        using var payload = JsonDocument.Parse(notification.Payload!);
+        Assert.Equal(1, payload.RootElement.GetProperty("findingCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task GetDetailAsync_ReturnsFindingsRecordedForTheItem()
+    {
+        var item = _h.AddReportItem(ContentReportReason.SafetyConcern);
+        AddScene(1);
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 1, ModerationItemId = item.Id, StoryId = ContentReportHarness.PublicStoryId, StoryVersionId = 50,
+            PartType = "cover", Note = "Bìa tối", TargetSnapshotJson = "{}", CreatedByUserId = ContentReportHarness.ModeratorId
+        });
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 2, ModerationItemId = item.Id + 100, StoryId = ContentReportHarness.PublicStoryId, StoryVersionId = 50,
+            PartType = "metadata", Note = "Mục khác", TargetSnapshotJson = "{}", CreatedByUserId = ContentReportHarness.ModeratorId
+        });
+
+        var detail = await GetDetailAsync(item.Id);
+
+        var finding = Assert.Single(detail.Findings);
+        Assert.Equal("cover", finding.PartType);
+        Assert.Equal("Bìa tối", finding.Note);
+    }
+
+    [Fact]
+    public async Task GetDetailAsync_WithoutDecision_HasNoFindings()
+    {
+        var item = _h.AddReportItem();
+        AddScene(1);
+        Assert.Empty((await GetDetailAsync(item.Id)).Findings);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RemoveAndLock_WithoutParts_StillAllowed()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        await _sut.DecideStoryAsync(Moderator, item.Id,
+            new ContentReportStoryDecisionDto
+            {
+                Outcome = StoryModerationOutcome.RemoveAndLock, Reason = "Gỡ", ViolatedParts = ["content"],
+                TargetVersionId = 50, ArchiveReason = ArchivedReason.Inappropriate
+            });
+        Assert.Empty(_h.Findings);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RemoveAndLock_WithParts_SavesFindings()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        await _sut.DecideStoryAsync(Moderator, item.Id,
+            new ContentReportStoryDecisionDto
+            {
+                Outcome = StoryModerationOutcome.RemoveAndLock, Reason = "Gỡ", ViolatedParts = ["content"],
+                TargetVersionId = 50, ArchiveReason = ArchivedReason.Inappropriate,
+                Parts = [new ChangeRequestPartDto { PartType = "metadata", Note = "Tiêu đề vi phạm" }]
+            });
+        var finding = Assert.Single(_h.Findings);
+        Assert.Equal(item.Id, finding.ModerationItemId);
+        Assert.Equal(50, finding.StoryVersionId);
     }
 
     [Fact]
@@ -993,11 +1091,30 @@ public class ContentReportReviewServiceTests
         var ex = await Assert.ThrowsAsync<ConflictException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            ViolatedParts = ["content"],
+            Parts = [new ChangeRequestPartDto { PartType = "metadata", Note = "Sửa" }],
             Reason = "Thử hạ mức"
         }));
 
         Assert.Equal("STORY_REMOVED_AND_LOCKED", ex.ErrorCode);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEditAndResubmit_OnLockedStoryWithoutParts_Throws409NotFindingsRequired()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Copyright);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+        story.ArchivedAt = DateTime.UtcNow.AddDays(-1);
+        story.Status = StoryStatus.Rejected;
+
+        var ex = await Assert.ThrowsAsync<ConflictException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
+        {
+            Outcome = StoryModerationOutcome.RequestEditAndResubmit,
+            Reason = "Thử hạ mức"
+        }));
+
+        Assert.Equal("STORY_REMOVED_AND_LOCKED", ex.ErrorCode);
+        Assert.Empty(_h.Findings);
     }
 
     [Fact]
@@ -1112,13 +1229,13 @@ public class ContentReportReviewServiceTests
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            ViolatedParts = [],
+            Parts = [],
             Reason = "Thiếu phần vi phạm"
         }));
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            ViolatedParts = ["content"],
+            Parts = [new ChangeRequestPartDto { PartType = "metadata", Note = "Sửa" }],
             TargetVersionId = 9999,
             Reason = "Sai version"
         }));
@@ -1263,7 +1380,7 @@ public class ContentReportReviewServiceTests
         var editResult = await _sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            ViolatedParts = ["content"],
+            Parts = [new ChangeRequestPartDto { PartType = "metadata", Note = "Sửa" }],
             TargetVersionId = 50,
             ReadingMediaOnlyVerified = false,
             Reason = "Cần sửa nội dung tương tác nghe."

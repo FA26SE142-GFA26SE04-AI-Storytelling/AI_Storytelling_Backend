@@ -3,6 +3,7 @@ using Microsoft.Extensions.Options;
 using StoryPlatform.AI.Application.Abstractions.LLM;
 using StoryPlatform.AI.Application.Abstractions.Prompting;
 using StoryPlatform.AI.Application.Common;
+using StoryPlatform.AI.Application.ContentGeneration;
 using StoryPlatform.AI.Domain.Enums;
 using StoryPlatform.Contracts.AI.Models;
 using StoryPlatform.Contracts.AI.Requests;
@@ -83,6 +84,10 @@ public sealed class GenerateOutlineHandler
                         payload.Outline.Ending.Trim()),
                     Metadata = result.ToMetadata(template.Version) with { AttemptCount = attempt }
                 };
+                // Không tính dàn ý trước vào nguồn: chữ lạ AI lỡ thêm ở bản cũ không thành hợp lệ khi viết lại.
+                ForeignScriptCheck.EnsureVietnamese(request.Language,
+                    ForeignScriptCheck.Source(request.StoryParameters, [.. request.Interests, request.ComprehensionGoal]),
+                    response.Title, response.Outline.Opening, response.Outline.Development, response.Outline.Ending);
                 var safety = _outputGuardrail.Validate(request, response);
                 if (!safety.IsAllowed)
                 {

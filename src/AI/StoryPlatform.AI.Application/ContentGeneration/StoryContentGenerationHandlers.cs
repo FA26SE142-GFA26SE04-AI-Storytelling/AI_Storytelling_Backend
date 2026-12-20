@@ -31,9 +31,11 @@ public sealed class GenerateStoryContentHandler
             request.Constraints, request.StoryParameters.RequestedLength, language: request.Language, parameters: request.StoryParameters);
         if (request.Snapshot is not null)
             prompt += $"\nReturn {minimumSections} to {maximumSections} non-empty story sections.";
+        var source = ForeignScriptCheck.Source(request.StoryParameters,
+            [request.ComprehensionGoal, request.Outline.Opening, request.Outline.Development, request.Outline.Ending]);
         var generated = await _executor.ExecuteAsync(
             prompt, "story_content", GenerationSchemas.StoryContent,
-            json => DeserializeStory(json, minimumSections, maximumSections), cancellationToken,
+            json => EnsureVietnamese(DeserializeStory(json, minimumSections, maximumSections), request.Language, source), cancellationToken,
             executionBudgetSeconds: request.ExecutionBudgetSeconds);
         return new GenerateStoryContentResponse
         {
@@ -78,6 +80,15 @@ public sealed class GenerateStoryContentHandler
         return EnsureDescription(story);
     }
 
+    internal static StoryContentDto EnsureVietnamese(StoryContentDto story, string? language, string source)
+    {
+        ForeignScriptCheck.EnsureVietnamese(language, source, VisibleText(story));
+        return story;
+    }
+
+    internal static string?[] VisibleText(StoryContentDto story) =>
+        [story.Title, story.Description, story.Lesson, .. story.StorySections.SelectMany(item => new[] { item.Heading, item.Content })];
+
     internal static StoryContentDto EnsureDescription(StoryContentDto story)
     {
         var source = string.IsNullOrWhiteSpace(story.Description)
@@ -115,10 +126,11 @@ public sealed class RefineStoryContentHandler
         RequestGuard.Validate(request.RequestId, null, request.Constraints);
         var template = SnapshotPromptResolver.Resolve(request.Snapshot, PromptType.StoryContentRefinement,
             request.Language, request.AgeBand, _prompts);
+        var source = ForeignScriptCheck.Source(request.StoryParameters, GenerateStoryContentHandler.VisibleText(request.Story));
         var generated = await _executor.ExecuteAsync(
             ContentWritingPrompt.Append(PromptComposer.Compose(template, request with { StoryParameters = ContentWritingPrompt.WithoutTopic(request.StoryParameters) }), request.Constraints,
                 request.TargetLength, request.Feedback, request.Language, request.StoryParameters, refining: true), "refined_story_content", GenerationSchemas.StoryContent,
-            json => DeserializeRefinedStory(json), cancellationToken,
+            json => GenerateStoryContentHandler.EnsureVietnamese(DeserializeRefinedStory(json), request.Language, source), cancellationToken,
             executionBudgetSeconds: request.ExecutionBudgetSeconds);
         GenerateStoryContentHandler.ValidateStory(generated.Value);
         return new RefineStoryContentResponse

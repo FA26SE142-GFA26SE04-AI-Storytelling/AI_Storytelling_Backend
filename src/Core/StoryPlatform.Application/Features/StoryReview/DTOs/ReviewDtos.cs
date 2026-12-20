@@ -402,6 +402,8 @@ public sealed record GenerateArtifactsRequestDto
     public bool IncludeVocabulary { get; init; } = true;
     public bool IncludeQuiz { get; init; } = true;
     public bool IncludeListening { get; init; } = true;
+    /// <summary>Chỉ tạo một loại tương tác nghe còn thiếu hoặc lỗi; gọi lại tới khi <see cref="ArtifactGenerationResultDto.ListeningRemaining"/> = 0.</summary>
+    public bool MissingListeningOnly { get; init; }
 }
 
 public sealed record ArtifactGenerationResultDto
@@ -411,6 +413,8 @@ public sealed record ArtifactGenerationResultDto
     public int VocabularyCount { get; init; }
     public int QuizCount { get; init; }
     public int ListeningCount { get; init; }
+    /// <summary>Số loại tương tác nghe (theo từng tuổi) còn thiếu hoặc lỗi; null khi không dùng <see cref="GenerateArtifactsRequestDto.MissingListeningOnly"/>.</summary>
+    public int? ListeningRemaining { get; init; }
     public bool Success { get; init; }
     public string Message { get; init; } = string.Empty;
 }

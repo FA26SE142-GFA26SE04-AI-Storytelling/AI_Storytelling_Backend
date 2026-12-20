@@ -2,7 +2,8 @@ namespace StoryPlatform.Application.Abstractions.AI;
 
 /// <summary>
 /// Truyện và job đang gọi AI API trong luồng hiện tại. Worker Luồng 2 mở ngữ cảnh này để token của mọi lần gọi AI API
-/// (kể cả lần lỗi) được ghi vào đúng truyện và trừ vào ngân sách token của lượt đang giữ.
+/// (kể cả lần lỗi) được ghi vào đúng truyện và trừ vào ngân sách token của lượt đang giữ. Các API bước duyệt truyện cũng mở
+/// ngữ cảnh này nhưng không trừ ngân sách.
 /// </summary>
 public static class AiUsageContext
 {

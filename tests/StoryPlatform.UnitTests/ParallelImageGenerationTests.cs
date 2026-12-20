@@ -168,6 +168,56 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task SlowFirstClipDoesNotBlockPersistenceOrRefillingTheWindow()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "Một.\n\nHai.\n\nBa.";
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var third = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tts = new BudgetTts(async (text, ct) =>
+        {
+            if (text == "Một.") await release.Task.WaitAsync(ct);
+            if (text == "Ba.")
+            {
+                third.TrySetResult();
+                await release.Task.WaitAsync(ct);
+            }
+            return new GeneratedMedia(System.Text.Encoding.UTF8.GetBytes(text), "audio/mpeg");
+        });
+        var storage = new ContentStorage();
+        var service = Create(store, storage: storage, tts: tts, options: new() { AudioClipConcurrencyPerStory = 2 });
+        Assert.True((await service.ProcessNextAsync()).Success);
+        var run = service.ProcessBranchNextAsync(MediaType.TtsAudio);
+        try
+        {
+            await third.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(run.IsCompleted);
+            Assert.Contains("Hai.", storage.Files.Values);
+        }
+        finally { release.TrySetResult(); }
+        Assert.True((await run).Success);
+    }
+
+    [Fact]
+    public async Task CooldownPreservesFinishedClipsAndDoesNotChargeBlockedAttempts()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "Một.\n\nHai.\n\nBa.\n\nBốn.";
+        var tts = new BudgetTts((text, _) => text == "Hai."
+            ? Task.FromResult(new GeneratedMedia([1], "audio/mpeg"))
+            : throw new TransientMediaGenerationException("MEDIA_PROVIDER_COOLDOWN", retryAfter: TimeSpan.FromSeconds(60)));
+        var service = Create(store, tts: tts, options: new() { AudioClipConcurrencyPerStory = 3 });
+        Assert.True((await service.ProcessNextAsync()).Success);
+        var result = await service.ProcessBranchNextAsync(MediaType.TtsAudio);
+        Assert.Equal("MEDIA_PROVIDER_COOLDOWN", result.ErrorCode);
+        var clips = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.Single(clips, x => x.Status == MediaStatus.Ready);
+        Assert.Equal(3, clips.Count(x => x.Status == MediaStatus.Queued && x.AttemptCount == 0));
+        var job = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateTts);
+        Assert.True(job.NextAttemptAt >= MediaTestPump.ClockOf(service).GetUtcNow().UtcDateTime.AddSeconds(60));
+    }
+
+    [Fact]
     public async Task ParallelAudioKeepsEachClipWithItsOwnTextAndRetriesOnlyTheUnfinishedClips()
     {
         var store = Seed();
@@ -182,8 +232,7 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(6, audio.Length);
         Assert.All(audio, x => Assert.Equal(segments[x.StorySegmentId!.Value], storage.Files[x.Url!]));
         Assert.Equal(2, audio.Single(x => segments[x.StorySegmentId!.Value] == "Đoạn 3.").AttemptCount);
-        // Lượt đầu gọi tối đa 6 câu (3 câu trước khi lỗi + cửa sổ), lượt hai chỉ còn 4 câu chưa lưu.
-        Assert.InRange(tts.Calls, 7, 10);
+        Assert.Equal(7, tts.Calls);
     }
 
     [Theory]

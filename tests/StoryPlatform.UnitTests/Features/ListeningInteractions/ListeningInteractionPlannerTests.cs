@@ -45,7 +45,7 @@ public sealed class ListeningInteractionPlannerTests
     // 6 đoạn; đoạn đầu nêu tên các nhân vật và có thoại khi withDialogue.
     private static IReadOnlyList<StoryTextBlock> Named(int names, bool withDialogue) =>
         new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, 6).Select(i => i == 1
-            ? string.Join(" và ", new[] { "Thỏ", "Cáo", "Nai" }.Take(names)) + " đi dạo." + (withDialogue ? " Thỏ hỏi: \"Ai đó?\"" : "")
+            ? string.Join(" và ", new[] { "Thỏ", "Cáo", "Nai" }.Take(names)) + " đi dạo." + (withDialogue ? " Thỏ hỏi: \"Ai đó?\" Có tiếng đáp: \"Bạn đây!\"" : "")
             : $"Đoạn số {i} kể chuyện.")));
 
     [Fact]
@@ -114,6 +114,43 @@ public sealed class ListeningInteractionPlannerTests
         Assert.Contains(reading[0], plan.DialogueBlockIds);
     }
 
+    // Rút gọn từ truyện từng kẹt trên prod: "Đọc luân phiên" luôn rơi vào đoạn 3 dù đoạn đó chỉ có một câu thoại.
+    private static IReadOnlyList<StoryTextBlock> KiteStory(string third) => new StoryBlockParser().Parse(string.Join("\n\n",
+        "Nam mang diều ra bãi cỏ.", "Lan chạy theo Nam.", third,
+        "Nam hỏi: “Diều đâu rồi?” Lan đáp: “Trong bụi hoa kìa.”", "Lan nói: “Cẩn thận nhé.”", "Nam reo: “Thấy rồi!”", "Hai bạn vui vẻ về nhà."));
+
+    [Fact]
+    public void Age8_ReadingAlongIsDroppedWhenItsParagraphHasOneLine_WithoutMovingOtherTypes()
+    {
+        var dropped = ListeningInteractionPlanner.Create(8, KiteStory("Nam nói: “Gió to quá.”"));
+        var kept = ListeningInteractionPlanner.Create(8, KiteStory("Nam nói: “Gió to quá.” Lan đáp: “Ừ, to thật.”"));
+
+        Assert.Equal(T.AlternateReading, Assert.Single(dropped.Optional).Type);
+        Assert.Equal(4, dropped.Items.Count);
+        Assert.Empty(kept.Optional);
+        Assert.Equal(["P3"], kept.Items.Single(x => x.Type == T.AlternateReading).Zones.Single());
+        Assert.Equal(
+            kept.Items.Where(x => x.Type != T.AlternateReading).Select(x => $"{x.Type}:{string.Join("|", x.Zones.SelectMany(z => z))}"),
+            dropped.Items.Select(x => $"{x.Type}:{string.Join("|", x.Zones.SelectMany(z => z))}"));
+        Assert.Contains("“Đọc luân phiên”", dropped.ShortfallReason);
+        Assert.Contains("đoạn 3", dropped.ShortfallReason);
+        Assert.Null(kept.ShortfallReason);
+    }
+
+    [Fact]
+    public void Age8_ReadingAlongCountsDashLines() =>
+        Assert.Contains(ListeningInteractionPlanner.Create(8, KiteStory("Nam và Lan nhìn trời.\n- Gió to quá.\n- Ừ, to thật.")).Items,
+            x => x.Type == T.AlternateReading);
+
+    [Fact]
+    public void Age8_OnlySlotWithOneLine_FallsBackToInferenceInsteadOfAnEmptyPlan()
+    {
+        var plan = ListeningInteractionPlanner.Create(8, new StoryBlockParser().Parse("Thỏ hỏi: “Ai đó?”\n\nThỏ về nhà."));
+        var item = Assert.Single(plan.Items);
+        Assert.Equal(T.InferenceQuestion, item.Type);
+        Assert.Equal(["P1"], item.Zones.Single());
+    }
+
     [Fact]
     public void Age10_OneJourney_AdviceExplainsTwoJourneysAndShortStoryAdviceNamesSixParagraphs()
     {
@@ -126,7 +163,7 @@ public sealed class ListeningInteractionPlannerTests
     // blockCount đoạn, đoạn đầu có thoại khi withDialogue.
     private static IReadOnlyList<StoryTextBlock> Story(int blockCount, bool withDialogue = true) =>
         new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blockCount)
-            .Select(i => i == 1 ? (withDialogue ? "Thỏ hỏi: \"Ai đó?\"" : "Thỏ đi dạo trong rừng.") : $"Đoạn số {i} kể chuyện.")));
+            .Select(i => i == 1 ? (withDialogue ? "Thỏ hỏi: \"Ai đó?\" Có tiếng đáp: \"Bác đây!\"" : "Thỏ đi dạo trong rừng.") : $"Đoạn số {i} kể chuyện.")));
 
     [Theory]
     [InlineData(6)]
@@ -264,5 +301,18 @@ public sealed class ListeningInteractionPlannerTests
         Assert.All(plan.Items, item => Assert.Single(item.Zones));
         Assert.Equal(plan.Items.Count, plan.Items.SelectMany(item => item.Zones).SelectMany(zone => zone).Distinct().Count());
         Assert.DoesNotContain(plan.Items, item => ListeningInteractionRules.IsEndOfStory(item.Type, 9));
+    }
+
+    [Theory]
+    [InlineData(5, false)]
+    [InlineData(6, true)]
+    [InlineData(8, true)]
+    public void HasRoomForFullSet_depends_on_paragraphs_not_on_feasible_types(int blocks, bool expected)
+    {
+        // Không có thoại nên tuổi 8 thiếu "Đọc luân phiên".
+        var story = new StoryBlockParser().Parse(string.Join("\n\n", Enumerable.Range(1, blocks).Select(i => $"Đoạn số {i} kể chuyện.")));
+        var plan = ListeningInteractionPlanner.Create(8, story);
+        Assert.True(plan.Items.Count < ListeningInteractionPlanner.SetSize(8));
+        Assert.Equal(expected, ListeningInteractionPlanner.HasRoomForFullSet(story, plan));
     }
 }

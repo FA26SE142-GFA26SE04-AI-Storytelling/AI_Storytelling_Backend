@@ -349,4 +349,58 @@ public sealed class CreatorManualLearningServiceTests
         var error = await Assert.ThrowsAsync<ConflictException>(() => service.GetPackageAsync(story.AuthorUserId, story.Id));
         Assert.Equal("LEARNING_ARTIFACT_NOT_ENABLED", error.Message);
     }
+
+    // Chỉ một lượt thoại nên không làm được "Đọc luân phiên"; các loại khác vẫn đủ điều kiện.
+    internal static readonly string OneLineDialogue = ListeningTestStory.Content.Replace("\nBác Gấu đáp: \"Bác đây, đừng sợ nhé!\"", "");
+
+    [Fact]
+    public async Task Listening_StoryCannotSupportOneType_OtherTypesStillCompleteThePackage()
+    {
+        var (uow, service, _) = Setup(age: 8);
+        var story = uow.Items<Story>().Single();
+        var version = uow.Items<StoryVersion>().Single(x => x.IsCurrent);
+        version.Content = OneLineDialogue;
+
+        var start = await service.GetPackageAsync(story.AuthorUserId, story.Id);
+        Assert.True(start.Listening.CanGenerate);
+        Assert.Contains("Đọc luân phiên", start.Listening.ShortfallReason);
+        Assert.Equal(4, start.Listening.Plan.Count);
+        Assert.Contains("Cần sinh đủ bộ tương tác khi nghe.", start.BlockingIssues);
+        Assert.DoesNotContain(start.Listening.ShortfallReason, start.BlockingIssues);
+        var missing = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.GenerateListeningAsync(story.AuthorUserId, story.Id, ListeningInteractionType.AlternateReading));
+        Assert.Equal("LISTENING_TYPE_NOT_IN_PLAN", missing.Message);
+
+        await service.GenerateVocabularyAsync(story.AuthorUserId, story.Id);
+        var package = await service.GenerateQuizAsync(story.AuthorUserId, story.Id);
+        foreach (var item in start.Listening.Plan)
+        {
+            Assert.False(package.Listening.Complete);
+            package = await service.GenerateListeningAsync(story.AuthorUserId, story.Id, Enum.Parse<ListeningInteractionType>(item.Type));
+        }
+
+        Assert.True(package.Listening.Complete);
+        Assert.True(package.ReadyToConfirm);
+        await service.EnsureReadyForMediaAsync(story.AuthorUserId, story, version);
+    }
+
+    [Fact]
+    public async Task Listening_TooFewParagraphs_IsRejectedBeforeAiAndCredit()
+    {
+        var quota = new Mock<ITokenQuotaService>(MockBehavior.Strict);
+        var (uow, service, ai) = Setup(quota.Object);
+        var story = uow.Items<Story>().Single();
+        uow.Items<StoryVersion>().Single(x => x.IsCurrent).Content =
+            string.Join("\n\n", ListeningTestStory.Content.Split("\n\n").Take(5));
+
+        var package = await service.GetPackageAsync(story.AuthorUserId, story.Id);
+        Assert.False(package.Listening.CanGenerate);
+        Assert.False(package.Listening.Complete);
+        Assert.Contains(package.BlockingIssues, x => x.Contains("ít nhất 6 đoạn"));
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.GenerateListeningAsync(story.AuthorUserId, story.Id, ListeningInteractionType.Checkpoint));
+        Assert.Equal("LISTENING_PLAN_INFEASIBLE", error.Message);
+        ai.Verify(x => x.GenerateListeningInteractionAsync(It.IsAny<GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 }

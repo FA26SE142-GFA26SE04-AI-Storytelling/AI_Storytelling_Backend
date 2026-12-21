@@ -35,6 +35,53 @@ public sealed class ListeningHttpContractTests
     }
 
     [Fact]
+    public void CauseEffect_prompt_states_core_limits_and_quote_rules()
+    {
+        var template = ListeningGenerationContract.Template("CauseEffect").Template;
+        Assert.Contains("each Vietnamese syllable is one unit", template);
+        Assert.Contains("hard limit 10", template);
+        Assert.Contains("up to and including afterBlockId", template);
+        Assert.Contains("LENGTH_LIMIT", template);
+        Assert.Contains("QUOTE_NOT_FOUND", template);
+        Assert.Contains("PAIR_INVALID", template);
+    }
+
+    [Fact]
+    public void CauseEffect_prompt_uses_a_neutral_example_and_explains_split_quotes()
+    {
+        var template = ListeningGenerationContract.Template("CauseEffect").Template;
+        Assert.DoesNotContain("nhút nhát", template);
+        Assert.Contains("never reuse it", template);
+        Assert.Contains("When one story sentence holds both, split it", template);
+        Assert.Contains("PAIR_INVALID on options.sourceQuote", template);
+        Assert.Contains("PAIR_INVALID on options.text", template);
+    }
+
+    [Fact]
+    public void Every_template_defines_the_word_unit()
+    {
+        string[] types = [.. new[] { 6, 7, 8 }.SelectMany(age => ListeningGenerationContract.AllowedTypes("6-8", age)),
+            .. new[] { 9, 10 }.SelectMany(age => ListeningGenerationContract.AllowedTypes("9-10", age)),
+            "Checkpoint:Age6", "PicturePrediction:Age6", "EventOrdering:Age7"];
+        Assert.All(types.Distinct(), type => Assert.Contains(
+            "Every word limit counts whitespace-separated units: each Vietnamese syllable is one unit.", ListeningGenerationContract.Template(type).Template));
+    }
+
+    [Theory]
+    [InlineData("InferenceQuestion", "hard limit 12", "exceed 40 units")]
+    [InlineData("SceneTitle", "words from the story")]
+    [InlineData("AlternateReading", "speaker is at most 3 units")]
+    [InlineData("EventOrdering:Age7", "increasing story order")]
+    [InlineData("CharacterTrial", "at most 40 units", "at most 12 units")]
+    [InlineData("FindWrongDetail", "at most 60 units", "at most 6 units")]
+    [InlineData("WhatIf", "copied verbatim", "at most 12 units")]
+    public void Templates_state_every_core_word_limit(string type, params string[] limits)
+    {
+        var template = ListeningGenerationContract.Template(type).Template;
+        Assert.All(limits, limit => Assert.Contains(limit, template));
+    }
+
+    [Fact]
     public void Age9_band_has_a_separate_type_catalog()
     {
         Assert.Equal(["CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf"],

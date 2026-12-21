@@ -1109,9 +1109,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
     private async Task EnsureSegmentAudioAsync(
         int jobId, string claimedToken, int storyId, int versionId, MediaContext mediaContext,
-        StoryScene scene, StorySegment segment, CancellationToken cancellationToken)
+        StoryScene scene, StorySegment segment, CancellationToken cancellationToken, int? queuedAssetId = null)
     {
-        var asset = await GetOrCreateSegmentAudioAssetAsync(versionId, segment, cancellationToken);
+        var asset = queuedAssetId is int id
+            ? await FreshAsync<MediaAsset>(id, cancellationToken) ?? throw new InvalidOperationException("STALE_MEDIA_RESULT")
+            : await GetOrCreateSegmentAudioAssetAsync(versionId, segment, cancellationToken);
+        if (asset.StorySegmentId != segment.Id || asset.StoryVersionId != versionId ||
+            (!asset.IsCurrent && (asset.ReplacesMediaAssetId is null || asset.ReplacementResolvedAt.HasValue)))
+            throw new InvalidOperationException("STALE_MEDIA_RESULT");
         if (asset.Status == MediaStatus.Ready) return;
 
         var failureHistory = new List<(string Code, string Reason)>();
@@ -1224,7 +1229,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {
-            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
+            await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken, AudioDeferred(exception));
             throw;
         }
 

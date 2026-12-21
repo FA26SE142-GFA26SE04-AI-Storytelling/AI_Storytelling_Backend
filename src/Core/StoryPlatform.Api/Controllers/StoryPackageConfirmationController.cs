@@ -15,6 +15,7 @@ namespace StoryPlatform.Api.Controllers;
 
 [ApiController]
 [HasPermission(Permissions.Shared.StoryPackageConfirm)]
+[StoryAiUsage]
 [Route("api/v1/stories/{storyId:int}/review/confirm-package")]
 public sealed class StoryPackageConfirmationController(IStoryReviewService review, IContentGenerationService generation) : ControllerBase
 {

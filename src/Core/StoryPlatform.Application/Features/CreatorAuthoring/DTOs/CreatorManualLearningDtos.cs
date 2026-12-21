@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 
 namespace StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
@@ -6,12 +7,18 @@ namespace StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 public sealed record ManualVocabularyStateDto(
     IReadOnlyList<VocabularyItemDto> Items,
     bool Valid,
-    string? Issue);
+    string? Issue)
+{
+    public RegenerationCounterDto? Regeneration { get; init; }
+}
 
 public sealed record ManualQuizStateDto(
     IReadOnlyList<QuizItemDto> Items,
     bool Valid,
-    string? Issue);
+    string? Issue)
+{
+    public RegenerationCounterDto? Regeneration { get; init; }
+}
 
 public sealed record ManualListeningStateDto(
     bool Required,
@@ -20,7 +27,12 @@ public sealed record ManualListeningStateDto(
     IReadOnlyList<ListeningInteractionReviewDto> Items,
     IReadOnlyList<ListeningIssueDto> Issues,
     string? ShortfallReason,
-    bool Complete);
+    bool Complete)
+{
+    public IReadOnlyList<ListeningRegenerationDto>? Regenerations { get; init; }
+    /// <summary>Truyện đủ đoạn để tạo bộ nghe; thiếu vài loại mà truyện không làm được thì vẫn tạo được các loại còn lại.</summary>
+    public bool CanGenerate { get; init; }
+}
 
 public sealed record ManualLearningPackageDto(
     int StoryId,

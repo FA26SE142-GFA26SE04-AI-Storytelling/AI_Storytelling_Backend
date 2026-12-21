@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Domain.Entities;
@@ -22,34 +25,112 @@ public sealed partial class MediaGenerationService
 
     private sealed record PrefetchedAudio(GeneratedMedia Audio, (string Direction, string Source)? Narration = null);
 
+    private static bool AudioDeferred(Exception error) => error is TransientMediaGenerationException
+        { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" };
+
     /// <summary>
-    /// Gọi TTS trước cho vài câu kế tiếp của cùng một truyện. Chỉ lời gọi nhà cung cấp chạy song song; nhận lượt, kiểm tra,
-    /// upload và ghi DB vẫn tuần tự trong vòng lặp chính vì dùng chung một DbContext.
-    /// Cửa sổ tính cả câu đã đọc xong mà chưa lưu, nên khi một câu lỗi chỉ bỏ phí tối đa (cửa sổ - 1) câu.
+    /// Chỉ gọi nhà cung cấp song song. Một consumer kiểm tra, upload và ghi DB theo thứ tự hoàn thành.
     /// </summary>
     private sealed class AudioPrefetch(
         IReadOnlyList<(string Key, Func<CancellationToken, Task<PrefetchedAudio>> Generate)> clips, int window,
-        CancellationToken ct) : IAsyncDisposable
+        CancellationToken ct, ILogger logger, int jobId) : IAsyncDisposable
     {
         private readonly CancellationTokenSource _stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         private readonly Dictionary<string, int> _positions = clips.Select((clip, index) => (clip.Key, index))
             .ToDictionary(x => x.Key, x => x.index, StringComparer.Ordinal);
-        private readonly List<Task<PrefetchedAudio>> _started = [];
+        private readonly Dictionary<string, Task<PrefetchedAudio>> _active = new(StringComparer.Ordinal);
+        private readonly long _queued = Stopwatch.GetTimestamp();
+        private int _next;
+        private bool _scheduled;
+
+        private async Task<PrefetchedAudio> GenerateAsync(string key, Func<CancellationToken, Task<PrefetchedAudio>> generate)
+        {
+            var start = Stopwatch.GetTimestamp();
+            string? code = null;
+            try { return await generate(_stop.Token); }
+            catch (Exception ex) { code = PublicErrorCode(ex); throw; }
+            finally
+            {
+                logger.LogInformation("Audio clip Job={JobId} Clip={Clip} QueueMs={QueueMs} GenerationMs={GenerationMs} ErrorCode={ErrorCode}",
+                    jobId, key, Stopwatch.GetElapsedTime(_queued, start).TotalMilliseconds,
+                    Stopwatch.GetElapsedTime(start).TotalMilliseconds, code);
+            }
+        }
+
+        private void Fill()
+        {
+            while (_active.Count < window && _next < clips.Count)
+            {
+                _stop.Token.ThrowIfCancellationRequested();
+                var (key, generate) = clips[_next++];
+                _active.Add(key, GenerateAsync(key, generate));
+            }
+        }
+
+        public async Task RunAsync(Dictionary<string, Func<Task>> work)
+        {
+            _scheduled = true;
+            ExceptionDispatchInfo? failure = null;
+            var consecutiveFailures = 0;
+            Fill();
+            while (_active.Count != 0)
+            {
+                await Task.WhenAny(_active.Values).WaitAsync(_stop.Token);
+                _stop.Token.ThrowIfCancellationRequested();
+                var (key, task) = _active.First(x => x.Value.IsCompleted);
+                var consume = work[key];
+                work.Remove(key);
+                try
+                {
+                    // The consumer records the attempt and validates the current revision before accepting the result.
+                    await consume();
+                    consecutiveFailures = 0;
+                }
+                catch (Exception ex) when (!_stop.IsCancellationRequested && !IsStale(ex) && !IsTerminalBranchFailure(ex)
+                    && ex is TimeoutException or OperationCanceledException or TransientMediaGenerationException)
+                {
+                    failure ??= ExceptionDispatchInfo.Capture(ex);
+                    if (++consecutiveFailures >= window) _next = clips.Count;
+                    if (AudioDeferred(ex) || ex is TransientMediaGenerationException { RetryAfter: not null })
+                    {
+                        // Respect provider-wide backoff. Keep completed siblings, but do not start more calls.
+                        if (failure.SourceException is not TransientMediaGenerationException { RetryAfter: { } previous } ||
+                            ex is TransientMediaGenerationException { RetryAfter: { } delay } && delay > previous)
+                            failure = ExceptionDispatchInfo.Capture(ex);
+                        _next = clips.Count;
+                    }
+                }
+                finally
+                {
+                    _active.Remove(key);
+                    _ = task.Exception;
+                }
+                Fill();
+            }
+            failure?.Throw();
+            // Resolve previews and cache hits after their dependencies have passed validation.
+            foreach (var consume in work.Values) await consume();
+        }
 
         /// <summary>Kết quả của câu này, hoặc null nếu câu không nằm trong kế hoạch (khi đó gọi TTS như thường).</summary>
         public Task<PrefetchedAudio>? Take(string key)
         {
             if (!_positions.Remove(key, out var position)) return null;
-            while (_started.Count < Math.Min(clips.Count, position + window))
-                _started.Add(clips[_started.Count].Generate(_stop.Token));
-            return _started[position];
+            if (_scheduled) return _active[key];
+            // Package selection callers consume the plan in order and can skip cached clips.
+            while (_next < Math.Min(clips.Count, position + window))
+            {
+                var clip = clips[_next++];
+                _active.Add(clip.Key, GenerateAsync(clip.Key, clip.Generate));
+            }
+            return _active[key];
         }
 
         public async ValueTask DisposeAsync()
         {
             await _stop.CancelAsync();
             // Câu gọi trước nhưng không dùng tới: chờ hủy xong và bỏ qua lỗi của nó.
-            try { await Task.WhenAll(_started); } catch { }
+            try { await Task.WhenAll(_active.Values); } catch { }
             _stop.Dispose();
         }
     }
@@ -136,7 +217,7 @@ public sealed partial class MediaGenerationService
             AddPlain(ListeningClipKey(interaction.Id, part), part.Text);
         }
         var window = Math.Clamp(_options.AudioClipConcurrencyPerStory, 1, 8);
-        return window == 1 || clips.Count < 2 ? null : new AudioPrefetch(clips, window, ct);
+        return window == 1 || clips.Count < 2 ? null : new AudioPrefetch(clips, window, ct, _logger, job.Id);
     }
 
     private static string SpeechTextHash(string text) =>

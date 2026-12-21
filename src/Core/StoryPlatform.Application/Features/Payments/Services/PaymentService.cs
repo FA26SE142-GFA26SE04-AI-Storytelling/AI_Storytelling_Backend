@@ -213,6 +213,7 @@ public class PaymentService : IPaymentService
             content.Contains(item.TransactionCode, StringComparison.OrdinalIgnoreCase));
         if (transaction is null)
         {
+            await LogExtraTransferAsync(payload, content, now, cancellationToken);
             return;
         }
 
@@ -261,6 +262,8 @@ public class PaymentService : IPaymentService
         else
         {
             transaction.Status = PaymentStatus.MismatchAmount;
+            // Giữ mã tham chiếu để phân biệt SePay gửi lại webhook này với một khoản chuyển mới.
+            transaction.SepayTransactionId = payload.ReferenceCode;
             _unitOfWork.Repository<PaymentTransaction>().Update(transaction);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -269,6 +272,39 @@ public class PaymentService : IPaymentService
                 beforeState, new { status = transaction.Status.ToString(), receivedAmount = payload.TransferAmount },
                 cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Khách chuyển thêm tiền cho giao dịch đã Paid hoặc MismatchAmount: không đổi trạng thái, không áp gói, chỉ ghi
+    /// audit để admin đối chiếu sao kê. Cùng mã tham chiếu với khoản đã ghi nhận là SePay gửi lại webhook nên bỏ qua.
+    /// </summary>
+    private async Task LogExtraTransferAsync(
+        SePayWebhookPayloadDto payload, string content, DateTime now, CancellationToken cancellationToken)
+    {
+        var settled = await _unitOfWork.Repository<PaymentTransaction>().FindAsync(
+            item => (item.Status == PaymentStatus.Paid || item.Status == PaymentStatus.MismatchAmount)
+                    && item.ExpiresAt >= now - LateTransferLookback,
+            cancellationToken: cancellationToken);
+        var transaction = settled.FirstOrDefault(item =>
+            content.Contains(item.TransactionCode, StringComparison.OrdinalIgnoreCase));
+        if (transaction is null || transaction.SepayTransactionId == payload.ReferenceCode)
+        {
+            return;
+        }
+
+        var status = transaction.Status.ToString();
+        await _auditLogWriter.LogAsync(
+            null, "PaymentExtraTransfer", nameof(PaymentTransaction), transaction.Id,
+            new { status },
+            new
+            {
+                status,
+                receivedAmount = payload.TransferAmount,
+                expectedAmount = transaction.Amount,
+                referenceCode = payload.ReferenceCode,
+                firstReferenceCode = transaction.SepayTransactionId
+            },
+            cancellationToken);
     }
 
     public async Task<List<PaymentTransactionDto>> ListMismatchedAsync(CancellationToken cancellationToken = default)

@@ -53,6 +53,8 @@ public class PaymentReconciliationService : IPaymentReconciliationService
         var withLot = (await _unitOfWork.Repository<CreditLot>().FindAsync(
                 lot => lot.PaymentId != null, cancellationToken: cancellationToken))
             .Select(lot => lot.PaymentId!.Value).ToHashSet();
+        var withAddOn = (await _unitOfWork.Repository<UserAddOn>().GetAllAsync(cancellationToken))
+            .Select(item => item.PaymentId).ToHashSet();
         var plans = (await _unitOfWork.Repository<SubscriptionPlan>().GetAllAsync(cancellationToken))
             .ToDictionary(plan => plan.Id);
         var users = _unitOfWork.Repository<UserAccount>();
@@ -60,7 +62,7 @@ public class PaymentReconciliationService : IPaymentReconciliationService
         var created = 0;
         foreach (var transaction in paid)
         {
-            if (known.Contains(transaction.Id) || IsApplied(transaction, plans, withSubscription, withLot))
+            if (known.Contains(transaction.Id) || IsApplied(transaction, plans, withSubscription, withLot, withAddOn))
             {
                 continue;
             }
@@ -172,11 +174,12 @@ public class PaymentReconciliationService : IPaymentReconciliationService
 
     /// <summary>
     /// Gói Đọc / Gói Sáng tạo: phải có chu kỳ gắn giao dịch (Gói Đọc có 0 lượt nên không kiểm theo lượt).
-    /// Add-on / gói cũ: phải có lô lượt gắn giao dịch, trừ khi giao dịch không có lượt nào để cấp.
+    /// Add-on, Gói Creator, gói cũ: phải có lô lượt hoặc phần cộng thêm gắn giao dịch, trừ khi giao dịch không bán gì
+    /// (không lượt AI, không lượt gửi duyệt, không phần cộng thêm).
     /// </summary>
     private static bool IsApplied(
         PaymentTransaction transaction, Dictionary<int, SubscriptionPlan> plans,
-        HashSet<int> withSubscription, HashSet<int> withLot)
+        HashSet<int> withSubscription, HashSet<int> withLot, HashSet<int> withAddOn)
     {
         if (!plans.TryGetValue(transaction.PlanId, out var plan))
         {
@@ -188,7 +191,19 @@ public class PaymentReconciliationService : IPaymentReconciliationService
             return withSubscription.Contains(transaction.Id);
         }
 
-        return (transaction.AiCredits ?? plan.AiCredits) <= 0 || withLot.Contains(transaction.Id);
+        // Cùng nguồn số liệu với bước áp gói: số đã chốt trên giao dịch, thiếu thì theo gói; phần cộng thêm thiếu coi như 0.
+        var sold = transaction.AiCredits ?? plan.AiCredits;
+        if (plan.PlanType == PlanType.CreatorPack)
+        {
+            sold += transaction.SubmitCredits ?? plan.SubmitCredits;
+        }
+        else if (plan.PlanType == PlanType.AddOn)
+        {
+            sold += (transaction.AddOnChildProfiles ?? 0) + (transaction.AddOnLibraryStories ?? 0)
+                    + (transaction.AddOnWritingAssistPerDay ?? 0);
+        }
+
+        return sold <= 0 || withLot.Contains(transaction.Id) || withAddOn.Contains(transaction.Id);
     }
 
     private async Task<string> FindFailureReasonAsync(int paymentId, CancellationToken cancellationToken)

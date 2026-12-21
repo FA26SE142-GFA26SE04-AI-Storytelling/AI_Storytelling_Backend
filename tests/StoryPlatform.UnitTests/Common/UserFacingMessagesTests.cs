@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Domain.Enums;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Common;
@@ -80,4 +81,41 @@ public class UserFacingMessagesTests
     public void NotFound_EnglishEntityName_IsVietnamese() =>
         Assert.Equal("Không tìm thấy truyện. Có thể dữ liệu đã bị xoá hoặc bạn không có quyền truy cập.",
             new NotFoundException("Story").Message);
+
+    public static TheoryData<string, string> ListeningTypeNames => new()
+    {
+        { "CHECKPOINT", "Điểm dừng hỏi bé" }, { "ROLE_PLAY", "Nhập vai" }, { "FILL_BLANK", "Điền từ còn thiếu" },
+        { "EVENT_ORDERING", "Sắp xếp thẻ tranh" }, { "PICTURE_PREDICTION", "Đoán tiếp bằng tranh" }, { "READ_ALOUD", "Đọc to" },
+        { "CHARACTER_LETTER", "Chữ cái trong tên nhân vật" }, { "WHO_SAID_IT", "Ai đã nói câu này" },
+        { "PICTURE_SEARCH", "Tìm chi tiết trong tranh" }, { "TRUE_FALSE", "Phân biệt đúng sai" }, { "FOLLOW_ACTION", "Làm theo lời kể" },
+        { "SENTENCE_BUILDER", "Ghép từ thành câu" }, { "ALTERNATE_READING", "Đọc luân phiên" }, { "INFERENCE_QUESTION", "Suy luận từ chi tiết" },
+        { "CAUSE_EFFECT", "Nối nguyên nhân và kết quả" }, { "SCENE_TITLE", "Đặt tên cho cảnh" }, { "THOUGHT_BUBBLE", "Bong bóng suy nghĩ" },
+        { "CHARACTER_TRIAL", "Phiên tòa nhân vật" }, { "FIND_WRONG_DETAIL", "Tìm chi tiết vô lý" }, { "RELATIONSHIP_MAP", "Sơ đồ quan hệ nhân vật" },
+        { "STORY_EDITOR", "Biên tập viên nhí" }, { "WHAT_IF", "Nếu… thì…" }, { "LOGIC_PUZZLE", "Câu đố logic" },
+        { "COMPARE_TABLE", "Bảng so sánh giống và khác" }, { "PROBLEM_PLAN", "Lập kế hoạch giải quyết vấn đề" },
+        { "CONSEQUENCE_CHAIN", "Khám phá chuỗi hệ quả" }, { "PARALLEL_TRACKS", "Ghép các tuyến truyện" }
+    };
+
+    [Theory]
+    [MemberData(nameof(ListeningTypeNames))]
+    public void Translate_NamesTheListeningType_ForEveryValidationFailure(string code, string name) =>
+        Assert.StartsWith($"AI chưa tạo được tương tác “{name}” đạt yêu cầu. Bạn hãy thử tạo lại; nếu vẫn lỗi, hãy ",
+            UserFacingMessages.Translate($"{code}_VALIDATION_FAILED"));
+
+    [Fact]
+    public void Translate_CoversEveryListeningType() =>
+        Assert.All(Enum.GetValues<ListeningInteractionType>(), type =>
+            Assert.NotEqual(UserFacingMessages.Generic, UserFacingMessages.Translate(
+                StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningInteractionGenerator.Failure(type, new("LENGTH_LIMIT")).Message)));
+
+    [Fact]
+    public void Translate_CauseEffectFailure_SuggestsStatingTheCause() =>
+        Assert.Equal("AI chưa tạo được tương tác “Nối nguyên nhân và kết quả” đạt yêu cầu. Bạn hãy thử tạo lại; nếu vẫn lỗi, hãy sửa truyện để có vài câu nêu rõ nguyên nhân, ví dụ “Vì hơi nhút nhát, Thỏ đi phía sau.”",
+            UserFacingMessages.Translate("CAUSE_EFFECT_VALIDATION_FAILED"));
+
+    [Theory]
+    [InlineData("QUIZ_VALIDATION_FAILED")]
+    [InlineData("VOCABULARY_VALIDATION_FAILED")]
+    public void Translate_QuizAndVocabularyFailures_AreUnchanged(string code) =>
+        Assert.Equal(UserFacingMessages.Generic, UserFacingMessages.Translate(code));
 }

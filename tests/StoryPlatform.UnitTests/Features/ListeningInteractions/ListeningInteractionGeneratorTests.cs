@@ -1,5 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Moq;
+using StoryPlatform.Application.Abstractions.AI;
+using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Contracts.AI.Requests;
+using StoryPlatform.Contracts.AI.Responses;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -212,5 +218,116 @@ public sealed class ListeningInteractionGeneratorTests
 
         var foreign = await generator.InspectAsync(scope with { Plan = plan }, default);
         Assert.Contains(foreign.Issues, i => i.Code == "LISTENING_NOT_IN_PLAN" && i.Type == ListeningInteractionType.WhoSaidIt);
+    }
+
+    private const string TooLong = "Thẻ bí mật này dài hơn mười tiếng nên chắc chắn bị loại";
+
+    private static GenerateListeningInteractionResponse ValidCauseEffect() =>
+        ListeningTestStory.Age8AiResponse(ListeningInteractionType.CauseEffect);
+
+    // Thẻ kết quả đầu quá dài, thẻ nguyên nhân đầu trích câu không có trong truyện.
+    private static GenerateListeningInteractionResponse InvalidCauseEffect()
+    {
+        var item = ValidCauseEffect().CauseEffects.Single();
+        var first = item.Pairs[0];
+        return new() { CauseEffects = [item with { Pairs =
+            [first with { Effect = first.Effect with { Text = TooLong }, Cause = first.Cause with { SourceQuote = "Câu không có trong truyện." } }, .. item.Pairs.Skip(1)] }] };
+    }
+
+    private static async Task<(RecordingLogger Logger, Func<Task<ListeningGenerationResult>> Run)> CauseEffectRunAsync(
+        params Func<GenerateListeningInteractionResponse>[] attempts)
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        var ai = ListeningTestStory.AiClient();
+        var calls = 0;
+        ai.Setup(x => x.GenerateListeningInteractionAsync(It.IsAny<GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((GenerateListeningInteractionRequest _, CancellationToken _) =>
+            {
+                try { return Task.FromResult(attempts[calls++]()); }
+                catch (AIServiceRequestException ex) { return Task.FromException<GenerateListeningInteractionResponse>(ex); }
+            });
+        var logger = new RecordingLogger();
+        var generator = new ListeningInteractionGenerator(uow, ai.Object, logger: logger);
+        var scope = await generator.LoadScopeAsync(uow.Items<Story>().Single(), uow.Items<StoryVersion>().Single(x => x.IsCurrent), default, 8);
+        return (logger, () => generator.GenerateAsync(scope, ListeningInteractionType.CauseEffect, "log-test", default));
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LogsEveryRejectedAttemptWithAllErrorCodes()
+    {
+        var (logger, run) = await CauseEffectRunAsync(InvalidCauseEffect, InvalidCauseEffect);
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(run);
+
+        Assert.Equal("CAUSE_EFFECT_VALIDATION_FAILED", error.Message);
+        Assert.Equal(2, logger.Entries.Count);
+        Assert.All(logger.Entries, entry =>
+        {
+            Assert.Equal(LogLevel.Warning, entry.Level);
+            Assert.Contains("Type=CauseEffect TargetAge=8", entry.Message);
+            Assert.Contains("LENGTH_LIMIT@0:options[0].text", entry.Message);
+            Assert.Contains("QUOTE_NOT_FOUND@0:options[3].sourceQuote", entry.Message);
+        });
+        Assert.Contains("Attempt=1 ", logger.Entries[0].Message);
+        Assert.Contains("Attempt=2 ", logger.Entries[1].Message);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LogsRejectedAttempt_WhenRetrySucceeds()
+    {
+        var (logger, run) = await CauseEffectRunAsync(InvalidCauseEffect, ValidCauseEffect);
+
+        var result = await run();
+
+        Assert.Single(result.Drafts);
+        Assert.Contains("Attempt=1 ", Assert.Single(logger.Entries).Message);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LogsSchemaInvalid_WhenAiOutputInvalid()
+    {
+        var (logger, run) = await CauseEffectRunAsync(
+            () => throw new AIServiceRequestException(502, "AI_OUTPUT_INVALID", "raw provider text"), ValidCauseEffect);
+
+        await run();
+
+        var message = Assert.Single(logger.Entries).Message;
+        Assert.EndsWith("Errors=SCHEMA_INVALID", message);
+        Assert.DoesNotContain("raw provider text", message);
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LogNeverContainsStoryOrAiText()
+    {
+        var (logger, run) = await CauseEffectRunAsync(InvalidCauseEffect, InvalidCauseEffect);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(run);
+
+        Assert.NotEmpty(logger.Entries);
+        Assert.All(logger.Entries, entry =>
+        {
+            Assert.DoesNotContain(TooLong, entry.Message);
+            Assert.DoesNotContain("Câu không có trong truyện", entry.Message);
+            Assert.DoesNotContain("Thỏ", entry.Message);
+        });
+    }
+
+    [Fact]
+    public async Task GenerateAsync_DoesNotLog_WhenFirstAttemptIsValid()
+    {
+        var (logger, run) = await CauseEffectRunAsync(ValidCauseEffect);
+
+        await run();
+
+        Assert.Empty(logger.Entries);
+    }
+
+    private sealed class RecordingLogger : ILogger<ListeningInteractionGenerator>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel level) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? exception, Func<TState, Exception?, string> format) =>
+            Entries.Add((level, format(state, exception)));
     }
 }

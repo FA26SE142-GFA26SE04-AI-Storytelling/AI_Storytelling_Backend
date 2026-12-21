@@ -246,6 +246,17 @@ GET /review và từng artifact áp dụng. PUT story/vocabulary/quiz/tương t�
 
 Partial edit gửi selection khớp nội dung. Partial edit/regenerate trả proposalId, chưa apply. GET proposal → xem so sánh → apply/discard; xử lý expiry/version đã đổi, không tự rebase.
 
+**Giới hạn sinh lại học liệu.** Mỗi truyện được AI sinh lại từng phần tối đa `learningRegenerationLimit` lần (cài đặt gói, mặc định 3, 0–20). Từ vựng, câu hỏi và mỗi cặp (loại tương tác nghe, tuổi) đếm riêng; đếm theo truyện, sửa ra phiên bản mới không đặt lại.
+- Tính một lần: mỗi đề xuất từ vựng / câu hỏi / tương tác nghe tạo thành công, kể cả khi sau đó discard; `artifacts/generate` hoặc nút tạo của truyện tự viết khi thay phần đang dùng được.
+- Không tính và không bị chặn: tạo phần thiếu hoặc lỗi (`missingListeningOnly: true`, 0 từ, 0 câu hỏi). Lần AI lỗi hoặc bị ngắt không tính. Sửa đoạn bằng AI không thuộc giới hạn này.
+- Hết lần: 409 "đã dùng hết N lần sinh lại … miễn phí của truyện này." trước khi gọi AI và trước khi giữ lượt. `artifacts/generate` nhiều phần mà có một phần hết lần thì cả yêu cầu nhận 409.
+- Số còn lại: `regeneration { used, limit, remaining }` trong GET từ vựng và câu hỏi; `regenerations[] { type, targetAge, used, limit, remaining }` trong GET tương tác nghe; gói học liệu truyện tự viết có cùng các trường. Bản xem trước công khai trả null.
+
+**Học liệu của truyện tự viết (nhà sáng tạo).**
+- `canGenerate` trong phần tương tác nghe: `true` khi truyện có từ 6 đoạn và còn ít nhất một loại làm được. Dùng trường này để mở nút tạo. `shortfallReason` có thể vẫn có giá trị như lời gợi ý, không phải lý do chặn. `false` thì gọi sinh trả `409 LISTENING_PLAN_INFEASIBLE`.
+- Lưu, khôi phục hoặc nhập nội dung tạo bản mới và tự chép học liệu còn khớp sang bản đó; phần không còn khớp bị bỏ, bản cũ giữ nguyên. Tải lại gói học liệu sau khi lưu.
+- Chuyển truyện vào thùng rác: lượt đang giữ bị trừ nếu AI đã tạo thành công từ vựng, câu hỏi hoặc tương tác nghe bằng lượt đó, ngược lại được hoàn. Gọi GET `/stories/{storyId}/ai-budget` trước để báo người dùng (`refundOnAbandon`). `hasBudget=true` ở đây nghĩa là truyện đang giữ lượt; lượt này không giới hạn token nên các số token là 0. `ai-budget/top-up` không áp dụng cho truyện tự viết (404).
+
 Complete từng artifact → GET /review/validation. Với Creator, dùng `canConfirmContent` cho nút xác nhận; `canApprove=false`. Trường tương ứng trong GET /review cũng tách quyền; không coi nút xác nhận là quyền Moderator. Parent generation dùng `/review/approve`; Creator dùng API `POST /api/v1/creator/stories/{storyId}/generation/confirm-content` với `versionId` hiện tại. Bỏ learning endpoints nếu chỉ đọc. Creator xác nhận nội dung để chuẩn bị media, không tự duyệt tác phẩm công khai.
 
 **Phân quyền:** `/review/approve` và `/review/reject` vẫn chỉ dành cho Parent,Administrator. Creator gọi `generation/confirm-content` riêng; service cũng từ chối Creator qua `ApproveAsync`. Moderator quyết định kiểm duyệt/công khai trong Public Story Review; không chuyển quyền đó cho Creator.
@@ -1431,6 +1442,7 @@ Guard/nghiệp vụ: [StoryReviewService.cs](../src/Core/StoryPlatform.Applicati
 - Quyền: Authorize người lớn; kèm guard nghiệp vụ của nhóm.
 - Request: **path** storyId: `int`; bắt buộc<br>**body** input: [GenerateArtifactsRequestDto?](#dto-generateartifactsrequestdto); nullable; field/validation/ví dụ tại schema.
 - Response: ApiResponse.data: [ArtifactGenerationResultDto](#dto-artifactgenerationresultdto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
+- Lỗi 409 khi AI không tạo được một loại tương tác khi nghe (`<LOẠI>_VALIDATION_FAILED`): message nêu tên loại và việc nên làm, ví dụ "AI chưa tạo được tương tác “Nối nguyên nhân và kết quả” đạt yêu cầu. …". Lý do chi tiết nằm ở log `Listening output rejected`.
 - Frontend: **GỌI_API** — [aiStoryCreationService.generateArtifacts](../../AI_Storytelling_Frontend/src/app/services/aiStoryCreationService.ts#L110); nơi dùng: [useStoryReview.ts](../../AI_Storytelling_Frontend/src/app/features/story-workflow/useStoryReview.ts#L131)
 
 <a id="ep-review-generateartifacts-post-alias"></a>
@@ -4469,6 +4481,9 @@ Nguồn: [ReviewDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRev
 | `storyVersionId` | `int` | Không | — |
 | `vocabularyCount` | `int` | Không | — |
 | `quizCount` | `int` | Không | — |
+| `listeningCount` | `int` | Không | — |
+| `listeningRemaining` | `int?` | Có | số loại tương tác nghe (theo từng tuổi) còn phải tạo; `null` khi không gửi `missingListeningOnly: true`; khi có gửi `skipListening` thì không tính loại bị bỏ qua và loại vừa hỏng |
+| `listeningFailed` | `{ type: string, targetAge: int, message: string }` | Có | chỉ có khi gửi `skipListening`: loại AI chưa làm đạt yêu cầu trong request này (HTTP vẫn 200, không lưu gì cho loại đó); `message` là câu hiển thị cho người dùng |
 | `success` | `bool` | Không | — |
 | `message` | `string` | Không | default `string.Empty` |
 
@@ -5706,6 +5721,9 @@ Nguồn: [ReviewDtos.cs](../src/Core/StoryPlatform.Application/Features/StoryRev
 | `storyVersionId` | `int?` | Có | — |
 | `includeVocabulary` | `bool` | Không | default `true` |
 | `includeQuiz` | `bool` | Không | default `true` |
+| `includeListening` | `bool` | Không | default `true` |
+| `missingListeningOnly` | `bool` | Không | default `false`; `true`: mỗi request chỉ tạo một loại tương tác nghe còn thiếu hoặc lỗi, gọi lại tới khi `listeningRemaining` = 0 |
+| `skipListening` | `{ type: string, targetAge: int }[]` | Có | chỉ dùng với `missingListeningOnly: true`, tối đa 50 mục; bỏ qua các loại này trong lần gọi. Có gửi (kể cả `[]`) thì loại AI làm không đạt được trả ở `listeningFailed`; không gửi thì trả 409. `type` lạ trả 400 |
 
 Ví dụ JSON minh họa shape request:
 

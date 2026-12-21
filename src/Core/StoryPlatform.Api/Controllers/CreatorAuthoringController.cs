@@ -17,6 +17,7 @@ using StoryPlatform.Api.Extensions;
 namespace StoryPlatform.Api.Controllers;
 
 [Authorize]
+[StoryAiUsage]
 [Route("api/v1/creator/stories")]
 public sealed class CreatorAuthoringController(ICreatorAuthoringService service) : BaseApiController
 {

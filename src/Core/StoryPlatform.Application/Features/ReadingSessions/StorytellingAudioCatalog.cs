@@ -22,6 +22,9 @@ public sealed record StorytellingAudioSpec(
 /// </summary>
 public static partial class StorytellingAudioCatalog
 {
+    /// <summary>Mở đầu câu "giải thích" dự phòng, chỉ chép lại đoạn truyện.</summary>
+    public const string CopiedExplainPrefix = "Ở cảnh này:";
+
     public const int SchemaVersion = 1;
     public const double DefaultTriggerRatio = 0.55;
     public const int DefaultTimeoutMs = 7000;
@@ -213,7 +216,7 @@ public static partial class StorytellingAudioCatalog
                 KindResponse,
                 StorytellingIntents.Explain,
                 null,
-                $"Ở cảnh này: {explainExcerpt}",
+                $"{CopiedExplainPrefix} {explainExcerpt}",
                 null,
                 null));
         }

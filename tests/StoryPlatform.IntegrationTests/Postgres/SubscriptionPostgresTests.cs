@@ -152,15 +152,18 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
 
         await migrator.MigrateAsync("ConvertReadsLibraryRuleToOpens");
 
-        var transactions = await db.PaymentTransactions.AsNoTracking()
-            .Where(transaction => transaction.PayerUserId == database.ParentUserId)
-            .OrderBy(transaction => transaction.TransactionCode)
-            .ToListAsync();
+        // Đọc bằng SQL: model hiện tại có những cột mà migration này chưa tạo.
+        var transactions = await db.Database.SqlQuery<LibraryLimitRow>($"""
+            SELECT "TransactionCode", "LibraryLimitRule", "NewLibraryStoriesLimit"
+            FROM payment_transactions WHERE "PayerUserId" = {database.ParentUserId}
+            """).OrderBy(transaction => transaction.TransactionCode).ToListAsync();
         Assert.Equal(
             new[] { ("LIBRULE0", 0, (int?)12), ("LIBRULE1", 2, (int?)24), ("LIBRULE2", 2, (int?)36) },
             transactions.Select(transaction =>
-                (transaction.TransactionCode, (int)transaction.LibraryLimitRule, transaction.NewLibraryStoriesLimit)));
+                (transaction.TransactionCode, transaction.LibraryLimitRule, transaction.NewLibraryStoriesLimit)));
     }
+
+    private sealed record LibraryLimitRow(string TransactionCode, int LibraryLimitRule, int? NewLibraryStoriesLimit);
 
     [PostgresFact]
     public async Task Migration_CreativePlanLimitAndFund_UpdatesOnlyOldDefaults()
@@ -170,6 +173,10 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         await using var db = new ApplicationDbContext(database.Options);
         var migrator = db.GetService<IMigrator>();
         await migrator.MigrateAsync(previous);
+        // Hạn mức 60 của Gói Đọc đến từ Database/Seed, migration không tạo; đặt sẵn để kiểm migration không đụng tới.
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE subscription_plans SET "WeeklyNewLibraryStories" = 60 WHERE "Id" = 2;
+            """);
 
         Assert.Null(await db.Database.SqlQuery<int?>($"""
             SELECT "WeeklyNewLibraryStories" AS "Value" FROM subscription_plans WHERE "Id" = {CreativePlanId}
@@ -550,10 +557,15 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                     StartAt = now.Date.AddDays(-1), EndAt = now.Date.AddDays(1), PaymentId = payment.Id
                 });
             await seed.SaveChangesAsync();
+            // Lượt đọc hợp lệ phải gắn một phiên bản truyện có trang.
+            var version = new StoryVersion { StoryId = story.Id, VersionNo = 1, Title = story.Title, IsCurrent = true };
+            seed.Add(version);
+            await seed.SaveChangesAsync();
+            seed.Add(new StoryScene { StoryVersionId = version.Id, SceneIndex = 0, SceneText = "Trang 1", TextRangeEnd = 7 });
             seed.AddRange(
                 new ReadingSession
                 {
-                    StoryId = story.Id, ChildProfileId = child.Id, Status = SessionStatus.Completed, SupervisorSessionId = handover.Id,
+                    StoryId = story.Id, StoryVersionId = version.Id, ChildProfileId = child.Id, Status = SessionStatus.Completed, SupervisorSessionId = handover.Id,
                     StartedAt = now.AddMinutes(-20), CompletedAt = now.AddMinutes(-10), TimeSpentSeconds = 600
                 },
                 new ReadingProgress { StoryId = story.Id, ChildProfileId = child.Id, IsFavorited = true });

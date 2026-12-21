@@ -257,6 +257,7 @@ public static class DependencyInjection
         services.AddSingleton<IProposalCache, InMemoryProposalCache>();
         services.AddSingleton<IReviewCompletionStore, InMemoryReviewCompletionStore>();
         services.AddScoped<Features.ContentGeneration.Services.LearningItemGenerator>();
+        services.AddScoped<ILearningRegenerationLedger, LearningRegenerationLedger>();
         services.AddScoped<ILearningArtifactService, LearningArtifactService>();
         services.AddScoped<StoryHistoryService>();
         services.AddScoped<IStoryReviewService, StoryReviewService>();

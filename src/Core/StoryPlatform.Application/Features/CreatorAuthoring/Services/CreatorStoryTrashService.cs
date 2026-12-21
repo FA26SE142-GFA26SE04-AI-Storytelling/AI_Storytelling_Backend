@@ -138,7 +138,7 @@ public sealed class CreatorStoryTrashService(
 
             if (trashKind == StoryTrashKind.UnsentDraft)
             {
-                // Chỉ trả lượt khi AI chưa tạo gì hoặc bước gần nhất lỗi do hệ thống; lượt cũ vẫn được trả như trước.
+                // Chỉ trả lượt khi AI chưa tạo gì hoặc bước gần nhất lỗi do hệ thống (truyện tự viết: khi AI chưa tạo học liệu); lượt cũ vẫn được trả như trước.
                 if (tokenQuota is not null)
                 {
                     await tokenQuota.SettleStoryCreditAsync(storyId, ct);

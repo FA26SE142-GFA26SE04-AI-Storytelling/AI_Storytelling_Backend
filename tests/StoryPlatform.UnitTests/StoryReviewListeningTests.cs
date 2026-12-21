@@ -751,4 +751,339 @@ public sealed class StoryReviewListeningTests
             new() { VersionId = 1, OperationId = "confirm-directed-mode-01", NarrationMode = "standard" }));
         Assert.Equal("PACKAGE_OPERATION_KEY_CONFLICT", conflict.Message);
     }
+
+    // ---- Chỉ tạo phần còn thiếu, mỗi request một loại ----
+
+    private static GenerateArtifactsRequestDto MissingOnly => ListeningOnly with { MissingListeningOnly = true };
+
+    private static async Task<StoryReviewServiceTests.FakeUnitOfWork> SeedAge6PackageAsync()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        await ListeningTestStory.SeedPackageAsync(uow);
+        foreach (var item in uow.Items<ListeningInteraction>().Where(x => x.TargetAge != 6)) item.IsDeleted = true;
+        return uow;
+    }
+
+    private static ListeningInteraction[] Active(StoryReviewServiceTests.FakeUnitOfWork uow) =>
+        uow.Items<ListeningInteraction>().Where(x => !x.IsDeleted).ToArray();
+
+    private static void VerifyAiCalls(Moq.Mock<StoryPlatform.Application.Abstractions.AI.IAIStoryGenerationClient> ai, int times) =>
+        ai.Verify(x => x.GenerateListeningInteractionAsync(
+            It.IsAny<StoryPlatform.Contracts.AI.Requests.GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(times));
+
+    [Fact]
+    public async Task GenerateMissing_OneTypeMissing_GeneratesOnlyThatType()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var missing = Active(uow).Last();
+        foreach (var row in Active(uow).Where(x => x.Type == missing.Type)) row.IsDeleted = true;
+        var kept = Active(uow);
+        var ai = ListeningTestStory.AiClient();
+
+        var result = await Artifacts(uow, ai, new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, MissingOnly);
+
+        VerifyAiCalls(ai, 1);
+        Assert.All(kept, x => Assert.False(x.IsDeleted));
+        Assert.All(Active(uow).Except(kept), x => Assert.Equal(missing.Type, x.Type));
+        Assert.Equal(Active(uow).Length - kept.Length, result.ListeningCount);
+        Assert.True(result.ListeningCount > 0);
+        Assert.Equal(0, result.ListeningRemaining);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_AllMissing_GeneratesOneTypePerCallUntilDone()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        var ai = ListeningTestStory.AiClient();
+        var service = Artifacts(uow, ai, new InMemoryReviewCompletionStore());
+        var planned = (await Build(uow).Service.GetListeningForReviewAsync(1, 1)).Plan.Count;
+        Assert.True(planned > 1);
+
+        for (var call = 1; call <= planned; call++)
+        {
+            var result = await service.GenerateArtifactsAsync(1, 1, MissingOnly);
+            Assert.Equal(planned - call, result.ListeningRemaining);
+            Assert.Equal(call, Active(uow).Select(x => x.Type).Distinct().Count());
+        }
+
+        VerifyAiCalls(ai, planned);
+        Assert.Empty((await Build(uow).Service.GetListeningForReviewAsync(1, 1)).Issues);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_NothingMissing_CallsNoAiAndKeepsReviewMark()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var store = new InMemoryReviewCompletionStore();
+        store.MarkListeningReviewed(1, 1, 1);
+        var before = Active(uow);
+        var ai = ListeningTestStory.AiClient();
+
+        var result = await Artifacts(uow, ai, store).GenerateArtifactsAsync(1, 1, MissingOnly);
+
+        VerifyAiCalls(ai, 0);
+        Assert.Equal(0, result.ListeningCount);
+        Assert.Equal(0, result.ListeningRemaining);
+        Assert.Equal(before, Active(uow));
+        Assert.True(store.IsListeningReviewed(1, 1));
+    }
+
+    [Fact]
+    public async Task GenerateMissing_StaleType_IsRegeneratedAndClearsReviewMark()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var store = new InMemoryReviewCompletionStore();
+        store.MarkListeningReviewed(1, 1, 1);
+        var stale = Active(uow).First();
+        stale.AnchorOffset += 1;
+        var others = Active(uow).Where(x => x.Type != stale.Type).ToArray();
+        var ai = ListeningTestStory.AiClient();
+
+        var result = await Artifacts(uow, ai, store).GenerateArtifactsAsync(1, 1, MissingOnly);
+
+        VerifyAiCalls(ai, 1);
+        Assert.True(stale.IsDeleted);
+        Assert.Contains(Active(uow), x => x.Type == stale.Type);
+        Assert.All(others, x => Assert.False(x.IsDeleted));
+        Assert.Equal(0, result.ListeningRemaining);
+        Assert.False(store.IsListeningReviewed(1, 1));
+    }
+
+    [Fact]
+    public async Task GenerateMissing_TypeOutsidePlan_IsRemovedWithoutAi()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var store = new InMemoryReviewCompletionStore();
+        store.MarkListeningReviewed(1, 1, 1);
+        var outside = new ListeningInteraction { Id = 950, StoryVersionId = 1, Type = ListeningInteractionType.LogicPuzzle, TargetAge = 6 };
+        var planned = Active(uow);
+        uow.Seed(outside);
+        var ai = ListeningTestStory.AiClient();
+
+        var result = await Artifacts(uow, ai, store).GenerateArtifactsAsync(1, 1, MissingOnly);
+
+        VerifyAiCalls(ai, 0);
+        Assert.True(outside.IsDeleted);
+        Assert.Equal(planned, Active(uow));
+        Assert.Equal(0, result.ListeningRemaining);
+        Assert.False(store.IsListeningReviewed(1, 1));
+    }
+
+    [Fact]
+    public async Task GenerateMissing_FailureKeepsEarlierTypesAndNextCallResumes()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        await Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, MissingOnly);
+        var first = Active(uow);
+        var broken = new Mock<StoryPlatform.Application.Abstractions.AI.IAIStoryGenerationClient>();
+        broken.Setup(x => x.GenerateListeningInteractionAsync(
+                It.IsAny<StoryPlatform.Contracts.AI.Requests.GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("AI down"));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            Artifacts(uow, broken, new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, MissingOnly));
+        Assert.Equal(first, Active(uow));
+
+        var ai = ListeningTestStory.AiClient();
+        await Artifacts(uow, ai, new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, MissingOnly);
+        VerifyAiCalls(ai, 1);
+        Assert.All(first, x => Assert.False(x.IsDeleted));
+        Assert.Equal(2, Active(uow).Select(x => x.Type).Distinct().Count());
+    }
+
+    private static Mock<StoryPlatform.Application.Abstractions.AI.IAIStoryGenerationClient> AiFailing(string code, params string[] types)
+    {
+        var ai = ListeningTestStory.AiClient();
+        ai.Setup(x => x.GenerateListeningInteractionAsync(
+                It.Is<StoryPlatform.Contracts.AI.Requests.GenerateListeningInteractionRequest>(r => types.Contains(r.InteractionType)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StoryPlatform.Application.Abstractions.AI.AIServiceRequestException(code == "AI_OUTPUT_INVALID" ? 502 : 503, code, "fixture"));
+        return ai;
+    }
+
+    private static GenerateArtifactsRequestDto Skipping(int age, params string[] types) =>
+        MissingOnly with { SkipListening = types.Select(x => new ListeningTypeRefDto { Type = x, TargetAge = age }).ToArray() };
+
+    private static async Task<(StoryReviewServiceTests.FakeUnitOfWork Uow, string[] Planned)> SeedEmptyAge6Async()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().ListeningTargetAge = 6;
+        var planned = (await Build(uow).Service.GetListeningForReviewAsync(1, 1)).Plan.Select(x => x.Type.ToString()).ToArray();
+        Assert.True(planned.Length > 2);
+        return (uow, planned);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_WithSkipList_ReportsTheFailedTypeAndKeepsGoing()
+    {
+        var (uow, planned) = await SeedEmptyAge6Async();
+        var service = Artifacts(uow, AiFailing("AI_OUTPUT_INVALID", planned[0]), new InMemoryReviewCompletionStore());
+
+        var failed = await service.GenerateArtifactsAsync(1, 1, Skipping(6));
+        Assert.True(failed.Success);
+        Assert.Equal(0, failed.ListeningCount);
+        Assert.Equal((planned[0], 6), (failed.ListeningFailed!.Type, failed.ListeningFailed.TargetAge));
+        Assert.StartsWith("AI chưa tạo được tương tác “", failed.ListeningFailed.Message);
+        Assert.Equal(planned.Length - 1, failed.ListeningRemaining);
+        Assert.Empty(Active(uow));
+
+        var next = await service.GenerateArtifactsAsync(1, 1, Skipping(6, planned[0]));
+        Assert.Null(next.ListeningFailed);
+        Assert.Equal(planned.Length - 2, next.ListeningRemaining);
+        Assert.Equal([planned[1]], Active(uow).Select(x => x.Type.ToString()).Distinct());
+    }
+
+    [Fact]
+    public async Task GenerateMissing_WithoutSkipList_StillThrowsConflict()
+    {
+        var (uow, planned) = await SeedEmptyAge6Async();
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            Artifacts(uow, AiFailing("AI_OUTPUT_INVALID", planned[0]), new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, MissingOnly));
+        Assert.EndsWith("_VALIDATION_FAILED", error.Message);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_AllMissingTypesSkipped_CallsNoAi()
+    {
+        var (uow, planned) = await SeedEmptyAge6Async();
+        var ai = ListeningTestStory.AiClient();
+        var result = await Artifacts(uow, ai, new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, Skipping(6, planned));
+        VerifyAiCalls(ai, 0);
+        Assert.Equal((0, 0), (result.ListeningCount, result.ListeningRemaining));
+        Assert.Null(result.ListeningFailed);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_FailedStaleType_KeepsTheOldInteraction()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var stale = Active(uow).First();
+        stale.AnchorOffset += 1;
+        var before = Active(uow);
+        var result = await Artifacts(uow, AiFailing("AI_OUTPUT_INVALID", stale.Type.ToString()), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(1, 1, Skipping(6));
+        Assert.Equal(stale.Type.ToString(), result.ListeningFailed!.Type);
+        Assert.Equal(0, result.ListeningRemaining);
+        Assert.Equal(before, Active(uow));
+    }
+
+    [Fact]
+    public async Task GenerateMissing_SkipMatchesTypeAndAge()
+    {
+        var (uow, planned) = await SeedEmptyAge6Async();
+        await Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(1, 1, Skipping(7, planned[0]));
+        Assert.Equal([planned[0]], Active(uow).Select(x => x.Type.ToString()).Distinct());
+    }
+
+    [Fact]
+    public async Task GenerateMissing_ProviderErrorWithSkipList_IsNotReportedAsFailedType()
+    {
+        var (uow, planned) = await SeedEmptyAge6Async();
+        await Assert.ThrowsAsync<StoryPlatform.Application.Abstractions.AI.AIServiceRequestException>(() =>
+            Artifacts(uow, AiFailing("AI_PROVIDER_ERROR", planned[0]), new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, Skipping(6)));
+    }
+
+    [Fact]
+    public async Task GenerateMissing_SkippedTypeStillMissing_DoesNotRetireUntaggedRows()
+    {
+        var (uow, story, legacy) = SeedReturnedCreatorRevision();
+        var service = Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore());
+        // Loại đầu tiên luôn bị bỏ qua, nên bộ tương tác không bao giờ đủ.
+        var first = (await Artifacts(uow, AiFailing("AI_OUTPUT_INVALID", Enum.GetNames<ListeningInteractionType>()), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(story.AuthorUserId, story.Id, Skipping(6))).ListeningFailed!.Type;
+        ArtifactGenerationResultDto result;
+        do { result = await service.GenerateArtifactsAsync(story.AuthorUserId, story.Id, Skipping(6, first)); } while (result.ListeningRemaining > 0);
+        Assert.Equal(4, Active(uow).Count(x => x.StoryVersionId == legacy.StoryVersionId && x != legacy));
+        Assert.False(legacy.IsDeleted);
+    }
+
+    [Theory]
+    [InlineData("Unknown", 1)]
+    [InlineData("3", 1)]
+    [InlineData("", 1)]
+    [InlineData("Checkpoint", 51)]
+    public async Task GenerateMissing_InvalidSkipList_IsRejected(string type, int count)
+    {
+        var (uow, _) = await SeedEmptyAge6Async();
+        var ai = ListeningTestStory.AiClient();
+        await Assert.ThrowsAsync<BadRequestException>(() => Artifacts(uow, ai, new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(1, 1, Skipping(6, Enumerable.Repeat(type, count).ToArray())));
+        VerifyAiCalls(ai, 0);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_InvalidTargetAge_IsRejected()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+                .GenerateArtifactsAsync(1, 1, MissingOnly with { TargetAge = 10 }));
+        Assert.Equal("LISTENING_TARGET_AGE_INVALID", error.Message);
+    }
+
+    [Fact]
+    public async Task GenerateMissing_CreatorRevision_RetiresUntaggedRowsOnlyWhenComplete()
+    {
+        var (uow, story, legacy) = SeedReturnedCreatorRevision();
+        var service = Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore());
+
+        int? remaining;
+        do
+        {
+            Assert.False(legacy.IsDeleted);
+            remaining = (await service.GenerateArtifactsAsync(story.AuthorUserId, story.Id, MissingOnly)).ListeningRemaining;
+        } while (remaining > 0);
+
+        Assert.Equal(0, remaining);
+        Assert.True(legacy.IsDeleted);
+        Assert.Equal(5, Active(uow).Count(x => x.StoryVersionId == legacy.StoryVersionId));
+    }
+
+    [Fact]
+    public async Task GenerateMissing_StoryWithoutListening_ReportsNothingRemaining()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        uow.Items<Story>().Single().Source = StorySource.Manual;
+        var result = await Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(1, 1, MissingOnly);
+        Assert.Equal(0, result.ListeningRemaining);
+    }
+
+    [Fact]
+    public async Task GenerateAll_DoesNotReportRemaining()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var result = await Artifacts(uow, ListeningTestStory.AiClient(), new InMemoryReviewCompletionStore())
+            .GenerateArtifactsAsync(1, 1, ListeningOnly);
+        Assert.Null(result.ListeningRemaining);
+    }
+
+    private static (StoryReviewServiceTests.FakeUnitOfWork Uow, Story Story, ListeningInteraction Legacy) SeedReturnedCreatorRevision()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        var story = uow.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        story.ListeningTargetAge = 6;
+        story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        story.ModerationTargetVersionId = 2;
+        uow.Items<UserAccount>().Single(x => x.Id == story.AuthorUserId).Role = UserRole.ContentCreator;
+        var request = uow.Items<StoryGenerationRequest>().Single();
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var snapshot = JsonSerializer.Deserialize<StoryPlatform.Application.Features.AIStoryInput.Models.AIStoryInputContextSnapshot>(
+            request.ContextSnapshotJson, json)!;
+        request.ContextSnapshotJson = JsonSerializer.Serialize(snapshot with
+        {
+            AudienceScope = "Creator", CreatorUserId = story.AuthorUserId, ChildProfileId = null, RequiredApprovalMode = "always_manual"
+        }, json);
+        var revision = uow.Items<StoryVersion>().Single();
+        revision.BaseVersionId = 2;
+        revision.EditType = VersionEditType.HumanEdited;
+        var legacy = new ListeningInteraction { Id = 900, StoryVersionId = revision.Id, Type = ListeningInteractionType.Checkpoint };
+        uow.Seed(legacy);
+        return (uow, story, legacy);
+    }
 }

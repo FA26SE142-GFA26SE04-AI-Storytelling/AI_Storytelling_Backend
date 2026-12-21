@@ -180,6 +180,7 @@ public sealed record MediaJobProcessResult(
     bool IsPermanentFailure,
     string? ErrorCode = null)
 {
+    public DateTime? NextPollAtUtc { get; init; }
     public static MediaJobProcessResult NoJob { get; } = new(false, true, false);
     public static MediaJobProcessResult Completed { get; } = new(true, true, false);
     public static MediaJobProcessResult Failed(bool permanent, string errorCode) =>

@@ -528,7 +528,7 @@ internal sealed class AssistanceStore
     {
         Register<UserAccount>(); Register<Story>(); Register<StoryVersion>(); Register<StoryAuthoringOperation>(); Register<AuditLog>(); Register<ModerationItem>(); Register<StoryAssistanceTask>(); Register<StoryAssistanceStep>(); Register<ParentOutlineExpansion>();
         Register<StoryGenerationJob>(); Register<MediaContext>(); Register<ContentCategory>();
-        Register<StoryGenerationRequest>(); Register<LearningArtifactGenerationBatch>(); Register<ParentStoryPackage>();
+        Register<StoryGenerationRequest>(); Register<LearningArtifactGenerationBatch>(); Register<ParentStoryPackage>(); Register<StoryVocabulary>(); Register<QuizItem>(); Register<ListeningInteraction>(); Register<ListeningInteractionOption>();
         Uow.Setup(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>())).Returns<CancellationToken>(async ct =>
         { await _transaction.WaitAsync(ct); _backup = _data.ToDictionary(x => x.Key, x => JsonSerializer.Serialize(x.Value, x.Value.GetType())); });
         Uow.Setup(x => x.AcquireTransactionLockAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);

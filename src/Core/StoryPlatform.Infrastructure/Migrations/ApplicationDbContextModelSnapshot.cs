@@ -4756,6 +4756,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("LearningRegenerationLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(3);
+
                     b.Property<long>("MinimumPayoutVnd")
                         .HasColumnType("bigint");
 
@@ -4874,6 +4879,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             FreeWritingAssistPerDay = 5,
                             ImageRegenerationLimit = 3,
                             IsDeleted = false,
+                            LearningRegenerationLimit = 3,
                             MinimumPayoutVnd = 200000L,
                             MinimumReadSeconds = 60,
                             OutlineRegenerationLimit = 3,
@@ -6900,6 +6906,49 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsDescending(false, true);
 
                     b.ToTable("story_idea_reuse_reviews", (string)null);
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryLearningRegeneration", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Part")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("TargetAge")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StoryId", "Part", "TargetAge");
+
+                    b.ToTable("story_learning_regenerations", (string)null);
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryRating", b =>
@@ -9883,6 +9932,17 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Navigation("Story");
 
                     b.Navigation("StoryGenerationRequest");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryLearningRegeneration", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Story");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.StoryRating", b =>

@@ -651,7 +651,8 @@ public sealed partial class MediaGenerationServiceTests
         Assert.False(result.Success);
         Assert.True(result.IsPermanentFailure);
         Assert.Equal(["A", "B"], tts.Inputs); // Câu lỗi "A" chỉ gọi một lần; "B" là câu được gọi trước song song.
-        var audioAsset = uow.Items<MediaAsset>().Single(x => x.Type == MediaType.TtsAudio);
+        var audioAsset = uow.Items<MediaAsset>().Single(x => x.Type == MediaType.TtsAudio && x.AttemptCount > 0);
+        Assert.Single(uow.Items<MediaAsset>(), x => x.Type == MediaType.TtsAudio && x.AttemptCount == 0 && x.Status == MediaStatus.Queued);
         Assert.Equal(MediaStatus.ManualReview, audioAsset.Status);
         Assert.Equal(ValidationStatus.Failed, audioAsset.ValidationStatus);
         Assert.Equal("AUDIO_QUALITY_GATE_FAILED", result.ErrorCode);

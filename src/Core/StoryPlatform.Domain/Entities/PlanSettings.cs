@@ -61,6 +61,9 @@ public class PlanSettings : BaseEntity
     public int ContentRegenerationLimit { get; set; } = 2;
     public int ImageRegenerationLimit { get; set; } = 3;
     public int AudioRegenerationLimit { get; set; } = 2;
+    public const int DefaultLearningRegenerationLimit = 3;
+    /// <summary>Số lần sinh lại mỗi phần học liệu (từ vựng, câu hỏi, từng loại tương tác nghe theo tuổi).</summary>
+    public int LearningRegenerationLimit { get; set; } = DefaultLearningRegenerationLimit;
 
     public const int DefaultAiTokenBudgetPerCredit = 250_000;
     public const int DefaultAiCreditRefundMaxUsedPercent = 30;

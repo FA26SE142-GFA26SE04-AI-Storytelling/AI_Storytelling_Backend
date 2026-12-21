@@ -89,6 +89,35 @@ public class GeminiStorytellingGroundedTests
     }
 
     [Fact]
+    public async Task InstructionsFollowWhatTheChildAsksFor()
+    {
+        var sent = string.Empty;
+        var client = new HttpClient(new StubHandler(request =>
+        {
+            sent = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return VertexJson("{\"status\":\"INSUFFICIENT_EVIDENCE\",\"claims\":[],\"supported\":true,\"reason\":\"ok\"}");
+        }));
+        var privacy = new DeterministicMediaOutboundPrivacyGuard();
+        var composer = new GeminiStorytellingGroundedAnswerComposer(client, IntentOpts(), VertexOpts(), privacy);
+        var request = new GroundedAnswerRequest("Vì sao Miu buồn?", [], [new("s1", 0, "Miu làm gãy bút nên buồn.")]);
+
+        await composer.ComposeAsync(request with { AnswerFocus = ["REASON"] });
+        Assert.Contains("REASON: give the cause", sent);
+        Assert.DoesNotContain("EMOTION:", sent);
+        Assert.Contains("NEVER invent", sent);
+
+        await composer.ComposeAsync(request with { AnswerFocus = ["HYPOTHETICAL"] });
+        Assert.Contains("what-if question", sent);
+
+        var verifier = new GeminiStorytellingClaimVerifier(client, IntentOpts(), VertexOpts(), privacy);
+        var check = new ClaimVerificationRequest([new("Có lẽ Miu sẽ vui.", ["s1"])], [], request.HeardSentences);
+        await verifier.VerifyAsync(check);
+        Assert.Contains("fact-checking verifier", sent);
+        await verifier.VerifyAsync(check with { ImaginedFor = "nếu bút không gãy thì sao" });
+        Assert.Contains("safety reviewer", sent);
+    }
+
+    [Fact]
     public async Task Composer_ParsesGroundedClaimsAndRejectsSafetyBlocks()
     {
         var handler = new StubHandler(_ => VertexJson(
@@ -125,6 +154,25 @@ public class GeminiStorytellingGroundedTests
         Assert.NotNull(result);
         Assert.False(result!.Supported);
         Assert.Equal("added_cause", result.Reason);
+    }
+
+    [Fact]
+    public async Task ClaimVerifier_WritesDownTheEvidenceBeforeItDecides()
+    {
+        var asked = "";
+        var handler = new StubHandler(request =>
+        {
+            asked = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return VertexJson("{\"evidence\":\"gãy bút màu\",\"supported\":true,\"reason\":\"ok\"}");
+        });
+        var verifier = new GeminiStorytellingClaimVerifier(
+            new HttpClient(handler), IntentOpts(), VertexOpts(), new DeterministicMediaOutboundPrivacyGuard());
+
+        var result = await verifier.VerifyAsync(new ClaimVerificationRequest(
+            [new("Miu buồn vì gãy bút màu.", ["f1"])], [new("f1", "Cause", "Miu", "Miu buồn vì gãy bút màu.")]));
+
+        Assert.True(result!.Supported);
+        Assert.Contains("\"propertyOrdering\":[\"evidence\",\"supported\",\"reason\"]", asked);
     }
 
     [Fact]

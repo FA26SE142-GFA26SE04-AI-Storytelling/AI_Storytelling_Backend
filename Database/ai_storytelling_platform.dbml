@@ -179,6 +179,13 @@ Enum FindingCreatorResponse {
   Explained
 }
 
+Enum FindingSuggestionStatus {
+  Ready
+  Applied
+  Discarded
+  SafetyRejected
+}
+
 Enum FindingVerdict {
   Passed
   NotPassed
@@ -1463,6 +1470,27 @@ Table media_contexts {
     (StoryVersionId, Revision) [unique, note: '"ParentStoryPackageId" IS NULL']
   }
   Note: 'CHECK constraints: CK_media_contexts_revision: "Revision" > 0'
+}
+
+Table moderation_finding_suggestions {
+  AppliedAt timestamptz
+  AppliedVersionId integer
+  CreatedAt timestamptz [not null]
+  Explanation varchar(500)
+  FindingId integer [not null]
+  Id integer [pk, increment]
+  IsDeleted boolean [not null]
+  OriginalJson jsonb [not null]
+  PartId integer
+  PartType varchar(32) [not null]
+  RequestedByUserId integer [not null]
+  Status FindingSuggestionStatus [not null, note: 'EF PostgreSQL type: character varying(16)']
+  SuggestedJson jsonb
+  UpdatedAt timestamptz
+
+  Indexes {
+    (FindingId, CreatedAt)
+  }
 }
 
 Table moderation_findings {
@@ -2821,6 +2849,8 @@ Ref: media_assets.StoryVersionId > story_versions.Id
 Ref: media_assets.StoryVocabularyId > story_vocabulary.Id
 Ref: media_contexts.ParentStoryPackageId > parent_story_packages.Id
 Ref: media_contexts.StoryVersionId > story_versions.Id
+Ref: moderation_finding_suggestions.FindingId > moderation_findings.Id
+Ref: moderation_finding_suggestions.RequestedByUserId > user_accounts.Id
 Ref: moderation_findings.CreatedByUserId > user_accounts.Id
 Ref: moderation_findings.ModerationItemId > moderation_items.Id
 Ref: moderation_findings.PreviousFindingId > moderation_findings.Id

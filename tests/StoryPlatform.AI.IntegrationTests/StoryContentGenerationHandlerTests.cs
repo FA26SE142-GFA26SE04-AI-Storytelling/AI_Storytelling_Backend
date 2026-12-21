@@ -776,4 +776,113 @@ public sealed class StoryContentGenerationHandlerTests
             PromptType promptType = PromptType.Outline) =>
             GetActive(promptType, request.Language, request.AgeBand);
     }
+
+    private static RewriteFragmentRequest FragmentRequest(string partType = "scene_text",
+        string original = """{"text":"Bé chạy một mình dưới mưa lớn."}""", string severity = "Minor", string[]? reasons = null) => new()
+    {
+        RequestId = "fix-1", PartType = partType, Original = JsonDocument.Parse(original).RootElement.Clone(),
+        Quote = "chạy một mình dưới mưa", Instruction = "Tránh cảnh trẻ chạy dưới mưa một mình", Severity = severity,
+        SafetyReasons = reasons ?? [], AgeBand = "6-8", ReadingLevel = "2", VocabularyLevel = "basic", Language = "vi",
+        Context = new() { Title = "Mái nhà ấm", Outline = "Mở đầu / phát triển / kết", Before = "Trời tối dần.", After = "Bà gọi bé vào nhà." }
+    };
+
+    [Fact]
+    public async Task FragmentRewrite_scene_text_returns_replacement_explanation_and_metadata()
+    {
+        var llm = new StubLlmClient("""{"replacement":{"text":"Bé đi cùng mẹ dưới chiếc ô to."},"explanation":"Cho bé đi cùng mẹ để an toàn hơn."}""");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        var response = await handler.HandleAsync(FragmentRequest());
+
+        Assert.Equal("fix-1", response.RequestId);
+        Assert.Equal("Bé đi cùng mẹ dưới chiếc ô to.", response.Replacement.GetProperty("text").GetString());
+        Assert.Equal("Cho bé đi cùng mẹ để an toàn hơn.", response.Explanation);
+        Assert.Equal("fragment-rewrite-v1", response.Metadata.PromptVersion);
+        Assert.Contains("Tránh cảnh trẻ chạy dưới mưa một mình", llm.LastPrompt);
+        Assert.Contains("Bé chạy một mình dưới mưa lớn.", llm.LastPrompt);
+        Assert.Contains("Trời tối dần.", llm.LastPrompt);
+        Assert.Contains("Bà gọi bé vào nhà.", llm.LastPrompt);
+    }
+
+    [Fact]
+    public async Task FragmentRewrite_prompt_lists_safety_reasons_only_for_safety_severity()
+    {
+        var llm = new StubLlmClient(
+            """{"replacement":{"text":"Bé ở trong nhà."},"explanation":"Đổi cảnh."}""",
+            """{"replacement":{"text":"Bé ở trong nhà."},"explanation":"Đổi cảnh."}""");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        await handler.HandleAsync(FragmentRequest(severity: "Safety", reasons: ["dangerous_behavior"]));
+        Assert.Contains("dangerous_behavior", llm.LastPrompt);
+
+        await handler.HandleAsync(FragmentRequest(severity: "Minor"));
+        Assert.DoesNotContain("dangerous_behavior", llm.LastPrompt);
+    }
+
+    [Theory]
+    [InlineData("scene_image")]
+    [InlineData("cover")]
+    [InlineData("")]
+    public async Task FragmentRewrite_rejects_unsupported_part_type_before_calling_llm(string partType)
+    {
+        var llm = new StubLlmClient();
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions())));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(FragmentRequest(partType)));
+        Assert.Equal(0, llm.CallCount);
+    }
+
+    [Fact]
+    public async Task FragmentRewrite_rejects_missing_instruction_or_non_object_original()
+    {
+        var llm = new StubLlmClient();
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions())));
+
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(FragmentRequest() with { Instruction = "  " }));
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(FragmentRequest(original: "\"chuỗi\"")));
+        Assert.Equal(0, llm.CallCount);
+    }
+
+    [Fact]
+    public async Task FragmentRewrite_retries_when_replacement_has_unknown_fields_then_succeeds()
+    {
+        var llm = new StubLlmClient(
+            """{"replacement":{"text":"Bé đi cùng mẹ.","extra":"x"},"explanation":"Lần 1"}""",
+            """{"replacement":{"text":"Bé đi cùng mẹ."},"explanation":"Lần 2"}""");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        var response = await handler.HandleAsync(FragmentRequest());
+
+        Assert.Equal(2, llm.CallCount);
+        Assert.Equal("Lần 2", response.Explanation);
+    }
+
+    [Fact]
+    public async Task FragmentRewrite_truncates_explanation_to_500_characters()
+    {
+        var llm = new StubLlmClient("{\"replacement\":{\"text\":\"Bé đi cùng mẹ.\"},\"explanation\":\"" + new string('a', 800) + "\"}");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        var response = await handler.HandleAsync(FragmentRequest());
+
+        Assert.Equal(500, response.Explanation.Length);
+    }
+
+    [Theory]
+    [InlineData("scene_text", """{"text":"a"}""", "text")]
+    [InlineData("metadata", """{"title":"a","lesson":"b"}""", "title")]
+    [InlineData("vocabulary", """{"term":"a","definition":"b","example":"c"}""", "definition")]
+    [InlineData("quiz", """{"type":"MultipleChoice","question":"q","choices":["a","b"],"correctAnswer":"a","hint":"","explanation":""}""", "choices")]
+    [InlineData("listening", """{"prompt":"p","hint":"","explanation":"","targetLabel":"","matchFeedback":"","noMatchFeedback":"","waitFeedback":"","options":[{"sortOrder":1,"text":"t","feedback":"","counterpoint":""}]}""", "options")]
+    public async Task FragmentRewrite_uses_a_schema_matching_the_part_type(string partType, string original, string expectedProperty)
+    {
+        var llm = new StubLlmClient("{\"replacement\":" + original + ",\"explanation\":\"ok\"}");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        await handler.HandleAsync(FragmentRequest(partType, original) with { Quote = null });
+
+        var replacement = llm.LastSchema.GetProperty("properties").GetProperty("replacement");
+        Assert.True(replacement.GetProperty("properties").TryGetProperty(expectedProperty, out _));
+        Assert.True(llm.LastSchema.GetProperty("properties").TryGetProperty("explanation", out _));
+    }
 }

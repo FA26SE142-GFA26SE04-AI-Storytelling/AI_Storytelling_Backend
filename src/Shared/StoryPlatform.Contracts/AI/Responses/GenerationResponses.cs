@@ -1,3 +1,4 @@
+using System.Text.Json;
 using StoryPlatform.Contracts.AI.Models;
 
 namespace StoryPlatform.Contracts.AI.Responses;
@@ -124,5 +125,15 @@ public sealed record SuggestStoryElementsResponse
     public string RequestId { get; init; } = string.Empty;
     public IReadOnlyList<SuggestedCharacterDto> Characters { get; init; } = [];
     public string? Setting { get; init; }
+    public GenerationMetadataDto Metadata { get; init; } = new();
+}
+
+public sealed record RewriteFragmentResponse
+{
+    public string RequestId { get; init; } = string.Empty;
+    /// <summary>Phần đã viết lại, cùng hình dạng với <c>Original</c> của request.</summary>
+    public JsonElement Replacement { get; init; }
+    /// <summary>Một hai câu tiếng Việt: AI đã đổi gì và vì sao (tối đa 500 ký tự).</summary>
+    public string Explanation { get; init; } = string.Empty;
     public GenerationMetadataDto Metadata { get; init; } = new();
 }

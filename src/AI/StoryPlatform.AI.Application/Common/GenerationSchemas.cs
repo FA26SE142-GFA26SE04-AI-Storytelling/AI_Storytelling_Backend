@@ -129,4 +129,39 @@ internal static class GenerationSchemas
         using var document = JsonDocument.Parse(json);
         return document.RootElement.Clone();
     }
+
+    private const string FragmentString = "{\"type\":\"string\"}";
+
+    private static string FragmentObject(params string[] names) =>
+        "{\"type\":\"object\",\"properties\":{" + string.Join(",", names.Select(n => $"\"{n}\":{FragmentString}")) +
+        "},\"required\":[" + string.Join(",", names.Select(n => $"\"{n}\"")) + "]}";
+
+    private const string FragmentQuiz =
+        "{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\"},\"question\":{\"type\":\"string\"}," +
+        "\"choices\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"correctAnswer\":{\"type\":\"string\"}," +
+        "\"hint\":{\"type\":\"string\"},\"explanation\":{\"type\":\"string\"}}," +
+        "\"required\":[\"type\",\"question\",\"choices\",\"correctAnswer\",\"hint\",\"explanation\"]}";
+
+    private const string FragmentListening =
+        "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"hint\":{\"type\":\"string\"},\"explanation\":{\"type\":\"string\"}," +
+        "\"targetLabel\":{\"type\":\"string\"},\"matchFeedback\":{\"type\":\"string\"},\"noMatchFeedback\":{\"type\":\"string\"},\"waitFeedback\":{\"type\":\"string\"}," +
+        "\"options\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"sortOrder\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"}," +
+        "\"feedback\":{\"type\":\"string\"},\"counterpoint\":{\"type\":\"string\"}},\"required\":[\"sortOrder\",\"text\",\"feedback\",\"counterpoint\"]}}}," +
+        "\"required\":[\"prompt\",\"hint\",\"explanation\",\"targetLabel\",\"matchFeedback\",\"noMatchFeedback\",\"waitFeedback\",\"options\"]}";
+
+    /// <summary>Schema {replacement, explanation}; hình dạng của replacement phụ thuộc loại phần. Trường tùy chọn dùng chuỗi rỗng.</summary>
+    public static JsonElement FragmentRewrite(string partType)
+    {
+        var replacement = partType switch
+        {
+            "scene_text" => FragmentObject("text"),
+            "metadata" => FragmentObject("title", "lesson"),
+            "vocabulary" => FragmentObject("term", "definition", "example"),
+            "quiz" => FragmentQuiz,
+            "listening" => FragmentListening,
+            _ => throw new ArgumentException("Unsupported fragment part type.", nameof(partType))
+        };
+        return Parse("{\"type\":\"object\",\"properties\":{\"replacement\":" + replacement + ",\"explanation\":" + FragmentString +
+                     "},\"required\":[\"replacement\",\"explanation\"]}");
+    }
 }

@@ -53,6 +53,8 @@ public sealed class AIStoryGenerationClient : IAIStoryGenerationClient
     public Task<GenerateQuizResponse> GenerateQuizAsync(GenerateQuizRequest request, CancellationToken cancellationToken = default) =>
         PostAsync<GenerateQuizRequest, GenerateQuizResponse>("api/ai/story-content/quiz", request, cancellationToken);
 
+    public Task<RewriteFragmentResponse> RewriteFragmentAsync(RewriteFragmentRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync<RewriteFragmentRequest, RewriteFragmentResponse>("api/ai/story-content/fragment-rewrite", request, cancellationToken);
     public Task<EvaluateContentSafetyResponse> EvaluateContentSafetyAsync(EvaluateContentSafetyRequest request, CancellationToken cancellationToken = default) =>
         PostAsync<EvaluateContentSafetyRequest, EvaluateContentSafetyResponse>("api/ai/story-content/content/safety", request, cancellationToken);
 

@@ -49,4 +49,23 @@ public sealed class ModerationFindingModelTests
         Assert.True(item.FindProperty(nameof(ModerationItem.RevisionDueAt))!.IsNullable);
         Assert.True(item.FindProperty(nameof(ModerationItem.RevisionReminderSentAt))!.IsNullable);
     }
+
+    [Fact]
+    public void FindingSuggestion_MapsTableStringStatusJsonbAndIndex()
+    {
+        using var context = CreateModelOnlyContext();
+        var entity = context.Model.FindEntityType(typeof(StoryPlatform.Domain.Entities.ModerationFindingSuggestion))!;
+
+        Assert.Equal("moderation_finding_suggestions", entity.GetTableName());
+        var status = entity.FindProperty("Status")!;
+        Assert.Equal(typeof(string), status.GetProviderClrType());
+        Assert.Equal(16, status.GetMaxLength());
+        Assert.Equal(32, entity.FindProperty("PartType")!.GetMaxLength());
+        Assert.Equal(500, entity.FindProperty("Explanation")!.GetMaxLength());
+        Assert.Equal("jsonb", entity.FindProperty("OriginalJson")!.GetColumnType());
+        Assert.Equal("jsonb", entity.FindProperty("SuggestedJson")!.GetColumnType());
+        Assert.False(entity.FindProperty("OriginalJson")!.IsNullable);
+        Assert.True(entity.FindProperty("SuggestedJson")!.IsNullable);
+        Assert.Contains(entity.GetIndexes(), i => i.Properties.Select(p => p.Name).SequenceEqual(new[] { "FindingId", "CreatedAt" }));
+    }
 }

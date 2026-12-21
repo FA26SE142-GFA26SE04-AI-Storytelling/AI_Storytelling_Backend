@@ -192,7 +192,7 @@ function Assert-EfModelSeedCoverage {
         'roles', 'permissions', 'role_permissions')
     # Khoa Data Protection do ung dung tu sinh; khong dua khoa vao file seed SQL.
     # Giu dong bo voi SeedDataAlignmentTests.generatedAtRuntime.
-    $generatedAtRuntime = @('data_protection_keys')
+    $generatedAtRuntime = @('data_protection_keys', 'moderation_finding_suggestions')
 
     $snapshot = [System.IO.File]::ReadAllText($SnapshotPath)
     $mappedTables = @([regex]::Matches($snapshot, '\.ToTable\("(?<table>[a-z][a-z0-9_]*)"') |

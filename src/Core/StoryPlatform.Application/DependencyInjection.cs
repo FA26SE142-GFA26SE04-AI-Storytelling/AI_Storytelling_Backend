@@ -134,6 +134,7 @@ public static class DependencyInjection
         services.AddScoped<IAuditLogWriter, AuditLogWriter>();
         services.TryAddSingleton(new GrayZoneOptions());
         services.TryAddSingleton(new MinorRevisionOptions());
+        services.TryAddSingleton(new AiFixOptions());
         services.AddScoped<IGrayZoneEvaluator, GrayZoneEvaluator>();
         services.AddScoped<Features.Moderation.Rubrics.ModerationRubricService>();
         services.AddScoped<Features.Moderation.Rubrics.IModerationRubricSource>(sp => sp.GetRequiredService<Features.Moderation.Rubrics.ModerationRubricService>());
@@ -146,6 +147,7 @@ public static class DependencyInjection
         services.AddScoped<IModerationReviewViewService, ModerationReviewViewService>();
         services.AddScoped<IModerationSweepService, ModerationSweepService>();
         services.AddScoped<IMinorRevisionSweepService, MinorRevisionSweepService>();
+        services.AddScoped<IModerationFindingSuggestionService, ModerationFindingSuggestionService>();
         services.AddScoped<IPublicStoryReviewService, PublicStoryReviewService>();
         services.AddScoped<IPublicStorySubmissionService, PublicStorySubmissionService>();
         services.AddScoped<ICreatorPublicationService, CreatorPublicationService>();

@@ -859,6 +859,12 @@
   "CreatorPayoutController.UpdateMyAccount#PUT me/account": [
     "ContentCreator"
   ],
+  "CreatorPublicationController.ApplyFindingSuggestion#POST /api/v1/creator/stories/{storyId:int}/ai-suggestions/{suggestionId:int}/apply": [
+    "ContentCreator"
+  ],
+  "CreatorPublicationController.CreateFindingSuggestion#POST /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/ai-suggestions": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.CreateRevision#POST /api/v1/creator/stories/{storyId:int}/revisions": [
     "ContentCreator"
   ],
@@ -866,10 +872,16 @@
     "Administrator",
     "Moderator"
   ],
+  "CreatorPublicationController.DiscardFindingSuggestion#POST /api/v1/creator/stories/{storyId:int}/ai-suggestions/{suggestionId:int}/discard": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.GetStatus#GET /api/v1/creator/stories/{storyId:int}/publication": [
     "ContentCreator"
   ],
   "CreatorPublicationController.ListContentReports#GET /api/v1/creator/content-reports": [
+    "ContentCreator"
+  ],
+  "CreatorPublicationController.ListFindingSuggestions#GET /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/ai-suggestions": [
     "ContentCreator"
   ],
   "CreatorPublicationController.ListFindings#GET /api/v1/creator/stories/{storyId:int}/findings": [

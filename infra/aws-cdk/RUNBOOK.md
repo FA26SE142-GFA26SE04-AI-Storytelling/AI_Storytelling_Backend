@@ -308,6 +308,12 @@ Both are off until the context below is set, and a media call then fails with
    (`--context vertexLocation=<region>` for a location other than `global`; the current text and
    image models, `gemini-3.8-flash` and `gemini-3.1-flash-image`, are not published in
    `us-central1`).
+   This also turns on the `us`/`eu` image fallback locations, the narration preview and the authoring of
+   storytelling packages (creators approve them). It deliberately leaves out
+   `AI__StorytellingIntent__LiveGenerativeAiEnabled` (Google terms on apps for under-18s) and
+   `AI__StorytellingConversation__Enabled` (child-facing, pending Gate 0 sign-off): do not copy those two
+   from a development `appsettings`. `appsettings*.json` files are not in the image, so new values must be
+   added to `StoryPlatformCoreStack.cs`.
 5. **Verify**: Core `/health` is healthy; upload or generate one media asset and check it appears in
    the bucket. Persist the context values in `cdk.json` once verified, otherwise the next plain deploy
    removes the settings.

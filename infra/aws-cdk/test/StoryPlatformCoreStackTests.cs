@@ -596,6 +596,8 @@ public class StoryPlatformCoreStackTests
         Assert.DoesNotContain("AI__MediaGeneration__WorkerEnabled", json);
         Assert.DoesNotContain("AI__Vertex__", json);
         Assert.DoesNotContain("AI__TTS__", json);
+        Assert.DoesNotContain("AI__ImageGeneration__", json);
+        Assert.DoesNotContain("AI__StorytellingIntent__", json);
     }
 
     [Fact]
@@ -626,6 +628,18 @@ public class StoryPlatformCoreStackTests
         Assert.Contains("\"Name\":\"AI__Vertex__Location\",\"Value\":\"global\"", json);
         Assert.Contains("\"Name\":\"AI__TTS__EnableWordTimings\",\"Value\":\"true\"", json);
         Assert.Contains("\"Name\":\"AI__TTS__AlignWordTimingsWithStt\",\"Value\":\"true\"", json);
+        Assert.Contains("\"Name\":\"AI__ImageGeneration__FallbackLocations__0\",\"Value\":\"us\"", json);
+        Assert.Contains("\"Name\":\"AI__ImageGeneration__FallbackLocations__1\",\"Value\":\"eu\"", json);
+        Assert.Contains("\"Name\":\"AI__MediaGeneration__Images__QuotaRetryMaxDelaySeconds\",\"Value\":\"30\"", json);
+        Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableNarrationPreview\",\"Value\":\"true\"", json);
+        Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableAiNarrationDirector\",\"Value\":\"true\"", json);
+        Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableStorytellingAudio\",\"Value\":\"true\"", json);
+        Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableAiStorytellingResponses\",\"Value\":\"true\"", json);
+        Assert.Contains("\"Name\":\"AI__StorytellingIntent__Model\",\"Value\":\"gemini-2.5-flash\"", json);
+        Assert.Contains("\"Name\":\"AI__StorytellingIntent__ThinkingBudget\",\"Value\":\"0\"", json);
+        // Hai cờ mở AI / hội thoại trực tiếp cho trẻ: không được bật trên prod khi chưa có quyết định riêng.
+        Assert.DoesNotContain("AI__StorytellingIntent__LiveGenerativeAiEnabled", json);
+        Assert.DoesNotContain("AI__StorytellingConversation__", json);
         // Dùng lại service account Core đã có để gọi AI API, không cần thêm khoá mới vào secret.
         Assert.Matches("\"Name\":\"AI__Vertex__CredentialsJson\",\"ValueFrom\":(?:(?!\"Name\":).)*:AiGoogleCredentialsJson::", json);
         Assert.DoesNotContain("AI__Gemini__", json);
@@ -665,6 +679,8 @@ public class StoryPlatformCoreStackTests
         Assert.DoesNotContain("AI__MediaGeneration__", json);
         Assert.DoesNotContain("AI__Vertex__", json);
         Assert.DoesNotContain("AI__TTS__", json);
+        Assert.DoesNotContain("AI__ImageGeneration__", json);
+        Assert.DoesNotContain("AI__StorytellingIntent__", json);
     }
 
     private static string TestCdnPublicKey()

@@ -34,7 +34,7 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
         var (story, version, scope) = await LoadAsync(userId, storyId, ct);
         CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         if (story.Status != StoryStatus.Draft) throw new ConflictException("INVALID_STORY_STATUS");
-        if (scope.Plan.Items.Count < ListeningInteractionPlanner.SetSize(scope.TargetAge))
+        if (!ListeningInteractionPlanner.HasRoomForFullSet(scope.Blocks, scope.Plan))
             throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
         if (scope.Plan.Items.All(x => x.Type != type)) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
         if (!await HasTypeAsync(version.Id, type, scope.TargetAge, ct))
@@ -160,8 +160,10 @@ public sealed class CreatorManualListeningService(IUnitOfWork uow, ListeningInte
         var saved = await generator.LoadSavedAsync(version.Id, ct, targetAge: scope.TargetAge);
         var types = scope.Plan.ItemsWithSaved(saved.Select(x => x.Type).ToHashSet()).Select(x => new ManualListeningTypeDto(x.Type.ToString(),
             saved.Any(row => row.Type == x.Type))).ToArray();
-        var complete = types.Length == ListeningInteractionPlanner.SetSize(scope.TargetAge) && types.All(x => x.Done) && (await generator.InspectAsync(scope, ct)).Valid;
-        return new(story.Id, version.Id, scope.TargetAge, types, complete, scope.Plan.ShortfallReason);
+        // Loại truyện không làm được thì bỏ qua; truyện ít đoạn vẫn phải viết thêm, trừ bộ đã đủ từ trước.
+        var canGenerate = ListeningInteractionPlanner.HasRoomForFullSet(scope.Blocks, scope.Plan);
+        var complete = (canGenerate || types.Length >= ListeningInteractionPlanner.SetSize(scope.TargetAge)) && types.All(x => x.Done) && (await generator.InspectAsync(scope, ct)).Valid;
+        return new(story.Id, version.Id, scope.TargetAge, types, complete, scope.Plan.ShortfallReason) { CanGenerate = canGenerate };
     }
 
     private Task<bool> HasTypeAsync(int versionId, ListeningInteractionType type, int age, CancellationToken ct) =>

@@ -163,4 +163,38 @@ public sealed class CreatorManualListeningServiceTests
         ai.Verify(x => x.GenerateListeningInteractionAsync(It.IsAny<StoryPlatform.Contracts.AI.Requests.GenerateListeningInteractionRequest>(),
             It.IsAny<CancellationToken>()), Times.Never);
     }
+
+    [Fact]
+    public async Task StoryCannotSupportOneType_OtherTypesStillComplete()
+    {
+        var (uow, service, _) = Setup();
+        var story = uow.Items<Story>().Single();
+        story.ListeningTargetAge = 8;
+        uow.Items<StoryVersion>().Single(x => x.IsCurrent).Content = CreatorManualLearningServiceTests.OneLineDialogue;
+
+        var status = await service.GetStatusAsync(story.AuthorUserId, story.Id);
+        Assert.True(status.CanGenerate);
+        Assert.Equal(4, status.Types.Count);
+        foreach (var item in status.Types)
+        {
+            Assert.False(status.Complete);
+            status = await service.GenerateAsync(story.AuthorUserId, story.Id, Enum.Parse<ListeningInteractionType>(item.Type));
+        }
+
+        Assert.True(status.Complete);
+    }
+
+    [Fact]
+    public async Task TooFewParagraphs_IsRejected()
+    {
+        var (uow, service, _) = Setup();
+        var story = uow.Items<Story>().Single();
+        uow.Items<StoryVersion>().Single(x => x.IsCurrent).Content =
+            string.Join("\n\n", ListeningTestStory.Content.Split("\n\n").Take(5));
+
+        Assert.False((await service.GetStatusAsync(story.AuthorUserId, story.Id)).CanGenerate);
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.GenerateAsync(story.AuthorUserId, story.Id, ListeningInteractionType.Checkpoint));
+        Assert.Equal("LISTENING_PLAN_INFEASIBLE", error.Message);
+    }
 }

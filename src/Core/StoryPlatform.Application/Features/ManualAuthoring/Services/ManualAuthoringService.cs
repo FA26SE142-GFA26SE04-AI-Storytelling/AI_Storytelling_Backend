@@ -245,6 +245,8 @@ public partial class ManualAuthoringService
         }
         await _uow.Repository<StoryVersion>().AddAsync(version, ct);
         await _uow.SaveChangesAsync(ct);
+        var restored = version.RestoredFromVersionId is { } restoredId ? await RequireVersionAsync(story.Id, restoredId, ct) : null;
+        await ManualLearningCarryOver.CopyAsync(_uow, story, [restored, current], version, ct);
         story.Title = version.Title;
         story.Content = version.Content;
         if (story.Scope == StoryScope.Creator || StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))

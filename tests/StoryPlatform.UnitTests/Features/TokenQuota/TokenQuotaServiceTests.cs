@@ -1824,4 +1824,87 @@ public class TokenQuotaServiceTests
         Assert.Equal((false, 0, 0L, 0, false, false),
             (budget.HasBudget, budget.BudgetTokens, budget.UsedTokens, budget.UsedPercent, budget.Exhausted, budget.RefundOnAbandon));
     }
+
+    // ---------- Truyện tự viết của nhà sáng tạo: AI đã tạo học liệu thì bỏ truyện bị trừ lượt ----------
+
+    private (CreditLot Lot, CreditUsage Held) ManualStory(StorySource source = StorySource.Manual)
+    {
+        _store.Items<UserAccount>().Single(x => x.Id == OwnerId).Role = UserRole.ContentCreator;
+        _store.Seed(new Story { Id = 100, AuthorUserId = OwnerId, Scope = StoryScope.Creator, Source = source, Status = StoryStatus.Draft });
+        var lot = SeedLot(CreditSource.Cycle, remaining: 2, expiresAt: DateTime.UtcNow.AddDays(10));
+        var held = new CreditUsage
+        {
+            Id = 1, UserId = OwnerId, LotId = lot.Id, StoryId = 100, Reason = CreditUsageReason.StoryRequest, Amount = 1, TokenBudget = 100000
+        };
+        _store.Seed(held);
+        return (lot, held);
+    }
+
+    private void SeedCall(CreditUsage? usage, string endpoint, int status = 200) =>
+        _store.Seed(new StoryAiTokenUsage
+        {
+            Id = _store.Items<StoryAiTokenUsage>().Count + 1, StoryId = 100, CreditUsageId = usage?.Id, Endpoint = endpoint,
+            HttpStatus = status, InputTokens = 10, OutputTokens = 5, ExcludedFromBudget = true
+        });
+
+    [Theory]
+    [InlineData("api/ai/story-content/vocabulary", 200, 1)]
+    [InlineData("api/ai/story-content/quiz", 200, 1)]
+    [InlineData("api/ai/story-content/listening", 200, 1)]
+    [InlineData("api/ai/story-content/quiz", 502, 0)]
+    [InlineData("api/ai/moderation/gray-zone/evaluate", 200, 0)]
+    [InlineData("api/ai/creator-assistance", 200, 0)]
+    public async Task Settle_CreatorManualStory_ChargesOnlyWhenLearningAiSucceeded(string endpoint, int status, int charged)
+    {
+        var (lot, held) = ManualStory();
+        SeedCall(held, endpoint, status);
+
+        var budget = await _sut.GetStoryAiBudgetForUserAsync(OwnerId, 100);
+        Assert.Equal((true, charged == 0), (budget.HasBudget, budget.RefundOnAbandon));
+        Assert.Equal(new StoryCreditSettlement(1 - charged, charged), await SettleAsync(held));
+        Assert.Equal(3 - charged, lot.Remaining);
+    }
+
+    [Fact]
+    public async Task Settle_CreatorManualStory_IgnoresCallsOfAnotherCreditAndLegacyCredit()
+    {
+        var (_, held) = ManualStory();
+        SeedCall(null, "api/ai/story-content/quiz");
+        SeedCall(new CreditUsage { Id = 77 }, "api/ai/story-content/quiz");
+        Assert.True((await _sut.GetStoryAiBudgetAsync(100)).RefundOnAbandon);
+
+        SeedCall(held, "api/ai/story-content/quiz");
+        held.TokenBudget = null;
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
+    }
+
+    [Fact]
+    public async Task Settle_CreatorAiStoryWithoutWritingJob_StillRefunds()
+    {
+        var (_, held) = ManualStory(StorySource.Ai);
+        SeedCall(held, "api/ai/story-content/quiz");
+
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
+    }
+
+    [Fact]
+    public async Task CreatorManualStory_ChargedOnAbandon_ContinuingDoesNotHoldAnotherCredit()
+    {
+        var (lot, held) = ManualStory();
+        SeedCall(held, "api/ai/story-content/vocabulary");
+        await SettleAsync(held);
+
+        Assert.False(await _sut.HoldStoryCreditOnceAsync(100));
+        Assert.Equal(2, lot.Remaining);
+        Assert.Single(_store.Items<CreditUsage>());
+    }
+
+    [Fact]
+    public async Task AiBudget_CreatorManualStory_IsReadOnlyAndOwnerOnly()
+    {
+        ManualStory();
+
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.GetStoryAiBudgetForUserAsync(OwnerId + 500, 100));
+        await Assert.ThrowsAsync<NotFoundException>(() => _sut.TopUpStoryAiBudgetForUserAsync(OwnerId, 100));
+    }
 }

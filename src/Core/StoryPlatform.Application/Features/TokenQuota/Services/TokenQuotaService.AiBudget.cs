@@ -11,7 +11,8 @@ namespace StoryPlatform.Application.Features.TokenQuota.Services;
 /// <summary>
 /// Ngân sách token mỗi lượt tạo truyện AI: mọi lần gọi LLM của truyện (kể cả lần lỗi) trừ vào ngân sách của lượt đang giữ.
 /// Hết ngân sách thì chặn thử lại miễn phí. Bỏ truyện được trả lượt khi AI chưa tạo gì hoặc bước AI gần nhất lỗi không do
-/// người dùng; còn lại thì trừ.
+/// người dùng; còn lại thì trừ. Truyện tự viết của nhà sáng tạo không có bước dàn ý và nội dung nên bị trừ khi AI đã tạo học liệu
+/// bằng chính lượt đang giữ.
 /// Lượt có <see cref="CreditUsage.TokenBudget"/> = null (giữ trước khi có ngân sách) giữ đúng hành vi cũ.
 /// </summary>
 public partial class TokenQuotaService
@@ -74,7 +75,7 @@ public partial class TokenQuotaService
     /// </summary>
     public static async Task<StoryCreditSettlement> ChargeStoryCreditAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
         await SettleHeldAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct),
-            () => Task.FromResult(AbandonOutcome.Charge), ct);
+            _ => Task.FromResult(AbandonOutcome.Charge), ct);
 
     /// <summary>
     /// Chốt các lượt đang giữ của truyện bị bỏ (từ chối dàn ý, bỏ dở, đưa vào thùng rác): lượt cũ, hoặc truyện được trả theo
@@ -83,25 +84,44 @@ public partial class TokenQuotaService
     public static async Task<StoryCreditSettlement> SettleStoryCreditAsync(
         IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
         await SettleHeldAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct),
-            () => AbandonOutcomeAsync(unitOfWork, storyId, ct), ct);
+            held => AbandonOutcomeAsync(unitOfWork, storyId, held, ct), ct);
 
     /// <summary>Cách chốt lượt khi bỏ truyện: trừ, trả về lô gốc, hoặc trả và gia hạn nếu lô gốc đã hết hạn.</summary>
     private enum AbandonOutcome { Charge, Refund, RefundExtendExpired }
 
     /// <summary>
     /// Bỏ truyện lúc này thì lượt được chốt thế nào: trả khi AI chưa chạy lần nào, hoặc job dàn ý/nội dung gần nhất lỗi không do
-    /// người dùng (job cũ chưa có nguồn lỗi cũng được trả); chỉ trường hợp lỗi mới được gia hạn.
+    /// người dùng (job cũ chưa có nguồn lỗi cũng được trả); chỉ trường hợp lỗi mới được gia hạn. Truyện tự viết không có job này:
+    /// trừ khi AI đã tạo học liệu bằng một trong các lượt <paramref name="held"/>.
     /// </summary>
-    private static async Task<AbandonOutcome> AbandonOutcomeAsync(IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
-        (await FindStoryWritingJobsAsync(unitOfWork, storyId, ct)).FirstOrDefault() is not { } latest
-            ? AbandonOutcome.Refund
-            : IsSystemFailure(latest) ? AbandonOutcome.RefundExtendExpired : AbandonOutcome.Charge;
+    private static async Task<AbandonOutcome> AbandonOutcomeAsync(
+        IUnitOfWork unitOfWork, int storyId, IReadOnlyCollection<CreditUsage> held, CancellationToken ct)
+    {
+        if ((await FindStoryWritingJobsAsync(unitOfWork, storyId, ct)).FirstOrDefault() is { } latest)
+            return IsSystemFailure(latest) ? AbandonOutcome.RefundExtendExpired : AbandonOutcome.Charge;
+        return await HasManualLearningFromAiAsync(unitOfWork, storyId, held, ct) ? AbandonOutcome.Charge : AbandonOutcome.Refund;
+    }
+
+    /// <summary>Đường dẫn AI API tạo học liệu; gọi thành công nghĩa là lượt của truyện tự viết đã được dùng.</summary>
+    private static readonly List<string> LearningEndpoints =
+        ["api/ai/story-content/vocabulary", "api/ai/story-content/quiz", "api/ai/story-content/listening"];
+
+    private static async Task<bool> HasManualLearningFromAiAsync(
+        IUnitOfWork unitOfWork, int storyId, IReadOnlyCollection<CreditUsage> held, CancellationToken ct)
+    {
+        if (await unitOfWork.Repository<Story>().GetByIdAsync(storyId, ct) is not { Scope: StoryScope.Creator, Source: StorySource.Manual })
+            return false;
+        var heldIds = held.Select(usage => usage.Id).ToList();
+        return await unitOfWork.Repository<StoryAiTokenUsage>().ExistsAsync(
+            row => row.CreditUsageId != null && heldIds.Contains(row.CreditUsageId.Value) &&
+                   row.HttpStatus >= 200 && row.HttpStatus < 300 && LearningEndpoints.Contains(row.Endpoint), ct);
+    }
 
     /// <summary>Lượt trả lại có còn dùng được không và đến khi nào (null: không hết hạn).</summary>
     private async Task<(bool Usable, DateTime? Until)> RefundPreviewAsync(CreditUsage held, DateTime now, CancellationToken ct)
     {
         if (held.ConsumedAt is not null) return (false, null);
-        var outcome = await AbandonOutcomeAsync(_unitOfWork, held.StoryId!.Value, ct);
+        var outcome = await AbandonOutcomeAsync(_unitOfWork, held.StoryId!.Value, [held], ct);
         if (outcome == AbandonOutcome.Charge) return (false, null);
         var lot = await _unitOfWork.Repository<CreditLot>().GetByIdAsync(held.LotId, ct);
         if (lot is null || !IsExpired(lot, now))
@@ -162,11 +182,11 @@ public partial class TokenQuotaService
 
     /// <summary>Lượt không ngân sách luôn được trả; lượt có ngân sách theo <paramref name="outcomeOf"/>.</summary>
     private static async Task<StoryCreditSettlement> SettleHeldAsync(
-        IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, Func<Task<AbandonOutcome>> outcomeOf, CancellationToken ct)
+        IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, Func<IReadOnlyList<CreditUsage>, Task<AbandonOutcome>> outcomeOf, CancellationToken ct)
     {
         if (held.Count == 0) return new StoryCreditSettlement(0, 0);
 
-        var outcome = await outcomeOf();
+        var outcome = await outcomeOf(held);
         var refundAll = outcome != AbandonOutcome.Charge;
         var refund = held.Where(usage => refundAll || usage.TokenBudget is null).ToList();
         var consume = held.Except(refund).ToList();
@@ -283,7 +303,11 @@ public partial class TokenQuotaService
 
     public async Task<StoryAiBudgetDto> GetStoryAiBudgetForUserAsync(int userId, int storyId, CancellationToken ct = default)
     {
-        await LoadBudgetStoryAsync(userId, storyId, ct);
+        // Truyện tự viết chỉ được xem (để báo trước khi bỏ truyện), không dùng thêm lượt vì không có ngân sách nào bị hết.
+        if (await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, ct) is { Scope: StoryScope.Creator, Source: StorySource.Manual } manual)
+            await MediaStoryAccess.AuthorizeCreatorAsync(_unitOfWork, manual, userId, ct);
+        else
+            await LoadBudgetStoryAsync(userId, storyId, ct);
         return await GetStoryAiBudgetAsync(storyId, ct);
     }
 

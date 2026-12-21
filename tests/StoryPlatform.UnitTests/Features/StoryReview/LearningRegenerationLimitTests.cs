@@ -277,6 +277,31 @@ public sealed class LearningRegenerationLimitTests
         Assert.Equal(3, Used(uow));
     }
 
+    [Fact]
+    public async Task Manual_EditingTheStory_DoesNotMakeRegenerationFreeAgain()
+    {
+        var (uow, service, quota) = Manual();
+        var story = uow.Items<Story>().Single();
+        (story.AuthoringRevisionToken, var user) = ("r0", story.AuthorUserId);
+        await service.GenerateVocabularyAsync(user, 1);
+        for (var i = 0; i < 3; i++) await service.GenerateVocabularyAsync(user, 1);
+        Assert.Equal(3, Used(uow));
+
+        var authoring = new CreatorAuthoringService(uow, new StoryPlatform.Application.Features.CreatorAuthoring.CreatorAuthoringOptions(),
+            Mock.Of<StoryPlatform.Application.Features.CreatorAuthoring.Interfaces.IImportPreviewProtector>());
+        await authoring.SaveContentAsync(user, 1, new()
+        {
+            OperationId = "edit", RevisionToken = story.AuthoringRevisionToken, BaseVersionId = uow.Items<StoryVersion>().Single(x => x.IsCurrent).Id,
+            Title = "Thỏ", Content = ListeningTestStory.Content.Replace("ôm Thỏ vào lòng", "ôm chặt Thỏ vào lòng")
+        });
+        quota.Invocations.Clear();
+
+        Assert.True((await service.GetPackageAsync(user, 1)).Vocabulary.Valid);
+        await Assert.ThrowsAsync<ConflictException>(() => service.GenerateVocabularyAsync(user, 1));
+        Assert.Equal(3, Used(uow));
+        quota.Verify(x => x.HoldStoryCreditOnceAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private (Store Uow, CreatorManualLearningService Service, Mock<ITokenQuotaService> Quota) Manual()
     {
         var uow = ListeningTestStory.SeedReviewStory();

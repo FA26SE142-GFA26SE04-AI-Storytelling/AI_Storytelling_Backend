@@ -1938,4 +1938,38 @@ public class PublicStoryReviewServiceTests
             Source = TagSource.Ai
         });
     }
+
+    [Fact]
+    public async Task CompareAsync_Previous_AddsMarksForThePreviousRoundFindings()
+    {
+        var previousVersion = _h.CloneVersion(PublicStoryReviewHarness.VersionId, 49);
+        previousVersion.Title = "Tên cũ";
+        previousVersion.Moderation.ReviewStatus = VersionReviewStatus.Approved;
+        _h.Items.Add(new ModerationItem
+        {
+            Id = 90, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+            StoryId = PublicStoryReviewHarness.StoryId, StoryVersionId = previousVersion.Id,
+            CreatedByUserId = PublicStoryReviewHarness.CreatorId, DecidedByUserId = PublicStoryReviewHarness.ModeratorId,
+            DecidedAt = DateTime.UtcNow.AddHours(-2)
+        });
+        _h.Items[0].IsResubmission = true;
+        _h.Items[0].PreviousItemId = 90;
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 501, ModerationItemId = 90, StoryId = PublicStoryReviewHarness.StoryId, StoryVersionId = previousVersion.Id,
+            PartType = "metadata", Note = "Đổi tên", CreatorResponse = FindingCreatorResponse.Fixed
+        });
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 502, ModerationItemId = 90, StoryId = PublicStoryReviewHarness.StoryId, StoryVersionId = 12345,
+            PartType = "metadata", Note = "Bản khác"
+        });
+
+        var previous = await _h.Sut.CompareAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, "previous");
+        var publicOnly = await _h.Sut.CompareAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, "public");
+
+        var mark = Assert.Single(previous.FindingMarks);
+        Assert.Equal((501, "Changed"), (mark.FindingId, mark.Status));
+        Assert.Empty(publicOnly.FindingMarks);
+    }
 }

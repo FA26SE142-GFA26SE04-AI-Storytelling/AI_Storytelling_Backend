@@ -280,6 +280,7 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
         return new ModerationFindingDto
         {
             Id = finding.Id,
+            StoryVersionId = finding.StoryVersionId,
             PartType = finding.PartType,
             PartId = finding.PartId,
             SceneIndex = finding.SceneIndex,

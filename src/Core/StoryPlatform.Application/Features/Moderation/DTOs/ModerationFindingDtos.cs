@@ -10,6 +10,7 @@ public sealed record FindingDraftSet(List<ChangeRequestPartDto> Parts, List<Mode
 public sealed class ModerationFindingDto
 {
     public int Id { get; init; }
+    public int StoryVersionId { get; init; }
     public string PartType { get; init; } = string.Empty;
     public int? PartId { get; init; }
     public int? SceneIndex { get; init; }

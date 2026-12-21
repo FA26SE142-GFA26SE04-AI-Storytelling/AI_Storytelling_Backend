@@ -68,6 +68,11 @@ public partial class PublicStoryReviewService
         var before = await PublicVersionSnapshot.LoadAsync(_unitOfWork, baseVersion, cancellationToken);
         var result = PublicVersionComparer.Compare(before, current);
         result.Against = against!;
+        if (against == PublicReviewRequirements.ComparePrevious && context.Item.PreviousItemId is int previousItemId)
+        {
+            var previousFindings = await new ModerationFindingService(_unitOfWork).ListForItemAsync(previousItemId, cancellationToken);
+            result.FindingMarks = FindingChangeMarker.Build(previousFindings, before, current, result);
+        }
 
         await _auditLogWriter.LogAsync(
             context.Actor.Id,

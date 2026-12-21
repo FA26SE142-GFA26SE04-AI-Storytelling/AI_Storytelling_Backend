@@ -349,6 +349,7 @@ public class PublicReviewHistoryEntryDto
 
 public class PublicVersionComparisonDto
 {
+    public List<FindingChangeMarkDto> FindingMarks { get; set; } = new();
     public List<TextDiffEntryDto> FieldChanges { get; set; } = new();
     public string Against { get; set; } = string.Empty;
     public int BaseVersionId { get; set; }
@@ -362,6 +363,28 @@ public class PublicVersionComparisonDto
     public List<string> ChangedFields { get; set; } = new();
     public List<SceneChangeDto> SceneChanges { get; set; } = new();
     public List<ArtifactChangeDto> ArtifactChanges { get; set; } = new();
+}
+
+/// <summary>Một mục lỗi và trạng thái thay đổi tại đúng vị trí đó giữa hai phiên bản.</summary>
+public class FindingChangeMarkDto
+{
+    public int FindingId { get; set; }
+    public string PartType { get; set; } = string.Empty;
+    public int? PartId { get; set; }
+    public int? SceneIndex { get; set; }
+    public string? Quote { get; set; }
+    /// <summary>Khóa học liệu (câu hỏi, từ, khóa tương tác nghe) để giao diện tô sáng đúng mục.</summary>
+    public string? Key { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public FindingSeverity Severity { get; set; } = FindingSeverity.Minor;
+    public string Note { get; set; } = string.Empty;
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public FindingCreatorResponse? CreatorResponse { get; set; }
+    /// <summary>Changed | Unchanged | Removed | NotComparable.</summary>
+    public string Status { get; set; } = string.Empty;
+    public bool FixedButUnchanged { get; set; }
+    public string? Before { get; set; }
+    public string? After { get; set; }
 }
 
 public class TextDiffEntryDto

@@ -1,5 +1,6 @@
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.StoryReview.Services;
+using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
 using static StoryPlatform.UnitTests.Features.Moderation.PublicStoryReviewHarness;
@@ -84,5 +85,46 @@ public class StoryHistoryTests
         Assert.Contains(list, v => v.Id == 52);
         if (visible) await service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, 51, 52, default);
         else await Assert.ThrowsAsync<NotFoundException>(() => service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, 51, 52, default));
+    }
+
+    private StoryHistoryService SeedRequestedRound(out StoryVersion draft)
+    {
+        var service = new StoryHistoryService(_h.UnitOfWork.Object);
+        _h.Stories.Single().Source = StorySource.Manual;
+        draft = _h.CloneVersion(VersionId, 51);
+        draft.Title = "Tên mới";
+        _h.Items.Add(new ModerationItem
+        {
+            Id = 70, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+            StoryId = StoryId, StoryVersionId = VersionId, DecidedAt = DateTime.UtcNow.AddHours(-1)
+        });
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 601, ModerationItemId = 70, StoryId = StoryId, StoryVersionId = VersionId, PartType = "metadata",
+            Note = "Đổi tên", CreatorResponse = FindingCreatorResponse.Fixed
+        });
+        return service;
+    }
+
+    [Fact]
+    public async Task CompareAsync_Creator_AddsMarksWhenFromIsTheRequestedVersion()
+    {
+        var service = SeedRequestedRound(out var draft);
+
+        var result = await service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, VersionId, draft.Id, default);
+
+        var mark = Assert.Single(result.FindingMarks);
+        Assert.Equal((601, "Changed", false), (mark.FindingId, mark.Status, mark.FixedButUnchanged));
+    }
+
+    [Fact]
+    public async Task CompareAsync_Creator_HasNoMarksWhenFromIsAnotherVersion()
+    {
+        var service = SeedRequestedRound(out var draft);
+        var later = _h.CloneVersion(draft.Id, 52);
+
+        var result = await service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, draft.Id, later.Id, default);
+
+        Assert.Empty(result.FindingMarks);
     }
 }

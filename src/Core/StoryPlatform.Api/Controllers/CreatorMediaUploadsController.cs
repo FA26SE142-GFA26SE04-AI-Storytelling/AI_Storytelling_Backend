@@ -16,6 +16,7 @@ namespace StoryPlatform.Api.Controllers;
 [HasPermission(Permissions.Creator.Studio)]
 [EnableRateLimiting(RateLimitPolicies.Ai)]
 [Route("api/v1/creator/stories/{storyId:int}/media")]
+[StoryAiUsage]
 public sealed class CreatorMediaUploadsController(IMediaGenerationService media) : BaseApiController
 {
     [HttpPost("illustration-beats/{beatId:int}/upload")]

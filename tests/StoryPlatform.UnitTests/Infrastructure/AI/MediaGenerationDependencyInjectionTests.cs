@@ -295,4 +295,41 @@ public sealed class MediaGenerationDependencyInjectionTests
         Assert.NotNull(provider.GetRequiredService<ITtsProvider>());
         Assert.NotNull(provider.GetRequiredService<IStorytellingSpeechSynthesizer>());
     }
+
+    [Theory]
+    [InlineData("GeminiImageGenerationProvider", "image")]
+    [InlineData("GeminiTtsProvider", "speech")]
+    [InlineData("StorytellingReplyTts", "speech")]
+    [InlineData("GoogleSpeechWordAligner", "wordTiming")]
+    [InlineData("GeminiMediaAlignmentEvaluator", "imageReview")]
+    [InlineData("GeminiMediaSafetyEvaluator", "imageReview")]
+    [InlineData("GeminiPictureObjectLocator", "imageReview")]
+    [InlineData("GeminiMediaContextExtractor", "mediaPlanning")]
+    [InlineData("GeminiSemanticSceneSegmentationProvider", "mediaPlanning")]
+    [InlineData("GeminiIllustrationBeatPlanner", "mediaPlanning")]
+    [InlineData("GeminiNarrationDirector", "mediaPlanning")]
+    [InlineData("GeminiStorytellingResponseAuthor", "storytelling")]
+    [InlineData("GeminiStorytellingFactAuthor", "storytelling")]
+    public void Media_clients_record_usage_innermost_so_every_retry_is_counted(string client, string operation)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AI:Vertex:UseVertex"] = "false", ["AI:MediaGeneration:WorkerEnabled"] = "false"
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddInfrastructure(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        HttpMessageHandler? handler = provider.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(client);
+        var chain = new List<HttpMessageHandler>();
+        for (; handler is DelegatingHandler next; handler = next.InnerHandler) chain.Add(next);
+
+        var usage = Assert.Single(chain.OfType<AiMediaUsageHandler>());
+        Assert.Equal(operation, usage.Operation);
+        // Sau handler ghi số dùng chỉ còn handler ghi log mặc định của HttpClientFactory.
+        Assert.DoesNotContain(chain.SkipWhile(item => item != usage).Skip(1),
+            item => item.GetType().Namespace!.StartsWith("StoryPlatform", StringComparison.Ordinal));
+    }
 }

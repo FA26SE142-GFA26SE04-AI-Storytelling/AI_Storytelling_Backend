@@ -68,6 +68,7 @@ public sealed partial class MediaGenerationService
         if (due.Count == 0) return false;
         var versionId = due[0].StoryVersionId;
         foreach (var item in due.Where(x => x.StoryVersionId == versionId)) HotspotAttempts[item.Key] = now;
+        using var usage = BeginMediaUsageForVersion(versionId);
         await LocateListeningHotspotsAsync(versionId, null, ct);
         return true;
     }

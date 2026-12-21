@@ -255,12 +255,15 @@ Truyện đã có nội dung không còn ngân sách token, nên thử lại h�
 
 **Quyền:** phụ huynh sở hữu hồ sơ trẻ của truyện, hoặc Creator tác giả. Phụ huynh khác nhận `403`, Creator khác nhận `404`, token của trẻ nhận `403`. Truyện Creator bị khoá hoặc đã vào thùng rác thì không dùng thêm lượt được.
 
-**Cấu hình Admin:** `GET/PUT /api/v1/Payment/admin/settings`, gồm ba trường:
+**Cấu hình Admin:** `GET/PUT /api/v1/Payment/admin/settings`, gồm các trường:
 
 * `aiTokenBudgetPerCredit` (10000–5000000): ngân sách token mỗi lượt.
 * `aiInputPricePerMillionTokensVnd` và `aiOutputPricePerMillionTokensVnd` (0–10000000, database lưu 2 chữ số thập phân): đơn giá VND cho 1 triệu token vào / ra, dùng để tính chi phí AI. Mặc định là `0`, nghĩa là chưa nhập giá. Seed dùng giá demo `7500` / `62500`, quy đổi từ giá gemini-2.5-flash $0.30 / $2.50 theo tỷ giá 25.000. Sai khoảng giá trả `400` "Đơn giá token AI phải từ 0 đến 10.000.000 đồng cho mỗi 1 triệu token."
+* `aiImageOutputPricePerMillionTokensVnd`, `aiSpeechOutputPricePerMillionTokensVnd` (VND cho 1 triệu token ảnh / giọng đọc tạo ra) và `aiSpeechToTextPricePerMinuteVnd` (VND cho 1 phút nghe lại giọng đọc để căn chữ): cùng giới hạn 0–10000000, mặc định `0` là chưa nhập giá. Seed dùng giá demo `1500000` / `225000` / `400`. Sai khoảng trả `400` "Đơn giá ảnh, giọng đọc và nghe lại phải từ 0 đến 10.000.000 đồng."
 
 Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Trường cũ `aiCreditRefundMaxUsedPercent` đã bỏ; client còn gửi thì bị bỏ qua. Mỗi lần gọi AI được ghi chi phí theo đơn giá lúc gọi: `chi phí = token vào × giá vào / 1.000.000 + token ra × giá ra / 1.000.000`, làm tròn 4 chữ số. Đổi giá sau đó không đổi chi phí đã ghi. Khi cả hai giá bằng 0, lần gọi được ghi là "chưa có giá" (`CostVnd = null`), không tính là 0 đồng.
+
+**Chi phí làm ảnh và giọng đọc:** khi làm media, Core gọi thẳng Google (vẽ và kiểm tra ảnh, giọng đọc, căn chữ, chuẩn bị media, soạn hỏi đáp cùng bé). Mỗi phản hồi có số dùng thành một dòng của bảng `ai_media_usages`, kể cả lần thử lại và ảnh bị loại. Bảng này chỉ phục vụ thống kê: **không trừ vào ngân sách token và không ảnh hưởng việc trừ/trả lượt**. Phần văn bản tính theo hai giá token; ảnh, giọng đọc và nghe lại tính theo ba giá riêng. Thiếu một giá cần dùng thì cả dòng có `CostVnd = null`. Không lưu prompt, chữ, ảnh hay âm thanh. Dòng ghi trước khi nhập giá không được tính lại, nên Admin cần nhập đủ 5 giá ngay sau khi deploy.
 
 **Thống kê chi phí AI (Admin):** `GET /api/v1/AdminStatistics/ai-cost?from=YYYY-MM-DD&to=YYYY-MM-DD`, quyền `BusinessReportView` (Administrator). Tham số giống các tab thống kê khác: `groupBy` (`day`/`week`/`month`), `compare`, và `scopes` (`Parent`, `Creator`, lặp lại được; bỏ trống là cả hai). Dùng tab này để chọn lại ngân sách và xem lỗi đến từ đâu:
 
@@ -268,14 +271,19 @@ Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Trường cũ
   * Token và chi phí: `totalTokens`, `failedTokenShare` (tỷ lệ token của lần gọi lỗi, HTTP ngoài 200–299), `totalCostVnd`, `uncostedTokenShare` (tỷ lệ token chưa có giá), `costToRevenueRate` (chi phí / doanh thu đã thanh toán trong kỳ, doanh thu không lọc theo phạm vi).
   * Truyện hoàn thành: `completedStories`, `costPerCompletedStoryVnd` (chỉ tính truyện mà mọi lần gọi đều có giá), `medianTokensPerStory`, `p90TokensPerStory` (nearest-rank, cộng token của mọi lượt có ngân sách của truyện, kể cả lượt cũ đã dùng thêm).
   * Lượt: `budgetExhausted`, `toppedUp`, `abandonedCharged`, `abandonedRefunded`.
-* `series`: mỗi mốc có `tokens`, `failedTokens`, `costVnd`.
+  * `totalCostVnd` và `costToRevenueRate` gồm cả ảnh và giọng đọc. Mọi số token, `uncostedTokenShare` và `costPerCompletedStoryVnd` chỉ tính phần văn bản (AI API).
+* `storyCost`: chi phí trọn vẹn của truyện hoàn thành trong kỳ. Truyện đủ số liệu là truyện có ít nhất một lần tạo ảnh và một lần tạo giọng đọc được ghi, và mọi lần gọi đều có giá; các truyện khác không vào trung bình.
+  * `costedStories`: số truyện đủ số liệu. Bằng 0 thì các số trung bình đều là 0 và không có ý nghĩa.
+  * `fullCostPerStoryVnd` = `textCostPerStoryVnd` + `imageCostPerStoryVnd` (tạo và kiểm tra ảnh) + `speechCostPerStoryVnd` (giọng đọc và căn chữ) + `otherMediaCostPerStoryVnd` (chuẩn bị media, soạn hỏi đáp); các số được làm tròn riêng nên có thể lệch vài đồng.
+  * `maxCostPerStoryVnd`: truyện tốn nhất. `uncostedMediaCalls`: số lần gọi làm media trong kỳ chưa có giá.
+* `series`: mỗi mốc có `tokens`, `failedTokens`, `costVnd` (gồm cả media).
 * Các bảng chia nhóm:
-  * `byOperationTokens` và `byOperationCost`: theo việc `outline`, `content`, `vocabulary`, `quiz`, `listening`, `grayZone`, `other`; chỉ trả nhóm khác 0.
+  * `byOperationTokens` và `byOperationCost`: theo việc `outline`, `content`, `vocabulary`, `quiz`, `listening`, `grayZone`, `other`; chỉ trả nhóm khác 0. Riêng `byOperationCost` có thêm `image`, `imageReview`, `speech`, `wordTiming`, `mediaPlanning`, `storytelling`.
   * `byOutcome`: `success`, `failed`.
   * `byScope`: chi phí theo `Parent`, `Creator`.
   * `budgetUsage`: luôn đủ 5 dòng `lt10`, `10to30`, `30to50`, `50to100`, `exhausted`, đếm số lượt đã chốt trong kỳ theo phần trăm ngân sách đã dùng (không tính token của bước lỗi không do người dùng).
   * `failuresBySource`: luôn đủ 3 dòng `system`, `user`, `unknown`, đếm số bước dàn ý và nội dung lỗi trong kỳ.
-* `currentBudget`: cấu hình hiện tại (`tokenBudgetPerCredit`, `inputPricePerMillionVnd`, `outputPricePerMillionVnd`), để so với số liệu thực tế.
+* `currentBudget`: cấu hình hiện tại (`tokenBudgetPerCredit`, `inputPricePerMillionVnd`, `outputPricePerMillionVnd`, `imageOutputPricePerMillionVnd`, `speechOutputPricePerMillionVnd`, `speechToTextPricePerMinuteVnd`), để so với số liệu thực tế.
 
 Hai tập dữ liệu lọc theo kỳ khác nhau. Lần gọi AI lọc theo thời điểm ghi. Lượt lọc theo thời điểm chốt (bị trừ hoặc được trả); mỗi lượt ghi cách chốt: `Completed`, `ToppedUp`, `AbandonedCharged` hoặc `Refunded`. Lượt cũ không có ngân sách thì không tính vào các số về lượt.
 

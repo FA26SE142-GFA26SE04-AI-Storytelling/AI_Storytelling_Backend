@@ -14,6 +14,7 @@ namespace StoryPlatform.Api.Controllers;
 [ApiController]
 [HasPermission(Permissions.Shared.MediaGenerate)]
 [Route("api/v1/stories/{storyId:int}/media")]
+[StoryAiUsage]
 public sealed class MediaGenerationController : ControllerBase
 {
     private readonly IMediaGenerationService _service;

@@ -116,6 +116,7 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<PaymentReconciliationException> PaymentReconciliationExceptions => Set<PaymentReconciliationException>();
     public DbSet<CreditUsage> CreditUsages => Set<CreditUsage>();
     public DbSet<StoryAiTokenUsage> StoryAiTokenUsages => Set<StoryAiTokenUsage>();
+    public DbSet<AiMediaUsage> AiMediaUsages => Set<AiMediaUsage>();
     public DbSet<StoryLearningRegeneration> StoryLearningRegenerations => Set<StoryLearningRegeneration>();
 
     // Storytelling Events & Reward Campaigns

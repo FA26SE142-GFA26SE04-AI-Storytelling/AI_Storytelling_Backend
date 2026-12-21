@@ -68,6 +68,9 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.AiTokenBudgetPerCredit = request.AiTokenBudgetPerCredit ?? settings.AiTokenBudgetPerCredit;
         settings.AiInputPricePerMillionTokensVnd = request.AiInputPricePerMillionTokensVnd ?? settings.AiInputPricePerMillionTokensVnd;
         settings.AiOutputPricePerMillionTokensVnd = request.AiOutputPricePerMillionTokensVnd ?? settings.AiOutputPricePerMillionTokensVnd;
+        settings.AiImageOutputPricePerMillionTokensVnd = request.AiImageOutputPricePerMillionTokensVnd ?? settings.AiImageOutputPricePerMillionTokensVnd;
+        settings.AiSpeechOutputPricePerMillionTokensVnd = request.AiSpeechOutputPricePerMillionTokensVnd ?? settings.AiSpeechOutputPricePerMillionTokensVnd;
+        settings.AiSpeechToTextPricePerMinuteVnd = request.AiSpeechToTextPricePerMinuteVnd ?? settings.AiSpeechToTextPricePerMinuteVnd;
         settings.UpdatedAt = DateTime.UtcNow;
 
         if (isNew) await repository.AddAsync(settings, cancellationToken);
@@ -217,6 +220,12 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         {
             throw new BadRequestException("Đơn giá token AI phải từ 0 đến 10.000.000 đồng cho mỗi 1 triệu token.");
         }
+        if (request.AiImageOutputPricePerMillionTokensVnd is < 0 or > MaxAiTokenPricePerMillionVnd ||
+            request.AiSpeechOutputPricePerMillionTokensVnd is < 0 or > MaxAiTokenPricePerMillionVnd ||
+            request.AiSpeechToTextPricePerMinuteVnd is < 0 or > MaxAiTokenPricePerMillionVnd)
+        {
+            throw new BadRequestException("Đơn giá ảnh, giọng đọc và nghe lại phải từ 0 đến 10.000.000 đồng.");
+        }
     }
 
     private static PlanSettingsDto Map(PlanSettings settings) => new()
@@ -255,6 +264,9 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         AiTokenBudgetPerCredit = settings.AiTokenBudgetPerCredit,
         AiInputPricePerMillionTokensVnd = settings.AiInputPricePerMillionTokensVnd,
         AiOutputPricePerMillionTokensVnd = settings.AiOutputPricePerMillionTokensVnd,
+        AiImageOutputPricePerMillionTokensVnd = settings.AiImageOutputPricePerMillionTokensVnd,
+        AiSpeechOutputPricePerMillionTokensVnd = settings.AiSpeechOutputPricePerMillionTokensVnd,
+        AiSpeechToTextPricePerMinuteVnd = settings.AiSpeechToTextPricePerMinuteVnd,
         UpdatedAt = settings.UpdatedAt
     };
 }

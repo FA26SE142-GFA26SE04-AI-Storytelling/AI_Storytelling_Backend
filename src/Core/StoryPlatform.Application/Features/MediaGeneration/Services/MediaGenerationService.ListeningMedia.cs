@@ -156,6 +156,7 @@ public sealed partial class MediaGenerationService
 
         var asset = await ClaimInstructionAssetAsync(interaction, storyId, ct);
         if (asset is null) return true;
+        using var usage = BeginMediaUsage(storyId, null);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

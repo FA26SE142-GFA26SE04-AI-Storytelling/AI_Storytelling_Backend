@@ -577,6 +577,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             cancellationToken: cancellationToken);
         if (job is null) return MediaJobProcessResult.NoJob;
 
+        using var usage = BeginMediaUsage(job.StoryId, job.Id);
         if (job.ParentStoryPackageId.HasValue) return await ProcessParentPackageMediaAsync(job, cancellationToken);
         var preClaimToken = job.ConcurrencyToken;
         await _unitOfWork.BeginTransactionAsync(cancellationToken);

@@ -130,6 +130,7 @@ public static class DependencyInjection
         services.AddTransient<AiServiceIdTokenHandler>();
         // Ngân sách token mỗi lượt: ghi token AI API báo về cho truyện đang chạy (chỉ 2 client của Luồng 2).
         services.AddSingleton<IStoryAiTokenRecorder, StoryAiTokenRecorder>();
+        services.AddSingleton<IAiMediaUsageRecorder, AiMediaUsageRecorder>();
         services.AddTransient<AiTokenUsageHandler>();
         services.AddHttpClient<IAIStoryGenerationClient, AIStoryGenerationClient>().AddHttpMessageHandler<AiServiceIdTokenHandler>()
             .AddHttpMessageHandler<AiTokenUsageHandler>();
@@ -239,41 +240,41 @@ public static class DependencyInjection
         // When Vertex AI is enabled, the VertexAuthDelegatingHandler injects a fresh
         // OAuth2 Bearer token on every request; otherwise x-goog-api-key is used per-provider.
         // The image provider gate already applies quota cooldown and honors Retry-After.
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.Image,
             services.AddHttpClient<GeminiImageGenerationProvider>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             new MediaGenerationOptions { CircuitBreaker = mediaOptions.Images.CircuitBreaker }, 0,
             imageOptions.TransportRetryBaseDelayMs, breakOnRateLimit: false);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.Speech,
             services.AddHttpClient<GeminiTtsProvider>(client => client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ttsOptions.TimeoutSeconds, 1, 600))),
             new MediaGenerationOptions { CircuitBreaker = mediaOptions.Audio.CircuitBreaker }, 0, ttsOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.Speech,
             services.AddHttpClient("StorytellingReplyTts", client => client.Timeout = TimeSpan.FromSeconds(Math.Clamp(ttsOptions.TimeoutSeconds, 1, 600))),
             new MediaGenerationOptions { CircuitBreaker = mediaOptions.Audio.CircuitBreaker }, 0, ttsOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.ImageReview,
             services.AddHttpClient<GeminiMediaAlignmentEvaluator>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, evaluationOptions.TransportRetryCount, evaluationOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.ImageReview,
             services.AddHttpClient<GeminiPictureObjectLocator>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, evaluationOptions.TransportRetryCount, evaluationOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.ImageReview,
             services.AddHttpClient<GeminiMediaSafetyEvaluator>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, evaluationOptions.TransportRetryCount, evaluationOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.MediaPlanning,
             services.AddHttpClient<GeminiSemanticSceneSegmentationProvider>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.MediaPlanning,
             services.AddHttpClient<GeminiIllustrationBeatPlanner>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.MediaPlanning,
             services.AddHttpClient<GeminiNarrationDirector>(client => client.Timeout = TimeSpan.FromMinutes(1)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.Storytelling,
             services.AddHttpClient<GeminiStorytellingResponseAuthor>(client => client.Timeout = TimeSpan.FromMinutes(1)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.Storytelling,
             services.AddHttpClient<GeminiStorytellingFactAuthor>(client => client.Timeout = TimeSpan.FromMinutes(1)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
-        ConfigureMediaHttpClient(
+        ConfigureMediaHttpClient(AiMediaOperations.MediaPlanning,
             services.AddHttpClient<GeminiMediaContextExtractor>(client => client.Timeout = TimeSpan.FromMinutes(2)),
             mediaOptions, geminiOptions.TransportRetryCount, geminiOptions.TransportRetryBaseDelayMs);
 
@@ -376,7 +377,8 @@ public static class DependencyInjection
         services.AddScoped<ISpeechRecognizer>(sp => sp.GetRequiredService<GoogleSpeechToTextRecognizer>());
         services.AddScoped<IWakePhraseRecognizer>(sp => sp.GetRequiredService<GoogleSpeechToTextRecognizer>());
         services.AddHttpClient<GoogleSpeechWordAligner>(client => client.Timeout = TimeSpan.FromSeconds(60))
-            .AddHttpMessageHandler<SpeechToTextAuthHandler>();
+            .AddHttpMessageHandler<SpeechToTextAuthHandler>()
+            .AddHttpMessageHandler(sp => CreateMediaUsageHandler(sp, AiMediaOperations.WordTiming));
         // Chỉ đăng ký khi bật căn mốc: không có thì không căn mốc lúc tạo audio và worker không bù mốc.
         if (ttsOptions.AlignWordTimingsWithStt)
             services.AddScoped<IAudioWordAligner>(sp => sp.GetRequiredService<GoogleSpeechWordAligner>());
@@ -466,6 +468,7 @@ public static class DependencyInjection
     }
 
     private static void ConfigureMediaHttpClient(
+        string operation,
         IHttpClientBuilder client,
         MediaGenerationOptions options,
         int retryCount,
@@ -476,5 +479,11 @@ public static class DependencyInjection
         client.AddMediaResiliencePipeline(options, retryCount, retryBaseDelayMilliseconds, breakOnRateLimit);
         client.AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         client.AddHttpMessageHandler<MediaRateLimitDelegatingHandler>();
+        // Trong cùng: mỗi lần thử lại của tầng resilience là một lần Google tính tiền.
+        client.AddHttpMessageHandler(sp => CreateMediaUsageHandler(sp, operation));
     }
+
+    private static AiMediaUsageHandler CreateMediaUsageHandler(IServiceProvider services, string operation) =>
+        new(operation, services.GetRequiredService<IAiMediaUsageRecorder>(),
+            services.GetRequiredService<ILogger<AiMediaUsageHandler>>());
 }

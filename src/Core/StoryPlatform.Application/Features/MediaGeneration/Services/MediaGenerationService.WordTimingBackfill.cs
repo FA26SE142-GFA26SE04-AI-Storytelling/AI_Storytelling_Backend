@@ -46,6 +46,7 @@ public sealed partial class MediaGenerationService
             !WordTimingAttempts.TryGetValue($"w{a.Id}:{a.Url}", out var last) || now - last >= WordTimingRetryAfter);
         if (asset is null) return false;
         WordTimingAttempts[$"w{asset.Id}:{asset.Url}"] = now;
+        using var usage = BeginMediaUsageForVersion(asset.StoryVersionId);
 
         try
         {

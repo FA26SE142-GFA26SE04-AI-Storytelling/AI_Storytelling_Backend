@@ -25,6 +25,12 @@ public class AiCostStatsTabDto : AdminStatisticsBaseDto
     public List<StatBreakdownRowDto> BudgetUsage { get; set; } = [];
     /// <summary>Số bước dàn ý/nội dung lỗi trong kỳ theo nguồn lỗi; luôn đủ 3 dòng system, user, unknown.</summary>
     public List<StatBreakdownRowDto> FailuresBySource { get; set; } = [];
+    /// <summary>
+    /// Chi phí trọn vẹn (văn bản, ảnh, giọng đọc) trung bình của các truyện hoàn thành trong kỳ có đủ số liệu. Khoá: costedStories,
+    /// fullCostPerStoryVnd, textCostPerStoryVnd, imageCostPerStoryVnd, speechCostPerStoryVnd, otherMediaCostPerStoryVnd,
+    /// maxCostPerStoryVnd, uncostedMediaCalls (số lần gọi làm media trong kỳ chưa có giá).
+    /// </summary>
+    public Dictionary<string, StatMetricDto> StoryCost { get; set; } = [];
     public AiCostBudgetSettingsDto CurrentBudget { get; set; } = new();
 }
 
@@ -34,4 +40,7 @@ public class AiCostBudgetSettingsDto
     public int TokenBudgetPerCredit { get; set; }
     public decimal InputPricePerMillionVnd { get; set; }
     public decimal OutputPricePerMillionVnd { get; set; }
+    public decimal ImageOutputPricePerMillionVnd { get; set; }
+    public decimal SpeechOutputPricePerMillionVnd { get; set; }
+    public decimal SpeechToTextPricePerMinuteVnd { get; set; }
 }

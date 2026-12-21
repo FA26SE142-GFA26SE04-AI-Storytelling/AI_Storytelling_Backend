@@ -40,6 +40,10 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
             table.HasCheckConstraint("CK_plan_settings_ai_token_price",
                 $"CAST(\"AiInputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd} AND " +
                 $"CAST(\"AiOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd}");
+            table.HasCheckConstraint("CK_plan_settings_ai_media_price",
+                $"CAST(\"AiImageOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd} AND " +
+                $"CAST(\"AiSpeechOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd} AND " +
+                $"CAST(\"AiSpeechToTextPricePerMinuteVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND {PlanSettingsService.MaxAiTokenPricePerMillionVnd}");
         });
 
         builder.HasKey(x => x.Id);
@@ -67,6 +71,9 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
             .HasSentinel(PlanSettings.DefaultAiCreditRefundMaxUsedPercent);
         builder.Property(x => x.AiInputPricePerMillionTokensVnd).HasPrecision(18, 2);
         builder.Property(x => x.AiOutputPricePerMillionTokensVnd).HasPrecision(18, 2);
+        builder.Property(x => x.AiImageOutputPricePerMillionTokensVnd).HasPrecision(18, 2);
+        builder.Property(x => x.AiSpeechOutputPricePerMillionTokensVnd).HasPrecision(18, 2);
+        builder.Property(x => x.AiSpeechToTextPricePerMinuteVnd).HasPrecision(18, 2);
 
         // Dòng cấu hình duy nhất, giá trị mặc định theo Luồng 5 (5a).
         builder.HasData(new PlanSettings { Id = PlanSettings.SingletonId, CreatedAt = SeedCreatedAt });

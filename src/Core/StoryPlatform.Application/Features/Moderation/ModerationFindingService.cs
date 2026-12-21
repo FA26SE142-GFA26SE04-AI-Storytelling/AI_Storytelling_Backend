@@ -31,6 +31,8 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
     public const string ResponseTextRequired = "FINDING_RESPONSE_TEXT_REQUIRED";
     public const string NotEditable = "FINDING_NOT_EDITABLE";
     public const string Unanswered = "FINDINGS_UNANSWERED";
+    private const string SafetyReasonRequired = "FINDING_SAFETY_REASON_REQUIRED";
+    private const string SafetyReasonInvalid = "FINDING_SAFETY_REASON_INVALID";
     public const int MaxResponseTextLength = 1000;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -73,6 +75,8 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
                 PartId = part.PartId,
                 SceneIndex = ResolveSceneIndex(part, targets),
                 Quote = part.Quote,
+                Severity = Enum.Parse<FindingSeverity>(part.Severity!),
+                SafetyReasonsJson = part.SafetyReasons is { Count: > 0 } ? JsonSerializer.Serialize(part.SafetyReasons) : null,
                 Note = part.Note,
                 TargetSnapshotJson = Snapshot(part, story, version, targets)
             });
@@ -170,6 +174,8 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
                     PartId = null,
                     SceneIndex = finding.SceneIndex,
                     Quote = finding.Quote,
+                    Severity = finding.Severity,
+                    SafetyReasonsJson = finding.SafetyReasonsJson,
                     TargetSnapshotJson = finding.TargetSnapshotJson,
                     Note = note
                 });
@@ -278,6 +284,8 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
             PartId = finding.PartId,
             SceneIndex = finding.SceneIndex,
             Quote = finding.Quote,
+            Severity = finding.Severity,
+            SafetyReasons = ReadSafetyReasons(finding.SafetyReasonsJson),
             Snapshot = snapshot.RootElement.Clone(),
             Note = finding.Note,
             CreatorResponse = finding.CreatorResponse,
@@ -370,7 +378,12 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
                 throw new BadRequestException(QuoteNotFound, QuoteNotFound);
         }
 
-        return new ChangeRequestPartDto { PartType = type, PartId = id, Note = note, Quote = quote };
+        var (severity, reasons) = NormalizeSeverity(part);
+        return new ChangeRequestPartDto
+        {
+            PartType = type, PartId = id, Note = note, Quote = quote,
+            Severity = severity.ToString(), SafetyReasons = reasons
+        };
     }
 
     private static int? ResolveSceneIndex(ChangeRequestPartDto part, VersionTargets targets) => part.PartType switch
@@ -429,4 +442,38 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex WhitespaceRegex();
+
+    private static (FindingSeverity Severity, List<string> Reasons) NormalizeSeverity(ChangeRequestPartDto part)
+    {
+        var raw = part.Severity?.Trim();
+        var severity = FindingSeverity.Minor;
+        if (!string.IsNullOrEmpty(raw)
+            && (!Enum.TryParse(raw, ignoreCase: true, out severity) || !string.Equals(raw, severity.ToString(), StringComparison.OrdinalIgnoreCase)))
+            throw new BadRequestException("MODERATION_DECISION_INVALID", "MODERATION_DECISION_INVALID");
+
+        var reasons = (part.SafetyReasons ?? [])
+            .Select(x => x?.Trim().ToLowerInvariant() ?? string.Empty)
+            .Where(x => x.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (severity == FindingSeverity.Safety)
+        {
+            if (reasons.Count == 0) throw new BadRequestException(SafetyReasonRequired, SafetyReasonRequired);
+            if (reasons.Any(x => !StoryRejectionReasons.FindingSafetyCodes.Contains(x)))
+                throw new BadRequestException(SafetyReasonInvalid, SafetyReasonInvalid);
+        }
+        else if (reasons.Count > 0)
+        {
+            throw new BadRequestException(SafetyReasonInvalid, SafetyReasonInvalid);
+        }
+        return (severity, reasons);
+    }
+
+    /// <summary>Đọc mảng mã lý do từ <c>SafetyReasonsJson</c>; null/rỗng/JSON hỏng → danh sách rỗng.</summary>
+    public static IReadOnlyList<string> ReadSafetyReasons(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try { return JsonSerializer.Deserialize<List<string>>(json) ?? []; }
+        catch (JsonException) { return []; }
+    }
 }

@@ -957,7 +957,7 @@ public class ContentReportReviewServiceTests
         var result = await sut.DecideStoryAsync(Moderator, item.Id, new ContentReportStoryDecisionDto
         {
             Outcome = StoryModerationOutcome.RequestEditAndResubmit,
-            Parts = [new ChangeRequestPartDto { PartType = "cover", Note = "Bìa cần chỉnh" }],
+            Parts = [new ChangeRequestPartDto { PartType = "cover", Note = "Bìa cần chỉnh", Severity = "Safety", SafetyReasons = ["dangerous_behavior"] }],
             TargetVersionId = 50,
             Reason = "Minh họa và audio cần chỉnh lại."
         });
@@ -1387,7 +1387,8 @@ public class ContentReportReviewServiceTests
         });
 
         Assert.Equal("ChangesRequested", editResult.Decision);
-        Assert.False(story.IsPublished);
+        Assert.True(editResult.KeptPublic);
+        Assert.True(story.IsPublished);
     }
 
     [Fact]
@@ -1439,5 +1440,176 @@ public class ContentReportReviewServiceTests
         }));
 
         Assert.Equal("READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED", error.Message);
+    }
+
+    private static ContentReportStoryDecisionDto RequestEdit(params ChangeRequestPartDto[] parts) => new()
+    {
+        Outcome = StoryModerationOutcome.RequestEditAndResubmit, Parts = parts.ToList(), TargetVersionId = 50, Reason = "Cần sửa"
+    };
+
+    private static ChangeRequestPartDto Minor(string type = "cover") => new() { PartType = type, Note = "Chỉnh lại" };
+    private static ChangeRequestPartDto Safety(string type = "metadata") =>
+        new() { PartType = type, Note = "Nội dung nguy hiểm", Severity = "Safety", SafetyReasons = ["self_harm"] };
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_AllMinorOnPublishedStory_KeepsPublicWithDueDate()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+        story.ChildVisibleAt = DateTime.UtcNow.AddDays(-1);
+        var handler = new Mock<IStoryArchiveHandler>();
+        var sent = new List<(int Recipient, NotificationType Type, string? Payload)>();
+        CaptureNotifications(sent);
+        var sut = new ContentReportReviewService(_h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object,
+            _consequences.Object, archiveHandlers: [handler.Object]);
+
+        var result = await sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
+
+        Assert.True(result.KeptPublic);
+        Assert.True(result.StoryPublished);
+        Assert.True(story.IsPublished);
+        Assert.NotNull(story.ChildVisibleAt);
+        Assert.Null(story.UnpublishedAt);
+        Assert.Equal(item.DecidedAt!.Value.AddDays(14), item.RevisionDueAt);
+        Assert.Equal(item.RevisionDueAt, result.RevisionDueAt);
+        Assert.Null(item.RevisionReminderSentAt);
+        Assert.Equal(StoryModerationOutcome.RequestEditAndResubmit, story.ModerationOutcome);
+        Assert.Equal(50, story.ModerationTargetVersionId);
+        Assert.Equal(["cover"], result.ViolatedParts);
+        handler.Verify(x => x.HandleAsync(It.IsAny<StoryArchiveContext>(), It.IsAny<CancellationToken>()), Times.Never);
+        var notice = sent.Single(n => n.Recipient == ContentReportHarness.CreatorId && n.Type == NotificationType.ContentModerationResult);
+        using var payload = JsonDocument.Parse(notice.Payload!);
+        Assert.True(payload.RootElement.GetProperty("keptPublic").GetBoolean());
+        Assert.True(payload.RootElement.TryGetProperty("revisionDueAt", out _));
+        _h.Audit.Verify(a => a.LogAsync(It.IsAny<int?>(), "ContentReportChangesRequested", It.IsAny<string>(), item.Id,
+            It.IsAny<object?>(), It.Is<object?>(o => o!.ToString()!.Contains("keptPublic")), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_AnySafety_UnpublishesAndHasNoDueDate()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor(), Safety()));
+
+        Assert.False(result.KeptPublic);
+        Assert.False(story.IsPublished);
+        Assert.Null(item.RevisionDueAt);
+        Assert.Null(result.RevisionDueAt);
+        Assert.Equal(item.DecidedAt, story.UnpublishedAt);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_AllMinorOnUnpublishedStory_NoDueDateAndNotKept()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = false;
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
+
+        Assert.False(result.KeptPublic);
+        Assert.Null(item.RevisionDueAt);
+        Assert.False(story.IsPublished);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_MinorOnNonCurrentTargetVersion_UnpublishesAsBefore()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+        _h.Versions.Single(v => v.Id == 50).IsCurrent = false;
+        _h.Versions.Single(v => v.Id == 51).IsCurrent = true;
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
+
+        Assert.False(result.KeptPublic);
+        Assert.False(story.IsPublished);
+        Assert.Equal(item.DecidedAt, story.UnpublishedAt);
+        Assert.Null(item.RevisionDueAt);
+        Assert.Null(result.RevisionDueAt);
+    }
+
+    [Theory]
+    [InlineData(ModerationItemType.ContentReport, ModerationItemStatus.Pending)]
+    [InlineData(ModerationItemType.ContentReport, ModerationItemStatus.Claimed)]
+    [InlineData(ModerationItemType.PublicStoryReview, ModerationItemStatus.Pending)]
+    [InlineData(ModerationItemType.PublicStoryReview, ModerationItemStatus.Claimed)]
+    public async Task DecideStoryAsync_RequestEdit_MinorWithAnotherOpenItem_UnpublishesAsBefore(
+        ModerationItemType otherType, ModerationItemStatus otherStatus)
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+        _h.Items.Add(new ModerationItem
+        {
+            Id = _h.Items.Max(x => x.Id) + 1, ItemType = otherType, Status = otherStatus, StoryId = PublicStory, StoryVersionId = 50
+        });
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
+
+        Assert.False(result.KeptPublic);
+        Assert.False(story.IsPublished);
+        Assert.Null(item.RevisionDueAt);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_MinorWithOnlyClosedOtherItems_StillKeepsPublic()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        var story = _h.Stories.Single(x => x.Id == PublicStory);
+        story.IsPublished = true;
+        _h.Items.Add(new ModerationItem
+        {
+            Id = _h.Items.Max(x => x.Id) + 1, ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.Approved, StoryId = PublicStory, StoryVersionId = 50
+        });
+
+        var result = await _sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
+
+        Assert.True(result.KeptPublic);
+        Assert.True(story.IsPublished);
+    }
+
+    [Fact]
+    public async Task DecideStoryAsync_RequestEdit_UsesConfiguredDeadlineDays()
+    {
+        var item = _h.AddReportItem(ContentReportReason.Inappropriate);
+        _h.Stories.Single(x => x.Id == PublicStory).IsPublished = true;
+        var sut = new ContentReportReviewService(_h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object,
+            _consequences.Object, minorRevisionOptions: new MinorRevisionOptions { DeadlineDays = 7 });
+
+        await sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
+
+        Assert.Equal(item.DecidedAt!.Value.AddDays(7), item.RevisionDueAt);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(500, 90)]
+    [InlineData(14, 14)]
+    public void MinorRevisionOptions_ClampsDeadlineDays(int configured, int expected) =>
+        Assert.Equal(expected, new MinorRevisionOptions { DeadlineDays = configured }.EffectiveDeadlineDays);
+
+    [Theory]
+    [InlineData(14, -3, 0)]
+    [InlineData(14, 3, 3)]
+    [InlineData(14, 99, 13)]
+    [InlineData(1, 3, 0)]
+    public void MinorRevisionOptions_ClampsReminderBelowDeadline(int deadline, int reminder, int expected) =>
+        Assert.Equal(expected, new MinorRevisionOptions { DeadlineDays = deadline, ReminderDaysBefore = reminder }.EffectiveReminderDaysBefore);
+
+    [Fact]
+    public async Task GetDetailAsync_ExposesStoryPublishedFlagAndDeadlineDays()
+    {
+        var item = _h.AddReportItem();
+        _h.Stories.Single(x => x.Id == PublicStory).IsPublished = true;
+        var detail = await _sut.GetDetailAsync(Moderator, item.Id);
+        Assert.True(detail.Story!.IsPublished);
+        Assert.Equal(14, detail.MinorRevisionDeadlineDays);
     }
 }

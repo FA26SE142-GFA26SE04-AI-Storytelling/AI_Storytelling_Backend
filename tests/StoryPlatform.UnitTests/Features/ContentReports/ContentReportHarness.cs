@@ -119,6 +119,7 @@ public sealed class ContentReportHarness
             StoryId = PublicStoryId,
             VersionNo = 1,
             Title = "v1",
+            IsCurrent = true,
             Moderation = new StoryVersionModerationState
             {
                 ReviewStatus = VersionReviewStatus.Approved,

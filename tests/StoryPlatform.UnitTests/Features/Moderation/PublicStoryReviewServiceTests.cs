@@ -1166,6 +1166,39 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
+    public async Task RequestChangesAsync_WithSafetyFinding_StaysInformational_AndStoresSeverityInFeedback()
+    {
+        _h.AddScene(1, 1);
+        _h.Scenes[0].SceneText = "Mọi người cùng gỡ lưới.";
+        _h.Stories[0].IsPublished = true;
+        _h.MarkAllViewed();
+
+        await _h.Sut.RequestChangesAsync(PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId,
+            new RequestChangesDto
+            {
+                GeneralNote = "Sửa",
+                Parts = [new ChangeRequestPartDto
+                {
+                    PartType = "scene_text", PartId = 1, Quote = "cùng gỡ lưới", Note = "Nguy hiểm",
+                    Severity = "Safety", SafetyReasons = ["dangerous_behavior"]
+                }]
+            });
+
+        Assert.True(_h.Stories[0].IsPublished); // PublicStoryReview chỉ lưu mức độ, không gỡ truyện
+        Assert.Null(_h.Items[0].RevisionDueAt);
+        Assert.Equal(ModerationItemStatus.ChangesRequested, _h.Items[0].Status);
+        var finding = Assert.Single(_h.Findings);
+        Assert.Equal(FindingSeverity.Safety, finding.Severity);
+        foreach (var json in new[] { _h.Items[0].Feedback!, _h.Versions[0].Moderation.ReviewFeedback! })
+        {
+            using var feedback = JsonDocument.Parse(json);
+            var part = feedback.RootElement.GetProperty("parts")[0];
+            Assert.Equal("Safety", part.GetProperty("severity").GetString());
+            Assert.Equal("dangerous_behavior", part.GetProperty("safetyReasons")[0].GetString());
+        }
+    }
+
+    [Fact]
     public async Task RejectAsync_WithParts_SavesFindings()
     {
         _h.AddScene(1, 1);

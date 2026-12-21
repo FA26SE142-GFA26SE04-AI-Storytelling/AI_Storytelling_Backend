@@ -1478,6 +1478,8 @@ Table moderation_findings {
   PartType varchar(32) [not null, note: 'scene_text|scene_image|scene_audio|quiz|vocabulary|listening|metadata|cover']
   PreviousFindingId int
   Quote varchar(500)
+  SafetyReasonsJson jsonb
+  Severity varchar(16) [not null, default: 'Minor']
   RespondedAt timestamptz
   SceneIndex int
   StoryId int [not null]
@@ -1498,6 +1500,8 @@ Table moderation_findings {
 }
 
 Table moderation_items {
+  RevisionDueAt timestamptz
+  RevisionReminderSentAt timestamptz
   Checklist jsonb
   ClaimedAt timestamptz
   ClaimedByUserId int

@@ -58,6 +58,22 @@ public sealed class ModerationSweepWorker : BackgroundService
 
             try
             {
+                await using var scope = _scopeFactory.CreateAsyncScope();
+                var minorRevision = scope.ServiceProvider.GetRequiredService<IMinorRevisionSweepService>();
+                await minorRevision.SendRemindersAsync(DateTime.UtcNow, stoppingToken);
+                await minorRevision.UnpublishExpiredAsync(DateTime.UtcNow, stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                _logger.LogError(exception, "Minor revision sweep iteration failed.");
+            }
+
+            try
+            {
                 await Task.Delay(interval, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

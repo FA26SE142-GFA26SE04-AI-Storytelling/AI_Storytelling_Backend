@@ -889,4 +889,42 @@ public class ModerationQueueServiceTests
         public Task<bool> ExistsAsync(Expression<Func<ModerationItem, bool>> predicate, CancellationToken cancellationToken = default) => inner.ExistsAsync(predicate, cancellationToken);
         public IQueryable<ModerationItem> Query() => inner.Query();
     }
+
+    [Fact]
+    public async Task Queue_SafetyConcernReport_SortsBeforeOtherReports()
+    {
+        var all = new List<ModerationItem>();
+        foreach (var id in new[] { 1, 2 })
+        {
+            var report = await _sut.EnqueueAsync(new EnqueueModerationItemCommand
+            {
+                ItemType = ModerationItemType.ContentReport, ContentReportId = id, StoryId = id, IsSafetyConcern = id == 2
+            });
+            report.Id = id;
+            all.Add(report);
+        }
+        Expression<Func<ModerationItem, bool>>? capturedFilter = null;
+        Func<IQueryable<ModerationItem>, IOrderedQueryable<ModerationItem>>? capturedOrder = null;
+        _itemRepoMock
+            .Setup(r => r.GetPagedAsync(
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Expression<Func<ModerationItem, bool>>?>(),
+                It.IsAny<Func<IQueryable<ModerationItem>, IOrderedQueryable<ModerationItem>>?>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, int, Expression<Func<ModerationItem, bool>>?,
+                Func<IQueryable<ModerationItem>, IOrderedQueryable<ModerationItem>>?, string?, CancellationToken>(
+                (_, _, filter, order, _, _) =>
+                {
+                    capturedFilter = filter;
+                    capturedOrder = order;
+                })
+            .ReturnsAsync((Items: (IReadOnlyList<ModerationItem>)new List<ModerationItem>(), TotalCount: 0));
+
+        await _sut.ListAsync(_moderatorA.Id, new ModerationQueueQueryDto());
+
+        Assert.NotNull(capturedFilter);
+        Assert.NotNull(capturedOrder);
+        var visible = all.AsQueryable().Where(capturedFilter!);
+        var ordered = capturedOrder!(visible).Select(item => item.Id).ToList();
+        Assert.Equal(new[] { 2, 1 }, ordered);
+    }
 }

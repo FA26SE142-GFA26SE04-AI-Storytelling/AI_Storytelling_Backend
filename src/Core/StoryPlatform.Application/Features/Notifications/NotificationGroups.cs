@@ -42,6 +42,8 @@ public static class NotificationGroups
             or NotificationType.BadgeApprovalDecided => Moderation,
 
         NotificationType.ContentReportResolved
+            or NotificationType.ContentRevisionDueSoon
+            or NotificationType.ContentRevisionExpiredUnpublished
             or NotificationType.StoryRatingPublished
             or NotificationType.StoryRatingModerated => Stories,
 

@@ -41,6 +41,7 @@ public class MyContentReportDto : ContentReportResultDto
 /// </summary>
 public class ContentReportDetailDto
 {
+    public int MinorRevisionDeadlineDays { get; init; }
     public bool ReadingMediaOnly { get; init; }
     public int ItemId { get; set; }
     public int ReportId { get; set; }
@@ -67,6 +68,7 @@ public class ContentReportDetailDto
 
 public class ReportedStoryDto
 {
+    public bool IsPublished { get; init; }
     public int StoryId { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
@@ -223,6 +225,11 @@ public class ContentReportDecisionResultDto
     public List<string> ViolatedParts { get; set; } = new();
     public int? TargetVersionId { get; set; }
     public bool StoryPublished { get; set; }
+    /// <summary>true khi yêu cầu sửa chỉ có lỗi Nhẹ và truyện vẫn công khai.</summary>
+    public bool KeptPublic { get; init; }
+
+    /// <summary>Hạn Creator sửa và gửi lại (chỉ khi KeptPublic).</summary>
+    public DateTime? RevisionDueAt { get; init; }
 }
 
 public class CreateReviewItemRequestDto

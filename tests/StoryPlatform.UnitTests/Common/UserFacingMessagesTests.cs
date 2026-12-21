@@ -14,6 +14,8 @@ public class UserFacingMessagesTests
     [InlineData("FINDING_QUOTE_NOT_FOUND", "Không tìm thấy đoạn trích trong nội dung cảnh đã chọn.")]
     [InlineData("FINDING_VERDICTS_INCOMPLETE", "Cần kết luận Đạt hoặc Chưa đạt cho tất cả mục lỗi của lần trước.")]
     [InlineData("FINDING_RESPONSE_TEXT_REQUIRED", "Cần nhập lời giải trình.")]
+    [InlineData("FINDING_SAFETY_REASON_REQUIRED", "Mục lỗi mức An toàn cần chọn ít nhất một lý do.")]
+    [InlineData("FINDING_SAFETY_REASON_INVALID", "Lý do an toàn không hợp lệ cho mục lỗi này.")]
     [InlineData("FINDING_NOT_EDITABLE", "Không thể sửa phản hồi cho mục lỗi này nữa.")]
     [InlineData("FINDINGS_UNANSWERED", "Cần phản hồi tất cả mục lỗi trước khi gửi duyệt lại.")]
     public void Translate_ModerationFindingCodes_ReturnSpecificVietnamese(string code, string expected) =>

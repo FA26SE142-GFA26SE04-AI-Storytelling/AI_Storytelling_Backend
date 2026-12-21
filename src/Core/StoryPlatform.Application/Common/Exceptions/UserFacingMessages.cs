@@ -129,6 +129,8 @@ public static partial class UserFacingMessages
         ["FINDING_QUOTE_NOT_FOUND"] = "Không tìm thấy đoạn trích trong nội dung cảnh đã chọn.",
         ["FINDING_VERDICTS_INCOMPLETE"] = "Cần kết luận Đạt hoặc Chưa đạt cho tất cả mục lỗi của lần trước.",
         ["FINDING_RESPONSE_TEXT_REQUIRED"] = "Cần nhập lời giải trình.",
+        ["FINDING_SAFETY_REASON_REQUIRED"] = "Mục lỗi mức An toàn cần chọn ít nhất một lý do.",
+        ["FINDING_SAFETY_REASON_INVALID"] = "Lý do an toàn không hợp lệ cho mục lỗi này.",
         ["FINDING_NOT_EDITABLE"] = "Không thể sửa phản hồi cho mục lỗi này nữa.",
         ["FINDINGS_UNANSWERED"] = "Cần phản hồi tất cả mục lỗi trước khi gửi duyệt lại.",
         ["STORY_REMOVED_AND_LOCKED"] = "Truyện đã bị gỡ và khóa do vi phạm nên không thể chỉnh sửa hoặc gửi lại.",

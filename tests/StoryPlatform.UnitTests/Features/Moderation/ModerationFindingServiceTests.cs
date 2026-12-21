@@ -216,9 +216,14 @@ public sealed class ModerationFindingServiceTests
     public async Task PlanVerdicts_RequestChanges_CarriesNotPassedWithoutPartId_AndMutatesNothing()
     {
         var current = GivenResubmissionWithPreviousFindings(1, 2);
+        var previous = _h.Findings.Single(x => x.Id == 2);
+        previous.Severity = FindingSeverity.Safety;
+        previous.SafetyReasonsJson = "[\"self_harm\"]";
         var plan = await Plan(current, [V(1, FindingVerdict.Passed), V(2, FindingVerdict.NotPassed, "Vẫn sai")], FindingVerdictMode.RequestChanges);
+        Assert.Equal(FindingSeverity.Safety, Assert.Single(plan.Carried).Severity);
 
         var next = Assert.Single(plan.Carried);
+        Assert.Equal(previous.SafetyReasonsJson, next.SafetyReasonsJson);
         Assert.Equal(2, next.PreviousFindingId);
         Assert.Null(next.PartId);
         Assert.Equal("Vẫn sai", next.Note);
@@ -319,5 +324,81 @@ public sealed class ModerationFindingServiceTests
         var current = GivenResubmissionWithPreviousFindings(1);
         var plan = await Plan(current, [V(1, FindingVerdict.NotPassed)], FindingVerdictMode.Reject);
         Assert.Empty(plan.Carried);
+    }
+
+    private static ChangeRequestPartDto SeverityPart(string? severity = null, params string[] reasons) => new()
+    {
+        PartType = "metadata", Note = "Cần sửa", Severity = severity, SafetyReasons = reasons.Length == 0 ? null : reasons.ToList()
+    };
+
+    [Fact]
+    public async Task PrepareAsync_MissingSeverity_DefaultsToMinorWithNoReasons()
+    {
+        var set = await Sut.PrepareAsync(Story, Version, [SeverityPart()], true);
+        var finding = Assert.Single(set.Findings);
+        Assert.Equal(FindingSeverity.Minor, finding.Severity);
+        Assert.Null(finding.SafetyReasonsJson);
+        Assert.Equal("Minor", Assert.Single(set.Parts).Severity);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_SafetyWithReasons_NormalizesTrimLowerDedupe()
+    {
+        var set = await Sut.PrepareAsync(Story, Version, [SeverityPart("safety", " Self_Harm ", "self_harm", "SEVERE_VIOLENCE")], true);
+        var finding = Assert.Single(set.Findings);
+        Assert.Equal(FindingSeverity.Safety, finding.Severity);
+        Assert.Equal(["self_harm", "severe_violence"], ModerationFindingService.ReadSafetyReasons(finding.SafetyReasonsJson));
+    }
+
+    [Fact]
+    public async Task PrepareAsync_SafetyWithoutReasons_IsSafetyReasonRequired()
+    {
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => Sut.PrepareAsync(Story, Version, [SeverityPart("Safety")], true));
+        Assert.Equal("FINDING_SAFETY_REASON_REQUIRED", ex.Message);
+        Assert.Equal("FINDING_SAFETY_REASON_REQUIRED", ex.ErrorCode);
+    }
+
+    [Theory]
+    [InlineData("idea_deviation")]
+    [InlineData("education_message")]
+    [InlineData("not_a_code")]
+    public async Task PrepareAsync_SafetyWithCodeOutsideTen_IsSafetyReasonInvalid(string code)
+    {
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => Sut.PrepareAsync(Story, Version, [SeverityPart("Safety", code)], true));
+        Assert.Equal("FINDING_SAFETY_REASON_INVALID", ex.Message);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_MinorWithReasons_IsSafetyReasonInvalid()
+    {
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => Sut.PrepareAsync(Story, Version, [SeverityPart("Minor", "self_harm")], true));
+        Assert.Equal("FINDING_SAFETY_REASON_INVALID", ex.Message);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_UnknownSeverity_IsModerationDecisionInvalid()
+    {
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => Sut.PrepareAsync(Story, Version, [SeverityPart("Critical")], true));
+        Assert.Equal("MODERATION_DECISION_INVALID", ex.Message);
+    }
+
+    [Fact]
+    public void FindingSafetyCodes_AreExactlyTenAndExcludeMinorOnlyCodes()
+    {
+        Assert.Equal(10, StoryRejectionReasons.FindingSafetyCodes.Count);
+        Assert.DoesNotContain("idea_deviation", StoryRejectionReasons.FindingSafetyCodes);
+        Assert.DoesNotContain("education_message", StoryRejectionReasons.FindingSafetyCodes);
+        Assert.Contains("psychological_impact", StoryRejectionReasons.FindingSafetyCodes);
+    }
+
+    [Fact]
+    public void ToDto_ExposesSeverityAndReasons()
+    {
+        var dto = ModerationFindingService.ToDto(new ModerationReviewFinding
+        {
+            PartType = "metadata", Note = "x", Severity = FindingSeverity.Safety, SafetyReasonsJson = "[\"self_harm\"]"
+        });
+        Assert.Equal(FindingSeverity.Safety, dto.Severity);
+        Assert.Equal(["self_harm"], dto.SafetyReasons);
     }
 }

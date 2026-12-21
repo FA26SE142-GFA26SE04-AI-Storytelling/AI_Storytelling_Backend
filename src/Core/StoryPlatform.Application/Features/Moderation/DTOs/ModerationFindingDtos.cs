@@ -14,6 +14,9 @@ public sealed class ModerationFindingDto
     public int? PartId { get; init; }
     public int? SceneIndex { get; init; }
     public string? Quote { get; init; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public FindingSeverity Severity { get; init; } = FindingSeverity.Minor;
+    public IReadOnlyList<string> SafetyReasons { get; init; } = [];
     public JsonElement Snapshot { get; init; }
     public string Note { get; init; } = string.Empty;
     [JsonConverter(typeof(JsonStringEnumConverter))]

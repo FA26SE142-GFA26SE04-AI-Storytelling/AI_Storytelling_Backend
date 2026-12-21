@@ -25,6 +25,8 @@ public class NotificationGroupsTests
     [InlineData(NotificationType.AdminRoleChanged, "account")]
     [InlineData(NotificationType.ContentReported, "moderation")]
     [InlineData(NotificationType.ModerationSlaWarning, "moderation")]
+    [InlineData(NotificationType.ContentRevisionDueSoon, "stories")]
+    [InlineData(NotificationType.ContentRevisionExpiredUnpublished, "stories")]
     [InlineData(NotificationType.ContentModerationResult, "moderation")]
     [InlineData(NotificationType.ContentReportResolved, "stories")]
     [InlineData(NotificationType.StoryRatingPublished, "stories")]

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using StoryPlatform.Domain.Enums;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Infrastructure.Persistence;
 using Xunit;
@@ -10,9 +11,7 @@ public sealed class ModerationFindingModelTests
     [Fact]
     public void ModerationReviewFinding_MapsToTableWithStringEnumsAndIndexes()
     {
-        using var context = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
-            .UseNpgsql("Host=localhost;Database=model_only;Username=model_only;Password=model_only")
-            .Options);
+        using var context = CreateModelOnlyContext();
         var entity = context.Model.FindEntityType(typeof(ModerationReviewFinding))!;
 
         Assert.Equal("moderation_findings", entity.GetTableName());
@@ -24,5 +23,30 @@ public sealed class ModerationFindingModelTests
         Assert.Contains(entity.GetIndexes(), i => i.Properties.Single().Name == nameof(ModerationReviewFinding.ModerationItemId));
         Assert.Contains(entity.GetIndexes(), i => i.Properties.Single().Name == nameof(ModerationReviewFinding.StoryId));
         Assert.Contains(entity.GetIndexes(), i => i.Properties.Single().Name == nameof(ModerationReviewFinding.PreviousFindingId));
+    }
+
+    private static ApplicationDbContext CreateModelOnlyContext() =>
+        new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql("Host=localhost;Database=model_only;Username=model_only;Password=model_only")
+            .Options);
+
+    [Fact]
+    public void ModerationSeverity_MapsFourNewColumns()
+    {
+        using var db = CreateModelOnlyContext();
+        var finding = db.Model.FindEntityType(typeof(ModerationReviewFinding))!;
+        var severity = finding.FindProperty(nameof(ModerationReviewFinding.Severity))!;
+        Assert.False(severity.IsNullable);
+        Assert.Equal(16, severity.GetMaxLength());
+        Assert.Equal(typeof(string), severity.GetProviderClrType());
+        Assert.Equal(FindingSeverity.Minor, severity.GetDefaultValue());
+
+        var reasons = finding.FindProperty(nameof(ModerationReviewFinding.SafetyReasonsJson))!;
+        Assert.True(reasons.IsNullable);
+        Assert.Equal("jsonb", reasons.GetColumnType());
+
+        var item = db.Model.FindEntityType(typeof(ModerationItem))!;
+        Assert.True(item.FindProperty(nameof(ModerationItem.RevisionDueAt))!.IsNullable);
+        Assert.True(item.FindProperty(nameof(ModerationItem.RevisionReminderSentAt))!.IsNullable);
     }
 }

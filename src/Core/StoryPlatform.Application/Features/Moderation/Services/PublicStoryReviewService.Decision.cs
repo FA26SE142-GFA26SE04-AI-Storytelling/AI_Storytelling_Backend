@@ -201,7 +201,12 @@ public partial class PublicStoryReviewService
             throw new BadRequestException($"Tối đa {PublicReviewRequirements.MaxChangeParts} phần cần sửa trong một lần.");
         var allFindings = carried.Concat(drafts.Findings).ToList();
         var parts = drafts.Parts
-            .Concat(carried.Select(f => new ChangeRequestPartDto { PartType = f.PartType, Quote = f.Quote, Note = f.Note }))
+            .Concat(carried.Select(f => new ChangeRequestPartDto
+            {
+                PartType = f.PartType, Quote = f.Quote, Note = f.Note,
+                Severity = f.Severity.ToString(),
+                SafetyReasons = ModerationFindingService.ReadSafetyReasons(f.SafetyReasonsJson).ToList()
+            }))
             .ToList();
         var violatedParts = StoryModerationParts.FromChangeParts(parts);
         if (violatedParts.Count == 0)
@@ -222,7 +227,9 @@ public partial class PublicStoryReviewService
                 partType = part.PartType,
                 partId = part.PartId,
                 quote = part.Quote,
-                note = part.Note
+                note = part.Note,
+                severity = part.Severity ?? "Minor",
+                safetyReasons = part.SafetyReasons ?? new List<string>()
             })
         });
 

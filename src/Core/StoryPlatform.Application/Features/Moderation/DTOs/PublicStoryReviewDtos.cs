@@ -282,6 +282,11 @@ public class ChangeRequestPartDto
     public int? PartId { get; set; }
     /// <summary>Câu trích trong cảnh (chỉ với scene_text, tối đa 500 ký tự).</summary>
     public string? Quote { get; set; }
+    /// <summary>"Minor" hoặc "Safety" (không phân biệt hoa thường); thiếu = Minor.</summary>
+    public string? Severity { get; set; }
+
+    /// <summary>Mã lý do an toàn; bắt buộc ≥ 1 khi Safety, phải rỗng khi Minor.</summary>
+    public List<string>? SafetyReasons { get; set; }
     public string Note { get; set; } = string.Empty;
 }
 

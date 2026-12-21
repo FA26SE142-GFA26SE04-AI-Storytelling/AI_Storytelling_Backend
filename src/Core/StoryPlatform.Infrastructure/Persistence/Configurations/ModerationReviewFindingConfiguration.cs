@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Infrastructure.Persistence.Configurations;
 
@@ -15,6 +16,9 @@ public class ModerationReviewFindingConfiguration : IEntityTypeConfiguration<Mod
         builder.Property(x => x.Quote).HasMaxLength(500);
         builder.Property(x => x.TargetSnapshotJson).HasColumnType("jsonb").IsRequired();
         builder.Property(x => x.Note).HasMaxLength(1000).IsRequired();
+        builder.Property(x => x.Severity).HasConversion<string>().HasMaxLength(16).IsRequired()
+            .HasDefaultValue(FindingSeverity.Minor);
+        builder.Property(x => x.SafetyReasonsJson).HasColumnType("jsonb");
         builder.Property(x => x.CreatorResponse).HasConversion<string>().HasMaxLength(16);
         builder.Property(x => x.CreatorResponseText).HasMaxLength(1000);
         builder.Property(x => x.Verdict).HasConversion<string>().HasMaxLength(16);

@@ -18,6 +18,8 @@ public class ModerationItemConfiguration : IEntityTypeConfiguration<ModerationIt
             table.HasCheckConstraint(ClaimerIsNotCreatorConstraintName, ClaimerIsNotCreatorSql));
 
         builder.HasKey(x => x.Id);
+        builder.Property(x => x.RevisionDueAt).HasColumnType("timestamp with time zone");
+        builder.Property(x => x.RevisionReminderSentAt).HasColumnType("timestamp with time zone");
 
         builder.Property(x => x.ItemType).HasConversion<string>().HasMaxLength(30).IsRequired();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(30).IsRequired()

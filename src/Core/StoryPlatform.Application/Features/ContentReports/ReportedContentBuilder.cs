@@ -22,6 +22,7 @@ internal static class ReportedContentBuilder
             ReadingLevel = story.ReadingLevel,
             Language = story.Language,
             Scope = story.Scope.ToString(),
+            IsPublished = story.IsPublished,
             IsArchived = story.ArchivedAt != null,
             Labels = labels
         };

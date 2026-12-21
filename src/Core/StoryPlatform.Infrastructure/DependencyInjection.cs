@@ -146,6 +146,9 @@ public static class DependencyInjection
         var grayZoneOptions = new GrayZoneOptions();
         configuration.GetSection(GrayZoneOptions.SectionName).Bind(grayZoneOptions);
         services.AddSingleton(grayZoneOptions);
+        var minorRevisionOptions = new MinorRevisionOptions();
+        configuration.GetSection(MinorRevisionOptions.SectionName).Bind(minorRevisionOptions);
+        services.AddSingleton(minorRevisionOptions);
         var contentOptions = new ContentGenerationOptions();
         var learningOptions = new LearningBatchOptions();
         configuration.GetSection(LearningBatchOptions.SectionName).Bind(learningOptions);

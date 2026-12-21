@@ -163,6 +163,16 @@ public static class StoryRejectionReasons
         ["privacy_child_exploitation"] = "Xâm phạm quyền riêng tư và lợi dụng trẻ em"
     };
 
+    /// <summary>
+    /// 10 mã lý do cho mục lỗi mức An toàn. Khác tập <c>SafetyCodes</c> (7 mã, dùng phân loại lý do gỡ-và-khóa):
+    /// thêm psychological_impact, misinformation, social_vices. idea_deviation và education_message chỉ dành cho mức Nhẹ.
+    /// </summary>
+    public static readonly IReadOnlySet<string> FindingSafetyCodes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "severe_violence", "sexual_content", "dangerous_behavior", "self_harm", "discrimination_hate",
+        "bullying_abuse", "psychological_impact", "misinformation", "social_vices", "privacy_child_exploitation"
+    };
+
     /// <summary>Lý do gây hại trực tiếp cho trẻ: gỡ theo SafetyConcern (đóng phiên đọc, gỡ khỏi lộ trình).</summary>
     private static readonly HashSet<string> SafetyCodes =
     [

@@ -3665,6 +3665,12 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("ReviewProgress")
                         .HasColumnType("jsonb");
 
+                    b.Property<DateTime?>("RevisionDueAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("RevisionReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("RowVersion")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
@@ -3797,8 +3803,18 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime?>("RespondedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("SafetyReasonsJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<int?>("SceneIndex")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Severity")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("Minor");
 
                     b.Property<int>("StoryId")
                         .HasColumnType("integer");

@@ -36,4 +36,10 @@ public class ModerationReviewFinding : BaseEntity
     public int? VerdictByUserId { get; set; }
     public virtual UserAccount? VerdictByUser { get; set; }
     public DateTime? VerdictAt { get; set; }
+
+    /// <summary>Mức độ lỗi. Dòng cũ và dữ liệu thiếu mức đều là Minor.</summary>
+    public FindingSeverity Severity { get; set; } = FindingSeverity.Minor;
+
+    /// <summary>Mảng JSON mã lý do an toàn (đúng 10 mã trong <c>StoryRejectionReasons.FindingSafetyCodes</c>); null khi Minor.</summary>
+    public string? SafetyReasonsJson { get; set; }
 }

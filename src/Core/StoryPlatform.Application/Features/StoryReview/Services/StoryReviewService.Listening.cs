@@ -130,7 +130,11 @@ public sealed partial class StoryReviewService
         interaction.AcceptedOrdersJson = draft.AcceptedOrdersJson;
         interaction.RelationsJson = draft.RelationsJson;
         interaction.LayoutJson = draft.LayoutJson;
-        if (targetLabelChanged || imageDescriptionChanged || sourceChanged) interaction.HotspotJson = null;
+        if (targetLabelChanged || imageDescriptionChanged || sourceChanged)
+        {
+            interaction.HotspotJson = null;
+            interaction.ResetHotspotMisses();
+        }
         interaction.BlankIndex = draft.BlankIndex;
         interaction.CharacterName = draft.CharacterName;
         interaction.SourceQuote = draft.SourceQuote;
@@ -150,7 +154,10 @@ public sealed partial class StoryReviewService
             options[i].Counterpoint = draft.Options[i].Counterpoint;
             // Đúng/sai: ImageDescription là tên chi tiết làm bằng chứng trong tranh; đổi tên thì định vị lại.
             if (!string.Equals(options[i].ImageDescription, draft.Options[i].ImageDescription, StringComparison.Ordinal))
+            {
                 options[i].HotspotJson = null;
+                options[i].ResetHotspotMisses();
+            }
             options[i].ImageDescription = draft.Options[i].ImageDescription;
             options[i].IsMatch = draft.Options[i].IsMatch;
             options[i].Role = draft.Options[i].Role;

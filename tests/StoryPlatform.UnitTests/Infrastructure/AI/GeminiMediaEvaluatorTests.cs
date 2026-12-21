@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Infrastructure.AI;
@@ -263,6 +264,33 @@ public sealed class GeminiMediaEvaluatorTests
         using (var doc = JsonDocument.Parse(captured!))
             Assert.False(doc.RootElement.TryGetProperty("generationConfig", out _));
     }
+
+    private static Task<LocatedObject?> Locate(Func<HttpResponseMessage> answer, VertexOptions? vertex = null) =>
+        new GeminiPictureObjectLocator(new HttpClient(new MockHandler((_, _) => Task.FromResult(answer()))),
+            Options.Create(new GeminiOptions()), Options.Create(vertex ?? Vertex()), Options.Create(new MediaEvaluationOptions()),
+            new StoryPlatform.Application.Features.MediaGeneration.Services.DeterministicMediaOutboundPrivacyGuard(),
+            NullLogger<GeminiPictureObjectLocator>.Instance).LocateAsync(Illustration, "con thỏ");
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task ObjectLocator_HttpError_IsUnavailable_NotNotFound(HttpStatusCode status) =>
+        await Assert.ThrowsAsync<PictureLocatorUnavailableException>(() => Locate(() => new HttpResponseMessage(status)));
+
+    [Fact]
+    public async Task ObjectLocator_TimeoutNetworkOrMissingKey_IsUnavailable()
+    {
+        await Assert.ThrowsAsync<PictureLocatorUnavailableException>(() => Locate(() => throw new TaskCanceledException()));
+        await Assert.ThrowsAsync<PictureLocatorUnavailableException>(() => Locate(() => throw new HttpRequestException()));
+        await Assert.ThrowsAsync<PictureLocatorUnavailableException>(() => Locate(() => JsonResponse("{}"), new VertexOptions { UseVertex = false }));
+    }
+
+    [Theory]
+    [InlineData("{\"found\":false,\"confidence\":0.9,\"box_2d\":[]}")]
+    [InlineData("không phải JSON")]
+    public async Task ObjectLocator_AnsweredWithoutAUsableBox_IsNotFound(string text) =>
+        Assert.Null(await Locate(() => JsonResponse(text)));
 
     private static HttpResponseMessage JsonResponse(string modelText)
     {

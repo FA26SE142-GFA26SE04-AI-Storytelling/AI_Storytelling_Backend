@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.AdminStatistics.DTOs;
 using StoryPlatform.Application.Features.AdminStatistics.Services;
 using StoryPlatform.Application.Features.BusinessReports.Services;
 using StoryPlatform.Application.Features.CreatorStatistics.Services;
+using StoryPlatform.Application.Features.MediaGeneration.Services;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Domain.Entities;
@@ -100,5 +101,65 @@ public sealed class AiMediaUsagePostgresTests(AuthoringGuidePostgresFixture fixt
 
         Assert.Equal(0m, (await db.Set<PlanSettings>().SingleAsync()).AiImageOutputPricePerMillionTokensVnd);
         Assert.Empty(await db.Set<AiMediaUsage>().ToListAsync());
+    }
+
+    [PostgresFact]
+    public async Task Media_backfill_queries_skip_items_that_were_given_up()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var story = new Story { Title = "Thỏ", Scope = StoryScope.Creator, Source = StorySource.Ai, AuthorUserId = database.ParentUserId, AgeBand = "6-8" };
+        db.Add(story);
+        await db.SaveChangesAsync();
+        var current = new StoryVersion { StoryId = story.Id, VersionNo = 2, IsCurrent = true, Title = "Thỏ", Content = "A" };
+        var old = new StoryVersion { StoryId = story.Id, VersionNo = 1, IsCurrent = false, Title = "Thỏ", Content = "A" };
+        db.AddRange(current, old);
+        await db.SaveChangesAsync();
+        var scenes = new[] { current, old }.Select(v => new StoryScene { StoryVersionId = v.Id, SceneIndex = 0, SceneText = "A", TextRangeStart = 0, TextRangeEnd = 1 }).ToArray();
+        db.AddRange(scenes);
+        await db.SaveChangesAsync();
+
+        ListeningInteraction Item(StoryVersion version, ListeningInteractionType type, int anchor, int misses) => new()
+        {
+            StoryVersionId = version.Id, StorySceneId = scenes.Single(s => s.StoryVersionId == version.Id).Id, TargetAge = 7,
+            Type = type, AnchorOffset = anchor, TargetLabel = "Thỏ", HotspotMisses = misses
+        };
+        var exhausted = Item(current, ListeningInteractionType.PictureSearch, 1, 3);
+        var fresh = Item(current, ListeningInteractionType.PictureSearch, 2, 0);
+        var exhaustedOld = Item(old, ListeningInteractionType.PictureSearch, 1, 3);
+        var trueFalse = Item(current, ListeningInteractionType.TrueFalse, 3, 0);
+        db.AddRange(exhausted, fresh, exhaustedOld, trueFalse);
+        await db.SaveChangesAsync();
+        ListeningInteractionOption Evidence(int order, int misses) => new()
+            { ListeningInteractionId = trueFalse.Id, SortOrder = order, Text = "Câu", ImageDescription = "bụi cây", HotspotMisses = misses };
+        var open = Evidence(1, 2);
+        db.AddRange(open, Evidence(2, 3));
+        MediaAsset Audio(bool unavailable) => new()
+        {
+            StoryVersionId = current.Id, ListeningInteractionId = fresh.Id, Type = MediaType.ListeningAudio, AudioPartKey = unavailable ? "text" : "prompt",
+            Status = MediaStatus.Ready, IsCurrent = true, Url = "a.wav", Provider = "GeminiTTS", WordTimingUnavailable = unavailable
+        };
+        var audio = Audio(false);
+        db.AddRange(audio, Audio(true));
+        await db.SaveChangesAsync();
+
+        var interactions = db.Set<ListeningInteraction>();
+        var versions = db.Set<StoryVersion>();
+        var stories = db.Set<Story>();
+        Task<List<int>> Searches() => MediaGenerationService.SearchHotspotCandidates(interactions, versions, stories).Select(x => x.Id).ToListAsync();
+        Task<List<int>> Evidences() => MediaGenerationService.EvidenceHotspotCandidates(db.Set<ListeningInteractionOption>(), interactions, versions, stories)
+            .Select(x => x.Id).ToListAsync();
+        Assert.Equal([fresh.Id, exhausted.Id], await Searches());
+        Assert.Equal([open.Id], await Evidences());
+        Assert.Equal([audio.Id], await MediaGenerationService.WordTimingCandidates(db.Set<MediaAsset>(), interactions).Select(x => x.Id).ToListAsync());
+
+        story.IsDeleted = true;
+        await db.SaveChangesAsync();
+        Assert.Empty(await Searches());
+        Assert.Empty(await Evidences());
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() =>
+            db.Database.ExecuteSqlAsync($"UPDATE listening_interactions SET \"HotspotMisses\" = -1"));
+        Assert.Equal("CK_listening_interactions_hotspot_misses", error.ConstraintName);
     }
 }

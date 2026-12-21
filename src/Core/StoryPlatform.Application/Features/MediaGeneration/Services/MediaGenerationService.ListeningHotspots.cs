@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -12,6 +13,10 @@ public sealed partial class MediaGenerationService
     // Nhà cung cấp lỗi hoặc không thấy đồ vật: thử lại sau một khoảng, không gọi dồn mỗi vòng rảnh của worker.
     private static readonly TimeSpan HotspotRetryAfter = TimeSpan.FromMinutes(15);
     private static readonly ConcurrentDictionary<string, DateTime> HotspotAttempts = new();
+    // Google đã trả lời bấy nhiêu lần mà không có khung dùng được trên cùng một tranh thì thôi hỏi.
+    private const int HotspotMaxMisses = 3;
+    // Riêng Tìm trong tranh: thiếu khung thì gói media chưa đủ và truyện không đi tiếp được, nên vẫn thử lại thưa.
+    private static readonly TimeSpan ExhaustedSearchRetryAfter = TimeSpan.FromHours(24);
 
     private async Task InvalidateListeningHotspotsAsync(int versionId, int retiredAssetId, CancellationToken ct)
     {
@@ -20,60 +25,82 @@ public sealed partial class MediaGenerationService
                 x.Type == ListeningInteractionType.TrueFalse) && !x.IsDeleted, cancellationToken: ct);
         foreach (var interaction in interactions)
         {
-            if (interaction.HotspotJson is not null && HotspotBox.TryParse(interaction.HotspotJson)?.AssetId == retiredAssetId)
-            {
-                interaction.HotspotJson = null;
-                _unitOfWork.Repository<ListeningInteraction>().Update(interaction);
-            }
+            var boxRetired = HotspotBox.TryParse(interaction.HotspotJson)?.AssetId == retiredAssetId;
+            if (!boxRetired && interaction.HotspotMissAssetId != retiredAssetId) continue;
+            if (boxRetired) interaction.HotspotJson = null;
+            interaction.ResetHotspotMisses();
+            _unitOfWork.Repository<ListeningInteraction>().Update(interaction);
         }
         var ids = interactions.Select(x => x.Id).ToList();
         var options = await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(x =>
-            ids.Contains(x.ListeningInteractionId) && x.HotspotJson != null && !x.IsDeleted, cancellationToken: ct);
+            ids.Contains(x.ListeningInteractionId) && (x.HotspotJson != null || x.HotspotMissAssetId == retiredAssetId) &&
+            !x.IsDeleted, cancellationToken: ct);
         foreach (var option in options)
-            if (HotspotBox.TryParse(option.HotspotJson)?.AssetId == retiredAssetId)
-            {
-                option.HotspotJson = null;
-                _unitOfWork.Repository<ListeningInteractionOption>().Update(option);
-            }
+        {
+            var boxRetired = HotspotBox.TryParse(option.HotspotJson)?.AssetId == retiredAssetId;
+            if (!boxRetired && option.HotspotMissAssetId != retiredAssetId) continue;
+            if (boxRetired) option.HotspotJson = null;
+            option.ResetHotspotMisses();
+            _unitOfWork.Repository<ListeningInteractionOption>().Update(option);
+        }
     }
 
     /// <summary>
     /// Lúc rảnh: định vị bù khung đồ vật cho truyện đã có tranh nhưng chưa có khung (người duyệt vừa sửa tên đồ vật hoặc
     /// mô tả, lần định vị trước bị lỗi, hoặc truyện có từ trước khi có tính năng). Bỏ qua gói phụ huynh vì manifest đã
-    /// chốt danh sách media. Mỗi mục chỉ thử lại sau <see cref="HotspotRetryAfter"/>. True nếu đã làm một truyện.
+    /// chốt danh sách media. Mỗi mục chỉ thử lại sau <see cref="HotspotRetryAfter"/>. Trượt đủ <see cref="HotspotMaxMisses"/>
+    /// lần thì câu Đúng/Sai dừng hẳn, còn Tìm trong tranh của phiên bản hiện tại thử lại mỗi
+    /// <see cref="ExhaustedSearchRetryAfter"/>. Bỏ qua truyện trong thùng rác. True nếu đã làm một truyện.
     /// </summary>
     public async Task<bool> BackfillListeningHotspotsAsync(CancellationToken ct = default)
     {
         if (_pictureObjectLocator is null) return false;
         var now = _clock.GetUtcNow().UtcDateTime;
-        var searches = _unitOfWork.Repository<ListeningInteraction>().Query()
-            .Where(x => !x.IsDeleted && x.ParentStoryPackageId == null && x.StorySceneId != null &&
-                x.Type == ListeningInteractionType.PictureSearch && x.TargetLabel != null && x.HotspotJson == null)
-            .OrderBy(x => x.Id).Take(50).Select(x => new { x.Id, x.TargetLabel, x.SourceStart, x.StoryVersionId }).ToList()
+        var interactions = _unitOfWork.Repository<ListeningInteraction>().Query();
+        var versions = _unitOfWork.Repository<StoryVersion>().Query();
+        var stories = _unitOfWork.Repository<Story>().Query();
+        var searches = SearchHotspotCandidates(interactions, versions, stories).Take(50)
+            .Select(x => new { x.Id, x.TargetLabel, x.SourceStart, x.StoryVersionId, x.HotspotMisses }).ToList()
             // Khóa gồm tên đồ vật và vị trí câu trích: người duyệt sửa thì được định vị ngay, không phải chờ hết thời gian chờ.
-            .Select(x => (Key: $"i{x.Id}:{x.TargetLabel}:{x.SourceStart}", x.StoryVersionId)).ToList();
-        var trueFalse = _unitOfWork.Repository<ListeningInteraction>().Query()
-            .Where(x => !x.IsDeleted && x.ParentStoryPackageId == null && x.StorySceneId != null &&
-                x.Type == ListeningInteractionType.TrueFalse)
-            .Select(x => new { x.Id, x.StoryVersionId }).ToList();
-        var trueFalseIds = trueFalse.Select(x => x.Id).ToList();
-        var versionOf = trueFalse.ToDictionary(x => x.Id, x => x.StoryVersionId);
-        var evidence = _unitOfWork.Repository<ListeningInteractionOption>().Query()
-            .Where(x => !x.IsDeleted && x.HotspotJson == null && x.ImageDescription != null &&
-                trueFalseIds.Contains(x.ListeningInteractionId))
-            .OrderBy(x => x.Id).Take(50).Select(x => new { x.Id, x.ImageDescription, x.ListeningInteractionId }).ToList()
-            .Select(x => (Key: $"o{x.Id}:{x.ImageDescription}", StoryVersionId: versionOf[x.ListeningInteractionId])).ToList();
+            .Select(x => (Key: $"i{x.Id}:{x.TargetLabel}:{x.SourceStart}", x.StoryVersionId, SearchId: x.Id,
+                RetryAfter: x.HotspotMisses < HotspotMaxMisses ? HotspotRetryAfter : ExhaustedSearchRetryAfter)).ToList();
+        var evidence = EvidenceHotspotCandidates(_unitOfWork.Repository<ListeningInteractionOption>().Query(), interactions, versions, stories)
+            .Take(50)
+            .Select(x => new { x.Id, x.ImageDescription, StoryVersionId = interactions
+                .Where(i => i.Id == x.ListeningInteractionId).Select(i => i.StoryVersionId).First() }).ToList()
+            .Select(x => (Key: $"o{x.Id}:{x.ImageDescription}", x.StoryVersionId, SearchId: 0,
+                RetryAfter: HotspotRetryAfter)).ToList();
         var due = searches.Concat(evidence)
-            .Where(x => !HotspotAttempts.TryGetValue(x.Key, out var last) || now - last >= HotspotRetryAfter).ToList();
+            .Where(x => !HotspotAttempts.TryGetValue(x.Key, out var last) || now - last >= x.RetryAfter).ToList();
         if (due.Count == 0) return false;
         var versionId = due[0].StoryVersionId;
-        foreach (var item in due.Where(x => x.StoryVersionId == versionId)) HotspotAttempts[item.Key] = now;
+        var dueNow = due.Where(x => x.StoryVersionId == versionId).ToList();
+        foreach (var item in dueNow) HotspotAttempts[item.Key] = now;
         using var usage = BeginMediaUsageForVersion(versionId);
-        await LocateListeningHotspotsAsync(versionId, null, ct);
+        await LocateListeningHotspotsAsync(versionId, null, ct, dueNow.Select(x => x.SearchId).ToHashSet());
         return true;
     }
 
-    private async Task LocateListeningHotspotsAsync(int versionId, int? parentPackageId, CancellationToken ct)
+    // Hai truy vấn dưới: mục ít lần trượt đi trước để mục hỏng lâu ngày không chiếm chỗ của mục mới.
+    public static IQueryable<ListeningInteraction> SearchHotspotCandidates(IQueryable<ListeningInteraction> interactions,
+        IQueryable<StoryVersion> versions, IQueryable<Story> stories) =>
+        interactions.Where(x => !x.IsDeleted && x.ParentStoryPackageId == null && x.StorySceneId != null &&
+                x.Type == ListeningInteractionType.PictureSearch && x.TargetLabel != null && x.HotspotJson == null &&
+                versions.Any(v => v.Id == x.StoryVersionId && (x.HotspotMisses < HotspotMaxMisses || v.IsCurrent) &&
+                    stories.Any(s => s.Id == v.StoryId && !s.IsDeleted)))
+            .OrderBy(x => x.HotspotMisses).ThenBy(x => x.Id);
+
+    public static IQueryable<ListeningInteractionOption> EvidenceHotspotCandidates(IQueryable<ListeningInteractionOption> options,
+        IQueryable<ListeningInteraction> interactions, IQueryable<StoryVersion> versions, IQueryable<Story> stories) =>
+        options.Where(x => !x.IsDeleted && x.HotspotJson == null && x.ImageDescription != null && x.HotspotMisses < HotspotMaxMisses &&
+                interactions.Any(i => i.Id == x.ListeningInteractionId && !i.IsDeleted && i.ParentStoryPackageId == null &&
+                    i.StorySceneId != null && i.Type == ListeningInteractionType.TrueFalse &&
+                    versions.Any(v => v.Id == i.StoryVersionId && stories.Any(s => s.Id == v.StoryId && !s.IsDeleted))))
+            .OrderBy(x => x.HotspotMisses).ThenBy(x => x.Id);
+
+    /// <param name="retryExhausted">Id các mục Tìm trong tranh đã hết lượt nhưng đến hạn thử lại.</param>
+    private async Task LocateListeningHotspotsAsync(int versionId, int? parentPackageId, CancellationToken ct,
+        IReadOnlySet<int>? retryExhausted = null)
     {
         if (_pictureObjectLocator is null) return;
         var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(x =>
@@ -109,10 +136,17 @@ public sealed partial class MediaGenerationService
             }
             if (old?.AssetId == picture.Id) continue;
             interaction.HotspotJson = null;
-            if (!string.IsNullOrWhiteSpace(interaction.TargetLabel))
+            var misses = interaction.HotspotMissAssetId == picture.Id ? interaction.HotspotMisses : 0;
+            if (!string.IsNullOrWhiteSpace(interaction.TargetLabel) &&
+                (misses < HotspotMaxMisses || retryExhausted?.Contains(interaction.Id) == true))
             {
-                var box = await TryLocateAsync(picture, interaction.TargetLabel, interaction.Id, ct);
-                if (box is not null && PictureSearchUnchanged(interaction)) interaction.HotspotJson = box.ToJson();
+                var (answered, box) = await TryLocateAsync(picture, interaction.TargetLabel, interaction.Id, ct);
+                if (answered && PictureSearchUnchanged(interaction))
+                {
+                    interaction.HotspotJson = box?.ToJson();
+                    if (box is not null) interaction.ResetHotspotMisses();
+                    else (interaction.HotspotMisses, interaction.HotspotMissAssetId) = (misses + 1, picture.Id);
+                }
             }
             _unitOfWork.Repository<ListeningInteraction>().Update(interaction);
         }
@@ -141,29 +175,40 @@ public sealed partial class MediaGenerationService
                 }
                 if (old?.AssetId == picture.Id) continue;
                 option.HotspotJson = null;
-                var box = await TryLocateAsync(picture, option.ImageDescription, owner.Id, ct);
-                if (box is not null && EvidenceUnchanged(option)) option.HotspotJson = box.ToJson();
+                var misses = option.HotspotMissAssetId == picture.Id ? option.HotspotMisses : 0;
+                if (misses < HotspotMaxMisses)
+                {
+                    var (answered, box) = await TryLocateAsync(picture, option.ImageDescription, owner.Id, ct);
+                    if (answered && EvidenceUnchanged(option))
+                    {
+                        option.HotspotJson = box?.ToJson();
+                        if (box is not null) option.ResetHotspotMisses();
+                        else (option.HotspotMisses, option.HotspotMissAssetId) = (misses + 1, picture.Id);
+                    }
+                }
                 _unitOfWork.Repository<ListeningInteractionOption>().Update(option);
             }
         }
         await _unitOfWork.SaveChangesAsync(ct);
     }
 
-    private async Task<HotspotBox?> TryLocateAsync(MediaAsset picture, string label, int interactionId, CancellationToken ct)
+    /// <summary>Answered = false khi chưa có câu trả lời (lỗi kho, mạng, nhà cung cấp): không tính là một lần trượt.</summary>
+    private async Task<(bool Answered, HotspotBox? Box)> TryLocateAsync(MediaAsset picture, string label, int interactionId, CancellationToken ct)
     {
         try
         {
             var image = await _mediaStorage.ReadAsync(picture.Url!, ct);
             var located = await _pictureObjectLocator!.LocateAsync(image, label, ct);
-            if (located is null) return null;
+            if (located is null) return (true, null);
             var hotspot = new HotspotBox(picture.Id, located.X, located.Y, located.W, located.H);
-            return HotspotBox.IsValid(hotspot) ? hotspot : null;
+            return (true, HotspotBox.IsValid(hotspot) ? hotspot : null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception error)
         {
-            _logger.LogWarning(error, "Picture hotspot localization failed for interaction {InteractionId}", interactionId);
-            return null;
+            _logger.LogWarning("Picture hotspot localization failed for interaction {InteractionId} Error={Error}", interactionId,
+                error is PictureLocatorUnavailableException ? error.Message : error.GetType().Name);
+            return (false, null);
         }
     }
 

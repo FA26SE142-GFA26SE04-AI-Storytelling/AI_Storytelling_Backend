@@ -98,8 +98,15 @@ public interface IMediaAlignmentEvaluator
 
 public sealed record LocatedObject(double X, double Y, double W, double H, double Confidence);
 
+/// <summary>Không hỏi được Google (lỗi mạng, HTTP, chưa cấu hình): chưa có câu trả lời nên không tính là một lần trượt.</summary>
+public sealed class PictureLocatorUnavailableException(string code, Exception? inner = null) : Exception(code, inner);
+
 public interface IPictureObjectLocator
 {
+    /// <summary>
+    /// null khi nhà cung cấp đã trả lời mà không có khung dùng được.
+    /// Ném <see cref="PictureLocatorUnavailableException"/> khi không có câu trả lời.
+    /// </summary>
     Task<LocatedObject?> LocateAsync(GeneratedMedia picture, string objectLabel, CancellationToken ct = default);
 }
 

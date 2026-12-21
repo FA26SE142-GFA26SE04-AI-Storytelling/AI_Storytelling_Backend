@@ -8,7 +8,8 @@ public class ListeningInteractionConfiguration : IEntityTypeConfiguration<Listen
 {
     public void Configure(EntityTypeBuilder<ListeningInteraction> builder)
     {
-        builder.ToTable("listening_interactions");
+        builder.ToTable("listening_interactions", table =>
+            table.HasCheckConstraint("CK_listening_interactions_hotspot_misses", "\"HotspotMisses\" >= 0"));
 
         builder.HasKey(x => x.Id);
 
@@ -24,6 +25,7 @@ public class ListeningInteractionConfiguration : IEntityTypeConfiguration<Listen
         builder.Property(x => x.Prompt).HasColumnType("text");
         builder.Property(x => x.TargetLabel).HasColumnType("text");
         builder.Property(x => x.HotspotJson).HasColumnType("text");
+        builder.Property(x => x.HotspotMisses).HasDefaultValue(0);
         builder.Property(x => x.AcceptedOrdersJson).HasColumnType("text");
         builder.Property(x => x.RelationsJson).HasColumnType("text");
         builder.Property(x => x.LayoutJson).HasColumnType("text");

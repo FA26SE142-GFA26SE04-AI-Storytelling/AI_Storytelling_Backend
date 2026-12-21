@@ -65,6 +65,7 @@ public class MediaAssetConfiguration : IEntityTypeConfiguration<MediaAsset>
         builder.Property(x => x.ProviderRequestId).HasMaxLength(120);
         builder.Property(x => x.ProviderAssetId).HasMaxLength(200);
         builder.Property(x => x.WordTimings).HasColumnType("text");
+        builder.Property(x => x.WordTimingUnavailable).HasDefaultValue(false);
         builder.Property(x => x.ValidationResultJson).HasColumnType("text");
         builder.Property(x => x.LastValidationReason).HasMaxLength(500);
 

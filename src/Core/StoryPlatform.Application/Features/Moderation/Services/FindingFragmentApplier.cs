@@ -273,7 +273,13 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
                 row.Prompt = fragment.Prompt ?? row.Prompt;
                 row.Hint = fragment.Hint ?? row.Hint;
                 row.Explanation = fragment.Explanation ?? row.Explanation;
-                row.TargetLabel = fragment.TargetLabel ?? row.TargetLabel;
+                if (fragment.TargetLabel is not null && !string.Equals(fragment.TargetLabel, row.TargetLabel, StringComparison.Ordinal))
+                {
+                    // Đồ vật khác thì khung cũ và số lần trượt cũ không còn đúng.
+                    row.TargetLabel = fragment.TargetLabel;
+                    row.HotspotJson = null;
+                    row.ResetHotspotMisses();
+                }
                 row.MatchFeedback = fragment.MatchFeedback ?? row.MatchFeedback;
                 row.NoMatchFeedback = fragment.NoMatchFeedback ?? row.NoMatchFeedback;
                 row.WaitFeedback = fragment.WaitFeedback ?? row.WaitFeedback;

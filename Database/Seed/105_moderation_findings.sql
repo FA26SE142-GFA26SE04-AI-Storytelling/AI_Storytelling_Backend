@@ -1,4 +1,4 @@
--- 104. moderation_findings (2) - muc loi theo vi tri cua lan yeu cau sua o muc duyet 18 (truyen 13, phien ban 15):
+-- 105. moderation_findings (2) - muc loi theo vi tri cua lan yeu cau sua o muc duyet 18 (truyen 13, phien ban 15):
 -- ca hai do moderator_demo1 (11) ghi khi quyet dinh, creator_demo da phan hoan "Fixed" sau do (giai doan chua gui duyet lai,
 -- nen gui phien ban 16 van duoc; muc gui lai khi duoc quyet dinh phai kem findingVerdicts cho ca hai muc loi nay).
 -- Chua co ket luan (Verdict) vi chua co lan duyet lai nao. Id muc loi sinh sau seed bat dau tu 3.

@@ -474,4 +474,20 @@ public sealed class ParentAuthoringTests
         Assert.True(rendered.IsPlainText); Assert.Contains("<b>An</b>", rendered.Text); Assert.Contains("{{person}}", rendered.Text);
         await Assert.ThrowsAsync<BadRequestException>(() => guides.RenderAsync("dialogue-1", new(new() { ["person"] = "An" }), Ct));
     }
+
+    [Fact]
+    public async Task Save_new_version_does_not_copy_learning_of_the_previous_one()
+    {
+        var s = new ParentAuthoringTestStore(); var d = await s.Service.CreateParentDraftAsync(1, Create(), Ct);
+        var v1 = await s.Service.SaveContentAsync(1, d.Story.StoryId, Save(d.Story, "v1"), Ct);
+        s.Items<Story>().Single().OutputMode = StoryOutputMode.Learning;
+        s.Items<StoryVocabulary>().Add(new() { Id = 1, StoryVersionId = v1.Version.VersionId, Term = "Bắp", Definition = "Tên em bé" });
+        s.Items<QuizItem>().Add(new() { Id = 1, StoryVersionId = v1.Version.VersionId, Question = "Ai làm đổ nước?" });
+
+        var v2 = await s.Service.SaveContentAsync(1, d.Story.StoryId, Save(v1.Story, "v2", Text + "\n\nHết."), Ct);
+
+        Assert.NotEqual(v1.Version.VersionId, v2.Version.VersionId);
+        Assert.Equal(v1.Version.VersionId, Assert.Single(s.Items<StoryVocabulary>()).StoryVersionId);
+        Assert.Equal(v1.Version.VersionId, Assert.Single(s.Items<QuizItem>()).StoryVersionId);
+    }
 }

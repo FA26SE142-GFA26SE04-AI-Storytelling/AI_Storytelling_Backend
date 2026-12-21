@@ -9,6 +9,7 @@ using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -32,6 +33,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
     private readonly IRealtimeActivityPublisher? _activityPublisher;
     private readonly IAccountAiActivityService? _aiActivity;
     private readonly IStoryArchiveConsequences? _archiveConsequences;
+    private readonly IStoryCoverResolver? _coverResolver;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     /// <summary>Đường dẫn media trong gói duyệt sống 1 giờ; mỗi lần mở lại gói hoặc sau mỗi thao tác sẽ được ký lại.</summary>
@@ -51,7 +53,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         ILogger<PublicStoryReviewService>? logger = null,
         IRealtimeActivityPublisher? activityPublisher = null,
         IAccountAiActivityService? aiActivity = null,
-        IStoryArchiveConsequences? archiveConsequences = null)
+        IStoryArchiveConsequences? archiveConsequences = null,
+        IStoryCoverResolver? coverResolver = null)
     {
         _logger = logger;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
@@ -63,6 +66,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         _activityPublisher = activityPublisher;
         _aiActivity = aiActivity;
         _archiveConsequences = archiveConsequences;
+        _coverResolver = coverResolver;
     }
 
     private sealed record ReviewContext(UserAccount Actor, ModerationItem Item, Story Story, StoryVersion Version);
@@ -85,6 +89,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         var content = await LoadContentAsync(context.Version.Id, cancellationToken);
         content = await WithProposedCategoriesAsync(content, context.Item, cancellationToken);
         var package = await BuildPackageAsync(context, content, cancellationToken);
+        await FillFindingsAsync(package, context.Item, cancellationToken);
 
         await _auditLogWriter.LogAsync(
             context.Actor.Id, "PublicStoryReviewPackageOpened", nameof(ModerationItem), context.Item.Id,
@@ -93,6 +98,21 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
             cancellationToken: cancellationToken);
 
         return package;
+    }
+
+    /// <summary>Mục lỗi của chính mục này và của vòng trước (nếu là lần gửi lại), kèm link ảnh/âm thanh/bìa xem được.</summary>
+    private async Task FillFindingsAsync(PublicReviewPackageDto package, ModerationItem item, CancellationToken cancellationToken)
+    {
+        var findingService = new ModerationFindingService(_unitOfWork);
+        var current = await findingService.ListForItemAsync(item.Id, cancellationToken);
+        var previous = item.PreviousItemId is int previousItemId
+            ? await findingService.ListForItemAsync(previousItemId, cancellationToken)
+            : [];
+        // Ký một lượt cho cả hai danh sách rồi tách lại theo thứ tự.
+        var all = await ModerationFindingService.ToViewerDtosAsync(
+            [.. current, .. previous], _mediaStorage, ReviewMediaUrlLifetime, _logger, _coverResolver, cancellationToken);
+        package.Findings = all.Take(current.Count).ToList();
+        package.PreviousFindings = all.Skip(current.Count).ToList();
     }
 
     private async Task<ReviewContext> LoadClaimedContextAsync(

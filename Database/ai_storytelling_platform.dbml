@@ -174,6 +174,23 @@ Enum CreditUsageReason {
   PublicSubmission
 }
 
+Enum FindingCreatorResponse {
+  Fixed
+  Explained
+}
+
+Enum FindingSuggestionStatus {
+  Ready
+  Applied
+  Discarded
+  SafetyRejected
+}
+
+Enum FindingVerdict {
+  Passed
+  NotPassed
+}
+
 Enum GenerationInputStatus {
   PendingInput
   CheckingInput
@@ -1410,6 +1427,8 @@ Table media_assets {
   ReferenceImageAssetId int
   ReplacementResolvedAt timestamptz
   ReplacesMediaAssetId int
+  ModerationFindingId int
+  RegenerationFeedback varchar(1000)
   RequestedPackageRevision int
   SceneIndex int
   Source varchar(20) [not null]
@@ -1428,6 +1447,7 @@ Table media_assets {
     ListeningInteractionId [note: '"ListeningInteractionId" IS NOT NULL']
     ListeningInteractionOptionId
     ReplacesMediaAssetId [unique, note: '"ReplacesMediaAssetId" IS NOT NULL AND "ReplacementResolvedAt" IS NULL AND "IsDeleted" = false']
+    ModerationFindingId [note: '"ModerationFindingId" IS NOT NULL']
     StorySceneId
     (IllustrationBeatId, Type) [unique, note: '"IllustrationBeatId" IS NOT NULL AND "IsDeleted" = false AND "IsCurrent" = true AND "ParentStoryPackageId" IS NULL']
     (StorySegmentId, Type) [unique, note: '"StorySegmentId" IS NOT NULL AND "IsDeleted" = false AND "IsCurrent" = true AND "ParentStoryPackageId" IS NULL']
@@ -1455,7 +1475,64 @@ Table media_contexts {
   Note: 'CHECK constraints: CK_media_contexts_revision: "Revision" > 0'
 }
 
+Table moderation_finding_suggestions {
+  AppliedAt timestamptz
+  AppliedVersionId integer
+  CreatedAt timestamptz [not null]
+  Explanation varchar(500)
+  FindingId integer [not null]
+  Id integer [pk, increment]
+  IsDeleted boolean [not null]
+  OriginalJson jsonb [not null]
+  PartId integer
+  PartType varchar(32) [not null]
+  RequestedByUserId integer [not null]
+  Status FindingSuggestionStatus [not null, note: 'EF PostgreSQL type: character varying(16)']
+  SuggestedJson jsonb
+  UpdatedAt timestamptz
+
+  Indexes {
+    (FindingId, CreatedAt)
+  }
+}
+
+Table moderation_findings {
+  CreatedAt timestamptz [not null]
+  CreatedByUserId int [not null]
+  CreatorResponse FindingCreatorResponse [note: 'EF PostgreSQL type: character varying(16)']
+  CreatorResponseText varchar(1000)
+  Id int [pk, not null, increment]
+  IsDeleted boolean [not null]
+  ModerationItemId int [not null]
+  Note varchar(1000) [not null]
+  PartId int
+  PartType varchar(32) [not null, note: 'scene_text|scene_image|scene_audio|quiz|vocabulary|listening|metadata|cover']
+  PreviousFindingId int
+  Quote varchar(500)
+  SafetyReasonsJson jsonb
+  Severity varchar(16) [not null, default: 'Minor']
+  RespondedAt timestamptz
+  SceneIndex int
+  StoryId int [not null]
+  StoryVersionId int [not null]
+  TargetSnapshotJson jsonb [not null]
+  UpdatedAt timestamptz
+  Verdict FindingVerdict [note: 'EF PostgreSQL type: character varying(16)']
+  VerdictAt timestamptz
+  VerdictByUserId int
+  Indexes {
+    CreatedByUserId
+    ModerationItemId
+    PreviousFindingId
+    StoryId
+    StoryVersionId
+    VerdictByUserId
+  }
+}
+
 Table moderation_items {
+  RevisionDueAt timestamptz
+  RevisionReminderSentAt timestamptz
   Checklist jsonb
   ClaimedAt timestamptz
   ClaimedByUserId int
@@ -2775,6 +2852,14 @@ Ref: media_assets.StoryVersionId > story_versions.Id
 Ref: media_assets.StoryVocabularyId > story_vocabulary.Id
 Ref: media_contexts.ParentStoryPackageId > parent_story_packages.Id
 Ref: media_contexts.StoryVersionId > story_versions.Id
+Ref: moderation_finding_suggestions.FindingId > moderation_findings.Id
+Ref: moderation_finding_suggestions.RequestedByUserId > user_accounts.Id
+Ref: moderation_findings.CreatedByUserId > user_accounts.Id
+Ref: moderation_findings.ModerationItemId > moderation_items.Id
+Ref: moderation_findings.PreviousFindingId > moderation_findings.Id
+Ref: moderation_findings.StoryId > stories.Id
+Ref: moderation_findings.StoryVersionId > story_versions.Id
+Ref: moderation_findings.VerdictByUserId > user_accounts.Id
 Ref: moderation_items.ClaimedByUserId > user_accounts.Id
 Ref: moderation_items.ContentReportId > content_reports.Id
 Ref: moderation_items.CreatedByUserId > user_accounts.Id

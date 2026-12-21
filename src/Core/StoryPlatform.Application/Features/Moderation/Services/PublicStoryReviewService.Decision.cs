@@ -122,7 +122,7 @@ public partial class PublicStoryReviewService
         new() { Code = code, Message = message };
 
     public async Task<PublicReviewDecisionResultDto> ApproveAsync(
-        int actorUserId, int itemId, CancellationToken cancellationToken = default)
+        int actorUserId, int itemId, ApproveRequestDto? request = null, CancellationToken cancellationToken = default)
     {
         var context = await LoadClaimedContextAsync(actorUserId, itemId, cancellationToken);
         var content = await LoadContentAsync(context.Version.Id, cancellationToken);
@@ -144,6 +144,10 @@ public partial class PublicStoryReviewService
                 "Chưa thể Approve: " + string.Join(" ", blockers.Select(blocker => blocker.Message)));
         }
 
+        var findingService = new ModerationFindingService(_unitOfWork);
+        var verdictPlan = await findingService.PlanVerdictsAsync(context.Item, context.Version,
+            request?.FindingVerdicts, FindingVerdictMode.Approve, cancellationToken);
+
         var result = await DecideAsync(
             context,
             ModerationItemStatus.Approved,
@@ -157,6 +161,8 @@ public partial class PublicStoryReviewService
             feedbackJson: null,
             publish: true,
             auditAction: "PublicStoryReviewApproved",
+            findings: null,
+            verdictPlan,
             cancellationToken);
 
         return result;
@@ -182,24 +188,27 @@ public partial class PublicStoryReviewService
 
         var requested = request.Parts ?? new List<ChangeRequestPartDto>();
         StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified, requested);
-        if (requested.Count > PublicReviewRequirements.MaxChangeParts)
-        {
-            throw new BadRequestException(
-                $"Tối đa {PublicReviewRequirements.MaxChangeParts} phần cần sửa trong một lần.");
-        }
 
         var content = await LoadContentAsync(context.Version.Id, cancellationToken);
         EnsureRequiredViewsComplete(context, content, "Yêu cầu sửa");
-        var parts = requested.Select(part => NormalizeChangePart(part, content)).ToList();
-        var hasExplicitViolatedParts = request.ViolatedParts != null && request.ViolatedParts.Count > 0;
-        if (!hasExplicitViolatedParts && parts.Count == 0)
-        {
-            throw new BadRequestException("Phải đánh dấu ít nhất một phần cần sửa.");
-        }
-
-        var violatedParts = hasExplicitViolatedParts
-            ? StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: true)
-            : StoryModerationParts.FromChangeParts(parts);
+        var findingService = new ModerationFindingService(_unitOfWork);
+        var verdictPlan = await findingService.PlanVerdictsAsync(context.Item, context.Version,
+            request.FindingVerdicts, FindingVerdictMode.RequestChanges, cancellationToken);
+        var carried = verdictPlan.Carried;
+        var drafts = await findingService.PrepareAsync(context.Story, context.Version, requested,
+            required: carried.Count == 0, cancellationToken);
+        if (carried.Count + drafts.Findings.Count > PublicReviewRequirements.MaxChangeParts)
+            throw new BadRequestException($"Tối đa {PublicReviewRequirements.MaxChangeParts} phần cần sửa trong một lần.");
+        var allFindings = carried.Concat(drafts.Findings).ToList();
+        var parts = drafts.Parts
+            .Concat(carried.Select(f => new ChangeRequestPartDto
+            {
+                PartType = f.PartType, Quote = f.Quote, Note = f.Note,
+                Severity = f.Severity.ToString(),
+                SafetyReasons = ModerationFindingService.ReadSafetyReasons(f.SafetyReasonsJson).ToList()
+            }))
+            .ToList();
+        var violatedParts = StoryModerationParts.FromChangeParts(parts);
         if (violatedParts.Count == 0)
         {
             throw new BadRequestException("MODERATION_DECISION_INVALID");
@@ -217,7 +226,10 @@ public partial class PublicStoryReviewService
             {
                 partType = part.PartType,
                 partId = part.PartId,
-                note = part.Note
+                quote = part.Quote,
+                note = part.Note,
+                severity = part.Severity ?? "Minor",
+                safetyReasons = part.SafetyReasons ?? new List<string>()
             })
         });
 
@@ -234,6 +246,8 @@ public partial class PublicStoryReviewService
             feedbackJson,
             publish: false,
             auditAction: "PublicStoryReviewChangesRequested",
+            findings: allFindings,
+            verdictPlan,
             cancellationToken);
     }
 
@@ -267,6 +281,10 @@ public partial class PublicStoryReviewService
         var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: false);
         EnsureRequiredViewsComplete(
             context, await LoadContentAsync(context.Version.Id, cancellationToken), "Từ chối");
+        var verdictPlan = await new ModerationFindingService(_unitOfWork).PlanVerdictsAsync(context.Item, context.Version,
+            request.FindingVerdicts, FindingVerdictMode.Reject, cancellationToken);
+        var rejectDrafts = await new ModerationFindingService(_unitOfWork)
+            .PrepareAsync(context.Story, context.Version, request.Parts, required: false, cancellationToken);
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
         var feedbackJson = JsonSerializer.Serialize(new
         {
@@ -292,6 +310,8 @@ public partial class PublicStoryReviewService
             feedbackJson,
             publish: false,
             auditAction: "PublicStoryReviewRejected",
+            findings: rejectDrafts.Findings,
+            verdictPlan,
             cancellationToken);
     }
 
@@ -313,48 +333,6 @@ public partial class PublicStoryReviewService
         return target;
     }
 
-    private static ChangeRequestPartDto NormalizeChangePart(
-        ChangeRequestPartDto part, ReviewContent content)
-    {
-        var type = part.PartType?.Trim() ?? string.Empty;
-        var note = part.Note?.Trim() ?? string.Empty;
-
-        if (PublicReviewRequirements.UnsupportedChangeParts.Contains(type))
-        {
-            throw new BadRequestException($"Loại phần \"{type}\" chưa được hỗ trợ.");
-        }
-        if (note.Length == 0 || note.Length > PublicReviewRequirements.MaxPartNoteLength)
-        {
-            throw new BadRequestException(
-                $"Mỗi phần cần sửa phải có ghi chú (tối đa {PublicReviewRequirements.MaxPartNoteLength} ký tự).");
-        }
-
-        var id = part.PartId;
-        var positionIsValid = type switch
-        {
-            PublicReviewRequirements.SceneTextPart
-                or PublicReviewRequirements.SceneImagePart
-                or PublicReviewRequirements.SceneAudioPart =>
-                    id.HasValue && content.Scenes.Any(scene => scene.Id == id.Value),
-            PublicReviewRequirements.QuizPart =>
-                id.HasValue && content.Quizzes.Any(quiz => quiz.Id == id.Value),
-            PublicReviewRequirements.VocabularyPart =>
-                id.HasValue && content.Vocabulary.Any(word => word.Id == id.Value),
-            PublicReviewRequirements.ListeningPart =>
-                id.HasValue && content.Listening.Any(interaction => interaction.Id == id.Value),
-
-            PublicReviewRequirements.MetadataPart => !id.HasValue,
-            _ => throw new BadRequestException($"PartType \"{type}\" không hợp lệ.")
-        };
-
-        if (!positionIsValid)
-        {
-            throw new BadRequestException($"Vị trí cần sửa không hợp lệ cho loại phần \"{type}\".");
-        }
-
-        return new ChangeRequestPartDto { PartType = type, PartId = id, Note = note };
-    }
-
     private async Task<PublicReviewDecisionResultDto> DecideAsync(
         ReviewContext context,
         ModerationItemStatus itemStatus,
@@ -368,6 +346,8 @@ public partial class PublicStoryReviewService
         string? feedbackJson,
         bool publish,
         string auditAction,
+        IReadOnlyList<ModerationReviewFinding>? findings,
+        FindingVerdictPlan? verdictPlan,
         CancellationToken cancellationToken)
     {
         var item = context.Item;
@@ -428,6 +408,11 @@ public partial class PublicStoryReviewService
                 }
             }
 
+            if (verdictPlan != null)
+            {
+                new ModerationFindingService(_unitOfWork).ApplyVerdictPlan(verdictPlan, context.Actor.Id);
+            }
+
             item.Status = itemStatus;
             item.DecidedByUserId = context.Actor.Id;
             item.DecidedAt = now;
@@ -438,6 +423,10 @@ public partial class PublicStoryReviewService
             item.Feedback = feedbackJson;
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
+            if (findings is { Count: > 0 })
+            {
+                await new ModerationFindingService(_unitOfWork).SaveAsync(item, context.Actor.Id, findings, cancellationToken);
+            }
 
             version.Moderation.ReviewStatus = versionStatus;
             version.Moderation.ReviewedByUserId = context.Actor.Id;
@@ -553,7 +542,7 @@ public partial class PublicStoryReviewService
                 },
                 cancellationToken);
 
-            await NotifySubmitterAsync(context, decisionKey, outcome, violatedParts, targetVersion.Id, reason, cancellationToken);
+            await NotifySubmitterAsync(context, decisionKey, outcome, violatedParts, targetVersion.Id, reason, findings?.Count ?? 0, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
         catch
@@ -669,6 +658,7 @@ public partial class PublicStoryReviewService
         List<string> violatedParts,
         int targetVersionId,
         string? reason,
+        int findingCount,
         CancellationToken cancellationToken)
     {
         var submitterId = context.Item.CreatedByUserId;
@@ -695,7 +685,8 @@ public partial class PublicStoryReviewService
             decision = decisionKey,
             outcome = outcome.ToString(),
             violatedParts,
-            reason
+            reason,
+            findingCount
         });
         await _notificationService.CreateAsync(
             submitterId.Value,

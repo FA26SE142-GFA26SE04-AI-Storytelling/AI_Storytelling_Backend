@@ -81,5 +81,11 @@ public enum NotificationType
     /// Kỳ thu nhập vừa chốt mà Creator có số dư nhưng chưa nhập thông tin nhận tiền: yêu cầu bổ sung để được chi trả
     /// (payload: periodId, periodStart, periodEnd, balanceVnd, minimumPayoutVnd).
     /// </summary>
-    CreatorPayoutAccountRequired = 56
+    CreatorPayoutAccountRequired = 56,
+
+    /// <summary>Báo Creator truyện còn công khai nhưng sắp hết hạn sửa lỗi Nhẹ.</summary>
+    ContentRevisionDueSoon = 57,
+
+    /// <summary>Báo Creator truyện đã bị gỡ khỏi thư viện vì quá hạn sửa lỗi Nhẹ.</summary>
+    ContentRevisionExpiredUnpublished = 58
 }

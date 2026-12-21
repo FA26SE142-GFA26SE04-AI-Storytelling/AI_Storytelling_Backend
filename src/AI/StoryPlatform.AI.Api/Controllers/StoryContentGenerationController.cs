@@ -41,4 +41,8 @@ public sealed class StoryContentGenerationController : ControllerBase
     [HttpPost("content/safety")]
     public Task<EvaluateContentSafetyResponse> EvaluateContentSafety([FromBody] EvaluateContentSafetyRequest request,
         [FromServices] EvaluateContentSafetyHandler handler, CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);
+
+    [HttpPost("fragment-rewrite")]
+    public Task<RewriteFragmentResponse> RewriteFragment([FromBody] RewriteFragmentRequest request,
+        [FromServices] RewriteFragmentHandler handler, CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);
 }

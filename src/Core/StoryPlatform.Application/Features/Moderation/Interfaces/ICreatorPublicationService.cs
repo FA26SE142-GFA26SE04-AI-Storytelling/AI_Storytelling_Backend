@@ -8,4 +8,8 @@ public interface ICreatorPublicationService
     /// <summary>Báo cáo nội dung về các truyện của Creator đang gọi, mới nhất trước.</summary>
     Task<List<CreatorContentReportDto>> ListContentReportsAsync(int userId, CancellationToken ct = default);
     Task<CreatorPublicationResult> CreateRevisionAsync(int userId, int storyId, CreatorRevisionRequest input, CancellationToken ct = default);
+    /// <summary>Mục lỗi của lần yêu cầu sửa mới nhất của truyện (không có thông tin moderator).</summary>
+    Task<List<ModerationFindingDto>> ListFindingsAsync(int userId, int storyId, CancellationToken ct = default);
+    /// <summary>Phản hồi một mục lỗi (Fixed hoặc Explained); sửa lại được tới khi gửi duyệt lại.</summary>
+    Task<ModerationFindingDto> RespondToFindingAsync(int userId, int storyId, int findingId, FindingResponseRequest input, CancellationToken ct = default);
 }

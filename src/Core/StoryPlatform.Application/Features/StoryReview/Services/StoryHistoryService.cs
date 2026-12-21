@@ -85,8 +85,15 @@ public sealed class StoryHistoryService(IUnitOfWork db)
                 Assets = snapshot.Assets.Where(a => !a.IsDeleted && a.ParentStoryPackageId == null).ToList()
             };
         }
-        var result = PublicVersionComparer.Compare(await Read(older), await Read(newer));
+        var olderSnapshot = await Read(older);
+        var newerSnapshot = await Read(newer);
+        var result = PublicVersionComparer.Compare(olderSnapshot, newerSnapshot);
         result.Against = "saved";
+        if (scope == StoryScope.Creator)
+        {
+            var latestRound = await new ModerationFindingService(db).ListLatestRoundAsync(storyId, ct);
+            result.FindingMarks = FindingChangeMarker.Build(latestRound, olderSnapshot, newerSnapshot, result);
+        }
         return result;
     }
 }

@@ -331,7 +331,8 @@ public sealed class SeedDataAlignmentTests
         string[] seededByCode = ["authoring_guide_catalog_versions", "authoring_guide_catalogs",
             "authoring_guide_items", "authoring_guide_placeholders", "roles", "permissions", "role_permissions"];
         // Khóa Data Protection do ứng dụng tự sinh lúc chạy; seed khóa vào SQL sẽ đưa khóa vào mã nguồn.
-        string[] generatedAtRuntime = ["data_protection_keys"];
+        // Suggestions are created only on a creator request and count towards the finding limit.
+        string[] generatedAtRuntime = ["data_protection_keys", "moderation_finding_suggestions"];
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln"))) root = root.Parent;
         Assert.NotNull(root);

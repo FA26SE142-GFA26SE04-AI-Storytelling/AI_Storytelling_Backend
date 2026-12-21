@@ -859,6 +859,12 @@
   "CreatorPayoutController.UpdateMyAccount#PUT me/account": [
     "ContentCreator"
   ],
+  "CreatorPublicationController.ApplyFindingSuggestion#POST /api/v1/creator/stories/{storyId:int}/ai-suggestions/{suggestionId:int}/apply": [
+    "ContentCreator"
+  ],
+  "CreatorPublicationController.CreateFindingSuggestion#POST /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/ai-suggestions": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.CreateRevision#POST /api/v1/creator/stories/{storyId:int}/revisions": [
     "ContentCreator"
   ],
@@ -866,13 +872,25 @@
     "Administrator",
     "Moderator"
   ],
+  "CreatorPublicationController.DiscardFindingSuggestion#POST /api/v1/creator/stories/{storyId:int}/ai-suggestions/{suggestionId:int}/discard": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.GetStatus#GET /api/v1/creator/stories/{storyId:int}/publication": [
     "ContentCreator"
   ],
   "CreatorPublicationController.ListContentReports#GET /api/v1/creator/content-reports": [
     "ContentCreator"
   ],
+  "CreatorPublicationController.ListFindingSuggestions#GET /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/ai-suggestions": [
+    "ContentCreator"
+  ],
+  "CreatorPublicationController.ListFindings#GET /api/v1/creator/stories/{storyId:int}/findings": [
+    "ContentCreator"
+  ],
   "CreatorPublicationController.RequestRemoval#POST /api/v1/creator/stories/{storyId:int}/removal-requests": [
+    "ContentCreator"
+  ],
+  "CreatorPublicationController.RespondToFinding#PUT /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/response": [
     "ContentCreator"
   ],
   "CreatorStatisticsController.GetContent#GET content": [
@@ -1192,6 +1210,10 @@
     "ContentCreator",
     "User"
   ],
+  "MediaGenerationController.GetFindingImageOptions#GET findings/{findingId:int}/image-options": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.GetPackage#GET package": [
     "ContentCreator",
     "User"
@@ -1209,6 +1231,10 @@
     "User"
   ],
   "MediaGenerationController.KeepCurrent#POST replacements/{candidateAssetId:int}/keep-current": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.RegenerateFindingImage#POST findings/{findingId:int}/image-regeneration": [
     "ContentCreator",
     "User"
   ],

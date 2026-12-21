@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.ContentReports.DTOs;
@@ -40,6 +41,7 @@ public class MyContentReportDto : ContentReportResultDto
 /// </summary>
 public class ContentReportDetailDto
 {
+    public int MinorRevisionDeadlineDays { get; init; }
     public bool ReadingMediaOnly { get; init; }
     public int ItemId { get; set; }
     public int ReportId { get; set; }
@@ -60,10 +62,13 @@ public class ContentReportDetailDto
     public List<ReportedVocabularyDto> Vocabulary { get; set; } = new();
     public List<ReportedQuizDto> Quizzes { get; set; } = new();
     public List<ReportedListeningDto> Listening { get; set; } = new();
+    /// <summary>Mục lỗi đã ghi cho mục này (rỗng khi mục chưa quyết định).</summary>
+    public List<ModerationFindingDto> Findings { get; set; } = new();
 }
 
 public class ReportedStoryDto
 {
+    public bool IsPublished { get; init; }
     public int StoryId { get; set; }
     public string? Title { get; set; }
     public string? Description { get; set; }
@@ -102,6 +107,8 @@ public class ReportedVersionDto
 
 public class ReportedSceneDto
 {
+    /// <summary>Id cảnh, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int SceneId { get; set; }
     public int SceneIndex { get; set; }
     public string Text { get; set; } = string.Empty;
     public List<string> ImageUrls { get; set; } = new();
@@ -110,12 +117,16 @@ public class ReportedSceneDto
 
 public class ReportedVocabularyDto
 {
+    /// <summary>Id mục, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int Id { get; set; }
     public string Term { get; set; } = string.Empty;
     public string Definition { get; set; } = string.Empty;
 }
 
 public class ReportedQuizDto
 {
+    /// <summary>Id mục, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int Id { get; set; }
     public string Type { get; set; } = string.Empty;
     public string Question { get; set; } = string.Empty;
     public string? CorrectAnswer { get; set; }
@@ -124,6 +135,8 @@ public class ReportedQuizDto
 
 public class ReportedListeningDto
 {
+    /// <summary>Id mục, dùng làm partId khi chỉ ra vị trí cần sửa.</summary>
+    public int Id { get; set; }
     public string Type { get; set; } = string.Empty;
     public string? Kind { get; set; }
     public string? Prompt { get; set; }
@@ -193,6 +206,9 @@ public class ContentReportStoryDecisionDto
     /// </summary>
     public List<string>? RejectionReasons { get; set; }
 
+    /// <summary>Vị trí lỗi: bắt buộc ≥ 1 khi RequestEditAndResubmit, tùy chọn khi RemoveAndLock.</summary>
+    public List<ChangeRequestPartDto>? Parts { get; set; }
+
     /// <summary>Lý do chi tiết (bắt buộc, 1..1000 ký tự).</summary>
     public string Reason { get; set; } = string.Empty;
 }
@@ -209,6 +225,11 @@ public class ContentReportDecisionResultDto
     public List<string> ViolatedParts { get; set; } = new();
     public int? TargetVersionId { get; set; }
     public bool StoryPublished { get; set; }
+    /// <summary>true khi yêu cầu sửa chỉ có lỗi Nhẹ và truyện vẫn công khai.</summary>
+    public bool KeptPublic { get; init; }
+
+    /// <summary>Hạn Creator sửa và gửi lại (chỉ khi KeptPublic).</summary>
+    public DateTime? RevisionDueAt { get; init; }
 }
 
 public class CreateReviewItemRequestDto

@@ -10,6 +10,7 @@ using StoryPlatform.Application.Features.ContentReports;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -25,11 +26,13 @@ public partial class ContentReportReviewService : IContentReportReviewService
     private readonly INotificationService _notificationService;
     private readonly IStoryArchiveConsequences _archiveConsequences;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly MinorRevisionOptions _minorRevision;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
     private readonly IMediaStorage? _mediaStorage;
     private readonly ILogger<ContentReportReviewService>? _logger;
     private readonly IReadOnlyList<IStoryArchiveHandler> _archiveHandlers;
     private readonly IAccountAiActivityService? _aiActivity;
+    private readonly IStoryCoverResolver? _coverResolver;
     private static readonly TimeSpan ReviewMediaUrlLifetime = TimeSpan.FromHours(1);
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
@@ -43,7 +46,9 @@ public partial class ContentReportReviewService : IContentReportReviewService
         IMediaStorage? mediaStorage = null,
         ILogger<ContentReportReviewService>? logger = null,
         IEnumerable<IStoryArchiveHandler>? archiveHandlers = null,
-        IAccountAiActivityService? aiActivity = null)
+        IAccountAiActivityService? aiActivity = null,
+        IStoryCoverResolver? coverResolver = null,
+        MinorRevisionOptions? minorRevisionOptions = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
@@ -51,10 +56,12 @@ public partial class ContentReportReviewService : IContentReportReviewService
         _notificationService = notificationService;
         _archiveConsequences = archiveConsequences;
         _activityPublisher = activityPublisher;
+        _minorRevision = minorRevisionOptions ?? new();
         _mediaStorage = mediaStorage;
         _logger = logger;
         _archiveHandlers = archiveHandlers?.ToList() ?? [];
         _aiActivity = aiActivity;
+        _coverResolver = coverResolver;
     }
 
     private sealed record ReportContext(
@@ -94,6 +101,7 @@ public partial class ContentReportReviewService : IContentReportReviewService
 
         var detail = new ContentReportDetailDto
         {
+            MinorRevisionDeadlineDays = _minorRevision.EffectiveDeadlineDays,
             ReadingMediaOnly = StoryModerationPolicy.IsReadingMediaOnly(story),
             ItemId = context.Item.Id,
             ReportId = report.Id,
@@ -121,6 +129,10 @@ public partial class ContentReportReviewService : IContentReportReviewService
             await ReportedContentBuilder.SignMediaUrlsAsync(
                 _mediaStorage, _logger, detail.Scenes, detail.Listening, ReviewMediaUrlLifetime, cancellationToken);
         }
+
+        detail.Findings = await ModerationFindingService.ToViewerDtosAsync(
+            await new ModerationFindingService(_unitOfWork).ListForItemAsync(context.Item.Id, cancellationToken),
+            _mediaStorage, ReviewMediaUrlLifetime, _logger, _coverResolver, cancellationToken);
 
         await _auditLogWriter.LogAsync(
             context.Actor.Id,

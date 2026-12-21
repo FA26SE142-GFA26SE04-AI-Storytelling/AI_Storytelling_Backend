@@ -57,6 +57,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity;
 
     private readonly IPlanSettingsProvider? _planSettings;
+    private readonly StoryPlatform.Application.Features.Moderation.AiFixOptions _aiFix;
     private readonly StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? _tokenQuota;
 
     public MediaGenerationService(
@@ -84,12 +85,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService? aiActivity = null,
         IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null,
         INarrationDirector? narrationDirector = null,
-        IMediaContextExtractor? contextExtractor = null)
+        IMediaContextExtractor? contextExtractor = null,
+        StoryPlatform.Application.Features.Moderation.AiFixOptions? aiFixOptions = null)
     {
         _contextExtractor = contextExtractor;
         _audioWordAligner = audioWordAligner;
         _narrationDirector = narrationDirector;
         _planSettings = planSettings;
+        _aiFix = aiFixOptions ?? new();
         _tokenQuota = tokenQuota;
         _unitOfWork = unitOfWork;
         _options = options;
@@ -962,7 +965,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             await StartAssetAttemptAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
 
             // Build specification with corrective feedback from previous attempts.
-            var specification = BuildSpecificationWithFeedback(baseSpecification, failureHistory);
+            var specification = BuildSpecificationWithFeedback(ApplyModeratorFeedback(baseSpecification, asset.RegenerationFeedback), failureHistory);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Images.ProviderTimeoutSeconds, 1, 600)));
             var illustration = await MeasureMediaStageAsync("ImageGeneration", jobId, asset,
@@ -1325,6 +1328,17 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
     }
 
+    /// <summary>
+    /// Ghép ghi chú của kiểm duyệt viên (ảnh được tạo lại theo mục lỗi) vào PromptFeedback, giữ phần sẵn có.
+    /// Ghi chú trống thì trả nguyên đặc tả.
+    /// </summary>
+    public static SceneSpecification ApplyModeratorFeedback(SceneSpecification spec, string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note)) return spec;
+        var text = "MODERATOR REVIEW NOTE (the previous picture was flagged by a human reviewer; change the picture so the issue " +
+                   "below no longer appears, and keep everything else about the scene unchanged):\n" + note.Trim();
+        return spec.WithFeedback(string.IsNullOrWhiteSpace(spec.PromptFeedback) ? text : spec.PromptFeedback + "\n" + text);
+    }
     private static SceneSpecification BuildSpecificationWithFeedback(
         SceneSpecification baseSpec, IReadOnlyList<(string Code, string Reason)> failureHistory)
     {
@@ -1340,7 +1354,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
         sb.AppendLine();
         sb.AppendLine("STRICT requirements: Apply the corrections above and do not repeat the same mistakes.");
-        return baseSpec.WithFeedback(sb.ToString());
+        var corrections = sb.ToString();
+        return baseSpec.WithFeedback(string.IsNullOrWhiteSpace(baseSpec.PromptFeedback) ? corrections : baseSpec.PromptFeedback + "\n" + corrections);
     }
 
     private string BuildValidationResultJson(MediaEvaluationResult alignment, MediaEvaluationResult safety)

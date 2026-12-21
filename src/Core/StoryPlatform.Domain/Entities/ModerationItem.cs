@@ -71,4 +71,10 @@ public class ModerationItem : BaseEntity
 
     /// <summary>Khóa lạc quan: dịch vụ tăng 1 mỗi lần nhận / quyết định để hai Moderator không nhận trùng.</summary>
     public int RowVersion { get; set; }
+
+    /// <summary>Hạn Creator sửa và gửi lại khi báo cáo chỉ có lỗi Nhẹ và truyện vẫn công khai (null = không có hạn).</summary>
+    public DateTime? RevisionDueAt { get; set; }
+
+    /// <summary>Lúc đã gửi thông báo nhắc sắp hết hạn (đảm bảo chỉ nhắc một lần).</summary>
+    public DateTime? RevisionReminderSentAt { get; set; }
 }

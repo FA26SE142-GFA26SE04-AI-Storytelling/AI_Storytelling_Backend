@@ -1,3 +1,4 @@
+using System.Text.Json;
 using StoryPlatform.Contracts.AI.Models;
 
 namespace StoryPlatform.Contracts.AI.Requests;
@@ -177,4 +178,37 @@ public sealed record SuggestStoryElementsRequest
     public int MinimumCharacters { get; init; } = 2;
     public int MaximumCharacters { get; init; } = 4;
     public IReadOnlyList<string> BlockedTopics { get; init; } = [];
+}
+
+/// <summary>Ngữ cảnh quanh phần cần viết lại; tất cả là văn bản thuần, có thể rỗng.</summary>
+public sealed record RewriteFragmentContext
+{
+    public string Title { get; init; } = string.Empty;
+    public string Outline { get; init; } = string.Empty;
+    public string Before { get; init; } = string.Empty;
+    public string After { get; init; } = string.Empty;
+}
+
+/// <summary>Viết lại đúng một phần (một đoạn chữ, một từ vựng, một câu đố…) theo ghi chú của Moderator.</summary>
+public sealed record RewriteFragmentRequest
+{
+    public string RequestId { get; init; } = string.Empty;
+    public AiGenerationSnapshot? Snapshot { get; init; }
+    public int? ExecutionBudgetSeconds { get; init; }
+    /// <summary>scene_text | vocabulary | quiz | listening | metadata.</summary>
+    public string PartType { get; init; } = string.Empty;
+    /// <summary>Phần gốc dạng JSON theo loại phần; AI trả <c>replacement</c> cùng hình dạng.</summary>
+    public JsonElement Original { get; init; }
+    /// <summary>Câu trích Moderator đánh dấu (chỉ để AI hiểu trọng tâm; <c>Original</c> đã là đoạn cần viết lại).</summary>
+    public string? Quote { get; init; }
+    /// <summary>Ghi chú của Moderator: điều cần sửa.</summary>
+    public string Instruction { get; init; } = string.Empty;
+    /// <summary>Minor | Safety.</summary>
+    public string Severity { get; init; } = "Minor";
+    public IReadOnlyList<string> SafetyReasons { get; init; } = [];
+    public RewriteFragmentContext Context { get; init; } = new();
+    public string AgeBand { get; init; } = string.Empty;
+    public string ReadingLevel { get; init; } = string.Empty;
+    public string VocabularyLevel { get; init; } = string.Empty;
+    public string Language { get; init; } = "vi";
 }

@@ -26,6 +26,8 @@ public sealed class PublicStoryReviewHarness
     public readonly List<UserAccount> Users = new();
     public readonly List<StoryGenerationJob> Jobs = new();
     public readonly List<ModerationItem> Items = new();
+    public readonly List<ModerationReviewFinding> Findings = new();
+    public readonly List<ModerationFindingSuggestion> Suggestions = new();
     public readonly List<ParentStoryOperation> ParentOperations = new();
     public readonly List<Story> Stories = new();
     public readonly List<StoryVersion> Versions = new();
@@ -69,7 +71,7 @@ public sealed class PublicStoryReviewHarness
     {
         Back(Users);
         Back(Reports);
-        Back(Items); Back(ParentOperations);
+        Back(Items); Back(Findings); Back(Suggestions); Back(ParentOperations);
         Back(Jobs);
         Back(Stories);
         Back(Versions);
@@ -90,6 +92,7 @@ public sealed class PublicStoryReviewHarness
         Back(new List<StoryAssistanceTask>());
         Back(new List<LearningArtifactGenerationBatch>());
         Back(new List<ParentStoryPackage>());
+        Back(new List<StoryAuthoringOperation>());
 
         Users.Add(new UserAccount
         {

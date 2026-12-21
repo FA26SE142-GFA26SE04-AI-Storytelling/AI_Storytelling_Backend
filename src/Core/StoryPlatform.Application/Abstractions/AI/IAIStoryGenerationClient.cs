@@ -5,6 +5,8 @@ namespace StoryPlatform.Application.Abstractions.AI;
 
 public interface IAIStoryGenerationClient
 {
+    Task<RewriteFragmentResponse> RewriteFragmentAsync(RewriteFragmentRequest request, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
     Task<StoryPlatform.Contracts.AI.Models.ListeningPromptSnapshotDto> GetListeningPromptSnapshotAsync(
         string interactionType, string ageBand, string language, CancellationToken cancellationToken = default) =>
         throw new AIServiceRequestException(501, "LISTENING_PROVIDER_UNSUPPORTED", "Listening snapshots are not supported by this client.");

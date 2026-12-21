@@ -481,6 +481,39 @@ public sealed class CreatorPublicationServiceTests
     }
 
     [Fact]
+    public async Task CreateRevision_FromOlderVersion_CopiesItsContentAndLearning()
+    {
+        // Trạng thái: V1 (50) cũ, V2 (51) là bản hiện tại bị yêu cầu sửa.
+        var v2 = h.CloneVersion(VersionId, 51);
+        v2.Content = "Nội dung V2 bị báo cáo.";
+        h.Versions.Single(v => v.Id == VersionId).Content = "Nội dung V1.";
+        h.Quizzes.Add(new QuizItem { Id = 41, StoryVersionId = VersionId, Question = "Câu hỏi V1", CorrectAnswer = "A", Choices = "[\"A\",\"B\"]" });
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        h.Stories[0].ModerationTargetVersionId = 51;
+        v2.Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+
+        await service.CreateRevisionAsync(Creator, StoryId, new CreatorRevisionRequest { SourceVersionId = VersionId });
+
+        var revision = h.Versions.Single(v => v.IsCurrent);
+        Assert.Equal("Nội dung V1.", revision.Content);
+        Assert.Equal(VersionId, revision.BaseVersionId);
+        Assert.Contains(h.Quizzes, q => q.StoryVersionId == revision.Id && q.Question == "Câu hỏi V1");
+        Assert.False(v2.IsCurrent);
+    }
+
+    [Fact]
+    public async Task CreateRevision_VersionOfAnotherStory_IsNotFound()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        h.Stories[0].ModerationTargetVersionId = VersionId;
+        h.Versions.Add(new StoryVersion { Id = 777, StoryId = 999, VersionNo = 1, Title = "x" });
+        await Assert.ThrowsAsync<NotFoundException>(() =>
+            service.CreateRevisionAsync(Creator, StoryId, new CreatorRevisionRequest { SourceVersionId = 777 }));
+    }
+
+    [Fact]
     public async Task CreateRevisionAsync_WhenModerationTargetIsStale_PreservesCurrentEdits()
     {
         h.Stories[0].IsPublished = false;
@@ -495,11 +528,6 @@ public sealed class CreatorPublicationServiceTests
         v2.VersionNo = 2;
         v2.Content = "Bản nháp V2 khác.";
         v2.IsCurrent = true;
-
-        var stale = await Assert.ThrowsAsync<ConflictException>(() =>
-            service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId }));
-        Assert.Equal("STALE_STORY_VERSION", stale.Message);
-        Assert.True(v2.IsCurrent);
 
         var result = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = v2.Id });
 
@@ -621,5 +649,360 @@ public sealed class CreatorPublicationServiceTests
 
         Assert.Empty(await service.ListContentReportsAsync(Creator));
         await Assert.ThrowsAsync<ForbiddenException>(() => service.ListContentReportsAsync(Moderator));
+    }
+
+    private ModerationReviewFinding GivenChangesRequestedWithFinding()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Items.Add(new ModerationItem
+        {
+            Id = 120, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+            StoryId = StoryId, StoryVersionId = VersionId, DecidedAt = DateTime.UtcNow
+        });
+        var finding = new ModerationReviewFinding
+        {
+            Id = 1, ModerationItemId = 120, StoryId = StoryId, StoryVersionId = VersionId, PartType = "metadata",
+            Note = "Đổi tiêu đề", TargetSnapshotJson = "{\"title\":\"Cũ\"}", CreatedByUserId = Moderator
+        };
+        h.Findings.Add(finding);
+        return finding;
+    }
+
+    [Fact]
+    public async Task ListFindings_ReturnsLatestRoundWithoutModeratorId()
+    {
+        GivenChangesRequestedWithFinding().VerdictByUserId = Moderator;
+        var list = await service.ListFindingsAsync(Creator, StoryId);
+        var dto = Assert.Single(list);
+        Assert.Equal("Cũ", dto.Snapshot.GetProperty("title").GetString());
+        var json = JsonSerializer.Serialize(dto);
+        Assert.DoesNotContain("CreatedByUserId", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("VerdictByUserId", json, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ListFindings_SignsSceneMediaUrls_ForTheCreator()
+    {
+        var finding = GivenChangesRequestedWithFinding();
+        finding.PartType = "scene_image";
+        finding.TargetSnapshotJson = "{\"sceneIndex\":1,\"mediaAssetId\":7,\"url\":\"stories/10/scene-1.png\"}";
+        var storage = new Mock<StoryPlatform.Application.Features.MediaStorage.Interfaces.IMediaStorage>();
+        storage.Setup(x => x.GetSignedUrlAsync("stories/10/scene-1.png", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://signed.example/scene-1.png?sig=1");
+        var sut = new CreatorPublicationService(h.UnitOfWork.Object, queue, h.Audit.Object, mediaStorage: storage.Object);
+
+        var dto = Assert.Single(await sut.ListFindingsAsync(Creator, StoryId));
+
+        Assert.Equal("https://signed.example/scene-1.png?sig=1", dto.Snapshot.GetProperty("url").GetString());
+        Assert.Equal(7, dto.Snapshot.GetProperty("mediaAssetId").GetInt32());
+        Assert.Contains("stories/10/scene-1.png", finding.TargetSnapshotJson); // bản lưu trong DB giữ nguyên đường dẫn gốc
+    }
+
+    [Fact]
+    public async Task ListFindings_ResolvesCoverReference_ForTheCreator()
+    {
+        var finding = GivenChangesRequestedWithFinding();
+        finding.PartType = "cover";
+        finding.TargetSnapshotJson = "{\"coverImageUrl\":\"scene:7#crop=1\"}";
+        var covers = new Mock<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver>();
+        covers.Setup(x => x.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Func<string?, string?>)(value => value == "scene:7#crop=1" ? "https://cover.test/7?crop=1" : value));
+        var sut = new CreatorPublicationService(h.UnitOfWork.Object, queue, h.Audit.Object, covers: covers.Object);
+
+        var dto = Assert.Single(await sut.ListFindingsAsync(Creator, StoryId));
+
+        Assert.Equal("https://cover.test/7?crop=1", dto.Snapshot.GetProperty("coverImageUrl").GetString());
+        Assert.Contains("scene:7#crop=1", finding.TargetSnapshotJson); // bản lưu trong DB giữ nguyên
+    }
+
+    [Fact]
+    public async Task ListFindings_OtherCreator_IsNotFound()
+    {
+        GivenChangesRequestedWithFinding();
+        h.Users.Add(new UserAccount { Id = 21, Username = "other", Email = "o@example.com", Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        await Assert.ThrowsAsync<NotFoundException>(() => service.ListFindingsAsync(21, StoryId));
+    }
+
+    [Fact]
+    public async Task RespondToFinding_ExplainedWithoutText_IsBadRequest()
+    {
+        GivenChangesRequestedWithFinding();
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => service.RespondToFindingAsync(Creator, StoryId, 1,
+            new FindingResponseRequest { Response = FindingCreatorResponse.Explained }));
+        Assert.Equal("FINDING_RESPONSE_TEXT_REQUIRED", ex.Message);
+    }
+
+    [Fact]
+    public async Task RespondToFinding_Fixed_SavesAndCanBeChanged()
+    {
+        GivenChangesRequestedWithFinding();
+        await service.RespondToFindingAsync(Creator, StoryId, 1, new FindingResponseRequest { Response = FindingCreatorResponse.Fixed, Text = "Đã đổi" });
+        var dto = await service.RespondToFindingAsync(Creator, StoryId, 1, new FindingResponseRequest { Response = FindingCreatorResponse.Explained, Text = "Giữ vì ..." });
+        Assert.Equal(FindingCreatorResponse.Explained, h.Findings[0].CreatorResponse);
+        Assert.Equal("Giữ vì ...", h.Findings[0].CreatorResponseText);
+        Assert.NotNull(h.Findings[0].RespondedAt);
+        Assert.Equal(FindingCreatorResponse.Explained, dto.CreatorResponse);
+    }
+
+    [Fact]
+    public async Task RespondToFinding_AfterResubmission_IsConflict()
+    {
+        GivenChangesRequestedWithFinding();
+        h.Items.Add(new ModerationItem { Id = 121, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.Pending,
+            StoryId = StoryId, StoryVersionId = VersionId, PreviousItemId = 120, IsResubmission = true });
+        var ex = await Assert.ThrowsAsync<ConflictException>(() => service.RespondToFindingAsync(Creator, StoryId, 1,
+            new FindingResponseRequest { Response = FindingCreatorResponse.Fixed }));
+        Assert.Equal("FINDING_NOT_EDITABLE", ex.Message);
+    }
+
+    [Fact]
+    public async Task RespondToFinding_AfterResubmissionWasWithdrawn_IsEditableAgain()
+    {
+        GivenChangesRequestedWithFinding();
+        h.Items.Add(new ModerationItem { Id = 121, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.Withdrawn,
+            StoryId = StoryId, StoryVersionId = VersionId, PreviousItemId = 120, IsResubmission = true, DecidedAt = DateTime.UtcNow });
+
+        var dto = await service.RespondToFindingAsync(Creator, StoryId, 1,
+            new FindingResponseRequest { Response = FindingCreatorResponse.Fixed, Text = "Đã đổi" });
+
+        Assert.Equal(FindingCreatorResponse.Fixed, dto.CreatorResponse);
+        Assert.Equal(FindingCreatorResponse.Fixed, h.Findings[0].CreatorResponse);
+    }
+
+    [Fact]
+    public async Task RespondToFinding_OtherCreator_IsForbiddenOrNotFound()
+    {
+        GivenChangesRequestedWithFinding();
+        h.Users.Add(new UserAccount { Id = 21, Username = "other", Email = "o@example.com", Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        await Assert.ThrowsAnyAsync<AppException>(() => service.RespondToFindingAsync(21, StoryId, 1,
+            new FindingResponseRequest { Response = FindingCreatorResponse.Fixed }));
+        Assert.Null(h.Findings[0].CreatorResponse);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_CountsFindings()
+    {
+        GivenChangesRequestedWithFinding().CreatorResponse = FindingCreatorResponse.Fixed;
+        var status = await service.GetStatusAsync(Creator, StoryId);
+        Assert.Equal(1, status.FindingCount);
+        Assert.Equal(1, status.AnsweredFindingCount);
+    }
+
+    [Fact]
+    public async Task ListContentReports_CountsFindingsOfDecidedItem()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.ChangesRequested, "Sửa");
+        AddContentReport(2, 202, ModerationItemStatus.Pending);
+        h.Findings.Add(new ModerationReviewFinding { Id = 1, ModerationItemId = 201, StoryId = StoryId, StoryVersionId = VersionId,
+            PartType = "metadata", Note = "a", TargetSnapshotJson = "{}", CreatorResponse = FindingCreatorResponse.Fixed });
+        h.Findings.Add(new ModerationReviewFinding { Id = 2, ModerationItemId = 201, StoryId = StoryId, StoryVersionId = VersionId,
+            PartType = "cover", Note = "b", TargetSnapshotJson = "{}" });
+
+        var list = await service.ListContentReportsAsync(Creator);
+
+        var decided = list.Single(x => x.ReportId == 1);
+        Assert.Equal(2, decided.FindingCount);
+        Assert.Equal(1, decided.AnsweredFindingCount);
+        var open = list.Single(x => x.ReportId == 2);
+        Assert.Equal(0, open.FindingCount);
+        Assert.Equal(0, open.AnsweredFindingCount);
+    }
+
+    private ModerationItem GivenKeptPublicReport(bool withDue = true)
+    {
+        var story = h.Stories[0];
+        story.IsPublished = true;
+        story.ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit;
+        story.ModerationTargetVersionId = VersionId;
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        var item = new ModerationItem
+        {
+            Id = 210, StoryId = StoryId, StoryVersionId = VersionId, ItemType = ModerationItemType.ContentReport,
+            Status = ModerationItemStatus.ChangesRequested, DecidedAt = DateTime.UtcNow.AddDays(-1),
+            RevisionDueAt = withDue ? DateTime.UtcNow.AddDays(13) : null
+        };
+        h.Items.Add(item);
+        return item;
+    }
+
+    [Fact]
+    public async Task CreateRevision_KeptPublicForMinorRevision_AllowsAndUnpublishesAtStart()
+    {
+        GivenKeptPublicReport();
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+        Assert.True(status.AllowedActions.CanCreateRevision);
+
+        var result = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId });
+
+        var story = h.Stories[0];
+        Assert.False(story.IsPublished);
+        Assert.NotNull(story.UnpublishedAt);
+        Assert.Null(story.ChildVisibleAt);
+        Assert.Equal(2, h.Versions.Count(v => v.StoryId == StoryId));
+        h.Audit.Verify(a => a.LogAsync(Creator, "CreatorRevisionStartedWhilePublic", It.IsAny<string>(), It.IsAny<int>(),
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+        h.UnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        Assert.NotNull(result);
+    }
+
+    [Fact]
+    public async Task CreateRevision_PublishedWithoutMinorRevisionDue_StillRequiresModeratorRemoval()
+    {
+        GivenKeptPublicReport(withDue: false);
+        var ex = await Assert.ThrowsAsync<ConflictException>(() =>
+            service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId }));
+        Assert.Equal("MODERATOR_REMOVAL_REQUIRED", ex.Message);
+        Assert.True(h.Stories[0].IsPublished);
+    }
+
+    [Fact]
+    public async Task CreateRevision_PublishedAfterSafetyOrOtherOutcome_StillBlocked()
+    {
+        h.Stories[0].IsPublished = true; // truyện công khai bình thường, không có yêu cầu sửa nào
+        await Assert.ThrowsAsync<ConflictException>(() =>
+            service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId }));
+        Assert.False((await service.GetStatusAsync(Creator, StoryId)).AllowedActions.CanCreateRevision);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_KeptPublicReport_ExposesRevisionDueAt()
+    {
+        var item = GivenKeptPublicReport();
+        var status = await service.GetStatusAsync(Creator, StoryId);
+        Assert.Equal(item.RevisionDueAt, status.RevisionDueAt);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_NoMinorRevisionRequest_RevisionDueAtIsNull()
+    {
+        Assert.Null((await service.GetStatusAsync(Creator, StoryId)).RevisionDueAt);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_AfterLaterApproval_RevisionDueAtIsNull()
+    {
+        var item = GivenKeptPublicReport();
+        h.Items.Add(new ModerationItem { Id = 211, StoryId = StoryId, StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.Approved,
+            DecidedAt = item.DecidedAt!.Value.AddHours(1), PreviousItemId = item.Id });
+        Assert.Null((await service.GetStatusAsync(Creator, StoryId)).RevisionDueAt);
+    }
+
+    [Fact]
+    public async Task ListContentReports_ExposesOnlyLatestDeadline()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.ChangesRequested, "Sửa");
+        var item = h.Items.Single();
+        item.RevisionDueAt = DateTime.UtcNow.AddDays(10);
+        Assert.Equal(item.RevisionDueAt, Assert.Single(await service.ListContentReportsAsync(Creator)).RevisionDueAt);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_EarlyRemovalDoesNotBecomeExpiryAfterDeadline()
+    {
+        var item = GivenKeptPublicReport();
+        item.RevisionDueAt = DateTime.UtcNow.AddHours(-1);
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].UnpublishedAt = item.RevisionDueAt.Value.AddHours(-1);
+        Assert.False((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+        h.Stories[0].UnpublishedAt = item.RevisionDueAt.Value.AddMinutes(1);
+        Assert.True((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+    }
+
+    /// <summary>Trạng thái "bị gỡ vì quá hạn" thật: yêu cầu sửa Nhẹ, truyện bị gỡ sau hạn, bản bị yêu cầu sửa vẫn là bản hiện tại.</summary>
+    private ModerationItem GivenExpiredUnpublished()
+    {
+        var item = GivenKeptPublicReport();
+        item.RevisionDueAt = DateTime.UtcNow.AddHours(-1);
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].UnpublishedAt = item.RevisionDueAt.Value.AddMinutes(1);
+        return item;
+    }
+
+    [Fact]
+    public async Task PublicationStatus_GenuineExpiry_IsFlagged()
+    {
+        GivenExpiredUnpublished();
+        Assert.True((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_RevisionStartedAfterDeadline_IsNotFlaggedAsExpiry()
+    {
+        GivenExpiredUnpublished();
+        h.Versions[0].IsCurrent = false;
+        h.Versions.Add(new StoryVersion { Id = VersionId + 100, StoryId = StoryId, VersionNo = 2, IsCurrent = true });
+        Assert.False((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_RemovedAndLockedAfterDeadline_IsNotFlaggedAsExpiry()
+    {
+        GivenExpiredUnpublished();
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+        Assert.False((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_ApprovedRemovalAfterDeadline_IsNotFlaggedAsExpiry()
+    {
+        var item = GivenExpiredUnpublished();
+        h.Items.Add(new ModerationItem { Id = 212, StoryId = StoryId, StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryRemoval, Status = ModerationItemStatus.Approved,
+            DecidedAt = item.RevisionDueAt!.Value.AddMinutes(1), RemovedAt = item.RevisionDueAt.Value.AddMinutes(1) });
+        Assert.False((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_ApprovedRemovalBeforeDeadline_DoesNotHideExpiry()
+    {
+        var item = GivenExpiredUnpublished();
+        h.Items.Add(new ModerationItem { Id = 212, StoryId = StoryId, StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryRemoval, Status = ModerationItemStatus.Approved,
+            DecidedAt = item.RevisionDueAt!.Value.AddDays(-3), RemovedAt = item.RevisionDueAt.Value.AddDays(-3) });
+        Assert.True((await service.GetStatusAsync(Creator, StoryId)).RevisionExpiredUnpublished);
+    }
+
+    private void GivenExpiredUnpublishedReportInList()
+    {
+        AddContentReport(1, 201, ModerationItemStatus.ChangesRequested, "Sửa");
+        var item = h.Items.Single(x => x.Id == 201);
+        item.RevisionDueAt = DateTime.UtcNow.AddHours(-1);
+        var story = h.Stories[0];
+        story.IsPublished = false;
+        story.UnpublishedAt = item.RevisionDueAt.Value.AddMinutes(1);
+        story.ModerationTargetVersionId = VersionId;
+    }
+
+    [Fact]
+    public async Task ListContentReports_GenuineExpiry_IsFlagged()
+    {
+        GivenExpiredUnpublishedReportInList();
+        Assert.True(Assert.Single(await service.ListContentReportsAsync(Creator)).RevisionExpiredUnpublished);
+    }
+
+    [Fact]
+    public async Task ListContentReports_RevisionStartedAfterDeadline_IsNotFlaggedAsExpiry()
+    {
+        GivenExpiredUnpublishedReportInList();
+        h.Versions[0].IsCurrent = false;
+        h.Versions.Add(new StoryVersion { Id = VersionId + 100, StoryId = StoryId, VersionNo = 2, IsCurrent = true });
+        Assert.False(Assert.Single(await service.ListContentReportsAsync(Creator)).RevisionExpiredUnpublished);
+    }
+
+    [Fact]
+    public async Task ListContentReports_RemovedAndLockedOrApprovedRemovalAfterDeadline_IsNotFlaggedAsExpiry()
+    {
+        GivenExpiredUnpublishedReportInList();
+        var due = h.Items.Single(x => x.Id == 201).RevisionDueAt!.Value;
+        h.Items.Add(new ModerationItem { Id = 212, StoryId = StoryId, StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryRemoval, Status = ModerationItemStatus.Approved,
+            DecidedAt = due.AddMinutes(1), RemovedAt = due.AddMinutes(1) });
+        Assert.False(Assert.Single(await service.ListContentReportsAsync(Creator)).RevisionExpiredUnpublished);
+
+        h.Items.RemoveAll(x => x.Id == 212);
+        h.Stories[0].ModerationOutcome = StoryModerationOutcome.RemoveAndLock;
+        Assert.False(Assert.Single(await service.ListContentReportsAsync(Creator)).RevisionExpiredUnpublished);
     }
 }

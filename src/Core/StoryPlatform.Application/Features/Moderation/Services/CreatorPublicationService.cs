@@ -8,8 +8,10 @@ using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -23,9 +25,12 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     IGrayZoneEvaluator? moderation = null, INotificationService? notifications = null,
     INotificationRealtimePublisher? publisher = null, ILogger<CreatorPublicationService>? logger = null,
     IEventIntegrationHooks? eventHooks = null, IAccessPolicy? accessPolicy = null,
-    IRealtimeActivityPublisher? activityPublisher = null, TimeProvider? clock = null) : ICreatorPublicationService
+    IRealtimeActivityPublisher? activityPublisher = null, TimeProvider? clock = null,
+    IMediaStorage? mediaStorage = null, IStoryCoverResolver? covers = null) : ICreatorPublicationService
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    /// <summary>Cùng thời hạn link xem trước media của creator (MediaGenerationService.PreviewUrlAsync).</summary>
+    private static readonly TimeSpan FindingMediaUrlLifetime = TimeSpan.FromMinutes(10);
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
     public async Task<CreatorPublicationStatus> GetStatusAsync(int userId, int storyId, CancellationToken ct = default)
     {
@@ -139,6 +144,8 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             ? targetVer.VersionNo
             : null;
 
+        var dueAt = LatestMinorRequest(moderationItems)?.RevisionDueAt;
+        var latestRound = await new ModerationFindingService(uow).ListLatestRoundAsync(storyId, ct);
         var hasSavedInput = await HasSavedInputAsync(story, ct);
         var utcNow = _clock.GetUtcNow().UtcDateTime;
         var isTrashed = story.TrashedAt.HasValue;
@@ -178,6 +185,10 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
 
         return new(storyId, version.Id, story.IsPublished && !isLocked, version.Moderation.ReviewStatus.ToString(), open?.Id, open?.ItemType.ToString(), open?.Status.ToString())
         {
+            RevisionDueAt = dueAt,
+            RevisionExpiredUnpublished = IsRevisionExpiredUnpublished(story, dueAt, version.Id, moderationItems),
+            FindingCount = latestRound.Count,
+            AnsweredFindingCount = latestRound.Count(x => x.CreatorResponse != null),
             SafetyCheck = await new CreatorSafetyCheckService(uow, moderation).GetAsync(story, version, ct),
             CanResubmitWithdrawn = !isTrashed && !isLocked && open == null && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null,
             CanResubmitLabels = canResubmitLabels,
@@ -218,10 +229,10 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         bool hasOpenModeration,
         bool isLocked)
     {
-        if (isLocked || story.IsPublished || hasOpenModeration || story.Status == StoryStatus.Rejected)
-        {
+        var keptPublic = IsKeptPublicForRevision(story, current, allItems);
+        if (isLocked || (story.IsPublished && !keptPublic) || hasOpenModeration || story.Status == StoryStatus.Rejected)
             return false;
-        }
+        if (keptPublic) return true;
 
         if (story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit)
         {
@@ -462,29 +473,31 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         return result;
     }
 
-    public Task<CreatorPublicationResult> CreateRevisionAsync(int userId, int storyId, CreatorRevisionRequest input, CancellationToken ct = default) =>
-        Locked(storyId, async () =>
+    public async Task<CreatorPublicationResult> CreateRevisionAsync(int userId, int storyId, CreatorRevisionRequest input, CancellationToken ct = default)
+    {
+        var startedWhilePublic = false;
+        var result = await Locked(storyId, async () =>
         {
             var story = await AuthorizeCreator(userId, storyId, ct);
             CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
-            if (story.IsPublished || story.Status == StoryStatus.Rejected)
-                throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
+            if (story.Status == StoryStatus.Rejected) throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
             await EnsureNoOpenReview(storyId, ct);
             var versions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
             var current = versions.FirstOrDefault(x => x.IsCurrent) ?? throw new NotFoundException("StoryVersion");
-            if (current.Id != input.SourceVersionId)
-                throw new ConflictException("STALE_STORY_VERSION");
-
-            var source = current;
+            var storyItems = await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
+            startedWhilePublic = IsKeptPublicForRevision(story, current, storyItems.ToList());
+            if (story.IsPublished && !startedWhilePublic) throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
+            // Bản gốc có thể là version bất kỳ của truyện; các kiểm trạng thái xét bản hiện tại (bản đang bị báo cáo/khóa).
+            var source = versions.FirstOrDefault(x => x.Id == input.SourceVersionId) ?? throw new NotFoundException("StoryVersion");
             var isTargetRevisionFromModeration = story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit
-                && story.ModerationTargetVersionId == source.Id;
-            if (source.Moderation.ReviewStatus == VersionReviewStatus.Approved && !isTargetRevisionFromModeration && !await uow.Repository<ModerationItem>().ExistsAsync(x =>
-                x.ItemType == ModerationItemType.PublicStoryRemoval && x.StoryId == storyId && x.StoryVersionId == source.Id &&
+                && story.ModerationTargetVersionId == current.Id;
+            if (current.Moderation.ReviewStatus == VersionReviewStatus.Approved && !isTargetRevisionFromModeration && !await uow.Repository<ModerationItem>().ExistsAsync(x =>
+                x.ItemType == ModerationItemType.PublicStoryRemoval && x.StoryId == storyId && x.StoryVersionId == current.Id &&
                 x.Status == ModerationItemStatus.Approved && x.RemovedAt != null, ct))
                 throw new ConflictException("MODERATOR_REMOVAL_REQUIRED");
             var submitted = isTargetRevisionFromModeration || await uow.Repository<ModerationItem>().ExistsAsync(x =>
-                x.ItemType == ModerationItemType.PublicStoryReview && x.StoryVersionId == source.Id, ct);
-            if (!submitted && source.Moderation.ReviewStatus == VersionReviewStatus.None && story.Status != StoryStatus.Ready)
+                x.ItemType == ModerationItemType.PublicStoryReview && x.StoryVersionId == current.Id, ct);
+            if (!submitted && current.Moderation.ReviewStatus == VersionReviewStatus.None && story.Status != StoryStatus.Ready)
                 throw new ConflictException("REVISION_NOT_REQUIRED");
             var allVersions = await uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId, cancellationToken: ct);
             var revision = new StoryVersion
@@ -533,6 +546,15 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             await CopyListeningInteractionsAsync(source.Id, revision.Id, ct);
 
             // Media remain bound to the historical version; the new version must prepare its own media.
+            if (startedWhilePublic)
+            {
+                // Bản nháp chưa duyệt không được lộ tới bé: gỡ khỏi thư viện từ lúc Creator bắt đầu sửa (không chạy archive handler).
+                story.IsPublished = false;
+                story.UnpublishedAt = _clock.GetUtcNow().UtcDateTime;
+                story.ChildVisibleAt = null;
+                await audit.LogAsync(userId, "CreatorRevisionStartedWhilePublic", nameof(Story), storyId, null,
+                    new { storyId, versionId = revision.Id, unpublishedAt = story.UnpublishedAt }, ct);
+            }
             story.Title = revision.Title;
             story.Content = revision.Content;
             story.MoralLesson = revision.Lesson;
@@ -544,6 +566,12 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 new { storyId, baseVersionId = source.Id, versionId = revision.Id }, ct);
             return Result(story, revision.Id, null, story.Status.ToString());
         }, ct);
+        if (startedWhilePublic && activityPublisher != null)
+            await activityPublisher.PublishToAuthenticatedAsync(
+                new RealtimeActivityEvent(RealtimeTopics.CommunityLibrary, "story_unpublished", storyId, storyId, null, userId), ct);
+        return result;
+    }
+
 
     /// <summary>
     /// Revision giữ nguyên nội dung nên neo và câu trích vẫn đúng. Chép theo Id để giữ thứ tự vùng;
@@ -603,6 +631,18 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             throw new ConflictException("CONTENT_REPORT_UNDER_REVIEW", "CONTENT_REPORT_UNDER_REVIEW");
     }
 
+    /// <summary>
+    /// Truyện bị job gỡ vì quá hạn sửa: đang gỡ sau hạn, chưa bắt đầu bản sửa nào kể từ quyết định (bản hiện tại vẫn là bản bị yêu cầu sửa),
+    /// không bị gỡ &amp; khóa, và không có lần gỡ công khai nào được duyệt từ sau hạn.
+    /// </summary>
+    private static bool IsRevisionExpiredUnpublished(
+        Story story, DateTime? dueAt, int? currentVersionId, IEnumerable<ModerationItem> storyItems) =>
+        dueAt is { } due && !story.IsPublished && story.UnpublishedAt >= due
+        && currentVersionId.HasValue && story.ModerationTargetVersionId == currentVersionId
+        && !StoryModerationPolicy.IsRemovedAndLocked(story)
+        && !storyItems.Any(x => x.ItemType == ModerationItemType.PublicStoryRemoval && x.Status == ModerationItemStatus.Approved
+            && !x.IsDeleted && x.RemovedAt >= due);
+
     private static bool IsOpenContentReport(ModerationItem x) =>
         x.ItemType == ModerationItemType.ContentReport && !x.IsDeleted &&
         x.Status is ModerationItemStatus.Pending or ModerationItemStatus.Claimed or ModerationItemStatus.Escalated;
@@ -622,8 +662,12 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             .OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id).ToList();
         if (reports.Count == 0) return [];
         var reportIds = reports.Select(x => (int?)x.Id).ToList();
-        var items = (await uow.Repository<ModerationItem>().FindAsync(x => x.ItemType == ModerationItemType.ContentReport &&
-                x.ContentReportId != null && reportIds.Contains(x.ContentReportId) && !x.IsDeleted, cancellationToken: ct))
+        var decisions = await uow.Repository<ModerationItem>().FindAsync(x => !x.IsDeleted &&
+            x.StoryId.HasValue && storyIds.Contains(x.StoryId.Value) &&
+            (x.ItemType == ModerationItemType.ContentReport || x.ItemType == ModerationItemType.PublicStoryReview), cancellationToken: ct);
+        var effectiveIds = decisions.GroupBy(x => x.StoryId).Select(g => LatestMinorRequest(g)?.Id).ToHashSet();
+        var items = decisions.Where(x => x.ItemType == ModerationItemType.ContentReport &&
+                x.ContentReportId != null && reportIds.Contains(x.ContentReportId))
             .GroupBy(x => x.ContentReportId!.Value)
             .ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.Id).First());
         var versionIds = reports.Select(x => x.StoryVersionId)
@@ -632,6 +676,29 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         var versionNos = versionIds.Count == 0
             ? new Dictionary<int, int>()
             : (await uow.Repository<StoryVersion>().FindAsync(x => versionIds.Contains(x.Id), cancellationToken: ct)).ToDictionary(x => x.Id, x => x.VersionNo);
+        var itemIds = items.Values.Select(x => x.Id).ToList();
+        var findingsByItem = itemIds.Count == 0
+            ? new Dictionary<int, List<ModerationReviewFinding>>()
+            : (await uow.Repository<ModerationReviewFinding>().FindAsync(
+                    x => itemIds.Contains(x.ModerationItemId) && !x.IsDeleted, cancellationToken: ct))
+                .GroupBy(x => x.ModerationItemId).ToDictionary(g => g.Key, g => g.ToList());
+
+        // Chỉ truyện đang gỡ mà mục hiệu lực còn hạn sửa mới cần kiểm tra "quá hạn": tải bản hiện tại và các lần gỡ đã duyệt của chúng.
+        var expiryStoryIds = items.Values.Where(x => x.RevisionDueAt != null && effectiveIds.Contains(x.Id)
+                && x.StoryId.HasValue && stories.TryGetValue(x.StoryId.Value, out var s) && !s.IsPublished)
+            .Select(x => x.StoryId!.Value).Distinct().ToList();
+        var currentVersionByStory = expiryStoryIds.Count == 0
+            ? new Dictionary<int, int>()
+            : (await uow.Repository<StoryVersion>().FindAsync(
+                    x => expiryStoryIds.Contains(x.StoryId) && x.IsCurrent && !x.IsDeleted, cancellationToken: ct))
+                .GroupBy(x => x.StoryId).ToDictionary(g => g.Key, g => g.First().Id);
+        var removalsByStory = expiryStoryIds.Count == 0
+            ? new Dictionary<int, List<ModerationItem>>()
+            : (await uow.Repository<ModerationItem>().FindAsync(
+                    x => x.StoryId.HasValue && expiryStoryIds.Contains(x.StoryId.Value) && !x.IsDeleted
+                         && x.ItemType == ModerationItemType.PublicStoryRemoval && x.Status == ModerationItemStatus.Approved,
+                    cancellationToken: ct))
+                .GroupBy(x => x.StoryId!.Value).ToDictionary(g => g.Key, g => g.ToList());
 
         return reports.Select(r =>
         {
@@ -641,6 +708,8 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             var decided = state != "UnderReview";
             var versionId = item?.TargetVersionId ?? r.StoryVersionId ?? item?.StoryVersionId;
             int? versionNo = versionId.HasValue && versionNos.TryGetValue(versionId.Value, out var no) ? no : null;
+            var itemFindings = decided && item != null && findingsByItem.TryGetValue(item.Id, out var found) ? found : [];
+            var dueAt = item != null && effectiveIds.Contains(item.Id) ? item.RevisionDueAt : null;
             return new CreatorContentReportDto(
                 r.Id,
                 story.Id,
@@ -657,10 +726,31 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 state == "RemovedAndLocked" ? story.ArchivedReason?.ToString() : null,
                 StoryModerationPolicy.IsRemovedAndLocked(story))
             {
-                RejectionReasons = decided && item != null ? ResolveRejectionReasons(item) : []
+                RejectionReasons = decided && item != null ? ResolveRejectionReasons(item) : [],
+                IsPublished = story.IsPublished,
+                RevisionDueAt = dueAt,
+                RevisionExpiredUnpublished = IsRevisionExpiredUnpublished(
+                    story, dueAt, currentVersionByStory.GetValueOrDefault(story.Id), removalsByStory.GetValueOrDefault(story.Id) ?? []),
+                FindingCount = itemFindings.Count,
+                AnsweredFindingCount = itemFindings.Count(x => x.CreatorResponse != null)
             };
         }).ToList();
     }
+
+    public async Task<List<ModerationFindingDto>> ListFindingsAsync(int userId, int storyId, CancellationToken ct = default)
+    {
+        await AuthorizeCreator(userId, storyId, ct);
+        var findings = await new ModerationFindingService(uow).ListLatestRoundAsync(storyId, ct);
+        return await ModerationFindingService.ToViewerDtosAsync(findings, mediaStorage, FindingMediaUrlLifetime, logger, covers, ct);
+    }
+
+    public Task<ModerationFindingDto> RespondToFindingAsync(int userId, int storyId, int findingId, FindingResponseRequest input, CancellationToken ct = default) =>
+        Locked(storyId, async () =>
+        {
+            await AuthorizeCreator(userId, storyId, ct);
+            var finding = await new ModerationFindingService(uow).RespondAsync(storyId, findingId, input, ct);
+            return (await ModerationFindingService.ToViewerDtosAsync([finding], mediaStorage, FindingMediaUrlLifetime, logger, covers, ct))[0];
+        }, ct);
 
     private static List<string> ResolveRejectionReasons(ModerationItem item)
     {
@@ -719,5 +809,25 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             var result = await action(); await uow.SaveChangesAsync(ct); await uow.CommitTransactionAsync(ct); return result;
         }
         catch { await uow.RollbackTransactionAsync(CancellationToken.None); throw; }
+    }
+
+    /// <summary>
+    /// Truyện đang công khai theo yêu cầu sửa NHẸ: kết quả RequestEditAndResubmit nhắm đúng bản hiện tại và yêu cầu sửa
+    /// gần nhất là báo cáo nội dung có hạn sửa. Chỉ trường hợp này mới được tạo bản sửa khi còn công khai.
+    /// </summary>
+    private static bool IsKeptPublicForRevision(Story story, StoryVersion current, IReadOnlyList<ModerationItem> allItems)
+    {
+        if (!story.IsPublished || story.ModerationOutcome != StoryModerationOutcome.RequestEditAndResubmit
+            || story.ModerationTargetVersionId != current.Id)
+            return false;
+        return LatestMinorRequest(allItems) != null;
+    }
+
+    private static ModerationItem? LatestMinorRequest(IEnumerable<ModerationItem> allItems)
+    {
+        var latest = allItems
+            .Where(x => x.DecidedAt != null && !x.IsDeleted && ModerationFindingService.IsReviewDecision(x))
+            .OrderByDescending(x => x.DecidedAt).ThenByDescending(x => x.Id).FirstOrDefault();
+        return latest is { ItemType: ModerationItemType.ContentReport, Status: ModerationItemStatus.ChangesRequested, RevisionDueAt: not null } ? latest : null;
     }
 }

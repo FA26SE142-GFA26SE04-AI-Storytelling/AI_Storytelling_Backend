@@ -18,6 +18,7 @@ public static class DependencyInjection
         services.AddSingleton<IOutlineOutputGuardrail, RuleBasedOutlineOutputGuardrail>();
         services.AddScoped<GenerateStoryHandler>();
         services.AddScoped<RefineStoryHandler>();
+        services.AddScoped<RewriteFragmentHandler>();
         services.AddScoped<EvaluateStoryHandler>();
         services.AddScoped<StoryContentGenerationExecutor>();
         services.AddScoped<GenerateStoryContentHandler>();

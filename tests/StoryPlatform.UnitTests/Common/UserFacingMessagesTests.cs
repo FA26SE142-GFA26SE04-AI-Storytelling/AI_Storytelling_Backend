@@ -10,6 +10,33 @@ public class UserFacingMessagesTests
     public void Translate_KnownCode_ReturnsVietnamese() =>
         Assert.Equal("Bạn cần lưu truyện trước khi thực hiện thao tác này.", UserFacingMessages.Translate("SAVED_VERSION_REQUIRED"));
 
+    [Theory]
+    [InlineData("FINDINGS_REQUIRED", "Cần chỉ ra ít nhất một vị trí cần sửa.")]
+    [InlineData("FINDING_QUOTE_NOT_FOUND", "Không tìm thấy đoạn trích trong nội dung cảnh đã chọn.")]
+    [InlineData("FINDING_VERDICTS_INCOMPLETE", "Cần kết luận Đạt hoặc Chưa đạt cho tất cả mục lỗi của lần trước.")]
+    [InlineData("FINDING_RESPONSE_TEXT_REQUIRED", "Cần nhập lời giải trình.")]
+    [InlineData("AI_FIX_PART_NOT_SUPPORTED", "Loại phần này chưa hỗ trợ AI gợi ý sửa. Bạn hãy sửa tay nhé.")]
+    [InlineData("AI_FIX_ATTEMPTS_EXHAUSTED", "Đã dùng hết lượt gợi ý của AI cho mục này. Bạn hãy sửa tay nhé.")]
+    [InlineData("AI_FIX_QUOTE_NOT_FOUND", "Không xác định được đoạn bị đánh dấu trong nội dung hiện tại. Bạn hãy sửa tay nhé.")]
+    [InlineData("AI_FIX_UNAVAILABLE", "AI chưa phản hồi được lúc này. Bạn thử lại sau hoặc sửa tay nhé.")]
+    [InlineData("AI_FIX_MEDIA_NOT_READY", "Hãy chuẩn bị và duyệt media cho bản sửa trước khi tạo lại ảnh.")]
+    [InlineData("AI_FIX_REVISION_REQUIRED", "Hãy tạo bản chỉnh sửa mới (chưa gửi duyệt) trước khi nhờ AI gợi ý.")]
+    [InlineData("AI_FIX_TARGET_CHANGED", "Phần này đã bị chỉnh sửa, hãy sửa tay")]
+    [InlineData("AI_FIX_SAFETY_REJECTED", "AI chưa tạo được gợi ý phù hợp, hãy sửa tay")]
+    [InlineData("FINDING_SAFETY_REASON_REQUIRED", "Mục lỗi mức An toàn cần chọn ít nhất một lý do.")]
+    [InlineData("FINDING_SAFETY_REASON_INVALID", "Lý do an toàn không hợp lệ cho mục lỗi này.")]
+    [InlineData("FINDING_NOT_EDITABLE", "Không thể sửa phản hồi cho mục lỗi này nữa.")]
+    [InlineData("FINDINGS_UNANSWERED", "Cần phản hồi tất cả mục lỗi trước khi gửi duyệt lại.")]
+    public void Translate_ModerationFindingCodes_ReturnSpecificVietnamese(string code, string expected) =>
+        Assert.Equal(expected, UserFacingMessages.Translate(code));
+
+    [Fact]
+    public void BadRequestException_WithErrorCode_CarriesCode()
+    {
+        Assert.Equal("FINDING_VERDICTS_INCOMPLETE", new BadRequestException("FINDING_VERDICTS_INCOMPLETE", "FINDING_VERDICTS_INCOMPLETE").ErrorCode);
+        Assert.Null(new BadRequestException("Tối đa 5 phần.").ErrorCode);
+    }
+
     [Fact]
     public void Translate_VietnameseMessage_IsKept() =>
         Assert.Equal("Tên đăng nhập hoặc mật khẩu không chính xác.", UserFacingMessages.Translate("Tên đăng nhập hoặc mật khẩu không chính xác."));

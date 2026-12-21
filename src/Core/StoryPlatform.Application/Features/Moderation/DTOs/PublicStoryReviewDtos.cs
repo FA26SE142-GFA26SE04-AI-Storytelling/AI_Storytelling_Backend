@@ -38,6 +38,10 @@ public class PublicReviewPackageDto
     public string? PreviousModeratorName { get; set; }
     public List<PublicReviewHistoryEntryDto> ReviewHistory { get; set; } = new();
     public List<ModerationItemEventSubmissionDto> EventSubmissions { get; set; } = new();
+    /// <summary>Mục lỗi đã ghi cho chính mục duyệt này (rỗng khi mục chưa quyết định).</summary>
+    public List<ModerationFindingDto> Findings { get; set; } = new();
+    /// <summary>Mục lỗi vòng trước kèm phản hồi của creator, để moderator chọn Đạt / Chưa đạt khi duyệt lại (rỗng nếu không phải lần gửi lại).</summary>
+    public List<ModerationFindingDto> PreviousFindings { get; set; } = new();
 }
 
 public class PublicReviewSafetyScanDto
@@ -276,6 +280,13 @@ public class ChangeRequestPartDto
 {
     public string PartType { get; set; } = string.Empty;
     public int? PartId { get; set; }
+    /// <summary>Câu trích trong cảnh (chỉ với scene_text, tối đa 500 ký tự).</summary>
+    public string? Quote { get; set; }
+    /// <summary>"Minor" hoặc "Safety" (không phân biệt hoa thường); thiếu = Minor.</summary>
+    public string? Severity { get; set; }
+
+    /// <summary>Mã lý do an toàn; bắt buộc ≥ 1 khi Safety, phải rỗng khi Minor.</summary>
+    public List<string>? SafetyReasons { get; set; }
     public string Note { get; set; } = string.Empty;
 }
 
@@ -286,6 +297,8 @@ public class RequestChangesDto
     public List<ChangeRequestPartDto> Parts { get; set; } = new();
     public List<string>? ViolatedParts { get; set; }
     public int? TargetVersionId { get; set; }
+    /// <summary>Kết luận cho từng mục lỗi của vòng trước (bắt buộc đủ khi item là lần gửi lại có mục lỗi).</summary>
+    public List<FindingVerdictDto>? FindingVerdicts { get; set; }
 }
 
 public class RejectRequestDto
@@ -295,9 +308,13 @@ public class RejectRequestDto
     /// <summary>Mã lý do từ chối (bắt buộc ít nhất một, xem <c>StoryRejectionReasons</c>).</summary>
     public List<string>? RejectionReasons { get; set; }
     public List<string>? ViolatedParts { get; set; }
+    /// <summary>Các vị trí lỗi (tùy chọn) để creator hiểu lý do; không có vòng phản hồi.</summary>
+    public List<ChangeRequestPartDto>? Parts { get; set; }
     public int? TargetVersionId { get; set; }
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public ArchivedReason? ArchiveReason { get; set; }
+    /// <summary>Kết luận cho từng mục lỗi của vòng trước (bắt buộc đủ khi item là lần gửi lại có mục lỗi).</summary>
+    public List<FindingVerdictDto>? FindingVerdicts { get; set; }
 }
 
 public class SubmitPublicStoryRequestDto
@@ -332,6 +349,7 @@ public class PublicReviewHistoryEntryDto
 
 public class PublicVersionComparisonDto
 {
+    public List<FindingChangeMarkDto> FindingMarks { get; set; } = new();
     public List<TextDiffEntryDto> FieldChanges { get; set; } = new();
     public string Against { get; set; } = string.Empty;
     public int BaseVersionId { get; set; }
@@ -345,6 +363,28 @@ public class PublicVersionComparisonDto
     public List<string> ChangedFields { get; set; } = new();
     public List<SceneChangeDto> SceneChanges { get; set; } = new();
     public List<ArtifactChangeDto> ArtifactChanges { get; set; } = new();
+}
+
+/// <summary>Một mục lỗi và trạng thái thay đổi tại đúng vị trí đó giữa hai phiên bản.</summary>
+public class FindingChangeMarkDto
+{
+    public int FindingId { get; set; }
+    public string PartType { get; set; } = string.Empty;
+    public int? PartId { get; set; }
+    public int? SceneIndex { get; set; }
+    public string? Quote { get; set; }
+    /// <summary>Khóa học liệu (câu hỏi, từ, khóa tương tác nghe) để giao diện tô sáng đúng mục.</summary>
+    public string? Key { get; set; }
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public FindingSeverity Severity { get; set; } = FindingSeverity.Minor;
+    public string Note { get; set; } = string.Empty;
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public FindingCreatorResponse? CreatorResponse { get; set; }
+    /// <summary>Changed | Unchanged | Removed | NotComparable.</summary>
+    public string Status { get; set; } = string.Empty;
+    public bool FixedButUnchanged { get; set; }
+    public string? Before { get; set; }
+    public string? After { get; set; }
 }
 
 public class TextDiffEntryDto

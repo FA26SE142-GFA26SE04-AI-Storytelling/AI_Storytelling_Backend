@@ -18,6 +18,11 @@ public sealed record CreatorPublicationResult(int StoryId, int VersionId, int? I
 
 public sealed record CreatorPublicationStatus(int StoryId, int VersionId, bool IsPublished, string ReviewStatus, int? OpenItemId, string? OpenItemType, string? OpenItemStatus)
 {
+    /// <summary>Số mục lỗi của lần yêu cầu sửa mới nhất và số mục creator đã phản hồi.</summary>
+    public DateTime? RevisionDueAt { get; init; }
+    public bool RevisionExpiredUnpublished { get; init; }
+    public int FindingCount { get; init; }
+    public int AnsweredFindingCount { get; init; }
     public CreatorSafetyCheckDto SafetyCheck { get; init; } = new(false, "Unavailable", null);
     public bool CanResubmitWithdrawn { get; init; }
     public List<PublicReviewLabelDto> Labels { get; init; } = new();
@@ -102,4 +107,10 @@ public sealed record CreatorContentReportDto(
 {
     /// <summary>Mã lý do gỡ &amp; khóa Moderator đã chọn (xem StoryRejectionReasons).</summary>
     public List<string> RejectionReasons { get; init; } = new();
+    /// <summary>Số mục lỗi của quyết định yêu cầu sửa và số mục creator đã phản hồi (0 khi chưa quyết định).</summary>
+    public bool IsPublished { get; init; }
+    public DateTime? RevisionDueAt { get; init; }
+    public bool RevisionExpiredUnpublished { get; init; }
+    public int FindingCount { get; init; }
+    public int AnsweredFindingCount { get; init; }
 }

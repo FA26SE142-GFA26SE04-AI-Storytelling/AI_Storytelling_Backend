@@ -68,6 +68,11 @@ public partial class PublicStoryReviewService
         var before = await PublicVersionSnapshot.LoadAsync(_unitOfWork, baseVersion, cancellationToken);
         var result = PublicVersionComparer.Compare(before, current);
         result.Against = against!;
+        if (against == PublicReviewRequirements.ComparePrevious && context.Item.PreviousItemId is int previousItemId)
+        {
+            var previousFindings = await new ModerationFindingService(_unitOfWork).ListForItemAsync(previousItemId, cancellationToken);
+            result.FindingMarks = FindingChangeMarker.Build(previousFindings, before, current, result);
+        }
 
         await _auditLogWriter.LogAsync(
             context.Actor.Id,
@@ -95,14 +100,16 @@ public partial class PublicStoryReviewService
                 var previousItem = await _unitOfWork.Repository<ModerationItem>()
                                        .GetByIdAsync(context.Item.PreviousItemId.Value, cancellationToken)
                                    ?? throw new NotFoundException("Mục kiểm duyệt", context.Item.PreviousItemId.Value);
-                if (previousItem.StoryId != context.Story.Id || previousItem.StoryVersionId == null)
+                // Báo cáo nội dung gắn mục lỗi với TargetVersionId; StoryVersionId của mục báo cáo chỉ là phiên bản đang hiển thị.
+                var previousVersionId = previousItem.TargetVersionId ?? previousItem.StoryVersionId;
+                if (previousItem.StoryId != context.Story.Id || previousVersionId == null)
                 {
                     throw new BadRequestException("Mục trước không cùng truyện hoặc không có phiên bản để so sánh.");
                 }
 
                 return await _unitOfWork.Repository<StoryVersion>()
-                           .GetByIdAsync(previousItem.StoryVersionId.Value, cancellationToken)
-                       ?? throw new NotFoundException("Phiên bản truyện", previousItem.StoryVersionId.Value);
+                           .GetByIdAsync(previousVersionId.Value, cancellationToken)
+                       ?? throw new NotFoundException("Phiên bản truyện", previousVersionId.Value);
 
             case PublicReviewRequirements.ComparePublic:
                 var approved = await _unitOfWork.Repository<StoryVersion>().FindAsync(

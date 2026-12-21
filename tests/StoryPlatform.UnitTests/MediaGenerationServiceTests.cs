@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
+using StoryPlatform.Application.Features.Moderation;
 namespace StoryPlatform.UnitTests;
 
 public sealed partial class MediaGenerationServiceTests
@@ -2494,5 +2495,293 @@ public sealed partial class MediaGenerationServiceTests
                 }
             }
         }
+    }
+
+    [Fact]
+    public async Task Progress_DoesNotCountFindingDrivenImageRegenerationsTowardsThePlanLimit()
+    {
+        var store = Seed();
+        var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var target = store.Items<MediaAsset>().First(x => x.Type == MediaType.Illustration);
+        foreach (var findingId in new int?[] { null, 7, 7 })
+        {
+            store.Seed(new MediaAsset
+            {
+                StoryVersionId = target.StoryVersionId, Type = MediaType.Illustration, Status = MediaStatus.Ready, IsCurrent = false,
+                ReplacesMediaAssetId = target.Id, ReplacementResolvedAt = DateTime.UtcNow, ModerationFindingId = findingId
+            });
+        }
+
+        var progress = await service.GetProgressAsync(1, 1);
+
+        // Chỉ ảnh sinh lại thường (findingId null) tính vào hạn mức gói.
+        Assert.Equal((1, 3, 2), (progress.ImageRegeneration!.Used, progress.ImageRegeneration.Limit, progress.ImageRegeneration.Remaining));
+    }
+
+    private sealed class CapturingImageProvider : IImageGenerationProvider
+    {
+        public System.Collections.Concurrent.ConcurrentBag<SceneSpecification> Specifications { get; } = new();
+
+        public Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
+        {
+            Specifications.Add(specification);
+            return Task.FromResult(new GeneratedMedia([1, 2, 3], "image/png"));
+        }
+    }
+
+    [Fact]
+    public async Task ReplacementImage_WithModeratorNote_SendsTheNoteToTheImageProvider()
+    {
+        var store = Seed();
+        var provider = new CapturingImageProvider();
+        var service = Create(store, image: provider);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var current = store.Items<MediaAsset>().First(x => x.Type == MediaType.Illustration && x.IsCurrent);
+        var version = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        await service.RegenerateIllustrationBeatAsync(1, 1, current.IllustrationBeatId!.Value,
+            new(version.Id, version.MediaState.MediaPackageRevision, MediaPackageConfirmation.IsConfirmed(version), Guid.NewGuid().ToString("N")));
+        var candidate = store.Items<MediaAsset>().Single(x => x.ReplacesMediaAssetId == current.Id);
+        candidate.RegenerationFeedback = "Bỏ chi tiết trèo cửa sổ nguy hiểm";
+        provider.Specifications.Clear();
+
+        Assert.True((await service.RunPackageAsync()).Success);
+
+        var spec = Assert.Single(provider.Specifications);
+        Assert.Contains("Bỏ chi tiết trèo cửa sổ nguy hiểm", spec.PromptFeedback);
+    }
+
+    [Fact]
+    public void ApplyModeratorFeedback_KeepsExistingFeedback_AndIgnoresBlankNotes()
+    {
+        var spec = new SceneSpecification(1, 1, 1, "scene", null, null!, [], [], "- [PREVIOUS] lỗi cũ");
+
+        var combined = MediaGenerationService.ApplyModeratorFeedback(spec, "  đổi góc nhìn  ");
+
+        Assert.Contains("- [PREVIOUS] lỗi cũ", combined.PromptFeedback);
+        Assert.Contains("đổi góc nhìn", combined.PromptFeedback);
+        Assert.Same(spec, MediaGenerationService.ApplyModeratorFeedback(spec, "   "));
+        Assert.Same(spec, MediaGenerationService.ApplyModeratorFeedback(spec, null));
+    }
+
+    private static (ModerationReviewFinding Finding, StoryScene DraftScene) SeedImageFinding(
+        StoryReviewServiceTests.FakeUnitOfWork store, string note = "Bỏ cảnh nguy hiểm", int? oldSceneCount = null)
+    {
+        var draft = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        var scenes = store.Items<StoryScene>().Where(x => x.StoryVersionId == draft.Id).OrderBy(x => x.SceneIndex).ToList();
+        return (SeedReviewedImage(store, draft, note, oldSceneCount ?? scenes.Count), scenes.First());
+    }
+
+    private static ModerationReviewFinding SeedReviewedImage(StoryReviewServiceTests.FakeUnitOfWork store,
+        StoryVersion draft, string note = "Đổi ảnh", int count = 1)
+    {
+        var story = store.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.Source = StorySource.Ai;
+        story.ChildProfileId = null;
+        store.Items<UserAccount>().Single().Role = UserRole.ContentCreator;
+        store.Seed(new StoryVersion { Id = 77, StoryId = draft.StoryId, VersionNo = 1, IsCurrent = false, Title = "old" });
+        var scenes = store.Items<StoryScene>().Where(x => x.StoryVersionId == draft.Id).OrderBy(x => x.SceneIndex).ToList();
+        for (var i = 0; i < count; i++)
+            store.Seed(new StoryScene { Id = 100 + i, StoryVersionId = 77, SceneIndex = scenes.ElementAtOrDefault(i)?.SceneIndex ?? i + 1, SceneText = "x" });
+        store.Seed(new ModerationItem
+        {
+            Id = 88, ItemType = ModerationItemType.ContentReport, Status = ModerationItemStatus.ChangesRequested,
+            StoryId = draft.StoryId, StoryVersionId = 77, TargetVersionId = 77, DecidedAt = DateTime.UtcNow
+        });
+        var finding = new ModerationReviewFinding
+        {
+            Id = 99, ModerationItemId = 88, StoryId = draft.StoryId, StoryVersionId = 77,
+            PartType = PublicReviewRequirements.SceneImagePart, PartId = 100, Note = note
+        };
+        store.Seed(finding);
+        return finding;
+    }
+
+    private static void SeedFindingAssets(StoryReviewServiceTests.FakeUnitOfWork store, int versionId,
+        MediaAsset current, int? findingId, params MediaStatus[] statuses)
+    {
+        foreach (var status in statuses)
+            store.Seed(new MediaAsset
+            {
+                StoryVersionId = versionId, Type = MediaType.Illustration, Status = status, IsCurrent = false,
+                ReplacesMediaAssetId = current.Id, ReplacementResolvedAt = DateTime.UtcNow, ModerationFindingId = findingId
+            });
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_ListsTheDraftScenesBeats_WithAttempts()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, draftScene) = SeedImageFinding(store);
+
+        var options = await service.GetFindingImageOptionsAsync(1, 1, finding.Id);
+
+        Assert.True(options.Eligible);
+        Assert.Null(options.BlockedReason);
+        Assert.Equal((0, 2), (options.AttemptsUsed, options.AttemptsMax));
+        var beats = store.Items<IllustrationBeat>().Where(x => x.StorySceneId == draftScene.Id).Select(x => x.Id).ToHashSet();
+        Assert.NotEmpty(options.Items);
+        Assert.All(options.Items, i => Assert.Contains(i.BeatId, beats));
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_WhenSceneCountsDiffer_IsBlockedAsTargetChanged()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, _) = SeedImageFinding(store, oldSceneCount: store.Items<StoryScene>().Count() + 1);
+
+        var options = await service.GetFindingImageOptionsAsync(1, 1, finding.Id);
+
+        Assert.False(options.Eligible);
+        Assert.Equal("AI_FIX_TARGET_CHANGED", options.BlockedReason);
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_WhenNoMediaPackage_IsBlockedAsMediaNotReady()
+    {
+        var store = Seed(); var service = Create(store);
+        var draft = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        var finding = SeedReviewedImage(store, draft);   // mục lỗi scene_image, bản nháp chưa có StoryScene
+
+        var options = await service.GetFindingImageOptionsAsync(1, 1, finding.Id);
+
+        Assert.False(options.Eligible);
+        Assert.Equal("AI_FIX_MEDIA_NOT_READY", options.BlockedReason);
+    }
+
+    [Fact]
+    public async Task RegenerateForFinding_CopiesTheFindingNoteToTheCandidate_AndDoesNotUseThePlanLimit()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, draftScene) = SeedImageFinding(store, note: "Bỏ cảnh nguy hiểm");
+        var beat = store.Items<IllustrationBeat>().First(x => x.StorySceneId == draftScene.Id);
+        var version = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        // Hạn mức gói đã hết: sinh lại theo mục lỗi vẫn phải chạy được.
+        SeedFindingAssets(store, version.Id, store.Items<MediaAsset>().First(x => x.IllustrationBeatId == beat.Id), null, MediaStatus.Ready, MediaStatus.Ready, MediaStatus.Ready);
+
+        await service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id,
+            new(beat.Id, version.Id, version.MediaState.MediaPackageRevision, MediaPackageConfirmation.IsConfirmed(version), "finding-op-1"));
+
+        var candidate = store.Items<MediaAsset>().Single(x => x.ModerationFindingId == finding.Id);
+        Assert.Equal("Bỏ cảnh nguy hiểm", candidate.RegenerationFeedback);
+        Assert.Equal(beat.Id, candidate.IllustrationBeatId);
+        Assert.Equal(MediaType.Illustration, candidate.Type);
+    }
+
+    [Fact]
+    public async Task RegenerateForFinding_AfterMaxAttempts_IsRejected_AndFailedAttemptsDoNotCount()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, draftScene) = SeedImageFinding(store);
+        var beat = store.Items<IllustrationBeat>().First(x => x.StorySceneId == draftScene.Id);
+        var version = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        var current = store.Items<MediaAsset>().First(x => x.IllustrationBeatId == beat.Id && x.IsCurrent);
+        SeedFindingAssets(store, version.Id, current, finding.Id, MediaStatus.Ready, MediaStatus.Ready, MediaStatus.Failed);   // 2 tính, 1 lỗi không tính
+
+        var error = await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() =>
+            service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id,
+                new(beat.Id, version.Id, version.MediaState.MediaPackageRevision, MediaPackageConfirmation.IsConfirmed(version), "finding-op-2")));
+
+        Assert.Contains("AI_FIX_ATTEMPTS_EXHAUSTED", error.Message);
+    }
+
+    [Fact]
+    public async Task RegenerateForFinding_WithABeatOutsideTheMappedScene_IsRejected()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, draftScene) = SeedImageFinding(store);
+        var foreignBeat = new IllustrationBeat { Id = 900, StorySceneId = draftScene.Id + 999, BeatOrder = 1, VisualFocus = "x" };
+        store.Seed(foreignBeat);
+        var version = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.NotFoundException>(() => service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id,
+            new(foreignBeat.Id, version.Id, version.MediaState.MediaPackageRevision, MediaPackageConfirmation.IsConfirmed(version), "finding-op-3")));
+        Assert.DoesNotContain(store.Items<MediaAsset>(), a => a.ModerationFindingId == finding.Id);
+    }
+
+    [Fact]
+    public async Task RegenerateForFinding_ForANonImageFinding_IsRejected()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, draftScene) = SeedImageFinding(store);
+        finding.PartType = PublicReviewRequirements.SceneTextPart;
+        var beat = store.Items<IllustrationBeat>().First(x => x.StorySceneId == draftScene.Id);
+        var version = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+
+        var error = await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.BadRequestException>(() =>
+            service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id,
+                new(beat.Id, version.Id, version.MediaState.MediaPackageRevision, MediaPackageConfirmation.IsConfirmed(version), "finding-op-4")));
+        Assert.Contains("AI_FIX_PART_NOT_SUPPORTED", error.Message);
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_SubmittedDraft_BlocksReadAndWrite()
+    {
+        var store = Seed();
+        var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, _) = SeedImageFinding(store);
+        var draft = store.Items<StoryVersion>().Single(x => x.IsCurrent);
+        draft.Moderation.ReviewSubmittedAt = DateTime.UtcNow;
+        var options = await service.GetFindingImageOptionsAsync(1, 1, finding.Id);
+        Assert.Equal("AI_FIX_REVISION_REQUIRED", options.BlockedReason);
+        var error = await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() =>
+            service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id, new(1, draft.Id, 1, false, "submitted")));
+        Assert.Contains("AI_FIX_REVISION_REQUIRED", error.Message);
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_ParentCannotUseCreatorAllowance()
+    {
+        var service = Create(Seed());
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ForbiddenException>(() =>
+            service.GetFindingImageOptionsAsync(1, 1, 99));
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ForbiddenException>(() =>
+            service.RegenerateIllustrationForFindingAsync(1, 1, 99, new(1, 1, 1, false, "parent")));
+    }
+
+    [Fact]
+    public async Task RegenerateForFinding_ReplayCountsOnce_AndFailedImageDoesNotConsumeAnAttempt()
+    {
+        var store = Seed();
+        var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, _) = SeedImageFinding(store);
+        var options = await service.GetFindingImageOptionsAsync(1, 1, finding.Id);
+        var image = options.Items.First();
+        var asset = store.Items<MediaAsset>().Single(x => x.Id == image.AssetId);
+        SeedFindingAssets(store, asset.StoryVersionId, asset, finding.Id, MediaStatus.Failed);
+        var request = new FindingImageRegenerationRequest(image.BeatId, asset.StoryVersionId,
+            options.PackageRevision!.Value, options.Confirmed, "same-request");
+        await service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id, request);
+        await service.RegenerateIllustrationForFindingAsync(1, 1, finding.Id, request);
+        Assert.Equal(1, (await service.GetFindingImageOptionsAsync(1, 1, finding.Id)).AttemptsUsed);
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_PreviousRoundCannotRegenerate()
+    {
+        var store = Seed();
+        var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, scene) = SeedImageFinding(store);
+        store.Seed(new ModerationItem
+        {
+            Id = 89, StoryId = 1, ItemType = ModerationItemType.PublicStoryReview,
+            Status = ModerationItemStatus.ChangesRequested, DecidedAt = DateTime.UtcNow.AddMinutes(1)
+        });
+        var beat = store.Items<IllustrationBeat>().First(x => x.StorySceneId == scene.Id);
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.GetFindingImageOptionsAsync(1, 1, finding.Id));
+        Assert.Contains("FINDING_NOT_EDITABLE", error.Message);
+        await Assert.ThrowsAsync<ConflictException>(() => service.RegenerateIllustrationForFindingAsync(
+            1, 1, finding.Id, new(beat.Id, scene.StoryVersionId, 1, false, "old-round")));
+        Assert.DoesNotContain(store.Items<MediaAsset>(), x => x.ModerationFindingId == finding.Id);
     }
 }

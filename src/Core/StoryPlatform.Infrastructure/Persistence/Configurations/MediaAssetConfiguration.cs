@@ -128,6 +128,8 @@ public class MediaAssetConfiguration : IEntityTypeConfiguration<MediaAsset>
             .HasFilter("\"ParentStoryPackageId\" IS NOT NULL AND \"IllustrationBeatId\" IS NOT NULL AND \"IsDeleted\" = false AND \"IsCurrent\" = true");
         builder.HasIndex(x => new { x.ParentStoryPackageId, x.StorySegmentId, x.Type }).IsUnique()
             .HasFilter("\"ParentStoryPackageId\" IS NOT NULL AND \"StorySegmentId\" IS NOT NULL AND \"IsDeleted\" = false AND \"IsCurrent\" = true");
+        builder.Property(x => x.RegenerationFeedback).HasMaxLength(1000);
+        builder.HasIndex(x => x.ModerationFindingId).HasFilter("\"ModerationFindingId\" IS NOT NULL");
         builder.HasIndex(x => x.ReplacesMediaAssetId).IsUnique()
             .HasFilter("\"ReplacesMediaAssetId\" IS NOT NULL AND \"ReplacementResolvedAt\" IS NULL AND \"IsDeleted\" = false");
 

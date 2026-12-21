@@ -4,6 +4,7 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports.DTOs;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -80,17 +81,32 @@ public partial class ContentReportReviewService
 
         var reason = RequireReason(request.Reason);
         StoryModerationPolicy.VerifyReadingMediaOnlyDecision(context.Story, request.ReadingMediaOnlyVerified);
-        var violatedParts = StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: !useRejectionReasons);
         var targetVersion = await ResolveTargetVersionAsync(context, request.TargetVersionId, cancellationToken);
+        var isRequestEdit = request.Outcome == StoryModerationOutcome.RequestEditAndResubmit;
+        // Truyện đã gỡ & khóa trả 409 trước mọi kiểm tra phần cần sửa (không để lỗi 400 thiếu mục lỗi che mất).
+        if (isRequestEdit && StoryModerationPolicy.IsRemovedAndLocked(context.Story))
+        {
+            throw new ConflictException("STORY_REMOVED_AND_LOCKED", "STORY_REMOVED_AND_LOCKED");
+        }
+        FindingDraftSet drafts;
+        if (targetVersion == null)
+        {
+            if (isRequestEdit || request.Parts is { Count: > 0 })
+                throw new BadRequestException("MODERATION_DECISION_INVALID");
+            drafts = new FindingDraftSet([], [], []);
+        }
+        else
+        {
+            drafts = await new ModerationFindingService(_unitOfWork)
+                .PrepareAsync(context.Story, targetVersion, request.Parts, required: isRequestEdit, cancellationToken);
+        }
+        var violatedParts = isRequestEdit
+            ? drafts.ViolatedParts
+            : StoryModerationParts.NormalizeAndValidate(request.ViolatedParts, required: !useRejectionReasons);
 
         if (request.Outcome == StoryModerationOutcome.RequestEditAndResubmit)
         {
-            if (StoryModerationPolicy.IsRemovedAndLocked(context.Story))
-            {
-                throw new ConflictException("STORY_REMOVED_AND_LOCKED", "STORY_REMOVED_AND_LOCKED");
-            }
-
-            return await DecideRequestEditAsync(context, reason, violatedParts, targetVersion, cancellationToken);
+            return await DecideRequestEditAsync(context, reason, violatedParts, targetVersion, drafts, cancellationToken);
         }
 
         return await DecideRemoveAndLockAsync(
@@ -100,6 +116,7 @@ public partial class ContentReportReviewService
             targetVersion,
             archiveReason!.Value,
             rejectionReasons,
+            drafts,
             cancellationToken);
     }
 
@@ -232,6 +249,7 @@ public partial class ContentReportReviewService
         string reason,
         List<string> violatedParts,
         StoryVersion? targetVersion,
+        FindingDraftSet drafts,
         CancellationToken cancellationToken)
     {
         var item = context.Item;
@@ -240,20 +258,36 @@ public partial class ContentReportReviewService
         var previousStatus = item.Status;
         var now = DateTime.UtcNow;
         var serializedParts = StoryModerationParts.Serialize(violatedParts);
-        var unpublishedNow = story.IsPublished;
+        // Có ít nhất một mục lỗi An toàn → gỡ ngay (như trước). Chỉ giữ công khai + hạn sửa khi toàn lỗi Nhẹ, bản bị yêu cầu sửa là
+        // bản hiện tại (Creator mới tạo được bản sửa) và không còn mục kiểm duyệt đang mở nào khác (nếu không Creator không thể gửi lại kịp hạn).
+        var hasSafety = drafts.Findings.Any(f => f.Severity == FindingSeverity.Safety);
+        var keptPublic = story.IsPublished && !hasSafety && targetVersion is { IsCurrent: true }
+            && !await HasOtherOpenModerationItemAsync(story.Id, item.Id, cancellationToken);
+        var unpublishedNow = story.IsPublished && !keptPublic;
+        DateTime? revisionDueAt = keptPublic ? now.AddDays(_minorRevision.EffectiveDeadlineDays) : null;
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
             item.Status = ModerationItemStatus.ChangesRequested;
+            item.RevisionDueAt = revisionDueAt;
+            item.RevisionReminderSentAt = null;
             item.DecidedByUserId = context.Actor.Id;
             item.DecidedAt = now;
             item.DecisionReason = reason;
             item.DecisionOutcome = StoryModerationOutcome.RequestEditAndResubmit.ToString();
             item.ViolatedPartsJson = serializedParts;
             item.TargetVersionId = targetVersion?.Id;
+            item.Feedback = JsonSerializer.Serialize(new
+            {
+                generalNote = reason,
+                outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
+                violatedParts,
+                parts = drafts.Parts.Select(part => new { partType = part.PartType, partId = part.PartId, quote = part.Quote, note = part.Note, severity = part.Severity, safetyReasons = part.SafetyReasons })
+            });
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
+            await new ModerationFindingService(_unitOfWork).SaveAsync(item, context.Actor.Id, drafts.Findings, cancellationToken);
 
             report.Status = ContentReportStatus.ReviewedChangesRequested;
             report.ReviewedByUserId = context.Actor.Id;
@@ -283,6 +317,7 @@ public partial class ContentReportReviewService
                     generalNote = reason,
                     outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
                     violatedParts,
+                    parts = drafts.Parts.Select(part => new { partType = part.PartType, partId = part.PartId, quote = part.Quote, note = part.Note, severity = part.Severity, safetyReasons = part.SafetyReasons }),
                     targetVersionId = targetVersion.Id
                 });
                 _unitOfWork.Repository<StoryVersion>().Update(targetVersion);
@@ -305,6 +340,8 @@ public partial class ContentReportReviewService
                     reportId = report.Id,
                     storyId = story.Id,
                     unpublishedNow,
+                    keptPublic,
+                    revisionDueAt,
                     readingMediaOnlyVerified = StoryModerationPolicy.IsReadingMediaOnly(story),
                     reason
                 },
@@ -330,7 +367,7 @@ public partial class ContentReportReviewService
             }
 
             await NotifyReporterAsync(context, ContentReportStatus.ReviewedChangesRequested, cancellationToken);
-            await NotifyStoryCreatorChangesRequestedAsync(context, violatedParts, targetVersion?.Id, reason, cancellationToken);
+            await NotifyStoryCreatorChangesRequestedAsync(context, violatedParts, targetVersion?.Id, reason, drafts.Findings.Count, cancellationToken);
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
@@ -371,11 +408,26 @@ public partial class ContentReportReviewService
             Decision = ModerationItemStatus.ChangesRequested.ToString(),
             StoryArchived = story.ArchivedAt != null,
             StoryPublished = story.IsPublished,
+            KeptPublic = keptPublic,
+            RevisionDueAt = revisionDueAt,
             DecidedAt = now,
             ModerationOutcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
             ViolatedParts = violatedParts,
             TargetVersionId = targetVersion?.Id
         };
+    }
+
+    /// <summary>Cùng tiêu chí với CreatorPublicationService.EnsureNoOpenReview, loại trừ mục đang quyết định.</summary>
+    private async Task<bool> HasOtherOpenModerationItemAsync(int storyId, int decidingItemId, CancellationToken cancellationToken)
+    {
+        var items = _unitOfWork.Repository<ModerationItem>();
+        return await items.ExistsAsync(x => x.StoryId == storyId && x.Id != decidingItemId && !x.IsDeleted
+                   && (x.ItemType == ModerationItemType.PublicStoryReview || x.ItemType == ModerationItemType.PublicStoryRemoval)
+                   && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed), cancellationToken)
+               || await items.ExistsAsync(x => x.StoryId == storyId && x.Id != decidingItemId && !x.IsDeleted
+                   && x.ItemType == ModerationItemType.ContentReport
+                   && (x.Status == ModerationItemStatus.Pending || x.Status == ModerationItemStatus.Claimed
+                       || x.Status == ModerationItemStatus.Escalated), cancellationToken);
     }
 
     private async Task<ContentReportDecisionResultDto> DecideRemoveAndLockAsync(
@@ -385,6 +437,7 @@ public partial class ContentReportReviewService
         StoryVersion? targetVersion,
         ArchivedReason archiveReason,
         List<string> rejectionReasons,
+        FindingDraftSet drafts,
         CancellationToken cancellationToken)
     {
         var item = context.Item;
@@ -419,6 +472,10 @@ public partial class ContentReportReviewService
             }
             item.RowVersion += 1;
             _unitOfWork.Repository<ModerationItem>().Update(item);
+            if (drafts.Findings.Count > 0)
+            {
+                await new ModerationFindingService(_unitOfWork).SaveAsync(item, context.Actor.Id, drafts.Findings, cancellationToken);
+            }
 
             report.Status = ContentReportStatus.ReviewedArchived;
             report.ReviewedByUserId = context.Actor.Id;
@@ -635,6 +692,7 @@ public partial class ContentReportReviewService
         List<string> violatedParts,
         int? targetVersionId,
         string reason,
+        int findingCount,
         CancellationToken cancellationToken)
     {
         if (context.Story.Scope != StoryScope.Creator)
@@ -664,7 +722,10 @@ public partial class ContentReportReviewService
             decision = "changes_requested",
             outcome = StoryModerationOutcome.RequestEditAndResubmit.ToString(),
             violatedParts,
-            reason
+            reason,
+            keptPublic = context.Item.RevisionDueAt.HasValue,
+            revisionDueAt = context.Item.RevisionDueAt,
+            findingCount
         });
         await _notificationService.CreateAsync(
             creator.Id, NotificationType.ContentModerationResult, payload, cancellationToken);

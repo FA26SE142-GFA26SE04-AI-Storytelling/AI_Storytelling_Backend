@@ -68,4 +68,17 @@ public sealed class ModerationFindingModelTests
         Assert.True(entity.FindProperty("SuggestedJson")!.IsNullable);
         Assert.Contains(entity.GetIndexes(), i => i.Properties.Select(p => p.Name).SequenceEqual(new[] { "FindingId", "CreatedAt" }));
     }
+
+    [Fact]
+    public void MediaAsset_has_finding_regeneration_columns()
+    {
+        using var context = CreateModelOnlyContext();
+        var entity = context.Model.FindEntityType(typeof(StoryPlatform.Domain.Entities.MediaAsset))!;
+
+        Assert.True(entity.FindProperty("ModerationFindingId")!.IsNullable);
+        var feedback = entity.FindProperty("RegenerationFeedback")!;
+        Assert.True(feedback.IsNullable);
+        Assert.Equal(1000, feedback.GetMaxLength());
+        Assert.Contains(entity.GetIndexes(), i => i.Properties.SingleOrDefault(p => p.Name == "ModerationFindingId") != null && i.GetFilter() == "\"ModerationFindingId\" IS NOT NULL");
+    }
 }

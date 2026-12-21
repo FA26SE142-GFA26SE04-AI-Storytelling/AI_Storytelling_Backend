@@ -1210,6 +1210,10 @@
     "ContentCreator",
     "User"
   ],
+  "MediaGenerationController.GetFindingImageOptions#GET findings/{findingId:int}/image-options": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.GetPackage#GET package": [
     "ContentCreator",
     "User"
@@ -1227,6 +1231,10 @@
     "User"
   ],
   "MediaGenerationController.KeepCurrent#POST replacements/{candidateAssetId:int}/keep-current": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.RegenerateFindingImage#POST findings/{findingId:int}/image-regeneration": [
     "ContentCreator",
     "User"
   ],

@@ -5,6 +5,7 @@ using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Microsoft.Extensions.Logging;
@@ -248,7 +249,8 @@ public sealed partial class MediaGenerationService
             OperationId = operationId, RequestHash = hash, OperationResponseJson = JsonSerializer.Serialize(new { packageRevision = revision })
         }, ct);
 
-    private async Task RegenerateAsync(int userId, int storyId, int targetId, MediaType type, RegenerateMediaRequest input, CancellationToken ct)
+    private async Task RegenerateAsync(int userId, int storyId, int targetId, MediaType type, RegenerateMediaRequest input,
+        CancellationToken ct, int? findingId = null)
     {
         await _unitOfWork.BeginTransactionAsync(ct);
         try
@@ -257,15 +259,22 @@ public sealed partial class MediaGenerationService
             await _unitOfWork.AcquireTransactionLockAsync(storyId, ct);
             var story = await LoadAuthorizedStoryAsync(userId, storyId, ct);
             await EnsureMutationPermissionAsync(story, userId, ct);
-            await CreatorPublicationGuard.EnsureWritableAsync(_unitOfWork, storyId, null, ct);
+            if (findingId.HasValue) EnsureFindingAuthor(story);
+            else await CreatorPublicationGuard.EnsureWritableAsync(_unitOfWork, storyId, null, ct);
             var version = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.StoryId == storyId && x.IsCurrent, cancellationToken: ct)
-                ?? throw new ConflictException("INVALID_MEDIA_HANDOFF");
+                ?? throw (findingId.HasValue ? AiFixErrors.Conflict(AiFixErrors.RevisionRequired) : new ConflictException("INVALID_MEDIA_HANDOFF"));
             var kind = type == MediaType.Illustration ? "media-regenerate-image" : "media-regenerate-audio";
-            var hash = CommandHash(new { kind, targetId, input });
+            var hash = findingId.HasValue ? CommandHash(new { kind, targetId, input, findingId }) : CommandHash(new { kind, targetId, input });
             if (await ReplayMediaCommandAsync(userId, storyId, version.Id, input.OperationId, hash, ct))
             {
                 await _unitOfWork.CommitTransactionAsync(ct);
                 return;
+            }
+            ModerationReviewFinding? finding = null;
+            if (findingId.HasValue)
+            {
+                finding = await ValidateImageFindingAsync(story, version, findingId.Value, targetId, ct);
+                await CreatorPublicationGuard.EnsureWritableAsync(_unitOfWork, storyId, version.Id, ct);
             }
             if (story.Status is not (StoryStatus.MediaReview or StoryStatus.Ready)) throw new ConflictException("MEDIA_REGENERATION_NOT_ALLOWED");
             if (input.StoryVersionId != version.Id || input.PackageRevision != version.MediaState.MediaPackageRevision ||
@@ -274,10 +283,13 @@ public sealed partial class MediaGenerationService
             await EnsureNoActiveJobAsync(storyId, ct);
             await EnsureNoPendingReplacementAsync(version.Id, ct);
             await ValidateParentContextAsync(story, version.Id, ct);
-            var regeneration = await StoryRegenerationLimits.GetUsageAsync(_unitOfWork, _planSettings, storyId, ct);
-            StoryRegenerationLimits.EnsureAvailable(
-                type == MediaType.Illustration ? regeneration.Images : regeneration.Audio,
-                type == MediaType.Illustration ? "ảnh" : "audio");
+            if (finding is null)
+            {
+                var regeneration = await StoryRegenerationLimits.GetUsageAsync(_unitOfWork, _planSettings, storyId, ct);
+                StoryRegenerationLimits.EnsureAvailable(
+                    type == MediaType.Illustration ? regeneration.Images : regeneration.Audio,
+                    type == MediaType.Illustration ? "ảnh" : "audio");
+            }
             await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.FullCreation, ct);
             var parent = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.StoryId == storyId &&
                 x.StoryVersionId == version.Id && x.Operation == GenerationJobOperation.GenerateMediaPackage, cancellationToken: ct)
@@ -295,6 +307,7 @@ public sealed partial class MediaGenerationService
             {
                 StoryVersionId = version.Id, StorySceneId = current.StorySceneId, IllustrationBeatId = current.IllustrationBeatId,
                 StorySegmentId = current.StorySegmentId, SceneIndex = current.SceneIndex, Type = type, IsCurrent = false,
+                ModerationFindingId = finding?.Id, RegenerationFeedback = finding?.Note,
                 ReplacesMediaAssetId = current.Id, RequestedPackageRevision = version.MediaState.MediaPackageRevision,
                 ValidationResultJson = input.NarrationPreview ? JsonSerializer.Serialize(new
                 {

@@ -253,4 +253,31 @@ public sealed class MediaGenerationController : ControllerBase
         if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
         return Ok(ApiResponse<StorytellingPackageDto>.Ok(await _storytelling.DeleteFactAsync(userId, storyId, factId, ct)));
     }
+
+    [HttpGet("findings/{findingId:int}/image-options")]
+    [ProducesResponseType(typeof(ApiResponse<FindingImageOptionsDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ApiResponse<FindingImageOptionsDto>>> GetFindingImageOptions(
+        int storyId, int findingId, CancellationToken cancellationToken)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<FindingImageOptionsDto>.Ok(await _service.GetFindingImageOptionsAsync(userId, storyId, findingId, cancellationToken)));
+    }
+
+    [HttpPost("findings/{findingId:int}/image-regeneration")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [ProducesResponseType(StatusCodes.Status202Accepted)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> RegenerateFindingImage(
+        int storyId, int findingId, FindingImageRegenerationRequest request, CancellationToken cancellationToken)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        await _service.RegenerateIllustrationForFindingAsync(userId, storyId, findingId, request, cancellationToken);
+        return Accepted();
+    }
 }

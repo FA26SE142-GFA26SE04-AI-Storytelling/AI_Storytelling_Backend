@@ -16,6 +16,12 @@ namespace StoryPlatform.UnitTests.Features.Moderation;
 
 public sealed class AiFixOptionsTests
 {
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(2, 2)]
+    [InlineData(9, 5)]
+    public void AiFixOptions_ClampsMaxImageRegenerationsPerFinding(int configured, int expected) =>
+        Assert.Equal(expected, new AiFixOptions { MaxImageRegenerationsPerFinding = configured }.EffectiveMaxImageRegenerationsPerFinding);
     [Fact]
     public void Defaults_AreThreeAttemptsAndSixtySeconds()
     {

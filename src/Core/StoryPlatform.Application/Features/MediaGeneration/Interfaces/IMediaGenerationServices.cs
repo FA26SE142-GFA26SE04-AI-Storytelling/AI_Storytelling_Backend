@@ -111,6 +111,8 @@ public interface IMediaSafetyEvaluator
 
 public interface IMediaGenerationService
 {
+    Task<FindingImageOptionsDto> GetFindingImageOptionsAsync(int userId, int storyId, int findingId, CancellationToken ct = default);
+    Task RegenerateIllustrationForFindingAsync(int userId, int storyId, int findingId, FindingImageRegenerationRequest input, CancellationToken ct = default);
     Task<CreatorMediaCommandResult> SelectCreatorMediaAsync(int userId, int storyId, int targetId, bool image,
         CreatorMediaCommand command, CreatorMediaUploadCommand? upload, GeneratedMedia? file, CancellationToken ct = default);
     Task<MediaGenerationProgress> GetProgressAsync(int userId, int storyId, CancellationToken cancellationToken = default);

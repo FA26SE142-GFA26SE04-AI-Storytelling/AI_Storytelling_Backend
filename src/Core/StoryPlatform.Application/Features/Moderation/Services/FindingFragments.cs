@@ -12,6 +12,7 @@ public static class AiFixErrors
     public const string AttemptsExhausted = "AI_FIX_ATTEMPTS_EXHAUSTED";
     public const string QuoteNotFound = "AI_FIX_QUOTE_NOT_FOUND";
     public const string Unavailable = "AI_FIX_UNAVAILABLE";
+    public const string MediaNotReady = "AI_FIX_MEDIA_NOT_READY";
     public const string RevisionRequired = "AI_FIX_REVISION_REQUIRED";
     public const string TargetChanged = "AI_FIX_TARGET_CHANGED";
     public const string SafetyRejected = "AI_FIX_SAFETY_REJECTED";

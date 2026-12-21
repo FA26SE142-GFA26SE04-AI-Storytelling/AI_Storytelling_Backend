@@ -16,4 +16,9 @@ public sealed class AiFixOptions
     public int EffectiveMaxAttemptsPerFinding => Math.Clamp(MaxAttemptsPerFinding, 1, 10);
 
     public int EffectiveExecutionBudgetSeconds => Math.Clamp(ExecutionBudgetSeconds, 10, 180);
+
+    /// <summary>Số lần tạo lại ảnh tối đa cho mỗi mục lỗi ảnh (1..5); không trừ vào hạn mức sinh lại của gói.</summary>
+    public int MaxImageRegenerationsPerFinding { get; set; } = 2;
+
+    public int EffectiveMaxImageRegenerationsPerFinding => Math.Clamp(MaxImageRegenerationsPerFinding, 1, 5);
 }

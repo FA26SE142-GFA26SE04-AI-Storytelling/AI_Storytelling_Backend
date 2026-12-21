@@ -29,7 +29,7 @@ public static class StoryRegenerationLimits
             .ToList();
         var replacements = await unitOfWork.Repository<MediaAsset>().FindAsync(
             asset => versionIds.Contains(asset.StoryVersionId) && asset.ReplacesMediaAssetId != null
-                     && asset.Status != MediaStatus.Failed,
+                     && asset.Status != MediaStatus.Failed && asset.ModerationFindingId == null,
             cancellationToken: cancellationToken);
 
         return new StoryRegenerationUsage(

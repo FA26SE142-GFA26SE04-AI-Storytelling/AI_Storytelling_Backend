@@ -3282,6 +3282,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)");
 
+                    b.Property<int?>("ModerationFindingId")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("ParentStoryPackageId")
                         .HasColumnType("integer");
 
@@ -3302,6 +3305,10 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<int?>("ReferenceImageAssetId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("RegenerationFeedback")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
 
                     b.Property<DateTime?>("ReplacementResolvedAt")
                         .HasColumnType("timestamp with time zone");
@@ -3368,6 +3375,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasFilter("\"ListeningInteractionId\" IS NOT NULL");
 
                     b.HasIndex("ListeningInteractionOptionId");
+
+                    b.HasIndex("ModerationFindingId")
+                        .HasFilter("\"ModerationFindingId\" IS NOT NULL");
 
                     b.HasIndex("QuizItemId")
                         .HasFilter("\"QuizItemId\" IS NOT NULL");

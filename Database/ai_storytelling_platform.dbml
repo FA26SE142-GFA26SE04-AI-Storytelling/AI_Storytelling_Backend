@@ -1427,6 +1427,8 @@ Table media_assets {
   ReferenceImageAssetId int
   ReplacementResolvedAt timestamptz
   ReplacesMediaAssetId int
+  ModerationFindingId int
+  RegenerationFeedback varchar(1000)
   RequestedPackageRevision int
   SceneIndex int
   Source varchar(20) [not null]
@@ -1445,6 +1447,7 @@ Table media_assets {
     ListeningInteractionId [note: '"ListeningInteractionId" IS NOT NULL']
     ListeningInteractionOptionId
     ReplacesMediaAssetId [unique, note: '"ReplacesMediaAssetId" IS NOT NULL AND "ReplacementResolvedAt" IS NULL AND "IsDeleted" = false']
+    ModerationFindingId [note: '"ModerationFindingId" IS NOT NULL']
     StorySceneId
     (IllustrationBeatId, Type) [unique, note: '"IllustrationBeatId" IS NOT NULL AND "IsDeleted" = false AND "IsCurrent" = true AND "ParentStoryPackageId" IS NULL']
     (StorySegmentId, Type) [unique, note: '"StorySegmentId" IS NOT NULL AND "IsDeleted" = false AND "IsCurrent" = true AND "ParentStoryPackageId" IS NULL']

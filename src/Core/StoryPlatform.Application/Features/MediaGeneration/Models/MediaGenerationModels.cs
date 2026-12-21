@@ -190,6 +190,19 @@ public sealed record ConfirmMediaPackageRequest(
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int PackageRevision);
 
+public sealed record FindingImageOptionsDto(
+    bool Eligible, string? BlockedReason, int AttemptsUsed, int AttemptsMax,
+    int? StoryVersionId, int? PackageRevision, bool? Confirmed, IReadOnlyList<FindingImageOptionItem> Items);
+
+public sealed record FindingImageOptionItem(int BeatId, int BeatOrder, string VisualFocus, int AssetId);
+
+public sealed record FindingImageRegenerationRequest(
+    [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int BeatId,
+    [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
+    [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)] int PackageRevision,
+    [System.ComponentModel.DataAnnotations.Required] bool? ExpectedConfirmed,
+    [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100)] string OperationId = "");
+
 public sealed record RegenerateMediaRequest(
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
     [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)] int PackageRevision,

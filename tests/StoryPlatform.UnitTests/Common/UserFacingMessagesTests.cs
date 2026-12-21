@@ -18,6 +18,7 @@ public class UserFacingMessagesTests
     [InlineData("AI_FIX_ATTEMPTS_EXHAUSTED", "Đã dùng hết lượt gợi ý của AI cho mục này. Bạn hãy sửa tay nhé.")]
     [InlineData("AI_FIX_QUOTE_NOT_FOUND", "Không xác định được đoạn bị đánh dấu trong nội dung hiện tại. Bạn hãy sửa tay nhé.")]
     [InlineData("AI_FIX_UNAVAILABLE", "AI chưa phản hồi được lúc này. Bạn thử lại sau hoặc sửa tay nhé.")]
+    [InlineData("AI_FIX_MEDIA_NOT_READY", "Hãy chuẩn bị và duyệt media cho bản sửa trước khi tạo lại ảnh.")]
     [InlineData("AI_FIX_REVISION_REQUIRED", "Hãy tạo bản chỉnh sửa mới (chưa gửi duyệt) trước khi nhờ AI gợi ý.")]
     [InlineData("AI_FIX_TARGET_CHANGED", "Phần này đã bị chỉnh sửa, hãy sửa tay")]
     [InlineData("AI_FIX_SAFETY_REJECTED", "AI chưa tạo được gợi ý phù hợp, hãy sửa tay")]

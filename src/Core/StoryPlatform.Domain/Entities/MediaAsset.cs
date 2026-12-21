@@ -22,6 +22,10 @@ public class MediaAsset : BaseEntity
     public int? ReplacesMediaAssetId { get; set; }
     public int? RequestedPackageRevision { get; set; }
     public DateTime? ReplacementResolvedAt { get; set; }
+    /// <summary>Mục lỗi kiểm duyệt đã yêu cầu tạo lại ảnh này (ảnh ứng viên); null với ảnh sinh lại thường.</summary>
+    public int? ModerationFindingId { get; set; }
+    /// <summary>Ghi chú của kiểm duyệt viên được đưa vào prompt khi sinh ảnh này.</summary>
+    public string? RegenerationFeedback { get; set; }
     public int StoryVersionId { get; set; }
     public virtual StoryVersion? StoryVersion { get; set; }
 

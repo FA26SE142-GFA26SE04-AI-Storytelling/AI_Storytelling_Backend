@@ -138,6 +138,9 @@ Vẫn trả `TokenQuotaStatusDto` cho màn Trang chủ và Studio. Lượt tính
   - Tiền tới khi giao dịch đã quá `expiresAt` (Pending chưa bị worker quét, hoặc đã `Expired` trong vòng 7 ngày kể từ hạn): giao dịch
     chuyển / giữ `Expired`, **không áp gói**, ghi audit log `PaymentLateTransfer` (số tiền nhận, số tiền cần, mã tham chiếu SePay).
     Admin lọc nhật ký hoạt động theo action này, đối chiếu sao kê rồi dùng mark-paid. Webhook vẫn trả 200.
+  - Khách chuyển thêm tiền cho giao dịch đã `Paid` hoặc `MismatchAmount` (trong vòng 7 ngày kể từ hạn): giữ nguyên trạng thái, không
+    áp gói, ghi audit log `PaymentExtraTransfer` (số tiền nhận, số tiền cần, mã tham chiếu mới và mã tham chiếu đầu). Cùng mã tham
+    chiếu với khoản đầu là SePay gửi lại webhook nên không ghi.
   - Tiền tới sau 7 ngày kể từ hạn: bị bỏ qua, không ghi log.
 - `GET /api/v1/Payment/mismatched`, `POST /api/v1/Payment/transactions/{id}/mark-paid` — Admin; mark-paid áp gói như webhook.
 
@@ -236,8 +239,8 @@ xem mọi tài khoản. `totalRemainingAfter` là `null` trong danh sách.
 
 ### 5.3 Giao dịch đã trả tiền nhưng chưa được áp gói (UC-L2-13)
 
-Worker (mỗi 15 phút) tìm giao dịch `Paid` đã quá 5 phút mà chưa có chu kỳ (Gói Đọc, Gói Sáng tạo) hoặc chưa có lô lượt
-(Add-on) và tạo một ngoại lệ `Open`. Worker không tự áp gói. Tài khoản đã xoá được bỏ qua.
+Worker (mỗi 15 phút) tìm giao dịch `Paid` đã quá 5 phút mà chưa có chu kỳ (Gói Đọc, Gói Sáng tạo), hoặc chưa có lô lượt
+lẫn phần cộng thêm (Add-on, Gói Creator, kể cả gói 0 lượt AI) và tạo một ngoại lệ `Open`. Worker không tự áp gói. Tài khoản đã xoá được bỏ qua.
 
 `GET /api/v1/Payment/admin/reconciliation?status=Open&pageIndex=1&pageSize=20` — mặc định `Open`; `status` khác
 `Open` / `Resolved` → 400. Mỗi dòng: `id`, `status`, `reason`, `createdAt`, `resolvedAt`, `resolvedByName`,

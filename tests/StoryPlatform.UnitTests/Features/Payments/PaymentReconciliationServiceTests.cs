@@ -202,6 +202,66 @@ public class PaymentReconciliationServiceTests
     }
 
     [Fact]
+    public async Task Detect_AddOnSellingOnlyBenefits_NotApplied_CreatesOpenException()
+    {
+        var transaction = SeedTransaction(AddOnPlanId);
+        transaction.AiCredits = 0;
+        transaction.AddOnLibraryStories = 10;
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Equal(transaction.Id, Assert.Single(Exceptions).PaymentId);
+    }
+
+    [Fact]
+    public async Task Detect_AddOnSellingOnlyBenefits_Applied_IsIgnored()
+    {
+        var transaction = SeedTransaction(AddOnPlanId);
+        transaction.AiCredits = 0;
+        transaction.AddOnLibraryStories = 10;
+        await RealSubscriptionService().ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now.AddHours(-1));
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Empty(Exceptions);
+    }
+
+    [Theory]
+    [InlineData(20)]
+    [InlineData(null)]
+    public async Task Detect_CreatorPackSellingOnlySubmitCredits_NotApplied_CreatesOpenException(int? snapshot)
+    {
+        var transaction = SeedSubmitOnlyCreatorPack(snapshot);
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Equal(transaction.Id, Assert.Single(Exceptions).PaymentId);
+    }
+
+    [Fact]
+    public async Task Detect_CreatorPackSellingOnlySubmitCredits_Applied_IsIgnored()
+    {
+        var transaction = SeedSubmitOnlyCreatorPack(20);
+        await RealSubscriptionService().ApplyPaidTransactionAsync(transaction, Plan(transaction.PlanId), Now.AddHours(-1));
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Empty(Exceptions);
+    }
+
+    private PaymentTransaction SeedSubmitOnlyCreatorPack(int? submitCreditsSnapshot)
+    {
+        _store.Seed(new SubscriptionPlan
+        {
+            Id = 6, Name = "Gói gửi duyệt", PlanType = PlanType.CreatorPack, Audience = PlanAudience.Creator,
+            PriceVnd = 50000, AiCredits = 0, SubmitCredits = 20
+        });
+        var transaction = SeedTransaction(6);
+        transaction.SubmitCredits = submitCreditsSnapshot;
+        return transaction;
+    }
+
+    [Fact]
     public async Task Detect_CreditPlanWithZeroCreditsSnapshot_IsIgnored()
     {
         var transaction = SeedTransaction(AddOnPlanId);

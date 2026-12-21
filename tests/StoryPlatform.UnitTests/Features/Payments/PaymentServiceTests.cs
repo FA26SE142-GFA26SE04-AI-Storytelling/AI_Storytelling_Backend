@@ -580,6 +580,52 @@ public class PaymentServiceTests
         VerifyNoPlanApplied();
     }
 
+    [Theory]
+    [InlineData(PaymentStatus.Paid)]
+    [InlineData(PaymentStatus.MismatchAmount)]
+    public async Task HandleWebhookAsync_SecondTransferForSettledTransaction_LogsExtraTransferOnly(PaymentStatus status)
+    {
+        var transaction = SeedTransaction(CreativePlanId, status);
+        transaction.SepayTransactionId = "FT-001";
+        object? after = null;
+        _auditLogWriter.Setup(writer => writer.LogAsync(It.IsAny<int?>(), "PaymentExtraTransfer", nameof(PaymentTransaction), transaction.Id, It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback((int? _, string _, string _, int _, object? _, object? value, CancellationToken _) => after = value);
+
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = 99000, ReferenceCode = "FT-002" });
+
+        Assert.Equal((status, "FT-001"), (transaction.Status, transaction.SepayTransactionId));
+        VerifyAudit("PaymentExtraTransfer", Times.Once());
+        var json = System.Text.Json.JsonSerializer.Serialize(after);
+        Assert.Contains("\"receivedAmount\":99000", json);
+        Assert.Contains("\"referenceCode\":\"FT-002\"", json);
+        _notificationService.VerifyNoOtherCalls();
+        VerifyNoPlanApplied();
+    }
+
+    [Theory]
+    [InlineData(99000)]
+    [InlineData(90000)]
+    public async Task HandleWebhookAsync_SameTransferSentAgain_IsNotLoggedAsExtra(int amount)
+    {
+        var transaction = SeedTransaction(CreativePlanId);
+        var payload = new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = amount, ReferenceCode = "FT-001" };
+
+        await _sut.HandleWebhookAsync("ok", payload);
+        await _sut.HandleWebhookAsync("ok", payload);
+
+        VerifyAudit("PaymentExtraTransfer", Times.Never());
+    }
+
+    [Fact]
+    public async Task HandleWebhookAsync_ExtraTransferBeyondLookback_IsNotLogged()
+    {
+        var transaction = SeedTransaction(CreativePlanId, PaymentStatus.Paid, expiresAt: DateTime.UtcNow.AddDays(-8));
+
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = 99000, ReferenceCode = "FT-002" });
+
+        VerifyAudit("PaymentExtraTransfer", Times.Never());
+    }
+
     [Fact]
     public async Task HandleWebhookAsync_TransactionAlreadyPaid_IsIdempotentNoOp()
     {

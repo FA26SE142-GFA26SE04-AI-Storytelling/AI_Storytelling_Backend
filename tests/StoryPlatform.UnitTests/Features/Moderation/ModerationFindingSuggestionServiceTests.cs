@@ -801,6 +801,30 @@ public sealed class ModerationFindingSuggestionApplyTests : SuggestionHarnessBas
         Assert.Equal("Giỏi lắm", H.ListeningOptions.Single(x => x.Id == 7011).Feedback);
     }
 
+    [Theory]
+    [InlineData("Bà", true)]
+    [InlineData("nồi cháo", false)]
+    public async Task Apply_Listening_OnlyARenamedTargetIsLocatedAgain(string newTarget, bool renamed)
+    {
+        const string box = "{\"assetId\":77,\"x\":0.4,\"y\":0.5,\"w\":0.2,\"h\":0.2}";
+        H.AddListening(711, SourceVersionId, ListeningInteractionType.TrueFalse, 10, "Bà nấu cháo đúng không?").TargetLabel = "nồi cháo";
+        var copy = H.AddListening(811, DraftId, ListeningInteractionType.TrueFalse, 10, "Bà nấu cháo đúng không?");
+        copy.TargetLabel = "nồi cháo";
+        copy.HotspotJson = box;
+        (copy.HotspotMisses, copy.HotspotMissAssetId) = (3, 77);
+        AddFinding(907, "listening", 711);
+        string Fragment(string prompt, string target) => "{\"prompt\":\"" + prompt + "\",\"hint\":null,\"explanation\":null,\"targetLabel\":\"" + target +
+            "\",\"matchFeedback\":\"Giỏi lắm!\",\"noMatchFeedback\":\"Cùng nghe tiếp nhé.\",\"waitFeedback\":null,\"options\":[]}";
+        var row = ReadySuggestion("listening", 907, Fragment("Bà nấu cháo đúng không?", "nồi cháo"),
+            Fragment("Bà nấu cháo cho cả nhà đúng không?", newTarget));
+
+        await Sut.ApplyAsync(Creator, StoryId, row.Id, null);
+
+        Assert.Equal(newTarget, copy.TargetLabel);
+        Assert.Equal(renamed ? null : box, copy.HotspotJson);
+        Assert.Equal(renamed ? (0, null) : (3, (int?)77), (copy.HotspotMisses, copy.HotspotMissAssetId));
+    }
+
     [Fact]
     public async Task Discard_ReadySuggestion_MarksDiscardedAndStillCountsAsAnAttempt()
     {

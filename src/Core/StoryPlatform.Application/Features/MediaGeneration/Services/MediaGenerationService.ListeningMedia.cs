@@ -77,6 +77,7 @@ public sealed partial class MediaGenerationService
                 asset.Url = cached.Url;
                 asset.MimeType = cached.MimeType;
                 asset.WordTimings = needsWordTimings ? cached.WordTimings : null;
+                asset.WordTimingUnavailable = false;
                 asset.Provider = cached.Provider;
                 asset.Model = cached.Model;
                 asset.ValidationResultJson = BuildSpeechValidationMetadata(part.Text, _ttsProvider.ConfigurationFingerprint);
@@ -117,6 +118,7 @@ public sealed partial class MediaGenerationService
             // Chỉ phần cấp tương tác mà bé nhìn chữ theo giọng đọc mới cần mốc từng chữ (không phải audio đáp án);
             // nhà cung cấp không có mốc thì để trống.
             asset.WordTimings = needsWordTimings ? audio.GetMetadata("wordTimingsJson") : null;
+            asset.WordTimingUnavailable = needsWordTimings && audio.GetMetadata("wordTimingRejected") == "true";
             asset.Provider = audio.GetMetadata("provider") ?? "GoogleCloud";
             asset.Model = audio.GetMetadata("model") ?? "unknown";
             asset.ValidationResultJson = BuildSpeechValidationMetadata(part.Text, _ttsProvider.ConfigurationFingerprint);

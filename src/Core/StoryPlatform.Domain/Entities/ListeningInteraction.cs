@@ -20,6 +20,11 @@ public class ListeningInteraction : BaseEntity
     public int? BlankIndex { get; set; }
     public string? TargetLabel { get; set; }
     public string? HotspotJson { get; set; }
+    /// <summary>Số lần Google trả lời mà không có khung dùng được trên tranh <see cref="HotspotMissAssetId"/>.</summary>
+    public int HotspotMisses { get; set; }
+    public int? HotspotMissAssetId { get; set; }
+    /// <summary>Đồ vật hoặc tranh đã đổi (hoặc đã tìm thấy): đếm lại từ đầu.</summary>
+    public void ResetHotspotMisses() => (HotspotMisses, HotspotMissAssetId) = (0, null);
     public string? AcceptedOrdersJson { get; set; }
     public string? RelationsJson { get; set; }
     public string? LayoutJson { get; set; }

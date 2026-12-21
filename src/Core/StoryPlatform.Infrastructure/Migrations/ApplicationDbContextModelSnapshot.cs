@@ -3069,6 +3069,14 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("HotspotJson")
                         .HasColumnType("text");
 
+                    b.Property<int?>("HotspotMissAssetId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HotspotMisses")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -3145,7 +3153,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("\"IsDeleted\" = false AND \"ParentStoryPackageId\" IS NULL AND \"Type\" <> 'ReadAloud'");
 
-                    b.ToTable("listening_interactions", (string)null);
+                    b.ToTable("listening_interactions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_listening_interactions_hotspot_misses", "\"HotspotMisses\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.ListeningInteractionAttempt", b =>
@@ -3244,6 +3255,14 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("HotspotJson")
                         .HasColumnType("text");
 
+                    b.Property<int?>("HotspotMissAssetId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HotspotMisses")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<string>("ImageDescription")
                         .HasColumnType("text");
 
@@ -3292,7 +3311,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsUnique()
                         .HasFilter("\"IsDeleted\" = false");
 
-                    b.ToTable("listening_interaction_options", (string)null);
+                    b.ToTable("listening_interaction_options", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_listening_interaction_options_hotspot_misses", "\"HotspotMisses\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.MediaAsset", b =>
@@ -3428,6 +3450,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired()
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<bool>("WordTimingUnavailable")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("WordTimings")
                         .HasColumnType("text");

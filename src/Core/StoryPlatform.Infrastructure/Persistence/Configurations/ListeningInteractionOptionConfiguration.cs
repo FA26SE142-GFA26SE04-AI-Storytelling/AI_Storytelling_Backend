@@ -9,7 +9,8 @@ public class ListeningInteractionOptionConfiguration : IEntityTypeConfiguration<
 {
     public void Configure(EntityTypeBuilder<ListeningInteractionOption> builder)
     {
-        builder.ToTable("listening_interaction_options");
+        builder.ToTable("listening_interaction_options", table =>
+            table.HasCheckConstraint("CK_listening_interaction_options_hotspot_misses", "\"HotspotMisses\" >= 0"));
 
         builder.HasKey(x => x.Id);
 
@@ -20,6 +21,7 @@ public class ListeningInteractionOptionConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.Feedback).HasColumnType("text");
         builder.Property(x => x.Counterpoint).HasColumnType("text");
         builder.Property(x => x.HotspotJson).HasColumnType("text");
+        builder.Property(x => x.HotspotMisses).HasDefaultValue(0);
         builder.Property(x => x.Role).HasConversion<string>().HasMaxLength(20)
             .HasDefaultValue(ListeningOptionRole.None);
         builder.Property(x => x.SourceQuote).HasColumnType("text");

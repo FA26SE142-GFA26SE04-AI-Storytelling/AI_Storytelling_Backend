@@ -33,7 +33,8 @@ public sealed class GeminiPictureObjectLocator : IPictureObjectLocator
 
     public async Task<LocatedObject?> LocateAsync(GeneratedMedia picture, string objectLabel, CancellationToken ct = default)
     {
-        if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey)) return null;
+        if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey))
+            throw new PictureLocatorUnavailableException("NOT_CONFIGURED");
         if (string.IsNullOrWhiteSpace(objectLabel)) return null;
         var prompt = $"Locate \"{objectLabel.Trim()}\" in this illustration. Reply only JSON " +
             "{\"found\":bool,\"confidence\":0..1,\"box_2d\":[ymin,xmin,ymax,xmax]} on a 0-1000 scale. " +
@@ -55,17 +56,18 @@ public sealed class GeminiPictureObjectLocator : IPictureObjectLocator
         {
             using var response = await _httpClient.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("Picture object locator returned HTTP {StatusCode}", (int)response.StatusCode);
-                return null;
-            }
+                throw new PictureLocatorUnavailableException($"HTTP_{(int)response.StatusCode}");
             var content = await response.Content.ReadAsStringAsync(ct);
             return ObjectLocatorResponse.Parse(GeminiResponseJson.ExtractFirstTextPayload(content));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException)
         {
-            _logger.LogWarning(error, "Picture object locator failed");
+            throw new PictureLocatorUnavailableException(error.GetType().Name, error);
+        }
+        catch (JsonException)
+        {
+            _logger.LogWarning("Picture object locator returned unreadable JSON");
             return null;
         }
     }

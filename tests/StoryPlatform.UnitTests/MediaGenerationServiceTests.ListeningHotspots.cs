@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
@@ -255,5 +256,251 @@ public sealed partial class MediaGenerationServiceTests
         SeedPicture(uow);
         SeedSearch(uow, 843, hotspot: new HotspotBox(9999, 0.4, 0.5, 0.2, 0.2).ToJson());
         Assert.Contains("843:i:hotspot", await MissingMedia(uow));
+    }
+
+    // ---- Giới hạn số lần hỏi Google cho một đồ vật trên một tranh ----
+
+    private sealed class ScriptedLocator(Func<string, LocatedObject?> answer) : IPictureObjectLocator
+    {
+        public List<string> Labels { get; } = [];
+        public Task<LocatedObject?> LocateAsync(GeneratedMedia picture, string objectLabel, CancellationToken ct = default)
+        {
+            Labels.Add(objectLabel);
+            return Task.FromResult(answer(objectLabel));
+        }
+    }
+
+    private static ListeningInteractionOption SeedEvidence(StoryReviewServiceTests.FakeUnitOfWork uow, int id, string detail = "bụi cây")
+    {
+        uow.Seed(new ListeningInteraction { Id = id, StoryVersionId = 10, TargetAge = 7, Type = ListeningInteractionType.TrueFalse,
+            AnchorOffset = FirstBlockEnd, StorySceneId = 600 });
+        var option = new ListeningInteractionOption { Id = id, ListeningInteractionId = id, SortOrder = 1, Text = "Câu", IsMatch = true, ImageDescription = detail };
+        uow.Seed(option);
+        return option;
+    }
+
+    // Chạy bù nhiều lần, mỗi lần cách nhau quá thời gian chờ.
+    private static async Task Backfill(MediaGenerationService service, int times, TimeSpan gap)
+    {
+        for (var i = 0; i < times; i++)
+        {
+            await service.BackfillListeningHotspotsAsync();
+            Skip(service, gap);
+        }
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_TrueFalseDetailNeverFound_StopsAfterThreeAnswers()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var option = SeedEvidence(uow, 8501);
+        var locator = new FakeLocator(null);
+        var service = Create(uow, storage: new ReadableStorage(), locator: locator);
+
+        await Backfill(service, 10, TimeSpan.FromDays(2));
+
+        Assert.Equal(3, locator.Labels.Count);
+        Assert.Equal((3, 602), (option.HotspotMisses, option.HotspotMissAssetId!.Value));
+        Assert.False(await service.BackfillListeningHotspotsAsync());
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_PictureSearchNeverFound_SlowsDownToOncePerDay_BecauseItBlocksTheStory()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var search = SeedSearch(uow, 8502);
+        LocatedObject? answer = null;
+        var locator = new ScriptedLocator(_ => answer);
+        var service = Create(uow, storage: new ReadableStorage(), locator: locator);
+        await Backfill(service, 3, TimeSpan.FromMinutes(16));
+        Assert.Equal(3, locator.Labels.Count);
+
+        await Backfill(service, 80, TimeSpan.FromMinutes(16));       // hơn 21 giờ tiếp theo
+        Assert.Equal(3, locator.Labels.Count);
+
+        Skip(service, TimeSpan.FromHours(4));
+        answer = Found;
+        Assert.True(await service.BackfillListeningHotspotsAsync());
+        Assert.Equal(4, locator.Labels.Count);
+        Assert.NotNull(search.HotspotJson);
+        Assert.Equal(0, search.HotspotMisses);
+        Assert.Null(search.HotspotMissAssetId);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_ServiceUnavailable_DoesNotCountAsAMiss()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var option = SeedEvidence(uow, 8503);
+        var locator = new ScriptedLocator(_ => throw new PictureLocatorUnavailableException("HTTP_403"));
+        var service = Create(uow, storage: new ReadableStorage(), locator: locator);
+        await Backfill(service, 6, TimeSpan.FromMinutes(16));
+        Assert.Equal(6, locator.Labels.Count);
+        Assert.Equal(0, option.HotspotMisses);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_StorageError_DoesNotCountAsAMiss()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var option = SeedEvidence(uow, 8504);
+        await Backfill(Create(uow, storage: new FailingReadStorage(), locator: new FakeLocator(null)), 4, TimeSpan.FromMinutes(16));
+        Assert.Equal(0, option.HotspotMisses);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_UnusableBox_CountsAsAMiss()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var option = SeedEvidence(uow, 8505);
+        var locator = new FakeLocator(new LocatedObject(0.9, 0.9, 0.5, 0.5, 0.9));
+        await Backfill(Create(uow, storage: new ReadableStorage(), locator: locator), 5, TimeSpan.FromMinutes(16));
+        Assert.Equal(3, locator.Labels.Count);
+        Assert.Null(option.HotspotJson);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_ExhaustedDetailInTheSameStory_IsNotAskedAgainWithTheOthers()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        SeedEvidence(uow, 8506, "đã hết lượt").HotspotMisses = 3;
+        uow.Items<ListeningInteractionOption>().Single(x => x.Id == 8506).HotspotMissAssetId = 602;
+        var search = SeedSearch(uow, 8507, "cái ao");
+        (search.HotspotMisses, search.HotspotMissAssetId) = (3, 602);
+        SeedSearch(uow, 8508, "Thỏ");
+        var locator = new FakeLocator(null);
+        var service = Create(uow, storage: new ReadableStorage(), locator: locator);
+
+        await Backfill(service, 1, TimeSpan.FromMinutes(16));        // lần đầu sau khởi động: mục chặn truyện được thử một lần
+        Assert.Equal(["Thỏ", "cái ao"], locator.Labels.Order(StringComparer.Ordinal));
+        await Backfill(service, 1, TimeSpan.FromMinutes(16));
+        Assert.Equal(["Thỏ", "Thỏ", "cái ao"], locator.Labels.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_MissesOnAnotherPicture_DoNotCount()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var search = SeedSearch(uow, 8509);
+        (search.HotspotMisses, search.HotspotMissAssetId) = (2, 9999);
+        await Create(uow, storage: new ReadableStorage(), locator: new FakeLocator(null)).BackfillListeningHotspotsAsync();
+        Assert.Equal((1, 602), (search.HotspotMisses, search.HotspotMissAssetId!.Value));
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_ItemRemovedDuringTheCall_IsNotCounted()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var option = SeedEvidence(uow, 8510);
+        var search = SeedSearch(uow, 8516, "cái cây");
+        var locator = new ScriptedLocator(_ => { option.IsDeleted = search.IsDeleted = true; return null; });
+        await Create(uow, storage: new ReadableStorage(), locator: locator).BackfillListeningHotspotsAsync();
+        Assert.NotEmpty(locator.Labels);
+        Assert.Equal(0, option.HotspotMisses);
+        Assert.Equal(0, search.HotspotMisses);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_ExhaustedSearchOfAnOldVersion_IsNotRetriedDaily()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        var search = SeedSearch(uow, 8517, "cổng làng");
+        (search.HotspotMisses, search.HotspotMissAssetId) = (3, 602);
+        uow.Items<StoryVersion>().Single().IsCurrent = false;
+        var locator = new FakeLocator(null);
+        Assert.False(await Create(uow, storage: new ReadableStorage(), locator: locator).BackfillListeningHotspotsAsync());
+        Assert.Empty(locator.Labels);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_StoryInTrash_IsNotLocated()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        SeedSearch(uow, 8511);
+        SeedEvidence(uow, 8512);
+        uow.Items<Story>().Single().IsDeleted = true;
+        var locator = new FakeLocator(null);
+        Assert.False(await Create(uow, storage: new ReadableStorage(), locator: locator).BackfillListeningHotspotsAsync());
+        Assert.Empty(locator.Labels);
+    }
+
+    [Fact]
+    public async Task HotspotBackfill_FiftyFailingSearches_DoNotStarveANewerOne()
+    {
+        var uow = Seed();
+        SeedPicture(uow);
+        for (var i = 0; i < 50; i++)
+        {
+            var old = SeedSearch(uow, 8600 + i, "cũ");
+            (old.HotspotMisses, old.HotspotMissAssetId) = (3, 602);
+        }
+        SeedSearch(uow, 8700, "mới");
+        var locator = new FakeLocator(null);
+        await Create(uow, storage: new ReadableStorage(), locator: locator).BackfillListeningHotspotsAsync();
+        Assert.Contains("mới", locator.Labels);
+    }
+
+    [Fact]
+    public async Task RunPackage_ObjectNotOnItsPicture_IsAskedAtMostThreeTimes_HoweverManyImagesFinish()
+    {
+        var uow = Seed();
+        var version = uow.Items<StoryVersion>().Single();
+        version.Content = "A\n\nB\n\nC\n\nD\n\nE\n\nF";
+        uow.Seed(new ListeningInteraction { Id = 8513, StoryVersionId = 10, TargetAge = 7, Type = ListeningInteractionType.PictureSearch,
+            AnchorOffset = FirstBlockEnd, SourceStart = 0, SourceEnd = 1, TargetLabel = "A", Prompt = "Tìm A" });
+        var locator = new FakeLocator(null);
+        await Create(uow, storage: new ReadableStorage(), locator: locator).RunPackageAsync();
+        Assert.True(uow.Items<MediaAsset>().Count(x => x.Type == MediaType.Illustration) >= 5);
+        Assert.Equal(3, locator.Labels.Count);
+    }
+
+    [Fact]
+    public async Task ReplacingThePicture_ClearsMissesOfThatPicture()
+    {
+        var uow = Seed();
+        var service = Create(uow, storage: new ReadableStorage(), locator: new FakeLocator(null));
+        Assert.True((await service.RunPackageAsync()).Success);
+        await service.ConfirmAsync(1, 1, new(10, 1));
+        var target = uow.Items<MediaAsset>().First(x => x.Type == MediaType.Illustration);
+        var search = SeedSearch(uow, 8514, sceneId: target.StorySceneId);
+        (search.HotspotMisses, search.HotspotMissAssetId) = (3, target.Id);
+        var evidence = SeedEvidence(uow, 8515);
+        (evidence.HotspotMisses, evidence.HotspotMissAssetId) = (3, target.Id);
+
+        await service.RegenerateIllustrationBeatAsync(1, 1, target.IllustrationBeatId!.Value, new(10, 1, true, "swap-picture"));
+        await service.RunPackageAsync();
+
+        Assert.False(target.IsCurrent);
+        Assert.NotEqual(target.Id, search.HotspotMissAssetId);
+        Assert.NotEqual(target.Id, evidence.HotspotMissAssetId);
+        Assert.True(search.HotspotMisses < 3);
+        Assert.True(evidence.HotspotMisses < 3);
+    }
+
+    [Fact]
+    public void BackfillQueries_TranslateToPostgresSql_AndFilterGivenUpItemsInTheDatabase()
+    {
+        using var db = new StoryPlatform.Infrastructure.Persistence.ApplicationDbContext(
+            new DbContextOptionsBuilder<StoryPlatform.Infrastructure.Persistence.ApplicationDbContext>()
+                .UseNpgsql("Host=localhost;Database=metadata_only;Username=unused;Password=unused").Options);
+        static string Sql<T>(IQueryable<T> query) => query.Take(50).ToQueryString();
+        var interactions = db.Set<ListeningInteraction>();
+        var versions = db.Set<StoryVersion>();
+        var stories = db.Set<Story>();
+
+        Assert.Contains("HotspotMisses", Sql(MediaGenerationService.SearchHotspotCandidates(interactions, versions, stories)));
+        Assert.Contains("HotspotMisses", Sql(MediaGenerationService.EvidenceHotspotCandidates(
+            db.Set<ListeningInteractionOption>(), interactions, versions, stories)));
+        Assert.Contains("WordTimingUnavailable", Sql(MediaGenerationService.WordTimingCandidates(db.Set<MediaAsset>(), interactions)));
     }
 }

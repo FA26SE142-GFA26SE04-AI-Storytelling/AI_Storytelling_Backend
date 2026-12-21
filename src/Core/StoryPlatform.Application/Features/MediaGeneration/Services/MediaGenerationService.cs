@@ -1213,6 +1213,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 storagePath, audio, cancellationToken);
             asset.MimeType = audio.MimeType;
             asset.WordTimings = audio.GetMetadata("wordTimingsJson");
+            asset.WordTimingUnavailable = audio.GetMetadata("wordTimingRejected") == "true";
             asset.Provider = audio.GetMetadata("provider") ?? "GoogleCloud";
             asset.Model = audio.GetMetadata("model") ?? "unknown";
             if (_parentMediaScope is not null)

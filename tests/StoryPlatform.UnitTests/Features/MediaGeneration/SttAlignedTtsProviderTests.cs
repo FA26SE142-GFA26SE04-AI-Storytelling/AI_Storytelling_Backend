@@ -77,6 +77,18 @@ public sealed class SttAlignedTtsProviderTests
     }
 
     [Fact]
+    public async Task OnlyAnAnsweredRejection_IsReportedAsRejected()
+    {
+        async Task<string?> Mark(Func<IReadOnlyList<TimedWord>> heard) =>
+            (await Create(new FakeInner(), new FakeAligner(heard)).GenerateAsync("Thỏ con đi lạc vào rừng")).GetMetadata("wordTimingRejected");
+
+        Assert.Equal("true", await Mark(() => Heard("xe", "buýt")));
+        Assert.Equal("true", await Mark(() => []));
+        Assert.Null(await Mark(() => throw new InvalidOperationException("stt down")));
+        Assert.Null(await Mark(() => Heard("thỏ", "con", "đi", "lạc", "vào", "rừng")));
+    }
+
+    [Fact]
     public async Task Disabled_DoesNotCallTheAligner()
     {
         var aligner = new FakeAligner(() => Heard("thỏ"));

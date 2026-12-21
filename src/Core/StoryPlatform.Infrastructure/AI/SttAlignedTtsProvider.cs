@@ -47,7 +47,11 @@ internal sealed class SttAlignedTtsProvider(
             {
                 logger.LogWarning("TTS word alignment rejected (coverage below {MinCoverage}); audio kept without timings",
                     _options.MinAlignmentCoverage);
-                return audio;
+                // Đã nghe xong mà không khớp: báo cho nơi lưu để lúc rảnh không trả tiền nghe lại đúng audio này.
+                return audio with
+                {
+                    Metadata = new Dictionary<string, string>(audio.Metadata ?? new Dictionary<string, string>()) { ["wordTimingRejected"] = "true" }
+                };
             }
 
             var metadata = new Dictionary<string, string>(audio.Metadata ?? new Dictionary<string, string>())

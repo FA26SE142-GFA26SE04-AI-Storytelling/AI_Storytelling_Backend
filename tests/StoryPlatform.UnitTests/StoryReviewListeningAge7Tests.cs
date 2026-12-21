@@ -84,6 +84,19 @@ public sealed class StoryReviewListeningAge7Tests
     }
 
     [Fact]
+    public async Task Edit_TargetLabel_GivesTheNewObjectFreshAttempts_ButFeedbackDoesNot()
+    {
+        var uow = await SeedAsync();
+        var search = Age7(uow, T.PictureSearch);
+        (search.HotspotMisses, search.HotspotMissAssetId) = (3, 77);
+        await Update(Build(uow), search, new() { MatchFeedback = "Con tìm rất nhanh!" });
+        Assert.Equal(3, search.HotspotMisses);
+        await Update(Build(uow), search, new() { TargetLabel = "rừng", Prompt = "Tìm rừng trong tranh" });
+        Assert.Equal(0, search.HotspotMisses);
+        Assert.Null(search.HotspotMissAssetId);
+    }
+
+    [Fact]
     public async Task Edit_OnlyFeedback_KeepsTheBox()
     {
         var uow = await SeedAsync();
@@ -124,7 +137,10 @@ public sealed class StoryReviewListeningAge7Tests
         options[0].HotspotJson = Box;
         options[1].ImageDescription = "bụi cây";
         options[1].HotspotJson = Box;
+        foreach (var option in options) (option.HotspotMisses, option.HotspotMissAssetId) = (3, 77);
         await Update(Build(uow), trueFalse, new() { Options = [new() { Id = options[0].Id, ImageDescription = "bụi cây lớn" }] });
+        Assert.Equal((0, null), (options[0].HotspotMisses, options[0].HotspotMissAssetId));
+        Assert.Equal((3, 77), (options[1].HotspotMisses, options[1].HotspotMissAssetId));
         Assert.Equal("bụi cây lớn", options[0].ImageDescription);
         Assert.Null(options[0].HotspotJson);
         Assert.Equal(Box, options[1].HotspotJson);

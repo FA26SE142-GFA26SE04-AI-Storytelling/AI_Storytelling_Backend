@@ -1316,6 +1316,8 @@ Table listening_interaction_options {
   Emotion varchar(20)
   Feedback text
   HotspotJson text
+  HotspotMissAssetId int
+  HotspotMisses int [not null, default: 0]
   Id int [pk, not null, increment]
   ImageDescription text
   IsDeleted boolean [not null]
@@ -1332,6 +1334,7 @@ Table listening_interaction_options {
   Indexes {
     (ListeningInteractionId, SortOrder) [unique, note: '"IsDeleted" = false']
   }
+  Note: 'CHECK constraints: CK_listening_interaction_options_hotspot_misses: "HotspotMisses" >= 0'
 }
 
 Table listening_interactions {
@@ -1344,6 +1347,8 @@ Table listening_interactions {
   HiddenWord varchar(100)
   Hint text
   HotspotJson text
+  HotspotMissAssetId int
+  HotspotMisses int [not null, default: 0]
   Id int [pk, not null, increment]
   IsDeleted boolean [not null]
   Kind CheckpointKind [note: 'EF PostgreSQL type: character varying(30)']
@@ -1371,6 +1376,7 @@ Table listening_interactions {
     (StoryVersionId, ParentStoryPackageId, TargetAge)
     (StoryVersionId, TargetAge, AnchorOffset) [unique, note: '"IsDeleted" = false AND "ParentStoryPackageId" IS NULL AND "Type" <> \'ReadAloud\'']
   }
+  Note: 'CHECK constraints: CK_listening_interactions_hotspot_misses: "HotspotMisses" >= 0'
 }
 
 Table media_asset_generation_tasks {
@@ -1442,6 +1448,7 @@ Table media_assets {
   Url varchar(500)
   ValidationResultJson text
   ValidationStatus ValidationStatus [not null, note: 'EF PostgreSQL type: character varying(30)']
+  WordTimingUnavailable boolean [not null, default: false]
   WordTimings text
   Indexes {
     ListeningInteractionId [note: '"ListeningInteractionId" IS NOT NULL']

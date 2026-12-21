@@ -3,6 +3,7 @@ namespace StoryPlatform.Application.Features.TokenQuota.DTOs;
 /// <summary>
 /// Ngân sách token của lượt mà một truyện AI đang dùng (đang giữ, hoặc đã trừ vì bỏ dở nhưng còn làm tiếp được).
 /// <see cref="HasBudget"/> = false khi truyện không có lượt như vậy; khi đó chỉ <see cref="RetryAvailableAt"/> có thể có giá trị.
+/// Truyện tự viết của nhà sáng tạo: <see cref="HasBudget"/> = true khi đang giữ lượt; lượt đó không giới hạn token nên các số token đều là 0.
 /// </summary>
 public class StoryAiBudgetDto
 {

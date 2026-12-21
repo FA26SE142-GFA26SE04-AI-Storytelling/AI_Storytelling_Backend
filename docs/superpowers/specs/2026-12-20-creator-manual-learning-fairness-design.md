@@ -91,7 +91,10 @@ Kết quả với truyện tự viết:
    - Còn lại → `Refund` như hiện nay.
 
    Hàm nhận thêm danh sách id lượt đang giữ. `SettleHeldAsync` và `RefundPreviewAsync` phải cùng dùng hàm này để câu báo trước không lệch với kết quả. Ba đường dẫn khai báo thành hằng ở một chỗ.
-3. Lượt cũ có `TokenBudget = null` vẫn luôn được trả.
+3. Lượt của truyện tự viết luôn có `TokenBudget = null` (`HoldOneCreditAsync` không cấp ngân sách cho truyện `Manual`). Vì vậy quy tắc 2 áp dụng **bất kể** `TokenBudget`. Với các truyện khác, lượt có `TokenBudget = null` vẫn luôn được trả.
+   `ai-budget` của truyện tự viết trả `HasBudget = true` khi đang giữ lượt, để hộp thoại báo được; các số token là 0 và `Exhausted = false`.
+
+   > **Sửa ngày 2026-12-21:** bản đầu của mục này ghi "`TokenBudget = null` vẫn luôn được trả" cho mọi truyện. Thử trên prod với truyện #150 cho thấy quy tắc 2 vì thế không bao giờ chạy: lượt vẫn được trả và hộp thoại không báo gì. Test khi đó tự dựng lượt có ngân sách nên không phát hiện; nay test giữ lượt bằng `HoldStoryCreditOnceAsync`.
 4. Lần tạo đầu lỗi: `ReleaseAsync` trả lượt ngay như hiện nay. Dòng token của lần đó gắn với lượt đã trả nên không ảnh hưởng lượt giữ sau.
 5. Khôi phục từ thùng rác rồi làm tiếp: không mất thêm lượt, vì `HoldStoryCreditOnceAsync` coi lượt đã trừ là đã trả cho truyện.
 6. Job dọn lượt giữ quá hạn dùng chung quy tắc: bản nháp bỏ lâu đã dùng AI sẽ bị trừ, làm tiếp sau đó không mất thêm lượt.
@@ -184,7 +187,7 @@ Viết test trước, chạy cho thấy fail, rồi mới sửa code.
 2. Truyện học tập 7 đoạn thiếu một trò: tạo được trò trong kế hoạch; trò thiếu trả `LISTENING_TYPE_NOT_IN_PLAN`; tạo đủ thì `Complete`, `CanGenerate` đúng và `EnsureReadyForMediaAsync` qua.
 3. Truyện 5 đoạn: 409 `LISTENING_PLAN_INFEASIBLE`, không gọi AI, không giữ lượt; `BlockingIssues` chứa câu về số đoạn.
 4. Lặp test 2 và 3 cho `CreatorManualListeningService`.
-5. Chốt lượt: có dòng 2xx của từng đường dẫn → trừ; chỉ có dòng lỗi, chỉ có dòng kiểm tra an toàn, dòng thuộc lượt khác, hoặc `TokenBudget = null` → trả.
+5. Chốt lượt: có dòng 2xx của từng đường dẫn → trừ; chỉ có dòng lỗi, chỉ có dòng kiểm tra an toàn, hoặc dòng thuộc lượt khác → trả. Lượt phải được giữ bằng `HoldStoryCreditOnceAsync`, không tự dựng.
 6. Truyện AI, phụ huynh tự viết: kết quả chốt không đổi.
 7. Bỏ vào thùng rác → trừ → khôi phục → tạo tiếp: không giữ lượt mới.
 8. `ai-budget`: chủ truyện tự viết đọc được và `RefundOnAbandon` khớp với kết quả chốt thật; người khác nhận 404; dùng thêm lượt vẫn bị từ chối.

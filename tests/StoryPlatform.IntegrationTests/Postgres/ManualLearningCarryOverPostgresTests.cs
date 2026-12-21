@@ -84,7 +84,7 @@ public sealed class ManualLearningCarryOverPostgresTests(AuthoringGuidePostgresF
             await db.SaveChangesAsync();
             db.Add(new ListeningInteractionOption { ListeningInteractionId = row.Id, SortOrder = 0, Text = "Một" });
         }
-        var held = new CreditUsage { UserId = user.Id, LotId = lot.Id, StoryId = story.Id, Reason = CreditUsageReason.StoryRequest, Amount = 1, TokenBudget = 1000 };
+        var held = new CreditUsage { UserId = user.Id, LotId = lot.Id, StoryId = story.Id, Reason = CreditUsageReason.StoryRequest, Amount = 1 };
         db.Add(held);
         await db.SaveChangesAsync();
         db.Add(new StoryAiTokenUsage

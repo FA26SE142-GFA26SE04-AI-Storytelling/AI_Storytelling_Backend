@@ -255,7 +255,7 @@ Partial edit gửi selection khớp nội dung. Partial edit/regenerate trả pr
 **Học liệu của truyện tự viết (nhà sáng tạo).**
 - `canGenerate` trong phần tương tác nghe: `true` khi truyện có từ 6 đoạn và còn ít nhất một loại làm được. Dùng trường này để mở nút tạo. `shortfallReason` có thể vẫn có giá trị như lời gợi ý, không phải lý do chặn. `false` thì gọi sinh trả `409 LISTENING_PLAN_INFEASIBLE`.
 - Lưu, khôi phục hoặc nhập nội dung tạo bản mới và tự chép học liệu còn khớp sang bản đó; phần không còn khớp bị bỏ, bản cũ giữ nguyên. Tải lại gói học liệu sau khi lưu.
-- Chuyển truyện vào thùng rác: lượt đang giữ bị trừ nếu AI đã tạo thành công từ vựng, câu hỏi hoặc tương tác nghe bằng lượt đó, ngược lại được hoàn. Gọi GET `/stories/{storyId}/ai-budget` trước để báo người dùng (`refundOnAbandon`). `ai-budget/top-up` không áp dụng cho truyện tự viết (404).
+- Chuyển truyện vào thùng rác: lượt đang giữ bị trừ nếu AI đã tạo thành công từ vựng, câu hỏi hoặc tương tác nghe bằng lượt đó, ngược lại được hoàn. Gọi GET `/stories/{storyId}/ai-budget` trước để báo người dùng (`refundOnAbandon`). `hasBudget=true` ở đây nghĩa là truyện đang giữ lượt; lượt này không giới hạn token nên các số token là 0. `ai-budget/top-up` không áp dụng cho truyện tự viết (404).
 
 Complete từng artifact → GET /review/validation. Với Creator, dùng `canConfirmContent` cho nút xác nhận; `canApprove=false`. Trường tương ứng trong GET /review cũng tách quyền; không coi nút xác nhận là quyền Moderator. Parent generation dùng `/review/approve`; Creator dùng API `POST /api/v1/creator/stories/{storyId}/generation/confirm-content` với `versionId` hiện tại. Bỏ learning endpoints nếu chỉ đọc. Creator xác nhận nội dung để chuẩn bị media, không tự duyệt tác phẩm công khai.
 

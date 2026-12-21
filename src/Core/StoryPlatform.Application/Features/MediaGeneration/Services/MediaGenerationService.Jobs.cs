@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Domain.Entities;
@@ -81,6 +82,19 @@ public sealed partial class MediaGenerationService
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
     }
 
+    /// <summary>
+    /// Gắn chi phí của các lần gọi Google vào truyện. Luôn loại khỏi ngân sách: truyện phụ huynh vẫn đang giữ lượt lúc làm media.
+    /// </summary>
+    private static IDisposable BeginMediaUsage(int storyId, int? jobId) =>
+        AiUsageContext.Begin(storyId, jobId, excludedFromBudget: true);
+
+    private IDisposable? BeginMediaUsageForVersion(int? versionId)
+    {
+        var storyId = _unitOfWork.Repository<StoryVersion>().Query()
+            .Where(x => x.Id == versionId).Select(x => (int?)x.StoryId).FirstOrDefault();
+        return storyId is { } id ? BeginMediaUsage(id, null) : null;
+    }
+
     public async Task<MediaJobProcessResult> ProcessBranchNextAsync(MediaType type, CancellationToken ct = default)
     {
         if (type is not (MediaType.Illustration or MediaType.TtsAudio)) throw new ArgumentOutOfRangeException(nameof(type));
@@ -136,6 +150,7 @@ public sealed partial class MediaGenerationService
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
 
         var token = child.ConcurrencyToken;
+        using var usage = BeginMediaUsage(child.StoryId, child.Id);
         using var scope = _logger.BeginScope(new Dictionary<string, object?>
         {
             ["StoryId"] = child.StoryId, ["StoryVersionId"] = child.StoryVersionId,

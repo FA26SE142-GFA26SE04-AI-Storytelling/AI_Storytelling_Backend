@@ -54,6 +54,12 @@ public class PlanSettingsDto
     public decimal AiInputPricePerMillionTokensVnd { get; set; }
     /// <summary>Đơn giá (VND) cho 1 triệu token ra; 0 là chưa nhập giá.</summary>
     public decimal AiOutputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Đơn giá (VND) cho 1 triệu token ảnh tạo ra; 0 là chưa nhập giá.</summary>
+    public decimal AiImageOutputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Đơn giá (VND) cho 1 triệu token giọng đọc tạo ra; 0 là chưa nhập giá.</summary>
+    public decimal AiSpeechOutputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Đơn giá (VND) cho 1 phút nghe lại giọng đọc; 0 là chưa nhập giá.</summary>
+    public decimal AiSpeechToTextPricePerMinuteVnd { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }
 
@@ -101,6 +107,12 @@ public class UpdatePlanSettingsRequestDto
     public decimal? AiInputPricePerMillionTokensVnd { get; set; }
     /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
     public decimal? AiOutputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public decimal? AiImageOutputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public decimal? AiSpeechOutputPricePerMillionTokensVnd { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public decimal? AiSpeechToTextPricePerMinuteVnd { get; set; }
 }
 
 /// <summary>Số lần đã sinh lại / giới hạn của một loại trong truyện (Luồng 2, 3).</summary>

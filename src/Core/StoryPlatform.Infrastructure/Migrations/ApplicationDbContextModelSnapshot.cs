@@ -119,6 +119,69 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.ToTable("ai_governance_metrics", (string)null);
                 });
 
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.AiMediaUsage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BilledSeconds")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("CostVnd")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("GenerationJobId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("HttpStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("InputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("MediaOutputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Model")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<int?>("StoryId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TextOutputTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("GenerationJobId");
+
+                    b.HasIndex("StoryId", "CreatedAt");
+
+                    b.ToTable("ai_media_usages", (string)null);
+                });
+
             modelBuilder.Entity("StoryPlatform.Domain.Entities.AuditLog", b =>
                 {
                     b.Property<int>("Id")
@@ -4698,11 +4761,23 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("integer")
                         .HasDefaultValue(30);
 
+                    b.Property<decimal>("AiImageOutputPricePerMillionTokensVnd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
                     b.Property<decimal>("AiInputPricePerMillionTokensVnd")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
                     b.Property<decimal>("AiOutputPricePerMillionTokensVnd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("AiSpeechOutputPricePerMillionTokensVnd")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<decimal>("AiSpeechToTextPricePerMinuteVnd")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
@@ -4837,6 +4912,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.ToTable("plan_settings", null, t =>
                         {
+                            t.HasCheckConstraint("CK_plan_settings_ai_media_price", "CAST(\"AiImageOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000 AND CAST(\"AiSpeechOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000 AND CAST(\"AiSpeechToTextPricePerMinuteVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000");
+
                             t.HasCheckConstraint("CK_plan_settings_ai_token_budget", "\"AiTokenBudgetPerCredit\" BETWEEN 10000 AND 5000000 AND \"AiCreditRefundMaxUsedPercent\" BETWEEN 0 AND 100");
 
                             t.HasCheckConstraint("CK_plan_settings_ai_token_price", "CAST(\"AiInputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000 AND CAST(\"AiOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000");
@@ -4861,8 +4938,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                         {
                             Id = 1,
                             AiCreditRefundMaxUsedPercent = 30,
+                            AiImageOutputPricePerMillionTokensVnd = 0m,
                             AiInputPricePerMillionTokensVnd = 0m,
                             AiOutputPricePerMillionTokensVnd = 0m,
+                            AiSpeechOutputPricePerMillionTokensVnd = 0m,
+                            AiSpeechToTextPricePerMinuteVnd = 0m,
                             AiTokenBudgetPerCredit = 250000,
                             AudioRegenerationLimit = 2,
                             ContentRegenerationLimit = 2,
@@ -8089,6 +8169,23 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("ChildProfile");
+                });
+
+            modelBuilder.Entity("StoryPlatform.Domain.Entities.AiMediaUsage", b =>
+                {
+                    b.HasOne("StoryPlatform.Domain.Entities.StoryGenerationJob", "GenerationJob")
+                        .WithMany()
+                        .HasForeignKey("GenerationJobId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("StoryPlatform.Domain.Entities.Story", "Story")
+                        .WithMany()
+                        .HasForeignKey("StoryId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("GenerationJob");
+
+                    b.Navigation("Story");
                 });
 
             modelBuilder.Entity("StoryPlatform.Domain.Entities.AuditLog", b =>

@@ -65,6 +65,7 @@ public sealed partial class MediaGenerationService
         _claimedImageTask = (task.Id, root.Id, task.ConcurrencyToken);
         _imageGenerationCompleted = false;
         var token = root.ConcurrencyToken;
+        using var usage = BeginMediaUsage(task.StoryId, root.Id);
         Exception? failure = null;
         try
         {

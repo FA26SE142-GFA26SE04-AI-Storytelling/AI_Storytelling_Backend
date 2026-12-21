@@ -605,6 +605,9 @@ chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự ch�
 | `freeReadAloudPerMonth` | 5 | Mức Miễn phí: đọc to mỗi tháng (chỉ lưu) |
 | `freeWritingAssistPerDay` | 5 | Mức Miễn phí: trợ lý viết mỗi ngày |
 | `creatorWritingAssistPerDay`, `partnerWritingAssistPerDay` | 20, 40 | Trợ lý viết của Creator / Creator đối tác |
+| `aiInputPricePerMillionTokensVnd`, `aiOutputPricePerMillionTokensVnd` | 0, 0 | Giá VND cho 1 triệu token văn bản vào / ra (0–10.000.000; 0 = chưa nhập). Bỏ trống thì giữ giá trị cũ |
+| `aiImageOutputPricePerMillionTokensVnd`, `aiSpeechOutputPricePerMillionTokensVnd` | 0, 0 | Giá VND cho 1 triệu token ảnh / giọng đọc tạo ra (từ 21/12/2026), cùng giới hạn. Bỏ trống thì giữ giá trị cũ |
+| `aiSpeechToTextPricePerMinuteVnd` | 0 | Giá VND cho 1 phút nghe lại giọng đọc để căn chữ (từ 21/12/2026), cùng giới hạn. Bỏ trống thì giữ giá trị cũ |
 
 Sai giới hạn → 400. Ghi audit `PlanSettingsUpdated` trước/sau. Báo cáo kỳ đã Published giữ tỷ lệ cũ; lô hạn mức tháng của
 Creator đã cấp giữ số cũ, số mới áp dụng từ lần cấp sau.

@@ -279,6 +279,7 @@ public sealed partial class MediaGenerationService
             _imageGenerationCompleted = false;
             var elapsed = Stopwatch.StartNew();
             var token = branch.ConcurrencyToken;
+            using var usage = BeginMediaUsage(task.StoryId, branch.Id);
             using var logScope = _logger.BeginScope(new Dictionary<string, object>
             {
                 ["StoryId"] = task.StoryId, ["StoryVersionId"] = task.StoryVersionId,

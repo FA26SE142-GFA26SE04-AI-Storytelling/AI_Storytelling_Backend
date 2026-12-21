@@ -28,6 +28,7 @@ public sealed partial class MediaGenerationService
         var claimed = await ClaimQuizAudioAsync(item, storyId, ct);
         if (claimed is null) return false;
         var (asset, part) = claimed.Value;
+        using var usage = BeginMediaUsage(storyId, null);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);

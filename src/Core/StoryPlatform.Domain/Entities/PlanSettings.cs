@@ -87,4 +87,13 @@ public class PlanSettings : BaseEntity
 
     /// <summary>Đơn giá (VND) cho 1 triệu token ra của mô hình AI. 0 là chưa nhập giá.</summary>
     public decimal AiOutputPricePerMillionTokensVnd { get; set; }
+
+    /// <summary>Đơn giá (VND) cho 1 triệu token ảnh do mô hình vẽ ra. 0 là chưa nhập giá.</summary>
+    public decimal AiImageOutputPricePerMillionTokensVnd { get; set; }
+
+    /// <summary>Đơn giá (VND) cho 1 triệu token âm thanh do mô hình đọc ra. 0 là chưa nhập giá.</summary>
+    public decimal AiSpeechOutputPricePerMillionTokensVnd { get; set; }
+
+    /// <summary>Đơn giá (VND) cho 1 phút nghe lại giọng đọc để lấy mốc từng chữ. 0 là chưa nhập giá.</summary>
+    public decimal AiSpeechToTextPricePerMinuteVnd { get; set; }
 }

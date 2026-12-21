@@ -381,4 +381,34 @@ public sealed class PlanSettingsServiceTests
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
         Assert.Equal(30, Assert.Single(_uow.Items<PlanSettings>()).ReadingFundPercent);
     }
+
+    [Fact]
+    public async Task Update_AiMediaPrices_AreSaved_AndKeptWhenOmitted()
+    {
+        var request = Defaults();
+        request.AiImageOutputPricePerMillionTokensVnd = 1_560_000m;
+        request.AiSpeechOutputPricePerMillionTokensVnd = 234_000.5m;
+        request.AiSpeechToTextPricePerMinuteVnd = 416m;
+        await _sut.UpdateAsync(AdminId, request);
+
+        var kept = await _sut.UpdateAsync(AdminId, Defaults());
+
+        Assert.Equal((1_560_000m, 234_000.5m, 416m), (kept.AiImageOutputPricePerMillionTokensVnd,
+            kept.AiSpeechOutputPricePerMillionTokensVnd, kept.AiSpeechToTextPricePerMinuteVnd));
+    }
+
+    [Theory]
+    [InlineData(-1, 0, 0)]
+    [InlineData(0, 10_000_001, 0)]
+    [InlineData(0, 0, -1)]
+    public async Task Update_AiMediaPriceOutOfRange_IsRejected(int image, int speech, int speechToText)
+    {
+        var request = Defaults();
+        request.AiImageOutputPricePerMillionTokensVnd = image;
+        request.AiSpeechOutputPricePerMillionTokensVnd = speech;
+        request.AiSpeechToTextPricePerMinuteVnd = speechToText;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
+        Assert.Equal("Đơn giá ảnh, giọng đọc và nghe lại phải từ 0 đến 10.000.000 đồng.", error.Message);
+    }
 }

@@ -1907,4 +1907,38 @@ public class TokenQuotaServiceTests
         await Assert.ThrowsAsync<NotFoundException>(() => _sut.GetStoryAiBudgetForUserAsync(OwnerId + 500, 100));
         await Assert.ThrowsAsync<NotFoundException>(() => _sut.TopUpStoryAiBudgetForUserAsync(OwnerId, 100));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Sweep_CreatorManualStory_ChargesOnlyWhenLearningAiWasUsed(bool usedAi)
+    {
+        var (lot, held) = ManualStory();
+        var left = lot.Remaining;
+        if (usedAi) SeedCall(held, "api/ai/story-content/quiz");
+        var (sut, _, notifications) = SweepSut();
+
+        Assert.Equal(1, await sut.ReleaseStaleHoldsAsync(Later, MaxHoldAge));
+
+        Assert.Equal((usedAi, !usedAi), (held.ConsumedAt != null, held.RefundedAt != null));
+        Assert.Equal(usedAi ? left : left + 1, lot.Remaining);
+        notifications.Verify(n => n.CreateAsync(OwnerId, NotificationType.StoryCreditReleased, It.IsAny<string?>(),
+            It.IsAny<CancellationToken>()), usedAi ? Times.Never() : Times.Once());
+        // Làm tiếp: lượt đã trừ thì không giữ thêm, lượt đã trả thì giữ lại.
+        Assert.Equal(!usedAi, await _sut.HoldStoryCreditOnceAsync(100));
+    }
+
+    [Fact]
+    public async Task Settle_ParentManualStory_StillRefundsAfterLearningAi()
+    {
+        SeedChild();
+        var lot = SeedLot(CreditSource.Trial, remaining: 2);
+        SeedManualStory(100);
+        await _sut.HoldStoryCreditOnceAsync(100);
+        var held = HeldUsage(100);
+        SeedCall(held, "api/ai/story-content/quiz");
+
+        Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
+        Assert.Equal(2, lot.Remaining);
+    }
 }

@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.DataProtection;
+using Moq;
+using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AIStoryInput.Interfaces;
 using StoryPlatform.Application.Features.AIStoryInput.Models;
 using StoryPlatform.Application.Features.CreatorAuthoring;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
@@ -233,5 +236,25 @@ public sealed class ManualLearningCarryOverTests
         await Service.SaveContentAsync(Story.AuthorUserId, Story.Id, request);
 
         Assert.Equal((5, 3), (Words(Current.Id).Length, Quiz(Current.Id).Length));
+    }
+
+    [Fact]
+    public async Task Save_ShortenedBelowSixParagraphs_KeepsFittingTypesButBlocksConfirming()
+    {
+        await SeedAsync();
+
+        var next = await SaveAsync(string.Join("\n\n", Text.Split("\n\n").Take(5)));
+
+        Assert.NotEmpty(Types(next.Id));
+        await AssertListeningValidAsync(next);
+        var ai = ListeningTestStory.AiClient().Object;
+        var input = new Mock<IAIStoryInputService>();
+        input.Setup(x => x.ResolveCreatorSnapshotAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AIStoryInputContextSnapshot(null, "6-8", 2, "level_2", "vi", 1000, "always_manual", [], [], [], []));
+        var learning = new CreatorManualLearningService(_uow, ai, new ListeningInteractionGenerator(_uow, ai), input.Object);
+        var package = await learning.GetPackageAsync(Story.AuthorUserId, Story.Id);
+        Assert.Equal((false, false), (package.Listening.CanGenerate, package.Listening.Complete));
+        Assert.Contains(package.BlockingIssues, x => x.Contains("ít nhất 6 đoạn"));
+        await Assert.ThrowsAsync<ConflictException>(() => learning.EnsureReadyForMediaAsync(Story.AuthorUserId, Story, next));
     }
 }

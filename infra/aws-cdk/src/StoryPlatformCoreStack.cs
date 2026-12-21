@@ -402,6 +402,19 @@ public sealed class StoryPlatformCoreStack : Stack
             apiEnvironment["AI__TTS__EnableWordTimings"] = "true";
             // Gemini TTS không trả mốc từng chữ, nên dùng STT nghe lại audio để lấy mốc.
             apiEnvironment["AI__TTS__AlignWordTimingsWithStt"] = "true";
+            // Hết lượt vẽ ở khu vực chính thì thử lần lượt các khu vực này (nội dung cảnh được xử lý tại đó).
+            apiEnvironment["AI__ImageGeneration__FallbackLocations__0"] = "us";
+            apiEnvironment["AI__ImageGeneration__FallbackLocations__1"] = "eu";
+            apiEnvironment["AI__MediaGeneration__Images__QuotaRetryMaxDelaySeconds"] = "30";
+            // Công cụ soạn cho người tạo: nghe thử diễn cảm và gói hội thoại (người tạo phải duyệt trước khi dùng).
+            apiEnvironment["AI__MediaGeneration__EnableNarrationPreview"] = "true";
+            apiEnvironment["AI__MediaGeneration__EnableAiNarrationDirector"] = "true";
+            apiEnvironment["AI__MediaGeneration__EnableStorytellingAudio"] = "true";
+            apiEnvironment["AI__MediaGeneration__EnableAiStorytellingResponses"] = "true";
+            // Bước gợi ý dữ kiện. Cố ý không bật LiveGenerativeAiEnabled (điều khoản Google về người dưới 18 tuổi)
+            // và StorytellingConversation (hội thoại cho trẻ, chờ nghiệm thu Gate 0).
+            apiEnvironment["AI__StorytellingIntent__Model"] = "gemini-2.5-flash";
+            apiEnvironment["AI__StorytellingIntent__ThinkingBudget"] = "0";
             // Mặc định "global": các model đang dùng (gemini-3.8-flash, gemini-3.1-flash-image) không có ở
             // us-central1 và trả 404 tại đó.
             apiEnvironment["AI__Vertex__Location"] = string.IsNullOrEmpty(vertexLocation) ? "global" : vertexLocation;

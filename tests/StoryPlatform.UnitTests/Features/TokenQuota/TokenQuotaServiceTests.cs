@@ -1831,13 +1831,12 @@ public class TokenQuotaServiceTests
     {
         _store.Items<UserAccount>().Single(x => x.Id == OwnerId).Role = UserRole.ContentCreator;
         _store.Seed(new Story { Id = 100, AuthorUserId = OwnerId, Scope = StoryScope.Creator, Source = source, Status = StoryStatus.Draft });
-        var lot = SeedLot(CreditSource.Cycle, remaining: 2, expiresAt: DateTime.UtcNow.AddDays(10));
-        var held = new CreditUsage
-        {
-            Id = 1, UserId = OwnerId, LotId = lot.Id, StoryId = 100, Reason = CreditUsageReason.StoryRequest, Amount = 1, TokenBudget = 100000
-        };
-        _store.Seed(held);
-        return (lot, held);
+        SeedLot(CreditSource.Cycle, remaining: 3, expiresAt: DateTime.UtcNow.AddDays(10));
+        // Giữ lượt bằng đúng hàm thật: lượt của truyện tự viết không có ngân sách token.
+        Assert.True(_sut.HoldStoryCreditOnceAsync(100).GetAwaiter().GetResult());
+        var held = HeldUsage(100);
+        Assert.Equal(source == StorySource.Manual, held.TokenBudget is null);
+        return (_store.Items<CreditLot>().Single(x => x.Id == held.LotId), held);
     }
 
     private void SeedCall(CreditUsage? usage, string endpoint, int status = 200) =>
@@ -1857,24 +1856,23 @@ public class TokenQuotaServiceTests
     public async Task Settle_CreatorManualStory_ChargesOnlyWhenLearningAiSucceeded(string endpoint, int status, int charged)
     {
         var (lot, held) = ManualStory();
+        var left = lot.Remaining;
         SeedCall(held, endpoint, status);
 
         var budget = await _sut.GetStoryAiBudgetForUserAsync(OwnerId, 100);
-        Assert.Equal((true, charged == 0), (budget.HasBudget, budget.RefundOnAbandon));
+        Assert.Equal((true, charged == 0, false), (budget.HasBudget, budget.RefundOnAbandon, budget.Exhausted));
         Assert.Equal(new StoryCreditSettlement(1 - charged, charged), await SettleAsync(held));
-        Assert.Equal(3 - charged, lot.Remaining);
+        Assert.Equal(left + 1 - charged, lot.Remaining);
     }
 
     [Fact]
-    public async Task Settle_CreatorManualStory_IgnoresCallsOfAnotherCreditAndLegacyCredit()
+    public async Task Settle_CreatorManualStory_IgnoresCallsOfAnotherCredit()
     {
         var (_, held) = ManualStory();
         SeedCall(null, "api/ai/story-content/quiz");
         SeedCall(new CreditUsage { Id = 77 }, "api/ai/story-content/quiz");
-        Assert.True((await _sut.GetStoryAiBudgetAsync(100)).RefundOnAbandon);
 
-        SeedCall(held, "api/ai/story-content/quiz");
-        held.TokenBudget = null;
+        Assert.True((await _sut.GetStoryAiBudgetForUserAsync(OwnerId, 100)).RefundOnAbandon);
         Assert.Equal(new StoryCreditSettlement(1, 0), await SettleAsync(held));
     }
 
@@ -1891,11 +1889,13 @@ public class TokenQuotaServiceTests
     public async Task CreatorManualStory_ChargedOnAbandon_ContinuingDoesNotHoldAnotherCredit()
     {
         var (lot, held) = ManualStory();
+        var left = lot.Remaining;
         SeedCall(held, "api/ai/story-content/vocabulary");
         await SettleAsync(held);
 
         Assert.False(await _sut.HoldStoryCreditOnceAsync(100));
-        Assert.Equal(2, lot.Remaining);
+        Assert.Equal(left, lot.Remaining);
+        Assert.False((await _sut.GetStoryAiBudgetForUserAsync(OwnerId, 100)).HasBudget);
         Assert.Single(_store.Items<CreditUsage>());
     }
 

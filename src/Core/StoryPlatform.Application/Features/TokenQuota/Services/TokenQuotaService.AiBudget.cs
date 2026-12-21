@@ -13,7 +13,8 @@ namespace StoryPlatform.Application.Features.TokenQuota.Services;
 /// Hết ngân sách thì chặn thử lại miễn phí. Bỏ truyện được trả lượt khi AI chưa tạo gì hoặc bước AI gần nhất lỗi không do
 /// người dùng; còn lại thì trừ. Truyện tự viết của nhà sáng tạo không có bước dàn ý và nội dung nên bị trừ khi AI đã tạo học liệu
 /// bằng chính lượt đang giữ.
-/// Lượt có <see cref="CreditUsage.TokenBudget"/> = null (giữ trước khi có ngân sách) giữ đúng hành vi cũ.
+/// Lượt có <see cref="CreditUsage.TokenBudget"/> = null (giữ trước khi có ngân sách, hoặc truyện viết tay) giữ đúng hành vi cũ, trừ
+/// lượt của truyện tự viết nói trên.
 /// </summary>
 public partial class TokenQuotaService
 {
@@ -86,8 +87,11 @@ public partial class TokenQuotaService
         await SettleHeldAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct),
             held => AbandonOutcomeAsync(unitOfWork, storyId, held, ct), ct);
 
-    /// <summary>Cách chốt lượt khi bỏ truyện: trừ, trả về lô gốc, hoặc trả và gia hạn nếu lô gốc đã hết hạn.</summary>
-    private enum AbandonOutcome { Charge, Refund, RefundExtendExpired }
+    /// <summary>
+    /// Cách chốt lượt khi bỏ truyện: trừ lượt có ngân sách, trừ cả lượt không ngân sách (truyện tự viết không bao giờ có ngân sách),
+    /// trả về lô gốc, hoặc trả và gia hạn nếu lô gốc đã hết hạn.
+    /// </summary>
+    private enum AbandonOutcome { Charge, ChargeUnbudgeted, Refund, RefundExtendExpired }
 
     /// <summary>
     /// Bỏ truyện lúc này thì lượt được chốt thế nào: trả khi AI chưa chạy lần nào, hoặc job dàn ý/nội dung gần nhất lỗi không do
@@ -99,7 +103,7 @@ public partial class TokenQuotaService
     {
         if ((await FindStoryWritingJobsAsync(unitOfWork, storyId, ct)).FirstOrDefault() is { } latest)
             return IsSystemFailure(latest) ? AbandonOutcome.RefundExtendExpired : AbandonOutcome.Charge;
-        return await HasManualLearningFromAiAsync(unitOfWork, storyId, held, ct) ? AbandonOutcome.Charge : AbandonOutcome.Refund;
+        return await HasManualLearningFromAiAsync(unitOfWork, storyId, held, ct) ? AbandonOutcome.ChargeUnbudgeted : AbandonOutcome.Refund;
     }
 
     /// <summary>Đường dẫn AI API tạo học liệu; gọi thành công nghĩa là lượt của truyện tự viết đã được dùng.</summary>
@@ -122,7 +126,7 @@ public partial class TokenQuotaService
     {
         if (held.ConsumedAt is not null) return (false, null);
         var outcome = await AbandonOutcomeAsync(_unitOfWork, held.StoryId!.Value, [held], ct);
-        if (outcome == AbandonOutcome.Charge) return (false, null);
+        if (outcome is AbandonOutcome.Charge or AbandonOutcome.ChargeUnbudgeted) return (false, null);
         var lot = await _unitOfWork.Repository<CreditLot>().GetByIdAsync(held.LotId, ct);
         if (lot is null || !IsExpired(lot, now))
             return (true, lot?.ExpiresAt is { } expiresAt ? DateTime.SpecifyKind(expiresAt, DateTimeKind.Utc) : null);
@@ -180,15 +184,21 @@ public partial class TokenQuotaService
             cancellationToken: ct))
         .OrderByDescending(job => job.Id).ToArray();
 
-    /// <summary>Lượt không ngân sách luôn được trả; lượt có ngân sách theo <paramref name="outcomeOf"/>.</summary>
+    /// <summary>
+    /// Chốt theo <paramref name="outcomeOf"/>; lượt không ngân sách vẫn được trả, trừ khi là <see cref="AbandonOutcome.ChargeUnbudgeted"/>.
+    /// </summary>
     private static async Task<StoryCreditSettlement> SettleHeldAsync(
         IUnitOfWork unitOfWork, IReadOnlyList<CreditUsage> held, Func<IReadOnlyList<CreditUsage>, Task<AbandonOutcome>> outcomeOf, CancellationToken ct)
     {
         if (held.Count == 0) return new StoryCreditSettlement(0, 0);
 
         var outcome = await outcomeOf(held);
-        var refundAll = outcome != AbandonOutcome.Charge;
-        var refund = held.Where(usage => refundAll || usage.TokenBudget is null).ToList();
+        var refund = held.Where(usage => outcome switch
+        {
+            AbandonOutcome.Charge => usage.TokenBudget is null,
+            AbandonOutcome.ChargeUnbudgeted => false,
+            _ => true
+        }).ToList();
         var consume = held.Except(refund).ToList();
 
         var now = DateTime.UtcNow;
@@ -305,9 +315,15 @@ public partial class TokenQuotaService
     {
         // Truyện tự viết chỉ được xem (để báo trước khi bỏ truyện), không dùng thêm lượt vì không có ngân sách nào bị hết.
         if (await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, ct) is { Scope: StoryScope.Creator, Source: StorySource.Manual } manual)
+        {
             await MediaStoryAccess.AuthorizeCreatorAsync(_unitOfWork, manual, userId, ct);
-        else
-            await LoadBudgetStoryAsync(userId, storyId, ct);
+            var held = (await FindHeldStoryUsagesAsync(_unitOfWork, storyId, ct)).OrderByDescending(usage => usage.Id).FirstOrDefault();
+            if (held is null) return new StoryAiBudgetDto();
+            var (refundable, usableUntil) = await RefundPreviewAsync(held, DateTime.UtcNow, ct);
+            return new StoryAiBudgetDto { HasBudget = true, RefundOnAbandon = refundable, RefundUsableUntil = usableUntil };
+        }
+
+        await LoadBudgetStoryAsync(userId, storyId, ct);
         return await GetStoryAiBudgetAsync(storyId, ct);
     }
 

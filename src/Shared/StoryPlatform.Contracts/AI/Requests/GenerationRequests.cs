@@ -206,6 +206,8 @@ public sealed record RewriteFragmentRequest
     /// <summary>Minor | Safety.</summary>
     public string Severity { get; init; } = "Minor";
     public IReadOnlyList<string> SafetyReasons { get; init; } = [];
+    /// <summary>Từ vựng của truyện đang nằm trong phần gốc; bản viết lại phải giữ nguyên, nếu không Core sẽ từ chối.</summary>
+    public IReadOnlyList<string> KeepTerms { get; init; } = [];
     public RewriteFragmentContext Context { get; init; } = new();
     public string AgeBand { get; init; } = string.Empty;
     public string ReadingLevel { get; init; } = string.Empty;

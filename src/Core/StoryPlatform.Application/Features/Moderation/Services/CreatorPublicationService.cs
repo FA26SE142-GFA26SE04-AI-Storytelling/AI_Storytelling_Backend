@@ -39,6 +39,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct)).ToList();
         var version = allVersions.FirstOrDefault(x => x.IsCurrent) ?? throw new NotFoundException("StoryVersion");
         var versionsById = allVersions.ToDictionary(v => v.Id);
+        var numbers = await PublicVersionNumbers.LoadAsync(uow, [storyId], ct);
         var moderationItems = (await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
             (x.ItemType == ModerationItemType.PublicStoryReview ||
              x.ItemType == ModerationItemType.PublicStoryRemoval ||
@@ -98,7 +99,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             return new CreatorApprovalHistoryDto(
                 x.Id,
                 x.StoryVersionId,
-                ver?.VersionNo,
+                ver is null ? null : numbers.GetValueOrDefault(ver.Id, ver.VersionNo),
                 x.DecidedAt,
                 ResolveDeciderName(deciders, x.DecidedByUserId));
         }).ToList();
@@ -107,7 +108,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         {
             var itemTargetVersionId = x.TargetVersionId ?? x.StoryVersionId;
             int? itemTargetVersionNo = itemTargetVersionId.HasValue && versionsById.TryGetValue(itemTargetVersionId.Value, out var tv)
-                ? tv.VersionNo
+                ? numbers.GetValueOrDefault(tv.Id, tv.VersionNo)
                 : null;
             var itemOutcome = !string.IsNullOrWhiteSpace(x.DecisionOutcome)
                 ? x.DecisionOutcome!
@@ -141,7 +142,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
 
         var targetVersionId = story.ModerationTargetVersionId ?? latestDecision?.TargetVersionId ?? latestDecision?.StoryVersionId;
         int? targetVersionNo = targetVersionId.HasValue && versionsById.TryGetValue(targetVersionId.Value, out var targetVer)
-            ? targetVer.VersionNo
+            ? numbers.GetValueOrDefault(targetVer.Id, targetVer.VersionNo)
             : null;
 
         var dueAt = LatestMinorRequest(moderationItems)?.RevisionDueAt;
@@ -675,7 +676,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
         var versionNos = versionIds.Count == 0
             ? new Dictionary<int, int>()
-            : (await uow.Repository<StoryVersion>().FindAsync(x => versionIds.Contains(x.Id), cancellationToken: ct)).ToDictionary(x => x.Id, x => x.VersionNo);
+            : (await PublicVersionNumbers.LoadAsync(uow, storyIds, ct)).Where(x => versionIds.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
         var itemIds = items.Values.Select(x => x.Id).ToList();
         var findingsByItem = itemIds.Count == 0
             ? new Dictionary<int, List<ModerationReviewFinding>>()

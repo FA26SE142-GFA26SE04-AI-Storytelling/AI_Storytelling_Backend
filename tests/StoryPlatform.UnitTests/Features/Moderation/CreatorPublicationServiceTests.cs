@@ -744,6 +744,39 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal(FindingCreatorResponse.Explained, dto.CreatorResponse);
     }
 
+    [Theory]
+    [InlineData("scene_image", StoryStatus.ContentReview, true)]
+    [InlineData("scene_audio", StoryStatus.ContentReview, true)]
+    [InlineData("scene_image", StoryStatus.Ready, false)] // vẫn là bản bị yêu cầu sửa
+    public async Task RespondToFinding_FixedMediaBeforeRevisionReachesMedia_IsBadRequest(string partType, StoryStatus status, bool hasRevision)
+    {
+        GivenMediaFinding(partType, status, hasRevision);
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => service.RespondToFindingAsync(Creator, StoryId, 1,
+            new FindingResponseRequest { Response = FindingCreatorResponse.Fixed }));
+        Assert.Equal("FINDING_MEDIA_NOT_READY", ex.Message);
+        Assert.Null(h.Findings[0].CreatorResponse);
+    }
+
+    [Theory]
+    [InlineData(StoryStatus.MediaReview, FindingCreatorResponse.Fixed, true)]
+    [InlineData(StoryStatus.Ready, FindingCreatorResponse.Fixed, true)]
+    [InlineData(StoryStatus.ContentReview, FindingCreatorResponse.Explained, false)]
+    public async Task RespondToFinding_MediaFinding_AllowsFixedAtMediaStepAndExplainedAnyTime(StoryStatus status, FindingCreatorResponse response, bool hasRevision)
+    {
+        GivenMediaFinding("scene_image", status, hasRevision);
+        await service.RespondToFindingAsync(Creator, StoryId, 1, new FindingResponseRequest { Response = response, Text = "Ghi chú" });
+        Assert.Equal(response, h.Findings[0].CreatorResponse);
+    }
+
+    private void GivenMediaFinding(string partType, StoryStatus status, bool hasRevision)
+    {
+        var finding = GivenChangesRequestedWithFinding();
+        finding.PartType = partType;
+        h.Stories[0].Status = status;
+        // Có bản sửa mới: mục lỗi thuộc về phiên bản cũ, không còn là phiên bản hiện tại.
+        if (hasRevision) finding.StoryVersionId = h.Versions[0].Id + 1000;
+    }
+
     [Fact]
     public async Task RespondToFinding_AfterResubmission_IsConflict()
     {

@@ -9,7 +9,7 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.StoryReview.Services;
 
 public sealed record SavedStoryVersion(int Id, int VersionNo, string Title, string EditType,
-    DateTime CreatedAt, bool IsCurrent, string? Content, string? Lesson);
+    DateTime CreatedAt, bool IsCurrent, string? Content, string? Lesson, bool ShowInList = true);
 
 public sealed class StoryHistoryService(IUnitOfWork db)
 {
@@ -56,8 +56,15 @@ public sealed class StoryHistoryService(IUnitOfWork db)
         var versions = await db.Repository<StoryVersion>().FindAsync(
             v => v.StoryId == storyId && !v.IsDeleted && v.Content != null && v.Content != "", cancellationToken: ct);
         var hidden = await UnusedAiDraftIdsAsync(versions, ct);
-        return versions.Where(v => !hidden.Contains(v.Id)).OrderByDescending(v => v.VersionNo).Select(v => new SavedStoryVersion(
-            v.Id, v.VersionNo, v.Title, v.EditType.ToString(), v.CreatedAt, v.IsCurrent, v.Content, v.Lesson)).ToList();
+        var visible = versions.Where(v => !hidden.Contains(v.Id)).OrderByDescending(v => v.VersionNo).ToList();
+        // Truyện riêng của phụ huynh không công khai nên vẫn đánh số theo từng lần lưu.
+        var numbers = scope == StoryScope.Creator
+            ? await PublicVersionNumbers.LoadAsync(db, [storyId], ct)
+            : visible.ToDictionary(v => v.Id, v => v.VersionNo);
+        // Vẫn trả đủ các bản để so sánh với bản bị yêu cầu sửa; danh sách chọn chỉ hiện một bản cho mỗi số.
+        var listed = PublicVersionNumbers.OnePerNumber(visible, numbers).Select(v => v.Id).ToHashSet();
+        return visible.Select(v => new SavedStoryVersion(v.Id, numbers.GetValueOrDefault(v.Id, v.VersionNo), v.Title,
+            v.EditType.ToString(), v.CreatedAt, v.IsCurrent, v.Content, v.Lesson, listed.Contains(v.Id))).ToList();
     }
 
     public async Task<PublicVersionComparisonDto> CompareAsync(int actor, int storyId, StoryScope scope,
@@ -91,6 +98,9 @@ public sealed class StoryHistoryService(IUnitOfWork db)
         result.Against = "saved";
         if (scope == StoryScope.Creator)
         {
+            var numbers = await PublicVersionNumbers.LoadAsync(db, [storyId], ct);
+            result.BaseVersionNo = numbers.GetValueOrDefault(older.Id, older.VersionNo);
+            result.CurrentVersionNo = numbers.GetValueOrDefault(newer.Id, newer.VersionNo);
             var latestRound = await new ModerationFindingService(db).ListLatestRoundAsync(storyId, ct);
             result.FindingMarks = FindingChangeMarker.Build(latestRound, olderSnapshot, newerSnapshot, result);
         }

@@ -293,6 +293,40 @@ public sealed partial class MediaGenerationService
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
     }
 
+    // Caller owns the story lock and transaction. Only a Failed speech branch of the live package revision qualifies;
+    // a branch waiting for its own automatic retry stays Pending and is left alone.
+    private async Task<StoryGenerationJob?> FindFailedAudioBranchAsync(StoryGenerationJob parent, CancellationToken ct)
+    {
+        if (parent.Status != GenerationJobStatus.Processing || parent.MediaContextId is null ||
+            parent.MediaPackageRevision is null || CreatorMediaSelection.Mode(parent) == "choose") return null;
+        var branch = (await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.ParentJobId == parent.Id &&
+                x.Operation == GenerationJobOperation.GenerateTts &&
+                x.MediaPackageRevision == parent.MediaPackageRevision && !x.IsDeleted, cancellationToken: ct))
+            .OrderByDescending(x => x.Id).FirstOrDefault();
+        return branch?.Status == GenerationJobStatus.Failed && branch.MediaContextId == parent.MediaContextId ? branch : null;
+    }
+
+    // Re-queues only the speech clips that are not ready, so narration is retried while images are still being drawn.
+    // The parent token is rotated so a sweeper that read the old Failed branch cannot mark the parent Failed.
+    private async Task RequeueFailedAudioBranchAsync(StoryGenerationJob parent, StoryGenerationJob branch, CancellationToken ct)
+    {
+        var clips = await _unitOfWork.Repository<MediaAsset>().FindAsync(x => x.ParentStoryPackageId == null &&
+            x.StoryVersionId == branch.StoryVersionId && x.Status != MediaStatus.Ready && !x.IsDeleted &&
+            (x.Type == MediaType.TtsAudio || x.Type == MediaType.VocabularyAudio || x.Type == MediaType.ListeningAudio) &&
+            (x.IsCurrent || x.ReplacesMediaAssetId != null && x.ReplacementResolvedAt == null), cancellationToken: ct);
+        foreach (var clip in clips) ResetAssetForRetry(clip);
+        branch.Status = GenerationJobStatus.Pending;
+        branch.Stage = JobStage.MediaPending;
+        branch.ErrorCode = null;
+        branch.CompletedAt = null;
+        branch.LeaseExpiresAt = null;
+        branch.NextAttemptAt = null;
+        _unitOfWork.Repository<StoryGenerationJob>().Update(branch);
+        RotateToken(branch);
+        _unitOfWork.Repository<StoryGenerationJob>().Update(parent);
+        RotateToken(parent);
+    }
+
     private async Task<bool> TryFinalizeNextAsync(CancellationToken ct)
     {
         var parents = await _unitOfWork.Repository<StoryGenerationJob>().FindAsync(x => x.Operation == GenerationJobOperation.GenerateMediaPackage &&

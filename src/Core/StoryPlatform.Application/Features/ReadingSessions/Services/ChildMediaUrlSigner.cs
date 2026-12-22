@@ -9,9 +9,6 @@ public sealed class ChildMediaUrlSigner : IChildMediaUrlSigner
     /// <summary>Bé có thể đọc một truyện khá lâu sau khi mở, nên link sống lâu hơn link xem trước của phụ huynh (10 phút).</summary>
     public static readonly TimeSpan Expiry = TimeSpan.FromHours(2);
 
-    /// <summary>Giới hạn số yêu cầu ký đồng thời tới kho media.</summary>
-    private const int MaxConcurrency = 8;
-
     private readonly IMediaStorage _storage;
     private readonly ILogger<ChildMediaUrlSigner> _logger;
 
@@ -25,35 +22,23 @@ public sealed class ChildMediaUrlSigner : IChildMediaUrlSigner
     {
         var unique = paths.Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!)
             .Distinct(StringComparer.Ordinal).ToList();
-        using var gate = new SemaphoreSlim(MaxConcurrency);
-        var signed = await Task.WhenAll(unique.Select(async path =>
-        {
-            await gate.WaitAsync(cancellationToken);
-            try { return (Path: path, Url: await SignOneAsync(path, cancellationToken)); }
-            finally { gate.Release(); }
-        }));
-        var map = signed.ToDictionary(item => item.Path, item => item.Url, StringComparer.Ordinal);
-        return path => string.IsNullOrWhiteSpace(path) ? null : map.GetValueOrDefault(path);
+        // Một tranh/âm thanh lỗi không được làm hỏng cả phiên đọc: link đó là null để giao diện dùng hình/giọng mặc định.
+        var signed = await _storage.TryGetSignedUrlsAsync(unique.Where(NeedsSigning), Expiry, _logger, cancellationToken);
+        return path => string.IsNullOrWhiteSpace(path) ? null
+            : NeedsSigning(path) ? signed.GetValueOrDefault(path)
+            : DirectUrl(path);
     }
 
-    private async Task<string?> SignOneAsync(string path, CancellationToken cancellationToken)
+    private static bool NeedsSigning(string path) =>
+        !path.StartsWith("/api/", StringComparison.Ordinal) && !Uri.TryCreate(path, UriKind.Absolute, out _);
+
+    private static string? DirectUrl(string path)
     {
         // URL proxy nội bộ của phụ huynh/bé (/api/...) đã dùng được trực tiếp, không ký như đường dẫn kho.
         if (path.StartsWith("/api/", StringComparison.Ordinal)) return path;
 
         // Dữ liệu seed cũ có thể lưu sẵn link https đầy đủ thay vì đường dẫn trong kho.
-        if (Uri.TryCreate(path, UriKind.Absolute, out var uri))
-            return uri.Scheme == Uri.UriSchemeHttps ? path : null;
-        try
-        {
-            return await _storage.GetSignedUrlAsync(path, Expiry, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // Một tranh/âm thanh lỗi không được làm hỏng cả phiên đọc: trả null để giao diện dùng hình/giọng mặc định.
-            _logger.LogWarning(ex, "Could not sign child media path {StoragePath}", path);
-            return null;
-        }
+        return Uri.TryCreate(path, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? path : null;
     }
 }
 

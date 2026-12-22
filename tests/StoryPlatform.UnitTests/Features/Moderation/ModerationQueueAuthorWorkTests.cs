@@ -6,6 +6,7 @@ using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -196,6 +197,36 @@ public class ModerationQueueAuthorWorkTests
         Assert.Contains(nameof(ModerationItem.ClaimedByUser), _lastPagedIncludeProperties);
         _storyRepo.Verify(x => x.GetByIdAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
         _versionRepo.Verify(x => x.GetByIdAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ListAsync_ReturnsSignedCover_ExceptGrayZoneAndFamilyStories()
+    {
+        void Add(int id, ModerationItemType type, StoryScope scope, string? cover)
+        {
+            _stories.Add(new Story { Id = id, Title = $"Truyện {id}", Scope = scope, CoverImageUrl = cover });
+            _items.Add(new ModerationItem { Id = id, ItemType = type, Status = ModerationItemStatus.Pending, StoryId = id });
+        }
+        Add(1, ModerationItemType.PublicStoryReview, StoryScope.Creator, "scene:1");
+        Add(2, ModerationItemType.PublicStoryReview, StoryScope.Creator, null);
+        Add(3, ModerationItemType.GrayZoneStory, StoryScope.Creator, "scene:3");
+        Add(4, ModerationItemType.ContentReport, StoryScope.Parent, "scene:4");
+        var requested = new List<string?>();
+        var covers = new Mock<IStoryCoverResolver>();
+        covers.Setup(x => x.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .Callback((IEnumerable<string?> values, CancellationToken _) => requested.AddRange(values))
+            .ReturnsAsync(value => $"https://signed/{value}");
+        var sut = new ModerationQueueService(_uow.Object, _audit.Object, covers: covers.Object);
+
+        var result = await sut.ListAsync(ModeratorId, new ModerationQueueQueryDto());
+
+        var byId = result.Items.ToDictionary(item => item.Id, item => item.StoryCoverUrl);
+        Assert.Equal(4, byId.Count);
+        Assert.Equal("https://signed/scene:1", byId[1]);
+        Assert.Null(byId[2]);
+        Assert.Null(byId[3]);
+        Assert.Null(byId[4]);
+        Assert.Equal(["scene:1"], requested);
     }
 
     [Fact]

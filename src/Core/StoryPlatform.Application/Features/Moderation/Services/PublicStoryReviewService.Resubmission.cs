@@ -40,7 +40,9 @@ public partial class PublicStoryReviewService
             {
                 ItemId = previous.Id,
                 StoryVersionId = previous.StoryVersionId,
-                VersionNo = version?.VersionNo,
+                VersionNo = version is null ? null
+                    : (await PublicVersionNumbers.LoadAsync(_unitOfWork, [version.StoryId], cancellationToken))
+                        .GetValueOrDefault(version.Id, version.VersionNo),
                 Decision = previous.Status.ToString(),
                 DecidedByUserId = previous.DecidedByUserId,
                 DecidedByName = decider == null
@@ -67,6 +69,9 @@ public partial class PublicStoryReviewService
         var current = await PublicVersionSnapshot.LoadAsync(_unitOfWork, context.Version, cancellationToken);
         var before = await PublicVersionSnapshot.LoadAsync(_unitOfWork, baseVersion, cancellationToken);
         var result = PublicVersionComparer.Compare(before, current);
+        var numbers = await PublicVersionNumbers.LoadAsync(_unitOfWork, [current.Version.StoryId], cancellationToken);
+        result.BaseVersionNo = numbers.GetValueOrDefault(before.Version.Id, before.Version.VersionNo);
+        result.CurrentVersionNo = numbers.GetValueOrDefault(current.Version.Id, current.Version.VersionNo);
         result.Against = against!;
         if (against == PublicReviewRequirements.ComparePrevious && context.Item.PreviousItemId is int previousItemId)
         {

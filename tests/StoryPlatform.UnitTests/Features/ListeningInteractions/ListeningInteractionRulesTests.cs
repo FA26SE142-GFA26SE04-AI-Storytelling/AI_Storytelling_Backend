@@ -223,6 +223,19 @@ public sealed class ListeningInteractionRulesTests
             Codes(Resolve(Picture() with { Options = Picture().Options.Select(o => o with { IsMatch = false }).ToArray() }), context));
     }
 
+    [Theory]
+    [InlineData("Con đoán xem chuyện gì xảy ra?")]
+    [InlineData("Bức tranh nào cho thấy điều sắp diễn ra?")]
+    public void PicturePrediction_OpenQuestion_IsGroundedByItsQuote(string question)
+    {
+        var context = S.Context(T.PicturePrediction, 1);
+        Assert.Empty(ListeningInteractionRules.Validate(Resolve(Picture() with { Prompt = question }), context));
+        // Căn cứ bám truyện là câu trích: câu trích bịa vẫn bị loại.
+        var invented = ListeningInteractionMapper.Resolve(
+            [Picture() with { Prompt = question, SourceQuote = "Thỏ bay lên mặt trăng." }], S.Content, S.Blocks);
+        Assert.Contains(invented.Errors, e => e.Code == "QUOTE_NOT_FOUND");
+    }
+
     [Fact]
     public void CheckStale_DetectsShiftedContent()
     {
@@ -245,6 +258,27 @@ public sealed class ListeningInteractionRulesTests
         Assert.DoesNotContain(ListeningInteractionRules.Validate(Resolve(TwoCheckpoints()), S.Context(T.Checkpoint, 2)),
             e => e.Code == "NOT_GROUNDED");
     }
+
+    // Câu hỏi về chính bé (cảm xúc, ý kiến, phỏng đoán) không cần trùng từ với truyện; căn cứ là câu trích.
+    [Theory]
+    [InlineData("Bé có vui không?")]
+    [InlineData("Con sẽ nói gì với bạn?")]
+    [InlineData("Theo con, chuyện này đúng hay sai?")]
+    public void OpenCheckpoint_AskingTheChild_IsAccepted(string question)
+    {
+        // Chỉ xét NOT_GROUNDED: từ "đúng", "sai" có thể vướng luật chấm điểm riêng.
+        var items = TwoCheckpoints();
+        items[0] = items[0] with { Prompt = question };
+        Assert.DoesNotContain("NOT_GROUNDED", Codes(Resolve(items), S.Context(T.Checkpoint, 2)));
+    }
+
+    [Fact]
+    public void LiteralCheckpoint_AskingTheChild_StillNeedsAStoryWord()
+    {
+        var item = TwoCheckpoints()[0] with { Kind = CheckpointKind.Literal, Prompt = "Bé có vui không?" };
+        Assert.Contains("NOT_GROUNDED", Codes(Resolve(item), S.Context(T.Checkpoint, 1)));
+    }
+
     private static ListeningInteractionDraft ReadAloud(string block = "P6", string quote = "Từ đó Thỏ luôn nhờ người lớn khi bị lạc.") => new()
     {
         Type = T.ReadAloud, SourceBlockId = block, SourceQuote = quote, MatchFeedback = "Con đọc to rõ lắm, con cố gắng giỏi quá!"

@@ -161,17 +161,19 @@ public static partial class LearningArtifactGrounding
         return terms.Any(words.Contains);
     }
 
-    // Câu hỏi về cả truyện ("Bài học là gì?", "Nhân vật chính là ai?") hợp lệ dù cụm này không có trong truyện.
-    [GeneratedRegex(@"\b(bài học|nhân vật chính|nhân vật|ý nghĩa|đầu tiên|cuối cùng|kết thúc|rút ra)\b", RegexOptions.CultureInvariant)]
+    // Câu hỏi về cả truyện ("Bài học là gì?", "Nhân vật chính là ai?") và lời hướng dẫn thao tác ("Sắp xếp các sự việc")
+    // hợp lệ dù cụm này không có trong truyện.
+    [GeneratedRegex(@"\b(bài học|nhân vật chính|nhân vật|ý nghĩa|đầu tiên|cuối cùng|kết thúc|rút ra|sắp xếp|thứ tự|sự việc|sự kiện|so sánh|giống nhau|khác nhau)\b", RegexOptions.CultureInvariant)]
     private static partial Regex WholeStoryPhrases();
 
-    // Từ để hỏi, từ nối, từ xưng hô với bé và động từ quá chung: có mặt ở hầu hết câu hỏi nên không chứng minh câu bám truyện.
+    // Từ để hỏi, từ nối, từ xưng hô với bé, lời mời phỏng đoán hoặc nêu ý kiến và động từ quá chung: có mặt ở hầu hết câu hỏi nên không chứng minh câu bám truyện.
     private static readonly HashSet<string> FunctionWords = (
         "ai gì nào đâu sao vì tại bao nhiêu mấy thế hả nhỉ nhé à ạ " +
         "là có không phải được bị đã đang sẽ chưa rồi vẫn còn cũng chỉ rất quá hơn nhất " +
         "và hay hoặc nhưng mà thì nên nếu khi lúc trước sau trong ngoài trên dưới ở tại từ đến tới với cùng cho của để bằng về như theo " +
         "một các những mỗi mọi này kia đó đây ấy điều việc cái câu chuyện truyện nghĩa " +
-        "bé con em mình bạn hãy làm xảy ra tiếp đúng").Split(' ').ToHashSet();
+        "bé con em mình bạn hãy làm xảy ra tiếp đúng hai giống " +
+        "đoán nghĩ xem thấy cảm thích muốn chọn biết").Split(' ').ToHashSet();
 
     /// <summary>
     /// Replaces a near-miss quotation with the verbatim passage it was meant to copy, so downstream highlighting

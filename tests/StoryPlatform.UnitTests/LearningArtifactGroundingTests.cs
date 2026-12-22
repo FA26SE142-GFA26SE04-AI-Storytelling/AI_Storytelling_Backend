@@ -48,6 +48,18 @@ public sealed class LearningArtifactGroundingTests
     public void QuestionsAboutTheStoryAreRelevant(string question) =>
         Assert.True(LearningArtifactGrounding.HasRelevantTerm(question, RelevanceSource));
 
+    // Câu mở hỏi ý kiến, phỏng đoán hoặc hướng dẫn thao tác: không nêu chủ đề nào nên không thể coi là lạc đề.
+    [Theory]
+    [InlineData("Con đoán xem chuyện gì xảy ra?")]
+    [InlineData("Bé nghĩ chuyện gì sẽ xảy ra tiếp theo?")]
+    [InlineData("Con cảm thấy thế nào?")]
+    [InlineData("Con thích điều gì nhất?")]
+    [InlineData("Con muốn chọn nhân vật nào?")]
+    [InlineData("Hãy sắp xếp các sự việc theo đúng thứ tự.")]
+    [InlineData("Hai nhân vật giống và khác nhau thế nào?")]
+    public void OpenQuestionsWithoutATopicAreNotUnrelated(string question) =>
+        Assert.True(LearningArtifactGrounding.HasRelevantTerm(question, RelevanceSource));
+
     [Fact]
     public void DecomposedVietnameseIsRelevant() =>
         Assert.True(LearningArtifactGrounding.HasRelevantTerm(
@@ -58,6 +70,8 @@ public sealed class LearningArtifactGroundingTests
     [InlineData("Vì sao mặt trăng không rơi?")]
     [InlineData("Có 3 hành tinh nào?")]
     [InlineData("Bài học về hành tinh là gì?")]
+    [InlineData("Con thích hành tinh nào nhất?")]
+    [InlineData("Con đoán xem cá voi ở đâu?")]
     [InlineData("Unrelated astronomy question?")]
     public void UnrelatedQuestionsAreStillRejected(string question) =>
         Assert.False(LearningArtifactGrounding.HasRelevantTerm(question, RelevanceSource));

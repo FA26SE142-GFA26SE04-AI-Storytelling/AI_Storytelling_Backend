@@ -505,6 +505,29 @@ public sealed class SeedDataAlignmentTests
         }
     }
 
+    [Fact]
+    public void SeedDerivedStoryVersions_HaveOwnedStateRows()
+    {
+        // Phiên bản thêm bằng INSERT … SELECT (bộ đọc VALUES bỏ qua) vẫn cần một dòng ở mỗi bảng owned: EF luôn join cả ba.
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "StoryPlatform.sln"))) root = root.Parent;
+        Assert.NotNull(root);
+        var sql = File.ReadAllText(Path.Combine(root!.FullName, "Database", "Seed", "13_story_versions.sql"));
+        var ids = Regex.Matches(sql, @"INSERT\s+INTO\s+story_versions\b[\s\S]*?ON\s+CONFLICT", RegexOptions.IgnoreCase)
+            .Select(insert => Regex.Match(insert.Value, @"FROM\s*\(\s*VALUES\s*([\s\S]*?)\)\s*AS\s+fixture\s*\(\s*id\b", RegexOptions.IgnoreCase))
+            .Where(fixture => fixture.Success)
+            .SelectMany(fixture => Regex.Matches(fixture.Groups[1].Value, @"\(\s*(\d+)\s*,").Select(tuple => tuple.Groups[1].Value))
+            .ToList();
+        Assert.NotEmpty(ids);
+
+        var inserts = ReadInserts();
+        var missing = (from id in ids
+                       from table in new[] { "story_version_authoring_metadata", "story_version_moderation_states", "story_version_media_states" }
+                       where Rows(inserts, table).Count(row => row["StoryVersionId"] == id) != 1
+                       select $"{table}:{id}").ToList();
+        Assert.True(missing.Count == 0, "Thiếu (hoặc trùng) dòng trạng thái phiên bản: " + string.Join(", ", missing));
+    }
+
     private static Dictionary<string, string>[] Rows(List<Insert> inserts, string table) =>
         inserts.Where(i => i.Table == table).SelectMany(i => i.Rows).ToArray();
 

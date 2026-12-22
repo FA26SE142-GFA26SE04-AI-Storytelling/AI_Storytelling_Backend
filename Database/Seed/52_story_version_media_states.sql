@@ -47,3 +47,16 @@ INSERT INTO story_version_media_states (
 VALUES
     (903, 0, NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;
+
+-- Truyện mẫu lộ trình 2000–2005 (bản sao của 902/903 trong 13_story_versions.sql): mỗi phiên bản cần một dòng trạng thái.
+INSERT INTO story_version_media_states (
+    "StoryVersionId", "MediaPackageRevision", "ConfirmedMediaPackageRevision", "MediaConfirmedByUserId", "MediaConfirmedAt"
+)
+VALUES
+    (2000, 0, NULL, NULL, NULL),
+    (2001, 0, NULL, NULL, NULL),
+    (2002, 0, NULL, NULL, NULL),
+    (2003, 0, NULL, NULL, NULL),
+    (2004, 0, NULL, NULL, NULL),
+    (2005, 0, NULL, NULL, NULL)
+ON CONFLICT ("StoryVersionId") DO NOTHING;

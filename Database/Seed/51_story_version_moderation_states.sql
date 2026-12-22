@@ -85,3 +85,16 @@ INSERT INTO story_version_moderation_states (
 VALUES
     (903, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;
+
+-- Truyện mẫu lộ trình 2000–2005 (bản sao của 902/903 trong 13_story_versions.sql): mỗi phiên bản cần một dòng trạng thái.
+INSERT INTO story_version_moderation_states (
+    "StoryVersionId", "ModerationZone", "GrayZoneFlags", "GrayZoneCleared", "GrayZoneClearedByUserId", "GrayZoneClearedAt", "ReviewStatus", "ReviewSubmittedAt", "ReviewedByUserId", "ReviewedAt", "ReviewFeedback"
+)
+VALUES
+    (2000, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
+    (2001, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
+    (2002, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
+    (2003, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
+    (2004, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL),
+    (2005, NULL, NULL, false, NULL, NULL, 'None', NULL, NULL, NULL, NULL)
+ON CONFLICT ("StoryVersionId") DO NOTHING;

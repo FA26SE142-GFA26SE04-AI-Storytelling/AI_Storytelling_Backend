@@ -533,4 +533,12 @@ public class RevenueStatisticsServiceTests
 
         Assert.Equal(88500L + expectedOctober + expectedDecember, result.CreatorFundVnd);
     }
+
+    [Fact]
+    public async Task GetAsync_MissingPeriod_ThrowsBadRequestInsteadOfOutOfRange()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.GetAsync(default, default));
+
+        Assert.Equal(ReportPeriodTests.InvalidPeriodMessage, error.Message);
+    }
 }

@@ -84,8 +84,15 @@ public partial class TokenQuotaService
     /// </summary>
     public static async Task<StoryCreditSettlement> SettleStoryCreditAsync(
         IUnitOfWork unitOfWork, int storyId, CancellationToken ct) =>
-        await SettleHeldAsync(unitOfWork, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct),
-            held => AbandonOutcomeAsync(unitOfWork, storyId, held, ct), ct);
+        await SettleStoryCreditAsync(unitOfWork, storyId, await FindHeldStoryUsagesAsync(unitOfWork, storyId, ct), ct);
+
+    /// <summary>
+    /// Như trên nhưng chốt đúng các lượt <paramref name="held"/> nơi gọi đã đọc: repository đọc không theo dõi, nên đọc lại sẽ
+    /// ra đối tượng khác và nơi gọi không thấy <see cref="CreditUsage.RefundedAt"/> / <see cref="CreditUsage.ConsumedAt"/>.
+    /// </summary>
+    public static async Task<StoryCreditSettlement> SettleStoryCreditAsync(
+        IUnitOfWork unitOfWork, int storyId, IReadOnlyList<CreditUsage> held, CancellationToken ct) =>
+        await SettleHeldAsync(unitOfWork, held, usages => AbandonOutcomeAsync(unitOfWork, storyId, usages, ct), ct);
 
     /// <summary>
     /// Cách chốt lượt khi bỏ truyện: trừ lượt có ngân sách, trừ cả lượt không ngân sách (truyện tự viết không bao giờ có ngân sách),

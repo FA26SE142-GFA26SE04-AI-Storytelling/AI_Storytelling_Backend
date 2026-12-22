@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common;
@@ -22,7 +23,8 @@ namespace StoryPlatform.Application.Features.Moderation.Services;
 /// Lượt chỉ được tính khi đã lưu dòng, và việc đếm + lưu nằm trong cùng transaction khóa theo truyện.
 /// </summary>
 public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStoryGenerationClient ai, IAuditLogWriter audit, AiFixOptions? options = null,
-    CreatorAuthoringOptions? authoring = null, TimeProvider? clock = null) : IModerationFindingSuggestionService
+    CreatorAuthoringOptions? authoring = null, TimeProvider? clock = null,
+    ILogger<ModerationFindingSuggestionService>? logger = null) : IModerationFindingSuggestionService
 {
     private const int MaxExplanationLength = 500;
     private readonly AiFixOptions _options = options ?? new();
@@ -48,7 +50,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         var rules = await RulesAsync(draft.Id, ct);
         var blocked = await LearningSafetyText.BlockedTermsAsync(uow, story, ct);
 
-        var response = await RewriteAsync(story, draft, finding, originalJson, target, ct);
+        var response = await RewriteAsync(story, draft, finding, originalJson, target, rules, ct);
         string suggestedJson;
         try
         {
@@ -59,6 +61,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         catch (Exception ex) when (ex is FragmentInvalidException or InvalidOperationException)
         {
             // AI trả sai khuôn: lỗi phía AI, không lưu dòng nên không mất lượt.
+            logger?.LogWarning("AI fix for finding {FindingId} ({PartType}) was rejected: {Reason}", finding.Id, finding.PartType, ex.Message);
             throw new AssistanceException("AI_OUTPUT_INVALID", 502);
         }
 
@@ -85,7 +88,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     // ---- AI ----
 
     private async Task<RewriteFragmentResponse> RewriteAsync(Story story, StoryVersion draft, ModerationReviewFinding finding,
-        string originalJson, FragmentTarget target, CancellationToken ct)
+        string originalJson, FragmentTarget target, FragmentRules rules, CancellationToken ct)
     {
         var budget = _options.EffectiveExecutionBudgetSeconds;
         var (before, after) = target.PartType == PublicReviewRequirements.SceneTextPart
@@ -102,6 +105,10 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
             Instruction = finding.Note,
             Severity = finding.Severity.ToString(),
             SafetyReasons = ModerationFindingService.ReadSafetyReasons(finding.SafetyReasonsJson),
+            // Chỉ đoạn chữ của cảnh bị kiểm "phải giữ từ vựng" (FindingFragments.Scene).
+            KeepTerms = target.PartType == PublicReviewRequirements.SceneTextPart
+                ? rules.ProtectedTerms.Where(term => target.FragmentText.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray()
+                : [],
             Context = new()
             {
                 Title = draft.Title ?? string.Empty,

@@ -27,10 +27,10 @@ internal static class ReportedContentBuilder
             Labels = labels
         };
 
-    public static ReportedVersionDto BuildVersion(StoryVersion version, Func<string?, string?> mask) => new()
+    public static ReportedVersionDto BuildVersion(StoryVersion version, Func<string?, string?> mask, IReadOnlyDictionary<int, int> numbers) => new()
     {
         VersionId = version.Id,
-        VersionNo = version.VersionNo,
+        VersionNo = numbers.GetValueOrDefault(version.Id, version.VersionNo),
         Title = mask(version.Title) ?? string.Empty,
         Content = mask(version.Content),
         Lesson = mask(version.Lesson)

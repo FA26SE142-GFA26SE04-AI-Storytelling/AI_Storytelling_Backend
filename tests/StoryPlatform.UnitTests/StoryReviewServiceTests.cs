@@ -349,6 +349,32 @@ public sealed class StoryReviewServiceTests
     }
 
     [Fact]
+    public async Task Vocabulary_quote_can_be_replaced_with_another_story_sentence_and_other_terms_stay()
+    {
+        const string content = "Bông bay lơ lửng trên bầu trời xanh. Gió nhẹ đưa Bông đi.";
+        const string breeze = "Gió nhẹ đưa Bông đi.", sky = "Bông bay lơ lửng trên bầu trời xanh.";
+        var store = SeedContentReview();
+        store.Items<StoryVersion>().Single().Content = content;
+        store.Seed(new StoryVocabulary { Id = 1, StoryVersionId = 1, Term = "lơ lửng", Definition = "Trôi nhẹ", SourceQuote = "Bông bay lơ lửng trên bầu trời xanh biếc." });
+        store.Seed(new StoryVocabulary { Id = 2, StoryVersionId = 1, Term = "gió nhẹ", Definition = "Gió thổi êm",
+            SourceQuote = breeze, SourceStart = content.IndexOf(breeze, StringComparison.Ordinal), SourceEnd = content.Length });
+        var service = Service(store);
+        var items = (await service.GetVocabularyForReviewAsync(1, 1)).Items;
+        Assert.Equal(1, Assert.Single(items, v => v.NeedsReview).Id);
+        Task<VocabularyReviewDto> Save(string quote) => service.UpdateVocabularyAsync(1, 1, new UpdateVocabularyRequestDto { VersionId = 1, Items =
+            [new() { Id = 1, Term = "lơ lửng", Definition = "Trôi nhẹ", SourceQuote = quote, Reviewed = true }, items.Single(v => v.Id == 2)] });
+
+        await Assert.ThrowsAsync<BadRequestException>(() => Save("Bông lơ lửng trên núi."));
+        await Assert.ThrowsAsync<BadRequestException>(() => Save(breeze));
+        var saved = await Save(sky);
+
+        Assert.DoesNotContain(saved.Items, v => v.NeedsReview);
+        Assert.Equal(sky, saved.Items.Single(v => v.Id == 1).SourceQuote);
+        var kept = saved.Items.Single(v => v.Id == 2);
+        Assert.Equal(("gió nhẹ", "Gió thổi êm", breeze), (kept.Term, kept.Definition, kept.SourceQuote));
+    }
+
+    [Fact]
     public async Task Outdated_learning_items_block_approval_until_each_one_is_reviewed()
     {
         var store = SeedContentReviewWithAllArtifacts();

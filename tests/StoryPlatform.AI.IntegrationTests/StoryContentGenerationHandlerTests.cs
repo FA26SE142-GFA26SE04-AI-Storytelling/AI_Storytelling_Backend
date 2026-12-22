@@ -820,6 +820,21 @@ public sealed class StoryContentGenerationHandlerTests
     }
 
     [Fact]
+    public async Task FragmentRewrite_prompt_names_the_vocabulary_words_to_keep()
+    {
+        var llm = new StubLlmClient(
+            """{"replacement":{"text":"Bé đi trong mưa cùng mẹ."},"explanation":"Đổi cảnh."}""",
+            """{"replacement":{"text":"Bé đi trong mưa cùng mẹ."},"explanation":"Đổi cảnh."}""");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        await handler.HandleAsync(FragmentRequest() with { KeepTerms = ["mưa lớn", "ấm áp"] });
+        Assert.Contains("\"mưa lớn\", \"ấm áp\"", llm.LastPrompt);
+
+        await handler.HandleAsync(FragmentRequest());
+        Assert.DoesNotContain("Vocabulary words to keep", llm.LastPrompt);
+    }
+
+    [Fact]
     public async Task FragmentRewrite_prompt_lists_safety_reasons_only_for_safety_severity()
     {
         var llm = new StubLlmClient(

@@ -367,7 +367,7 @@ public sealed class CreatorAuthoringServiceTests
         Assert.Equal("  Lan\n\n  và Minh  ", old.Content);
         Assert.Equal("Write", next.Version.Origin);
         Assert.Equal(saved.Version.VersionId, next.Version.BaseVersionId);
-        Assert.Equal(2, next.Version.VersionNo);
+        Assert.Equal(1, next.Version.VersionNo); // chưa công khai nên vẫn là V1
         Assert.NotEqual(saved.Story.RevisionToken, next.Story.RevisionToken);
         Assert.Empty(store.Items<StoryGenerationJob>());
     }
@@ -383,7 +383,7 @@ public sealed class CreatorAuthoringServiceTests
         var retry = await store.Service.SaveContentAsync(1, draft.StoryId, request);
         Assert.Equal(first, retry);
         Assert.Equal(2, store.Items<StoryVersion>().Count);
-        Assert.Equal(2, (await store.Service.GetDraftAsync(1, draft.StoryId)).LastVersionNo);
+        Assert.Equal(1, (await store.Service.GetDraftAsync(1, draft.StoryId)).LastVersionNo);
     }
 
     [Fact]
@@ -534,12 +534,13 @@ public sealed class CreatorAuthoringServiceTests
             OperationId = "restore", RevisionToken = second.Story.RevisionToken,
             BaseVersionId = second.Version.VersionId, SourceVersionId = first.Version.VersionId
         });
-        Assert.Equal(3, restored.Version.VersionNo);
+        Assert.Equal(1, restored.Version.VersionNo);
         Assert.Equal("Restore", restored.Version.Origin);
         Assert.Equal(first.Version.VersionId, restored.Version.RestoredFromVersionId);
         Assert.Equal("Lan.", restored.Version.Content);
         Assert.Equal("Minh.", (await store.Service.GetVersionAsync(1, draft.StoryId, second.Version.VersionId)).Content);
-        Assert.Equal(3, (await store.Service.GetVersionsAsync(1, draft.StoryId)).Count);
+        Assert.Equal(3, store.Items<StoryVersion>().Count); // lịch sử vẫn giữ đủ
+        Assert.Equal(restored.Version.VersionId, Assert.Single(await store.Service.GetVersionsAsync(1, draft.StoryId)).VersionId);
     }
 
     private static CreateCreatorDraftRequest NewDraft(string key) => new() { OperationId = key, Title = "Truyện" };

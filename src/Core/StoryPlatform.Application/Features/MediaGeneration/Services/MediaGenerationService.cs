@@ -292,46 +292,31 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
     private async Task<StoryMediaPackage> SignPackageAsync(StoryMediaPackage package, CancellationToken ct, IReadOnlySet<string> legacyPaths)
     {
-        var scenes = new List<SceneMediaItem>();
-        foreach (var scene in package.Scenes)
-        {
-            var images = new List<IllustrationBeatMediaItem>();
-            foreach (var image in scene.Illustrations)
-                images.Add(image with
-                {
-                    Url = image.Status == "Ready" && !string.IsNullOrWhiteSpace(image.Url)
-                    ? await PreviewUrlAsync(package, image.Url, ct, legacyPaths.Contains(image.Url)) : null
-                });
-            var audio = new List<AudioMediaItem>();
-            foreach (var item in scene.Audio)
-                audio.Add(item with
-                {
-                    Url = item.Status == "Ready" && !string.IsNullOrWhiteSpace(item.Url)
-                    ? await PreviewUrlAsync(package, item.Url, ct, legacyPaths.Contains(item.Url)) : null
-                });
-            scenes.Add(scene with { Illustrations = images, Audio = audio });
-        }
-        var vocabulary = new List<VocabularyAudioMediaItem>();
-        foreach (var item in package.Vocabulary)
-            vocabulary.Add(item with
-            {
-                Url = item.Status == "Ready" && !string.IsNullOrWhiteSpace(item.Url)
-                    ? await PreviewUrlAsync(package, item.Url, ct, legacyPaths.Contains(item.Url)) : null
-            });
-        return package with { Scenes = scenes, Vocabulary = vocabulary };
-    }
+        static string? Signable(string status, string? path) => status == "Ready" && !string.IsNullOrWhiteSpace(path) ? path : null;
 
-    private Task<string?> PreviewUrlAsync(StoryMediaPackage package, string path, CancellationToken ct, bool legacy)
-    {
+        var paths = package.Scenes.SelectMany(scene => scene.Illustrations.Select(x => Signable(x.Status, x.Url))
+                .Concat(scene.Audio.Select(x => Signable(x.Status, x.Url))))
+            .Concat(package.Vocabulary.Select(x => Signable(x.Status, x.Url)))
+            .OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         // Previously completed seeded packages may contain external HTTPS URLs, not storage keys.
-        if (Uri.TryCreate(path, UriKind.Absolute, out var uri))
-        {
-            if ((legacy || package.PackageRevision == 0 && package.IsConfirmed) && uri.Scheme == Uri.UriSchemeHttps)
-                return Task.FromResult<string?>(path);
+        var external = paths.Where(path => Uri.TryCreate(path, UriKind.Absolute, out _)).ToHashSet(StringComparer.Ordinal);
+        if (external.Any(path => !((legacyPaths.Contains(path) || package.PackageRevision == 0 && package.IsConfirmed) &&
+                path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))))
             throw new ConflictException("MEDIA_STORAGE_PATH_REQUIRED");
-        }
         // Một file đã mất khỏi kho chỉ làm mục đó không có link (giao diện cho tạo lại), không làm hỏng cả gói.
-        return _mediaStorage.TryGetSignedUrlAsync(path, TimeSpan.FromMinutes(10), _logger, ct);
+        var signed = await _mediaStorage.TryGetSignedUrlsAsync(paths.Where(path => !external.Contains(path)),
+            TimeSpan.FromMinutes(10), _logger, ct);
+        string? UrlOf(string status, string? path) => Signable(status, path) is { } key ? external.Contains(key) ? key : signed[key] : null;
+
+        return package with
+        {
+            Scenes = package.Scenes.Select(scene => scene with
+            {
+                Illustrations = scene.Illustrations.Select(x => x with { Url = UrlOf(x.Status, x.Url) }).ToArray(),
+                Audio = scene.Audio.Select(x => x with { Url = UrlOf(x.Status, x.Url) }).ToArray()
+            }).ToArray(),
+            Vocabulary = package.Vocabulary.Select(x => x with { Url = UrlOf(x.Status, x.Url) }).ToArray()
+        };
     }
 
     public async Task<MediaGenerationProgress> RetryAsync(
@@ -361,7 +346,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
 
             var failedImageBranch = job.Status == GenerationJobStatus.Processing
                 ? await FindFailedImageBranchAsync(job, cancellationToken) : null;
-            if (job.Status != GenerationJobStatus.Failed && failedImageBranch is null)
+            var failedAudioBranch = job.Status == GenerationJobStatus.Processing
+                ? await FindFailedAudioBranchAsync(job, cancellationToken) : null;
+            if (job.Status != GenerationJobStatus.Failed && failedImageBranch is null && failedAudioBranch is null)
                 throw new ConflictException("MEDIA_JOB_NOT_FAILED");
             if (job.StoryVersionId is not int versionId)
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
@@ -370,12 +357,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             if (version is null || version.StoryId != storyId || !version.IsCurrent || string.IsNullOrWhiteSpace(version.Content))
                 throw new ConflictException("INVALID_MEDIA_HANDOFF");
             await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
-            if (failedImageBranch is not null)
+            // Tranh và giọng đọc chạy song song: phần nào hỏng thì thử lại ngay phần đó, không chờ phần kia xong.
+            if (failedImageBranch is not null || failedAudioBranch is not null)
             {
-                await RequeueFailedImageBranchAsync(job, failedImageBranch, cancellationToken);
+                if (failedImageBranch is not null) await RequeueFailedImageBranchAsync(job, failedImageBranch, cancellationToken);
+                if (failedAudioBranch is not null) await RequeueFailedAudioBranchAsync(job, failedAudioBranch, cancellationToken);
                 await _unitOfWork.CommitTransactionAsync(cancellationToken);
-                _logger.LogInformation("Media image retry queued Story={StoryId} Version={VersionId} Job={JobId} Branch={BranchId}",
-                    storyId, versionId, job.Id, failedImageBranch.Id);
+                _logger.LogInformation("Media branch retry queued Story={StoryId} Version={VersionId} Job={JobId} ImageBranch={ImageBranchId} AudioBranch={AudioBranchId}",
+                    storyId, versionId, job.Id, failedImageBranch?.Id, failedAudioBranch?.Id);
                 return await GetProgressAsync(userId, storyId, cancellationToken);
             }
             await ValidateOrRefreshParentContextAsync(story, versionId, cancellationToken);
@@ -393,18 +382,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             var assets = await _unitOfWork.Repository<MediaAsset>().FindAsync(
                 x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && (x.IsCurrent || x.ReplacementResolvedAt == null && x.ReplacesMediaAssetId != null) && x.Status != MediaStatus.Ready,
                 cancellationToken: cancellationToken);
-            foreach (var asset in assets)
-            {
-                asset.Status = MediaStatus.Queued;
-                asset.ValidationStatus = ValidationStatus.Pending;
-                asset.AttemptCount = 0;
-                asset.LastValidationReason = null;
-                // Uploaded file identity and rights declarations are needed by the next validation attempt.
-                if (asset.Source != MediaAssetSource.UserUpload && NarrationPreviewFingerprint(asset) is null)
-                    asset.ValidationResultJson = null;
-                asset.CompletedAt = null;
-                _unitOfWork.Repository<MediaAsset>().Update(asset);
-            }
+            foreach (var asset in assets) ResetAssetForRetry(asset);
 
             job.RequestedByUserId = userId;
             // Branches remain terminal until preparation queues them atomically with the parent context.
@@ -435,6 +413,19 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
 
         return await GetProgressAsync(userId, storyId, cancellationToken);
+    }
+
+    private void ResetAssetForRetry(MediaAsset asset)
+    {
+        asset.Status = MediaStatus.Queued;
+        asset.ValidationStatus = ValidationStatus.Pending;
+        asset.AttemptCount = 0;
+        asset.LastValidationReason = null;
+        // Uploaded file identity and rights declarations are needed by the next validation attempt.
+        if (asset.Source != MediaAssetSource.UserUpload && NarrationPreviewFingerprint(asset) is null)
+            asset.ValidationResultJson = null;
+        asset.CompletedAt = null;
+        _unitOfWork.Repository<MediaAsset>().Update(asset);
     }
 
     public Task RegenerateIllustrationBeatAsync(int userId, int storyId, int beatId,
@@ -667,11 +658,14 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         var quick = isAiStory && UsesQuickGeneration(request?.ContextSnapshotJson);
         // Truyện tự viết của phụ huynh: mỗi đoạn (cảnh) đúng một ảnh; luồng AI không đổi.
         var singleBeat = state.Story.Source == StorySource.Manual && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(state.Story);
-        var mediaContext = await GetOrCreateContextAsync(state, request, cancellationToken);
+        var carry = await FindCarrySourceAsync(state.Story, state.Version, cancellationToken);
+        var mediaContext = await GetOrCreateContextAsync(state, request, cancellationToken, carry);
         var segmentationStart = Stopwatch.GetTimestamp();
-        var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken);
+        var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken, carry);
         var segmentationElapsed = Stopwatch.GetElapsedTime(segmentationStart);
         await BindListeningInteractionsAsync(state, claimedToken, mediaContext, scenes, cancellationToken);
+        if (carry is not null)
+            await CarryOverRevisionMediaAsync(state, carry, mediaContext, claimedToken, scenes, cancellationToken);
         await UpdateStageAsync(state.Job.Id, claimedToken, JobStage.MediaGenerating, cancellationToken);
 
         var planningConcurrency = isAiStory && !quick ? Math.Clamp(_options.IllustrationPlanningConcurrency, 1, 4) : 1;
@@ -739,7 +733,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         }
     }
 
-    private async Task<MediaContext> GetOrCreateContextAsync(MediaState state, StoryGenerationRequest? request, CancellationToken cancellationToken)
+    private async Task<MediaContext> GetOrCreateContextAsync(MediaState state, StoryGenerationRequest? request, CancellationToken cancellationToken,
+        CarrySource? carry = null)
     {
         var existing = (await _unitOfWork.Repository<MediaContext>().FindAsync(
                 x => x.StoryVersionId == state.Version.Id, cancellationToken: cancellationToken))
@@ -749,7 +744,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         // One character/style guide per story version, stored in the context so every image reuses the same look.
         // Nhân vật/bối cảnh đã duyệt (kể cả khi sửa ở bước dàn ý) là chuẩn cho tranh: tên và mô tả của tác giả.
         var authored = AuthoredElementsOf(request?.AcceptedInputJson);
-        var guide = await ExtractVisualGuideAsync(state.Version.Title, state.Version.Content!, state.Version.Lesson, authored, cancellationToken);
+        // Bản sửa giữ tranh cũ thì vẽ phần còn lại theo đúng bảng nhân vật cũ.
+        var guide = (carry is null ? null : await CarriedVisualGuideAsync(carry.Version.Id, cancellationToken))
+            ?? await ExtractVisualGuideAsync(state.Version.Title, state.Version.Content!, state.Version.Lesson, authored, cancellationToken);
         var context = new MediaContext
         {
             StoryVersionId = state.Version.Id,
@@ -771,7 +768,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
     }
 
     private async Task<IReadOnlyList<StoryScene>> GetOrCreateScenesAsync(
-        MediaState state, string claimedToken, MediaContext mediaContext, CancellationToken cancellationToken)
+        MediaState state, string claimedToken, MediaContext mediaContext, CancellationToken cancellationToken, CarrySource? carry = null)
     {
         var existing = await _unitOfWork.Repository<StoryScene>().FindAsync(
             x => x.StoryVersionId == state.Version.Id, cancellationToken: cancellationToken);
@@ -784,7 +781,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         await AssertFreshAsync(state.Job.Id, claimedToken, state.Version.Id, mediaContext.Id, cancellationToken);
         await UpdateStageAsync(state.Job.Id, claimedToken, JobStage.MediaSegmenting, cancellationToken);
         var blocks = _blockParser.Parse(state.Version.Content!);
-        var selections = await _segmenter.SegmentAsync(
+        var selections = (carry is null ? null : CarriedSceneSelections(carry, blocks)) ?? await _segmenter.SegmentAsync(
             new SceneSegmentationRequest(state.Version.Content!, blocks, _contextProjector.Project(mediaContext.ContextJson)), cancellationToken);
         selections = await EnforceInteractionBoundariesAsync(state.Version.Id, blocks, selections, cancellationToken);
         var validated = _coverageValidator.ValidateAndAssemble(state.Version.Content!, blocks, selections);

@@ -86,6 +86,8 @@ internal static class RewriteFragmentPrompt
         if (!string.IsNullOrWhiteSpace(request.Quote)) prompt.AppendLine($"The moderator highlighted this passage: \"{request.Quote.Trim()}\"");
         prompt.AppendLine($"Part type: {request.PartType}");
         prompt.AppendLine(PartRules(request.PartType));
+        if (request.KeepTerms.Count > 0)
+            prompt.AppendLine($"Vocabulary words to keep (use each one, spelled exactly, even when simplifying the text): {string.Join(", ", request.KeepTerms.Select(term => $"\"{term}\""))}.");
         prompt.AppendLine();
         if (!string.IsNullOrWhiteSpace(request.Context.Title)) prompt.AppendLine($"Story title: {request.Context.Title}");
         if (!string.IsNullOrWhiteSpace(request.Context.Outline)) prompt.AppendLine($"Story outline: {request.Context.Outline}");

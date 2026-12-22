@@ -61,6 +61,11 @@ public class ModerationItemSummaryDto
     public int? StoryId { get; set; }
     /// <summary>Tên truyện để nhận diện mục trong hàng đợi; không chứa nội dung bản thảo.</summary>
     public string? StoryTitle { get; set; }
+    /// <summary>
+    /// Link ảnh bìa để nhận diện truyện, chỉ có ở danh sách hàng đợi. Null với vùng xám và truyện riêng của gia đình:
+    /// ảnh của các truyện này chỉ xem được sau khi nhận xử lý.
+    /// </summary>
+    public string? StoryCoverUrl { get; set; }
     public int? StoryVersionId { get; set; }
     public int? ContentReportId { get; set; }
     public int? ReadingRoadmapId { get; set; }

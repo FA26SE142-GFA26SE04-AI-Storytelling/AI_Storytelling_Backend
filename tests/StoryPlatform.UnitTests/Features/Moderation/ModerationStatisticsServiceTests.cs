@@ -1,4 +1,7 @@
+using Moq;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AuditLogs.Interfaces;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -52,6 +55,56 @@ public class ModerationStatisticsServiceTests
         Assert.Equal((2, 1, 2), (review.Pending, review.Claimed, review.Overdue));
         var report = result.QueueByType.Single(row => row.ItemType == "ContentReport");
         Assert.Equal((1, 0, 0), (report.Pending, report.Claimed, report.Overdue));
+    }
+
+    [Fact]
+    public async Task Queue_ExcludesItemsCreatedByTheCallingModerator()
+    {
+        Item(ModerationItemType.ContentReport, ModerationItemStatus.Pending, Now.AddHours(-1)).CreatedByUserId = ModeratorA;
+        Item(ModerationItemType.ContentReport, ModerationItemStatus.Claimed, Now.AddHours(-1)).CreatedByUserId = ModeratorA;
+        Item(ModerationItemType.ContentReport, ModerationItemStatus.Pending, Now.AddHours(-1)).CreatedByUserId = ModeratorB;
+        Item(ModerationItemType.ContentReport, ModerationItemStatus.Pending, Now.AddHours(1));
+        Item(ModerationItemType.RoadmapTemplateReview, ModerationItemStatus.Pending).CreatedByUserId = ModeratorA;
+
+        var a = await _sut.GetAsync(ModeratorA, PeriodStart, PeriodEnd);
+        var b = await _sut.GetAsync(ModeratorB, PeriodStart, PeriodEnd);
+
+        Assert.Equal((2, 0, 1), (a.Pending, a.Claimed, a.Overdue));
+        Assert.Equal("ContentReport", Assert.Single(a.QueueByType).ItemType);
+        Assert.Equal((3, 1, 2), (b.Pending, b.Claimed, b.Overdue));
+    }
+
+    [Theory]
+    [InlineData(ModeratorA, 4)]
+    [InlineData(ModeratorB, 2)]
+    public async Task Queue_MatchesTheListTheModeratorCanSee(int moderatorId, int expected)
+    {
+        // Danh sách dùng giờ hệ thống nên thống kê ở đây cũng dùng giờ hệ thống.
+        var now = DateTime.UtcNow;
+        foreach (var id in new[] { ModeratorA, ModeratorB })
+            _store.Seed(new UserAccount { Id = id, Username = $"mod{id}", Role = UserRole.Moderator, Status = AccountStatus.Active });
+        // Bản 101 dự thi sự kiện chỉ Moderator A phụ trách; bản 102 không dự thi.
+        _store.Seed(new Event { Id = 5, Title = "Sự kiện", Status = EventStatus.Published, ConfigVersion = EventConfigVersion.ActivityBased, AssignedModeratorId = ModeratorA });
+        _store.Seed(new EventActivity { Id = 5, EventId = 5, ActivityType = EventActivityType.Submission, ReviewCutoffAt = now.AddHours(2) });
+        _store.Seed(new EventSubmission { Id = 20, EventId = 5, StoryId = 101, CurrentStoryVersionId = 101, Status = EventSubmissionStatus.PendingReview });
+        foreach (var (story, status) in new[]
+                 {
+                     (101, ModerationItemStatus.Pending), (101, ModerationItemStatus.Claimed), (102, ModerationItemStatus.Pending)
+                 })
+        {
+            var review = Item(ModerationItemType.PublicStoryReview, status);
+            (review.StoryId, review.StoryVersionId) = (story, story);
+        }
+        Item(ModerationItemType.ContentReport, ModerationItemStatus.Pending).CreatedByUserId = ModeratorA;
+        Item(ModerationItemType.ContentReport, ModerationItemStatus.Pending).CreatedByUserId = ModeratorB;
+
+        var statistics = await new ModerationStatisticsService(_store).GetAsync(moderatorId, PeriodStart, PeriodEnd);
+        var queue = new ModerationQueueService(_store, Mock.Of<IAuditLogWriter>());
+        var pending = await queue.ListAsync(moderatorId, new ModerationQueueQueryDto { Status = ModerationItemStatus.Pending });
+        var claimed = await queue.ListAsync(moderatorId, new ModerationQueueQueryDto { Status = ModerationItemStatus.Claimed });
+
+        Assert.Equal((pending.TotalCount, claimed.TotalCount), (statistics.Pending, statistics.Claimed));
+        Assert.Equal(expected, statistics.Pending + statistics.Claimed);
     }
 
     [Fact]

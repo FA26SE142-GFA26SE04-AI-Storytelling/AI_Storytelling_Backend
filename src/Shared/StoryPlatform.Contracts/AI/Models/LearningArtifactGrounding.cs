@@ -147,12 +147,31 @@ public static partial class LearningArtifactGrounding
         return repaired;
     }
 
+    /// <summary>
+    /// Bộ lọc thô: câu phải có ít nhất một tiếng nội dung trùng nguyên tiếng với truyện. Tiếng Việt viết rời từng tiếng
+    /// nên không lọc theo độ dài (tên "Thỏ", "Na" chỉ 2-3 ký tự); thay vào đó bỏ các tiếng chức năng.
+    /// Câu chỉ gồm tiếng chức năng không đủ căn cứ để coi là lạc đề.
+    /// </summary>
     public static bool HasRelevantTerm(string value, string source)
     {
-        var terms = value.Split([' ', '\t', '\r', '\n', '?', '!', '.', ',', ':', ';'], StringSplitOptions.RemoveEmptyEntries)
-            .Where(item => item.Length >= 4).ToArray();
-        return terms.Length == 0 || terms.Any(item => source.Contains(item, StringComparison.OrdinalIgnoreCase));
+        var terms = WholeStoryPhrases().Replace(Key(value), " ").Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(term => !FunctionWords.Contains(term) && !term.All(char.IsDigit)).ToArray();
+        if (terms.Length == 0) return true;
+        var words = Key(source).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+        return terms.Any(words.Contains);
     }
+
+    // Câu hỏi về cả truyện ("Bài học là gì?", "Nhân vật chính là ai?") hợp lệ dù cụm này không có trong truyện.
+    [GeneratedRegex(@"\b(bài học|nhân vật chính|nhân vật|ý nghĩa|đầu tiên|cuối cùng|kết thúc|rút ra)\b", RegexOptions.CultureInvariant)]
+    private static partial Regex WholeStoryPhrases();
+
+    // Từ để hỏi, từ nối, từ xưng hô với bé và động từ quá chung: có mặt ở hầu hết câu hỏi nên không chứng minh câu bám truyện.
+    private static readonly HashSet<string> FunctionWords = (
+        "ai gì nào đâu sao vì tại bao nhiêu mấy thế hả nhỉ nhé à ạ " +
+        "là có không phải được bị đã đang sẽ chưa rồi vẫn còn cũng chỉ rất quá hơn nhất " +
+        "và hay hoặc nhưng mà thì nên nếu khi lúc trước sau trong ngoài trên dưới ở tại từ đến tới với cùng cho của để bằng về như theo " +
+        "một các những mỗi mọi này kia đó đây ấy điều việc cái câu chuyện truyện nghĩa " +
+        "bé con em mình bạn hãy làm xảy ra tiếp đúng").Split(' ').ToHashSet();
 
     /// <summary>
     /// Replaces a near-miss quotation with the verbatim passage it was meant to copy, so downstream highlighting

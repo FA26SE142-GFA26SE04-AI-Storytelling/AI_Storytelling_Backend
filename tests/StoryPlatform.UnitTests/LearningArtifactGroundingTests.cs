@@ -34,6 +34,46 @@ public sealed class LearningArtifactGroundingTests
             [ValidQuiz with {Question="Unrelated astronomy question?"}],spec,""));
         Assert.Equal("QUIZ_QUESTION_RELEVANCE_INVALID",error.Message);Assert.Equal(0,error.Data["LearningItemIndex"]);
     }
+    private const string RelevanceSource = "Thỏ Nâu và Rùa đi dạo bên hồ. Hồ nước lấp lánh, vì sao thế? Thỏ không biết. Thỏ vui vẻ mời Rùa ăn 3 củ cà rốt.";
+
+    [Theory]
+    [InlineData("Từ \"lấp lánh\" có nghĩa là gì?")]
+    [InlineData("Từ “vui vẻ” nghĩa là gì?")]
+    [InlineData("Từ 'vui vẻ' nghĩa là gì?")]
+    [InlineData("Trước khi về, Thỏ ở đâu?")]
+    [InlineData("Điều gì khiến Rùa chậm chân?")]
+    [InlineData("Điều gì xảy ra tiếp theo?")]
+    [InlineData("Bài học là gì?")]
+    [InlineData("Nhân vật chính là ai?")]
+    public void QuestionsAboutTheStoryAreRelevant(string question) =>
+        Assert.True(LearningArtifactGrounding.HasRelevantTerm(question, RelevanceSource));
+
+    [Fact]
+    public void DecomposedVietnameseIsRelevant() =>
+        Assert.True(LearningArtifactGrounding.HasRelevantTerm(
+            "Trước đó Thỏ gặp chuyện gì?".Normalize(System.Text.NormalizationForm.FormD), RelevanceSource));
+
+    [Theory]
+    [InlineData("Cá voi sống ở đâu?")]
+    [InlineData("Vì sao mặt trăng không rơi?")]
+    [InlineData("Có 3 hành tinh nào?")]
+    [InlineData("Bài học về hành tinh là gì?")]
+    [InlineData("Unrelated astronomy question?")]
+    public void UnrelatedQuestionsAreStillRejected(string question) =>
+        Assert.False(LearningArtifactGrounding.HasRelevantTerm(question, RelevanceSource));
+
+    [Fact]
+    public void PartOfAnotherWordIsNotRelevant() =>
+        Assert.False(LearningArtifactGrounding.HasRelevantTerm("Thanh kiếm bằng thép?", "Bạn Thanhthanh có kiếmkiếm."));
+
+    [Fact]
+    public void QuotedVocabularyQuestionIsAcceptedInABatch()
+    {
+        var spec = new LearningBatchSpec { Kind = "quiz_facts", TargetCount = 1, RequiredQuestionTypes = ["short_answer"] };
+        var items = LearningArtifactGrounding.Quiz(Story, [ValidQuiz with { Question = "Từ \"kiên nhẫn\" có nghĩa là gì?" }], spec, "");
+        Assert.Single(items);
+    }
+
     private static QuizItemDto ValidQuiz => new()
     {
         Type = "short_answer", Question = "Na sửa gì?", CorrectAnswer = "xe",

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using Moq;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Features.ContentGeneration;
@@ -94,6 +95,26 @@ public sealed class LearningItemGeneratorTests
 
         Assert.Equal(2, items.Count);
         Assert.Equal([null, "QUIZ_HINT_REQUIRED"], _quiz.Where(x => x.Batch!.Kind == "quiz_reasoning").Select(x => x.Batch!.ValidationErrorCode));
+    }
+
+    [Fact]
+    public async Task Failures_are_logged_with_their_codes_but_without_content()
+    {
+        var logger = new Mock<ILogger<LearningItemGenerator>>();
+        logger.Setup(x => x.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        _ai.Setup(x => x.GenerateVocabularyAsync(It.IsAny<GenerateVocabularyRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AIServiceRequestException(502, "AI_OUTPUT_INVALID", "Thỏ đi lạc", validationCode: "VOCABULARY_EVIDENCE_MISMATCH"));
+        var generator = new LearningItemGenerator(_ai.Object, new LearningBatchOptions { BaseRetryDelaySeconds = 0 }, logger: logger.Object);
+
+        await Assert.ThrowsAsync<AIServiceRequestException>(() => generator.VocabularyAsync(Source(), default));
+
+        var lines = logger.Invocations.Where(x => x.Method.Name == "Log").Select(x => x.Arguments[2].ToString()!).ToArray();
+        Assert.Equal(2, lines.Length);
+        Assert.All(lines, line =>
+        {
+            Assert.Contains("StatusCode=502 ErrorCode=AI_OUTPUT_INVALID ValidationCode=VOCABULARY_EVIDENCE_MISMATCH", line);
+            Assert.DoesNotContain("Thỏ", line);
+        });
     }
 
     [Fact]

@@ -272,6 +272,35 @@ public sealed class ModerationFindingSuggestionCreateTests : SuggestionHarnessBa
     }
 
     [Fact]
+    public async Task Create_SendsAiTheVocabularyWordsThatTheFragmentMustKeep()
+    {
+        H.Vocabulary.Add(new StoryVocabulary { Id = 401, StoryVersionId = DraftId, Term = "mưa", Definition = "Nước rơi từ trời" });
+        H.Vocabulary.Add(new StoryVocabulary { Id = 402, StoryVersionId = DraftId, Term = "cháo", Definition = "Món ăn từ gạo" });
+        AiReturns("{\"text\":\"Minh đi cùng bà dưới mưa\"}");
+
+        await Sut.CreateAsync(Creator, StoryId, FindingId);
+
+        // "cháo" không nằm trong đoạn được viết lại nên không bắt AI giữ.
+        Ai.Verify(x => x.RewriteFragmentAsync(It.Is<RewriteFragmentRequest>(r => r.KeepTerms.Single() == "mưa"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Create_WhenTheRewriteIsRejected_LogsWhy()
+    {
+        var logger = new Mock<Microsoft.Extensions.Logging.ILogger<ModerationFindingSuggestionService>>();
+        var sut = new ModerationFindingSuggestionService(H.UnitOfWork.Object, Ai.Object, H.Audit.Object, logger: logger.Object);
+        H.Vocabulary.Add(new StoryVocabulary { Id = 401, StoryVersionId = DraftId, Term = "mưa", Definition = "Nước rơi từ trời" });
+        AiReturns("{\"text\":\"Minh đi cùng bà\"}");
+
+        await Assert.ThrowsAsync<AssistanceException>(() => sut.CreateAsync(Creator, StoryId, FindingId));
+
+        var call = Assert.Single(logger.Invocations, i => i.Method.Name == "Log");
+        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, call.Arguments[0]);
+        Assert.Contains("phải giữ từ vựng \"mưa\"", call.Arguments[2]!.ToString());
+    }
+
+    [Fact]
     public async Task Create_SceneTextWithoutQuote_UsesTheWholeSceneText()
     {
         H.Findings.Single(x => x.Id == FindingId).Quote = null;

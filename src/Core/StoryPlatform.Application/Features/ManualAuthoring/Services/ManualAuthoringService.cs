@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Features.CreatorAuthoring;
 using StoryPlatform.Application.Features.Stories.Interfaces;
@@ -185,14 +186,16 @@ public partial class ManualAuthoringService
         await RequireCreatorAsync(userId, ct);
         await RequireStoryAsync(userId, storyId, ct);
         var versions = await _uow.Repository<StoryVersion>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
-        return versions.OrderByDescending(x => x.VersionNo).Select(ToVersion).ToList();
+        var numbers = await VersionNumbersAsync(storyId, ct);
+        return PublicVersionNumbers.OnePerNumber(versions, numbers).Select(x => ToVersion(x, numbers)).ToList();
     }
 
     public async Task<CreatorVersionDto> GetVersionAsync(int userId, int storyId, int versionId, CancellationToken ct = default)
     {
         await RequireCreatorAsync(userId, ct);
         await RequireStoryAsync(userId, storyId, ct);
-        return ToVersion(await RequireVersionAsync(storyId, versionId, ct));
+        var version = await RequireVersionAsync(storyId, versionId, ct);
+        return ToVersion(version, await VersionNumbersAsync(storyId, ct));
     }
 
     public Task<CreatorContentSavedDto> RestoreVersionAsync(int userId, int storyId, RestoreCreatorVersionRequest request, CancellationToken ct = default) =>
@@ -273,7 +276,7 @@ public partial class ManualAuthoringService
         await _aiActivity.ReconcileStoryAiActivityAsync(story.AuthorUserId, story.Id, ct);
         await AuditAsync(userId, action, nameof(Story), story.Id,
             new { selectedVersionId = current?.Id }, new { selectedVersionId = version.Id, origin = version.AuthoringMetadata.AuthoringOrigin }, ct);
-        return new CreatorContentSavedDto(await ToDraftAsync(story, ct), ToVersion(version));
+        return new CreatorContentSavedDto(await ToDraftAsync(story, ct), ToVersion(version, await VersionNumbersAsync(story.Id, ct)));
     }
 
     private async Task<T> CommandAsync<T>(int userId, int storyId, string kind, string operationId, object request,
@@ -360,6 +363,12 @@ public partial class ManualAuthoringService
             throw new ForbiddenException("Tài khoản không hoạt động hoặc đang bị khóa.");
     }
 
+    // Truyện riêng của phụ huynh không công khai nên vẫn đánh số theo từng lần lưu.
+    private async Task<IReadOnlyDictionary<int, int>> VersionNumbersAsync(int storyId, CancellationToken ct) =>
+        _policy.Scope == StoryScope.Creator
+            ? await PublicVersionNumbers.LoadAsync(_uow, [storyId], ct)
+            : new Dictionary<int, int>();
+
     private async Task<Story> RequireStoryAsync(int userId, int storyId, CancellationToken ct)
     {
         var story = await _uow.Repository<Story>().GetByIdAsync(storyId, ct);
@@ -430,6 +439,7 @@ public partial class ManualAuthoringService
         var versions = await uow.Repository<StoryVersion>().FindAsync(
             v => storyIds.Contains(v.StoryId) && !v.IsDeleted,
             cancellationToken: ct);
+        var numbers = await PublicVersionNumbers.LoadAsync(uow, storyIds, ct);
         var byStory = versions.GroupBy(v => v.StoryId)
             .ToDictionary(g => g.Key, g => g.ToList());
         var creatorStories = stories.Where(s => s.Scope == StoryScope.Creator).ToList();
@@ -475,8 +485,9 @@ public partial class ManualAuthoringService
                 .Where(v => v.IsCurrent)
                 .OrderByDescending(v => v.VersionNo)
                 .FirstOrDefault();
-            var lastVersionNo = x.Scope == StoryScope.Creator && x.Source == StorySource.Ai
-                ? (storyVersions?.Select(v => v.VersionNo).DefaultIfEmpty().Max() ?? 0)
+            var latest = storyVersions?.OrderByDescending(v => v.VersionNo).FirstOrDefault();
+            var lastVersionNo = x.Scope == StoryScope.Creator
+                ? (latest is null ? 0 : numbers.GetValueOrDefault(latest.Id, latest.VersionNo))
                 : x.AuthoringLastVersionNo;
             var cover = resolveCover is not null && StoryCover.IsSceneRef(x.CoverImageUrl)
                 ? resolveCover(x.CoverImageUrl)
@@ -531,7 +542,7 @@ public partial class ManualAuthoringService
             return false;
         }
     }
-    private static CreatorVersionDto ToVersion(StoryVersion x) => new(x.Id, x.StoryId, x.VersionNo,
+    private static CreatorVersionDto ToVersion(StoryVersion x, IReadOnlyDictionary<int, int> numbers) => new(x.Id, x.StoryId, numbers.GetValueOrDefault(x.Id, x.VersionNo),
         x.BaseVersionId, x.RestoredFromVersionId, x.EditorUserId ?? 0, x.Title, x.Content ?? string.Empty,
         x.AuthoringMetadata.AuthoringOrigin ?? "Write", x.AuthoringMetadata.SourceDeclaration, x.AuthoringMetadata.RightsDeclaration, x.AuthoringMetadata.ImportFileName, x.AuthoringMetadata.ImportSourceHash,
         x.AudienceRevision, x.CreatedAt, x.AuthoringMetadata.AssistanceProvenanceJson is null ? null :

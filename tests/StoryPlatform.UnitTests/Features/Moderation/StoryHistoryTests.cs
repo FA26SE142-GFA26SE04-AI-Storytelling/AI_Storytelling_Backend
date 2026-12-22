@@ -128,3 +128,26 @@ public class StoryHistoryTests
         Assert.Empty(result.FindingMarks);
     }
 }
+
+public class PublicVersionNumbersTests
+{
+    private readonly PublicStoryReviewHarness _h = new();
+
+    [Fact]
+    public async Task VersionNumberOnlyGoesUpAfterPublicApproval()
+    {
+        _h.Stories.Single().Source = StorySource.Manual;
+        var fixedAfterRequest = _h.CloneVersion(PublicStoryReviewHarness.VersionId, 51);
+        var afterPublish = _h.CloneVersion(51, 52);
+        var service = new StoryHistoryService(_h.UnitOfWork.Object);
+        var first = _h.Versions.Single(v => v.Id == PublicStoryReviewHarness.VersionId);
+        first.Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        fixedAfterRequest.Moderation.ReviewStatus = VersionReviewStatus.Approved;
+        afterPublish.Moderation.ReviewStatus = VersionReviewStatus.None;
+
+        var list = await service.ListAsync(PublicStoryReviewHarness.CreatorId, PublicStoryReviewHarness.StoryId, StoryScope.Creator, default);
+
+        Assert.Equal(new[] { (52, 2), (51, 1), (PublicStoryReviewHarness.VersionId, 1) }, list.Select(v => (v.Id, v.VersionNo)));
+        Assert.Equal(new[] { 52, 51 }, list.Where(v => v.ShowInList).Select(v => v.Id));
+    }
+}

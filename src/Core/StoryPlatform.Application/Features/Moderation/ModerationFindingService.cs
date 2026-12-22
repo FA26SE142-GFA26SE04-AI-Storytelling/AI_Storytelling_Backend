@@ -29,6 +29,7 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
     public const string QuoteNotFound = "FINDING_QUOTE_NOT_FOUND";
     public const string VerdictsIncomplete = "FINDING_VERDICTS_INCOMPLETE";
     public const string ResponseTextRequired = "FINDING_RESPONSE_TEXT_REQUIRED";
+    public const string MediaNotReady = "FINDING_MEDIA_NOT_READY";
     public const string NotEditable = "FINDING_NOT_EDITABLE";
     public const string Unanswered = "FINDINGS_UNANSWERED";
     private const string SafetyReasonRequired = "FINDING_SAFETY_REASON_REQUIRED";
@@ -220,12 +221,24 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
         if (text?.Length > MaxResponseTextLength)
             throw new BadRequestException($"Phản hồi tối đa {MaxResponseTextLength} ký tự.");
 
+        // Tranh và giọng đọc chỉ sửa được ở bước media của bản sửa; chưa tới đó thì chỉ giải trình được.
+        if (request.Response == FindingCreatorResponse.Fixed
+            && finding.PartType is PublicReviewRequirements.SceneImagePart or PublicReviewRequirements.SceneAudioPart
+            && !await RevisionAtMediaStepAsync(storyId, finding, ct))
+            throw new BadRequestException(MediaNotReady, MediaNotReady);
+
         finding.CreatorResponse = request.Response;
         finding.CreatorResponseText = text;
         finding.RespondedAt = DateTime.UtcNow;
         uow.Repository<ModerationReviewFinding>().Update(finding);
         return finding;
     }
+
+    private async Task<bool> RevisionAtMediaStepAsync(int storyId, ModerationReviewFinding finding, CancellationToken ct) =>
+        await uow.Repository<Story>().ExistsAsync(
+            x => x.Id == storyId && (x.Status == StoryStatus.MediaReview || x.Status == StoryStatus.Ready), ct)
+        && await uow.Repository<StoryVersion>().ExistsAsync(
+            x => x.StoryId == storyId && x.IsCurrent && !x.IsDeleted && x.Id != finding.StoryVersionId, ct);
 
     /// <summary>Đường dẫn media trong snapshot của mục lỗi scene_image / scene_audio (null với loại khác hoặc khi không có).</summary>
     public static string? MediaPathOf(ModerationReviewFinding finding)

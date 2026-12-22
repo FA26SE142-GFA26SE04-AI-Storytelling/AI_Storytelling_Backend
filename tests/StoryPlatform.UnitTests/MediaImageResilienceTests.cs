@@ -243,6 +243,77 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task Retry_requeues_failed_audio_at_once_while_images_are_still_being_drawn()
+    {
+        var store = Seed();
+        var broken = true;
+        var spoken = new List<string>();
+        var service = Create(store, tts: new BudgetTts((text, _) =>
+        {
+            if (broken && spoken.Count == 1) throw new PermanentMediaGenerationException("TTS_PROVIDER_REJECTED");
+            spoken.Add(text);
+            return Task.FromResult(new GeneratedMedia([82, 73, 70, 70, 0, 0, 0, 0, 87, 65, 86, 69], "audio/wav"));
+        }));
+        await service.ProcessNextAsync();
+        Assert.False((await service.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
+        var parent = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateMediaPackage);
+        var audio = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateTts);
+        var images = store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateIllustration);
+        Assert.Equal(GenerationJobStatus.Failed, audio.Status);
+        Assert.Equal(GenerationJobStatus.Processing, images.Status);
+        var ready = store.Items<MediaAsset>().Single(x => x.Type == MediaType.TtsAudio && x.Status == MediaStatus.Ready);
+        var (readyUrl, parentToken, imageToken) = (ready.Url, parent.ConcurrencyToken, images.ConcurrencyToken);
+        var imageTasks = store.Items<MediaAssetGenerationTask>().Select(x => (x.Id, x.Status, x.ConcurrencyToken)).ToArray();
+
+        broken = false;
+        var progress = await service.RetryAsync(1, 1);
+
+        Assert.Equal("Pending", progress.Audio.Status);
+        Assert.Null(progress.Audio.ErrorCode);
+        Assert.Equal(GenerationJobStatus.Processing, parent.Status);
+        // Token đổi để lượt quét đã đọc trạng thái lỗi cũ không đánh hỏng cả gói.
+        Assert.NotEqual(parentToken, parent.ConcurrencyToken);
+        // Tranh đang vẽ không bị động tới.
+        Assert.Equal((GenerationJobStatus.Processing, imageToken), (images.Status, images.ConcurrencyToken));
+        Assert.Equal(imageTasks, store.Items<MediaAssetGenerationTask>().Select(x => (x.Id, x.Status, x.ConcurrencyToken)).ToArray());
+
+        Assert.True((await service.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
+        Assert.Equal((MediaStatus.Ready, readyUrl), (ready.Status, ready.Url));
+        Assert.Equal(spoken.Count, spoken.Distinct().Count()); // đoạn đã đọc xong không đọc lại
+        await DrainImageBranchAsync(service);
+        await service.ProcessNextAsync();
+        Assert.True((await service.GetProgressAsync(1, 1)).IsAwaitingConfirmation);
+    }
+
+    [Fact]
+    public async Task Retry_requeues_both_branches_when_images_and_audio_failed_before_the_package_was_closed()
+    {
+        var store = Seed();
+        var service = Create(store, image: new AlwaysFailingImage(),
+            tts: new BudgetTts((_, _) => throw new PermanentMediaGenerationException("TTS_PROVIDER_REJECTED")));
+        await service.ProcessNextAsync();
+        await service.ProcessBranchNextAsync(MediaType.TtsAudio);
+        await DrainImageBranchAsync(service);
+
+        var progress = await service.RetryAsync(1, 1);
+
+        Assert.Equal("Pending", progress.Audio.Status);
+        Assert.Equal(2, progress.Images.QueuedCount);
+        Assert.All(store.Items<MediaAsset>(), x => Assert.Equal((MediaStatus.Queued, 0), (x.Status, x.AttemptCount)));
+    }
+
+    [Fact]
+    public async Task Retry_is_rejected_while_audio_is_already_waiting_for_its_own_retry()
+    {
+        var store = Seed();
+        var service = Create(store, tts: new BudgetTts((_, _) => throw new TimeoutException()), options: new() { AssetMaxAttempts = 3 });
+        await service.ProcessNextAsync();
+        await service.ProcessBranchNextAsync(MediaType.TtsAudio);
+        Assert.Equal(GenerationJobStatus.Pending, store.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateTts).Status);
+        await Assert.ThrowsAsync<ConflictException>(() => service.RetryAsync(1, 1));
+    }
+
+    [Fact]
     public async Task Retry_is_rejected_while_image_branch_is_still_running()
     {
         var store = Seed();

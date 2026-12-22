@@ -70,7 +70,7 @@ public sealed class CreatorPublicationApiFlowTests
             sourceDeclaration = "Tự sáng tác",
             rightsDeclaration = "Tôi sở hữu nội dung"
         }, host.Creator, HttpStatusCode.Created);
-        Assert.Equal(3, saved.GetProperty("version").GetProperty("versionNo").GetInt32());
+        Assert.Equal(2, saved.GetProperty("version").GetProperty("versionNo").GetInt32());
         Assert.Equal("An cùng bố làm diều.", host.Store.Items<StoryVersion>().Single(x => x.Id == 201).Content);
         Assert.Equal(VersionReviewStatus.Approved, host.Store.Items<StoryVersion>().Single(x => x.Id == 201).Moderation.ReviewStatus);
         Assert.False(host.Store.Items<Story>().Single().IsPublished);

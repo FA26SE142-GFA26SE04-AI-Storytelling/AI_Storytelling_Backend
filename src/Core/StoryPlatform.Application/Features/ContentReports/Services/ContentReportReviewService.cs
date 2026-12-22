@@ -121,7 +121,8 @@ public partial class ContentReportReviewService : IContentReportReviewService
 
         if (version != null && snapshot != null)
         {
-            detail.Version = ReportedContentBuilder.BuildVersion(version, Mask);
+            detail.Version = ReportedContentBuilder.BuildVersion(version, Mask,
+                await PublicVersionNumbers.LoadAsync(_unitOfWork, [story.Id], cancellationToken));
             detail.Scenes = ReportedContentBuilder.BuildScenes(snapshot, Mask);
             detail.Vocabulary = ReportedContentBuilder.BuildVocabulary(snapshot, Mask);
             detail.Quizzes = ReportedContentBuilder.BuildQuizzes(snapshot, Mask);

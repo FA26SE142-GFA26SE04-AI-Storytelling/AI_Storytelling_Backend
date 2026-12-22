@@ -1,7 +1,48 @@
+using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.Moderation;
+
+/// <summary>
+/// Số phiên bản người dùng nhìn thấy: 1 + số bản đã được duyệt công khai đứng trước. Lưu nháp, AI viết lại hay sửa theo yêu cầu
+/// của Moderator không làm tăng số. Số lưu trong DB (StoryVersion.VersionNo) vẫn tăng theo từng lần lưu để giữ lịch sử.
+/// </summary>
+public static class PublicVersionNumbers
+{
+    public static async Task<IReadOnlyDictionary<int, int>> LoadAsync(IUnitOfWork uow, IReadOnlyCollection<int> storyIds, CancellationToken ct)
+    {
+        if (storyIds.Count == 0) return new Dictionary<int, int>();
+        var versions = await uow.Repository<StoryVersion>().FindAsync(v => storyIds.Contains(v.StoryId), cancellationToken: ct);
+        // Bản đã công khai có thể bị đổi trạng thái sau đó (ví dụ bị báo cáo), nên đọc thêm quyết định duyệt đã lưu.
+        var approvals = await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId != null && storyIds.Contains(x.StoryId.Value) &&
+            x.ItemType == ModerationItemType.PublicStoryReview && x.Status == ModerationItemStatus.Approved, cancellationToken: ct);
+        var published = approvals.Where(x => x.StoryVersionId.HasValue).Select(x => x.StoryVersionId!.Value).ToHashSet();
+        published.UnionWith(versions.Where(v => v.Moderation.ReviewStatus == VersionReviewStatus.Approved).Select(v => v.Id));
+
+        var numbers = new Dictionary<int, int>();
+        foreach (var story in versions.GroupBy(v => v.StoryId))
+        {
+            var number = 1;
+            foreach (var version in story.OrderBy(v => v.VersionNo))
+            {
+                numbers[version.Id] = number;
+                if (published.Contains(version.Id)) number++;
+            }
+        }
+        return numbers;
+    }
+
+    /// <summary>Mỗi số hiển thị chỉ một bản: bản hiện tại, nếu không thì bản đã duyệt, nếu không thì bản lưu mới nhất.</summary>
+    public static IReadOnlyList<StoryVersion> OnePerNumber(IEnumerable<StoryVersion> versions, IReadOnlyDictionary<int, int> numbers) =>
+        versions.GroupBy(v => numbers.GetValueOrDefault(v.Id, v.VersionNo))
+            .OrderByDescending(g => g.Key)
+            .Select(g => g.OrderByDescending(v => v.IsCurrent)
+                .ThenByDescending(v => v.Moderation.ReviewStatus == VersionReviewStatus.Approved)
+                .ThenByDescending(v => v.VersionNo).First())
+            .ToList();
+}
 
 /// <summary>Builds a deterministic, non-AI comparison report for two public story versions.</summary>
 public static class PublicVersionComparer

@@ -104,7 +104,8 @@ public class PublishedContentReviewService : IPublishedContentReviewService
         if (version != null)
         {
             var snapshot = await PublicVersionSnapshot.LoadAsync(_unitOfWork, version, cancellationToken);
-            content.Version = ReportedContentBuilder.BuildVersion(version, Mask);
+            content.Version = ReportedContentBuilder.BuildVersion(version, Mask,
+                await PublicVersionNumbers.LoadAsync(_unitOfWork, [story.Id], cancellationToken));
             content.Scenes = ReportedContentBuilder.BuildScenes(snapshot, Mask);
             content.Vocabulary = ReportedContentBuilder.BuildVocabulary(snapshot, Mask);
             content.Quizzes = ReportedContentBuilder.BuildQuizzes(snapshot, Mask);

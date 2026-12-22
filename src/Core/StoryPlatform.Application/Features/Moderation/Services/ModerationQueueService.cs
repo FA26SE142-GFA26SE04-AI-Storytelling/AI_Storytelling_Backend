@@ -9,6 +9,7 @@ using StoryPlatform.Application.Features.AccessControl.Services;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
+using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -24,18 +25,21 @@ public class ModerationQueueService : IModerationQueueService
     private readonly IStoryUsageImpactReader? _storyImpactReader;
     private readonly IAccessPolicy _accessPolicy;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly IStoryCoverResolver? _covers;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public ModerationQueueService(
         IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, IStoryUsageImpactReader? storyImpactReader = null,
         IAccessPolicy? accessPolicy = null,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        IStoryCoverResolver? covers = null)
     {
         _unitOfWork = unitOfWork;
         _auditLogWriter = auditLogWriter;
         _storyImpactReader = storyImpactReader;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _activityPublisher = activityPublisher;
+        _covers = covers;
     }
 
     public async Task<ModerationItem> EnqueueAsync(
@@ -163,6 +167,7 @@ public class ModerationQueueService : IModerationQueueService
             cancellationToken: cancellationToken);
 
         var summaries = items.Select(item => MapSummary(item, now)).ToList();
+        await FillCoversAsync(summaries, items, cancellationToken);
         if (activeMap != null)
         {
             foreach (var summary in summaries)
@@ -460,6 +465,22 @@ public class ModerationQueueService : IModerationQueueService
 
         return await _storyImpactReader.ReadAsync(
             item.StoryId.Value, cancellationToken);
+    }
+
+    /// <summary>Ký ảnh bìa một lượt cho cả trang; vùng xám và truyện riêng của gia đình không lộ ảnh trước khi nhận xử lý.</summary>
+    private async Task FillCoversAsync(
+        List<ModerationItemSummaryDto> summaries, IEnumerable<ModerationItem> items, CancellationToken cancellationToken)
+    {
+        if (_covers == null) return;
+        var coverByItem = items
+            .Where(item => item.ItemType != ModerationItemType.GrayZoneStory
+                           && item.Story is { Scope: StoryScope.Creator, CoverImageUrl: not null })
+            .ToDictionary(item => item.Id, item => item.Story!.CoverImageUrl);
+        if (coverByItem.Count == 0) return;
+
+        var url = await _covers.ResolveAsync(coverByItem.Values, cancellationToken);
+        foreach (var summary in summaries)
+            if (coverByItem.TryGetValue(summary.Id, out var cover)) summary.StoryCoverUrl = url(cover);
     }
 
     private static ModerationItemSummaryDto MapSummary(ModerationItem item, DateTime now) =>

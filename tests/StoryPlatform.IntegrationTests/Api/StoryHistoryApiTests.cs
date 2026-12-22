@@ -79,12 +79,18 @@ public sealed class StoryHistoryApiTests(ApiFactory factory) : IClassFixture<Api
                 ItemType=ModerationItemType.PublicStoryReview, Status=ModerationItemStatus.Claimed,
                 IsResubmission=true, PreviousItemId=71, ClaimedByUserId=moderator.Id, ClaimedAt=DateTime.UtcNow });
         });
-        foreach(var (client,role,id) in new[]{(p,"parent",11),(p,"parent",12),(c,"creator",21),(c,"creator",22)})
+        // Truyện của phụ huynh đánh số theo từng lần lưu. Truyện Creator chỉ tăng số sau khi công khai: truyện 21 đã công khai bản đầu, truyện 22 thì chưa.
+        foreach(var (client,role,id,numbers,listed) in new[]{
+            (p,"parent",11,new[]{3,2,1},new[]{113,112,111}),(p,"parent",12,new[]{3,2,1},new[]{123,122,121}),
+            (c,"creator",21,new[]{2,2,1},new[]{213,211}),(c,"creator",22,new[]{1,1,1},new[]{223})})
         {
             var path=$"{role}/stories/{id}/history";
             var list=await Get(client,path);
-            Assert.Equal(new[]{3,2,1},list.EnumerateArray().Select(x=>x.GetProperty("versionNo").GetInt32()));
+            Assert.Equal(numbers,list.EnumerateArray().Select(x=>x.GetProperty("versionNo").GetInt32()));
+            Assert.Equal(listed,list.EnumerateArray().Where(x=>x.GetProperty("showInList").GetBoolean()).Select(x=>x.GetProperty("id").GetInt32()));
             var diff=await Get(client,$"{path}/compare?from={id}1&to={id}3");
+            Assert.Equal(numbers[^1],diff.GetProperty("baseVersionNo").GetInt32());
+            Assert.Equal(numbers[0],diff.GetProperty("currentVersionNo").GetInt32());
             Assert.Equal(3,diff.GetProperty("artifactChanges").GetArrayLength());
             var scene=diff.GetProperty("sceneChanges")[0];
             Assert.True(scene.GetProperty("imageChanged").GetBoolean());

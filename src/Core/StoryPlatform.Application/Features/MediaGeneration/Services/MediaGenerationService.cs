@@ -1042,7 +1042,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {
             await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken,
-                providerDeferred: _parentMediaScope is not null && IsProviderDeferral(exception));
+                providerDeferred: (_parentMediaScope is not null || _creatorLearningImages) && IsProviderDeferral(exception));
             throw;
         }
 

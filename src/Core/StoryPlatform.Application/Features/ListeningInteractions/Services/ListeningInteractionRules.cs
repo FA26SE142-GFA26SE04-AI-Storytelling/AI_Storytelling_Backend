@@ -104,8 +104,10 @@ public static partial class ListeningInteractionRules
         // Chỉ xét câu hỏi: thẻ cảm xúc ("Thỏ đang sợ") hay hình đoán sai ("Một bạn sóc nhỏ") vốn không có trong truyện;
         // sự kiện đã được bám truyện bằng câu trích nguyên văn.
         // Bong bóng suy nghĩ: câu hỏi chỉ là "{tên} đang nghĩ gì?"; căn cứ là tên nhân vật và câu trích tình huống (đã kiểm riêng).
-        if (item.Type is not (ListeningInteractionType.PictureSearch or ListeningInteractionType.ThoughtBubble or
+        // Đoán tranh: câu hỏi vốn mở ("Con đoán xem chuyện gì xảy ra?"); căn cứ là câu trích, mapper đã kiểm nguyên văn.
+        if (item.Type is not (ListeningInteractionType.PictureSearch or ListeningInteractionType.PicturePrediction or ListeningInteractionType.ThoughtBubble or
             ListeningInteractionType.CharacterTrial or ListeningInteractionType.FindWrongDetail or ListeningInteractionType.WhatIf) && item.Prompt is not null &&
+            !AsksTheChild(item) &&
             !LearningArtifactGrounding.HasRelevantTerm(item.Prompt, context.GroundingSource))
             errors.Add(new("NOT_GROUNDED", index, "question"));
 
@@ -122,6 +124,14 @@ public static partial class ListeningInteractionRules
         }
         return errors;
     }
+
+    /// <summary>
+    /// Câu dừng hỏi cảm xúc, ý kiến hoặc phỏng đoán của chính bé ("Bé có vui không?") không cần trùng từ với truyện:
+    /// căn cứ là câu trích, mapper đã kiểm nguyên văn. Câu hỏi chi tiết (Literal) vẫn phải nhắc tới truyện.
+    /// </summary>
+    private static bool AsksTheChild(ListeningInteractionDraft item) =>
+        item.Type == ListeningInteractionType.Checkpoint && item.Kind is CheckpointKind.Emotion or CheckpointKind.Opinion or CheckpointKind.Prediction &&
+        Syllables(item.Prompt!).Any(word => word is "con" or "bé" or "em");
 
     /// <summary>Nội dung version đổi sau khi lưu: neo phải vẫn là cuối một đoạn, câu trích phải vẫn đúng vị trí.</summary>
     public static IReadOnlyList<ListeningValidationError> CheckStale(

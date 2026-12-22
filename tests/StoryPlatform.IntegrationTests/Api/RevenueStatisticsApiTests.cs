@@ -169,6 +169,20 @@ public sealed class RevenueStatisticsApiTests(ApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task Revenue_MissingPeriod_Returns400WithMessage()
+    {
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+
+        var response = await admin.GetAsync("/api/v1/BusinessReport/admin/revenue");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(
+            "Vui lòng chọn ngày bắt đầu và ngày kết thúc hợp lệ cho kỳ báo cáo (từ năm 2000 đến năm 2100).",
+            body.GetProperty("message").GetString());
+    }
+
     private static Task<JsonElement> CreateAsync(HttpClient client, int planId) =>
         AdminApi.PostDataAsync(client, "/api/v1/Payment/transactions", new { planId }, HttpStatusCode.Created);
 

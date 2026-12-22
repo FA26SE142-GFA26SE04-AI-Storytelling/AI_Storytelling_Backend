@@ -185,10 +185,20 @@ public class RevenueStatisticsService : IRevenueStatisticsService
 /// </summary>
 public static class ReportPeriod
 {
+    // Thiếu periodStart / periodEnd thì model binding gán 01/01/0001; ngày quá xa làm phép lùi tháng / đổi múi giờ tràn DateTime.
+    private static readonly DateTime MinDay = new(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime MaxDay = new(2100, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+
     public static (DateTime From, DateTime ToExclusive) Resolve(DateTime periodStart, DateTime periodEnd)
     {
         var from = DateTime.SpecifyKind(periodStart.Date, DateTimeKind.Utc);
         var lastDay = DateTime.SpecifyKind(periodEnd.Date, DateTimeKind.Utc);
+        if (from < MinDay || lastDay < MinDay || from > MaxDay || lastDay > MaxDay)
+        {
+            throw new BadRequestException(
+                "Vui lòng chọn ngày bắt đầu và ngày kết thúc hợp lệ cho kỳ báo cáo (từ năm 2000 đến năm 2100).");
+        }
+
         if (lastDay < from)
         {
             throw new BadRequestException("PeriodEnd không được trước PeriodStart.");

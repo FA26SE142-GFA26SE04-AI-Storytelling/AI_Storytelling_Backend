@@ -272,7 +272,7 @@ public partial class TokenQuotaService : ITokenQuotaService
                 }
 
                 // Lượt có ngân sách token: AI đã tạo được gì đó thì bị trừ hẳn thay vì trả (lượt cũ vẫn được trả như trước).
-                await SettleStoryCreditAsync(_unitOfWork, storyId, cancellationToken);
+                await SettleStoryCreditAsync(_unitOfWork, storyId, held, cancellationToken);
                 var refunded = held.Where(usage => usage.RefundedAt != null).ToList();
                 foreach (var usage in held)
                 {

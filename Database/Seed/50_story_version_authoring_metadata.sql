@@ -47,3 +47,16 @@ INSERT INTO story_version_authoring_metadata (
 VALUES
     (903, 903, NULL, NULL, '', '', NULL, NULL, NULL)
 ON CONFLICT ("StoryVersionId") DO NOTHING;
+
+-- Truyện mẫu lộ trình 2000–2005 (bản sao của 902/903 trong 13_story_versions.sql): mỗi phiên bản cần một dòng trạng thái.
+INSERT INTO story_version_authoring_metadata (
+    "StoryVersionId", "StoryId", "AuthoringOrigin", "AssistanceProvenanceJson", "SourceDeclaration", "RightsDeclaration", "ImportFileName", "ImportSourceHash", "ImportPreviewHash"
+)
+VALUES
+    (2000, 2000, NULL, NULL, '', '', NULL, NULL, NULL),
+    (2001, 2001, NULL, NULL, '', '', NULL, NULL, NULL),
+    (2002, 2002, NULL, NULL, '', '', NULL, NULL, NULL),
+    (2003, 2003, NULL, NULL, '', '', NULL, NULL, NULL),
+    (2004, 2004, NULL, NULL, '', '', NULL, NULL, NULL),
+    (2005, 2005, NULL, NULL, '', '', NULL, NULL, NULL)
+ON CONFLICT ("StoryVersionId") DO NOTHING;

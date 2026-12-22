@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
+using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Infrastructure.Storage;
 using Xunit;
 
@@ -97,6 +98,46 @@ public sealed class SupabaseMediaStorageTests
         Assert.Equal(
             "https://project.supabase.co/storage/v1/object/sign/story-media/123/scene-1.webp?token=abc",
             result);
+    }
+
+    [Fact]
+    public async Task GetSignedUrlsAsync_SignsEveryPathInOneRequestAndLeavesOutMissingObjects()
+    {
+        var requests = new List<(Uri? Uri, string Body)>();
+        var storage = CreateStorage(async request =>
+        {
+            requests.Add((request.RequestUri, await request.Content!.ReadAsStringAsync()));
+            return JsonResponse(HttpStatusCode.OK, """
+                [{"error":null,"path":"123/a.webp","signedURL":"/object/sign/story-media/123/a.webp?token=1"},
+                 {"error":"Either the object does not exist or you do not have access to it","path":"123/gone.webp","signedURL":null}]
+                """);
+        });
+
+        var result = await storage.GetSignedUrlsAsync(["123/a.webp", "123/gone.webp", "../escape.webp"], TimeSpan.FromMinutes(10));
+
+        var (uri, body) = Assert.Single(requests);
+        Assert.Equal("https://project.supabase.co/storage/v1/object/sign/story-media", uri!.AbsoluteUri);
+        Assert.Contains("\"expiresIn\":600", body);
+        Assert.DoesNotContain("escape", body);
+        var link = Assert.Single(result!);
+        Assert.Equal(("123/a.webp", "https://project.supabase.co/storage/v1/object/sign/story-media/123/a.webp?token=1"), (link.Key, link.Value));
+    }
+
+    [Fact]
+    public async Task TryGetSignedUrlsAsync_FallsBackToSingleLinksWhenTheBatchFails()
+    {
+        var storage = CreateStorage(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            return Task.FromResult(path.EndsWith("/story-media", StringComparison.Ordinal) || path.EndsWith("gone.webp", StringComparison.Ordinal)
+                ? JsonResponse(HttpStatusCode.BadRequest, "{}")
+                : JsonResponse(HttpStatusCode.OK, "{\"signedURL\":\"/object/sign/story-media/123/a.webp?token=1\"}"));
+        });
+
+        var result = await storage.TryGetSignedUrlsAsync(["123/a.webp", "123/gone.webp"], TimeSpan.FromMinutes(10), null);
+
+        Assert.EndsWith("/123/a.webp?token=1", result["123/a.webp"]);
+        Assert.Null(result["123/gone.webp"]);
     }
 
     [Fact]

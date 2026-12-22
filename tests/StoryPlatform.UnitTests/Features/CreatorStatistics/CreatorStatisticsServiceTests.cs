@@ -169,6 +169,17 @@ public class CreatorStatisticsServiceTests
     private async Task<int> ValidReadsAsync(int storyId = StoryId) =>
         (await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, storyId)).Stories.Single().ValidReads;
 
+    [Fact]
+    public async Task GetReading_MissingPeriod_ThrowsBadRequestInsteadOfOutOfRange()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            _sut.GetReadingAsync(CreatorId, default, default, null));
+
+        Assert.Equal(
+            "Vui lòng chọn ngày bắt đầu và ngày kết thúc hợp lệ cho kỳ báo cáo (từ năm 2000 đến năm 2100).",
+            error.Message);
+    }
+
     // ---------- Lượt đọc hợp lệ ----------
 
     [Fact]

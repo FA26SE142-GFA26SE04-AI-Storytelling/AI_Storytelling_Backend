@@ -53,6 +53,12 @@ public sealed class TtsServiceOptions
     public double AlignChunkSeconds { get; set; } = 40;
     /// <summary>Số lát nghe STT cùng lúc, để không chạm giới hạn tần suất.</summary>
     public int AlignMaxParallelism { get; set; } = 3;
+    /// <summary>Lời kể nghe lại không đủ độ phủ (giọng đọc sót chữ) thì tạo lại một lần; văn bản ngắn hơn số chữ này thì không,
+    /// vì STT chỉ cần nghe sai một chữ là đã không đạt.</summary>
+    public int RegenerateMinWords { get; set; } = 20;
+    /// <summary>Chỉ tạo lại khi lần đầu xong trong số giây này, và lần hai cũng bị giới hạn bằng đúng số đó, để hai lần nằm gọn trong
+    /// ngân sách 120 giây của một lần đọc. 0 = tắt tạo lại.</summary>
+    public int RegenerateBudgetSeconds { get; set; } = 50;
     public int MaxTextLength { get; set; } = 5000;
     public int TimeoutSeconds { get; set; } = 120;
     public int TransportRetryCount { get; set; } = 3;

@@ -13,17 +13,23 @@ public static class WordTimingAligner
 {
     /// <returns>JSON <c>[{word,start,end}]</c> (một phần tử cho mỗi token chữ), hoặc null nếu không đủ độ phủ.</returns>
     public static string? BuildWordTimingsJson(
+        IReadOnlyList<TimingMark> tokens, IReadOnlyList<TimedWord> heard, double minCoverage) =>
+        Align(tokens, heard, minCoverage).Json;
+
+    /// <summary>Như <see cref="BuildWordTimingsJson"/>, kèm độ phủ: tỷ lệ chữ nguồn (0–1) nghe khớp trong audio.</summary>
+    public static (string? Json, double Coverage) Align(
         IReadOnlyList<TimingMark> tokens, IReadOnlyList<TimedWord> heard, double minCoverage)
     {
         var source = tokens.Where(t => t.IsWord).ToList();
-        if (source.Count == 0 || heard.Count == 0) return null;
+        if (source.Count == 0 || heard.Count == 0) return (null, 0);
 
         var sourceKeys = source.Select(t => Normalize(t.Text)).ToArray();
         var heardKeys = heard.Select(h => Normalize(h.Text)).ToArray();
         var match = LongestCommonSubsequence(sourceKeys, heardKeys);   // match[i] = chỉ số heard khớp với source i, hoặc -1
 
         var matched = match.Count(m => m >= 0);
-        if (matched == 0 || (double)matched / source.Count < minCoverage) return null;
+        var coverage = (double)matched / source.Count;
+        if (matched == 0 || coverage < minCoverage) return (null, coverage);
 
         var start = new double[source.Count];
         var end = new double[source.Count];
@@ -46,7 +52,7 @@ public static class WordTimingAligner
             entries.Add(new { word = source[i].Text, start = Math.Round(s, 3), end = Math.Round(e, 3) });
         }
 
-        return JsonSerializer.Serialize(entries, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        return (JsonSerializer.Serialize(entries, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }), coverage);
     }
 
     /// <summary>Nội suy các chữ chưa khớp theo độ dài chữ, trong khoảng giữa hai chữ đã khớp (hoặc đầu/cuối audio nghe được).</summary>

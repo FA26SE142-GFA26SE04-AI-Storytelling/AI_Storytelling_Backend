@@ -8,7 +8,8 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
 /// <summary>
-/// Thống kê hàng đợi và SLA cho Moderator (F-19). Chỉ đọc bảng moderation_items và chỉ trả số tổng hợp.
+/// Thống kê hàng đợi và SLA cho Moderator (F-19). Chỉ đọc dữ liệu và chỉ trả số tổng hợp.
+/// Hàng đợi đang mở chỉ đếm hồ sơ mà <see cref="ModerationQueueService.ListAsync"/> cho Moderator đó thấy.
 /// </summary>
 public class ModerationStatisticsService : IModerationStatisticsService
 {
@@ -28,9 +29,7 @@ public class ModerationStatisticsService : IModerationStatisticsService
         var now = _clock.GetUtcNow().UtcDateTime;
         var repository = _unitOfWork.Repository<ModerationItem>();
 
-        var open = await repository.FindAsync(
-            item => item.Status == ModerationItemStatus.Pending || item.Status == ModerationItemStatus.Claimed,
-            cancellationToken: cancellationToken);
+        var open = await LoadVisibleOpenItemsAsync(moderatorUserId, now, cancellationToken);
         var decided = await repository.FindAsync(
             item => item.DecidedByUserId == moderatorUserId && item.DecidedAt >= from && item.DecidedAt < toExclusive,
             cancellationToken: cancellationToken);
@@ -79,5 +78,30 @@ public class ModerationStatisticsService : IModerationStatisticsService
             ResubmissionCount = created.Count(item => item.IsResubmission),
             GrayZoneCount = created.Count(item => item.ItemType == ModerationItemType.GrayZoneStory)
         };
+    }
+
+    /// <summary>
+    /// Hồ sơ chờ nhận hoặc đang giữ, bỏ hồ sơ do chính Moderator tạo và bài dự thi của sự kiện họ không phụ trách.
+    /// </summary>
+    private async Task<List<ModerationItem>> LoadVisibleOpenItemsAsync(
+        int moderatorUserId, DateTime now, CancellationToken cancellationToken)
+    {
+        var open = await _unitOfWork.Repository<ModerationItem>().FindAsync(
+            item => (item.Status == ModerationItemStatus.Pending || item.Status == ModerationItemStatus.Claimed)
+                    && item.CreatedByUserId != moderatorUserId,
+            cancellationToken: cancellationToken);
+
+        var activeVersions = await EventSubmissionModerationAccess.LoadActiveByVersionAsync(_unitOfWork, now, cancellationToken);
+        var hiddenVersionIds = activeVersions
+            .Where(pair => !pair.Value.CanModeratorReview(moderatorUserId))
+            .Select(pair => pair.Key.StoryVersionId)
+            .ToHashSet();
+
+        return open
+            .Where(item => item.ItemType != ModerationItemType.PublicStoryReview
+                           || item.StoryId == null
+                           || item.StoryVersionId == null
+                           || !hiddenVersionIds.Contains(item.StoryVersionId.Value))
+            .ToList();
     }
 }

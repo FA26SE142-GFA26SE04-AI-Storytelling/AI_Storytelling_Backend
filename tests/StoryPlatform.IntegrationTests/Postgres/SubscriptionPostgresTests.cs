@@ -654,6 +654,9 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             Task.FromResult(new List<NotificationDto>());
         public Task<List<NotificationDto>> ListAsync(int currentUserId, string? group, CancellationToken cancellationToken) =>
             Task.FromResult(new List<NotificationDto>());
+        public Task<StoryPlatform.Application.Common.Models.PagedResult<NotificationDto>> ListPagedAsync(
+            int currentUserId, string? group, bool unreadOnly, int pageIndex, int pageSize, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new StoryPlatform.Application.Common.Models.PagedResult<NotificationDto>([], 0, pageIndex, pageSize));
         public Task<int> GetUnreadCountAsync(int currentUserId, CancellationToken cancellationToken = default) => Task.FromResult(0);
         public Task MarkAsReadAsync(int notificationId, int currentUserId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task MarkAllAsReadAsync(int currentUserId, CancellationToken cancellationToken = default) => Task.CompletedTask;

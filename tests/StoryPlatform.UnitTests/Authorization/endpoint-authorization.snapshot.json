@@ -1006,6 +1006,10 @@
     "Administrator",
     "Moderator"
   ],
+  "EventsController.ListAppealsPaged#GET {eventId:int}/appeals/paged": [
+    "Administrator",
+    "Moderator"
+  ],
   "EventsController.ListRewardPlans#GET reward-plans": [
     "Administrator",
     "Moderator"
@@ -1014,11 +1018,19 @@
     "Administrator",
     "Moderator"
   ],
+  "EventsController.ListSubmissionsPaged#GET {eventId:int}/submissions/paged": [
+    "Administrator",
+    "Moderator"
+  ],
   "EventsController.ListTaskFilterStories#GET {eventId:int}/task-filter-stories": [
     "Administrator",
     "Moderator"
   ],
   "EventsController.ListVotes#GET {eventId:int}/votes": [
+    "Administrator",
+    "Moderator"
+  ],
+  "EventsController.ListVotesPaged#GET {eventId:int}/votes/paged": [
     "Administrator",
     "Moderator"
   ],
@@ -1391,6 +1403,13 @@
     "User"
   ],
   "NotificationController.ListNotifications#GET ": [
+    "Administrator",
+    "ContentCreator",
+    "CreatorApplicant",
+    "Moderator",
+    "User"
+  ],
+  "NotificationController.ListNotificationsPaged#GET paged": [
     "Administrator",
     "ContentCreator",
     "CreatorApplicant",

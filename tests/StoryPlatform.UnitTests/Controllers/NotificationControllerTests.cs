@@ -44,6 +44,19 @@ public class NotificationControllerTests
     }
 
     [Fact]
+    public async Task ListNotificationsPaged_DelegatesWithCurrentUser()
+    {
+        var expected = new PagedResult<NotificationDto>([new() { Id = 1 }], 21, 2, 20);
+        _service.Setup(service => service.ListPagedAsync(
+            7, "stories", true, 2, 20, It.IsAny<CancellationToken>())).ReturnsAsync(expected);
+
+        var response = await _sut.ListNotificationsPaged("stories", true, 2, 20, CancellationToken.None);
+
+        var result = Assert.IsType<OkObjectResult>(response.Result);
+        Assert.Same(expected, Assert.IsType<ApiResponse<PagedResult<NotificationDto>>>(result.Value).Data);
+    }
+
+    [Fact]
     public async Task GetUnreadCount_DelegatesWithCurrentUser()
     {
         _service.Setup(service => service.GetUnreadCountAsync(

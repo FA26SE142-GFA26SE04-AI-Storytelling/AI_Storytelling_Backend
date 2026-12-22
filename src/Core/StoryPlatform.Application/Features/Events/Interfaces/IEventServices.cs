@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Domain.Enums;
 
@@ -44,13 +45,16 @@ public interface IEventParticipationService
     Task<EventMissionDashboardDto> RecordTaskProgressAsync(int userId, int eventId, int taskDefinitionId, CompleteEventTaskRequestDto request, CancellationToken ct = default);
     Task<EventVoteDto> CastVoteAsync(int parentUserId, int eventId, CastEventVoteRequestDto request, CancellationToken ct = default);
     Task<IReadOnlyList<EventVoteDto>> ListVotesAsync(int eventId, CancellationToken ct = default);
+    Task<PagedResult<EventVoteDto>> ListVotesPagedAsync(int eventId, int pageIndex, int pageSize, CancellationToken ct = default);
     Task<EventVoteDto> DisqualifyVoteAsync(int moderatorUserId, int voteId, DisqualifyEventVoteRequestDto request, CancellationToken ct = default);
     Task<EventLeaderboardDto> GetLeaderboardAsync(int eventId, bool includeHidden, CancellationToken ct = default, int? userId = null);
     Task<int> VerifyEventParticipationsAsync(int actorUserId, int eventId, CancellationToken ct = default);
     Task<EventAppealDto> CreateAppealAsync(int userId, int eventId, CreateAppealRequestDto request, CancellationToken ct = default);
     Task<IReadOnlyList<EventAppealDto>> ListAppealsAsync(int eventId, CancellationToken ct = default);
+    Task<PagedResult<EventAppealDto>> ListAppealsPagedAsync(int eventId, bool openOnly, int pageIndex, int pageSize, CancellationToken ct = default);
     Task<EventAppealDto> DecideAppealAsync(int actorUserId, int appealId, DecideAppealRequestDto request, CancellationToken ct = default);
     Task<IReadOnlyList<EventSubmissionDto>> ListSubmissionsAsync(int eventId, CancellationToken ct = default);
+    Task<PagedResult<EventSubmissionDto>> ListSubmissionsPagedAsync(int eventId, bool pendingParentReview, int pageIndex, int pageSize, CancellationToken ct = default);
     Task<EventSubmissionDto?> GetMySubmissionAsync(int creatorUserId, int eventId, CancellationToken ct = default);
     Task<EventParticipationDto?> GetMyParticipationAsync(int userId, int eventId, EventTrackType trackType, CancellationToken ct = default);
     Task<IReadOnlyList<EventParticipationDto>> ListMyParticipationsAsync(int userId, CancellationToken ct = default);

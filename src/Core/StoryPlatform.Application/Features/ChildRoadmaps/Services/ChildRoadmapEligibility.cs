@@ -53,8 +53,46 @@ public class ChildRoadmapEligibility : IChildRoadmapEligibility
             : $"Các chủ đề {Names(stopped)} chưa được cho phép với bé này. Bật “Cho phép” cho các chủ đề này ở tab An toàn để bé đọc được.";
     }
 
-    private async Task<ChildRoadmapSkipReason?> EvaluateCoreAsync(
-        ChildProfile child, Story? story, bool parentSelected, CancellationToken cancellationToken)
+    public async Task<IReadOnlySet<int>> FindEligibleIdsAsync(
+        ChildProfile child, IReadOnlyCollection<Story> stories, CancellationToken cancellationToken = default)
+    {
+        var candidates = stories.Where(story => AvailabilityProblem(story, false) == null).ToList();
+        var otherAgeIds = candidates.Where(story => !RoadmapAge.Matches(story, child)).Select(story => story.Id).ToList();
+        if (otherAgeIds.Count > 0)
+        {
+            var selected = await ParentStorySelection.FindStoryIdsAsync(_unitOfWork, child.Id, otherAgeIds, cancellationToken);
+            var wrongAge = otherAgeIds.Where(id => !selected.Contains(id)).ToHashSet();
+            candidates.RemoveAll(story => wrongAge.Contains(story.Id));
+        }
+
+        if (candidates.Count == 0)
+        {
+            return new HashSet<int>();
+        }
+
+        var childId = child.Id;
+        var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
+            existing => existing.ChildProfileId == childId && !existing.IsDeleted,
+            cancellationToken: cancellationToken);
+        if (policy == null)
+        {
+            return candidates.Select(story => story.Id).ToHashSet();
+        }
+
+        var policyId = policy.Id;
+        var rules = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
+            rule => rule.SafetyPolicyId == policyId, cancellationToken: cancellationToken);
+        // List, không phải mảng: EF Core trên .NET 10 không dịch được int[].Contains.
+        var storyIds = candidates.Select(story => story.Id).ToList();
+        var topics = (await _unitOfWork.Repository<StoryCategory>().FindAsync(
+                link => storyIds.Contains(link.StoryId), cancellationToken: cancellationToken))
+            .ToLookup(link => link.StoryId, link => link.ContentCategoryId);
+        return candidates.Where(story => PolicyProblem(policy, rules, topics[story.Id], story) == null)
+            .Select(story => story.Id).ToHashSet();
+    }
+
+    /// <summary>Phần quy tắc chỉ cần chính truyện đó, chưa xét tuổi và chính sách an toàn.</summary>
+    private static ChildRoadmapSkipReason? AvailabilityProblem(Story? story, bool parentSelected)
     {
         if (story == null || story.IsDeleted)
         {
@@ -67,13 +105,33 @@ public class ChildRoadmapEligibility : IChildRoadmapEligibility
         if (!parentSelected && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
             return ChildRoadmapSkipReason.StoryUnavailable;
 
-        if (!RoadmapNeedsUpdate.IsReadableNow(story))
+        return RoadmapNeedsUpdate.IsReadableNow(story) ? null : ChildRoadmapSkipReason.StoryUnavailable;
+    }
+
+    /// <summary>Phần quy tắc theo chính sách an toàn của bé: chủ đề trước, độ dài sau.</summary>
+    private static ChildRoadmapSkipReason? PolicyProblem(
+        SafetyPolicy policy, IReadOnlyList<SafetyPolicyCategory> rules, IEnumerable<int> categoryIds, Story story)
+    {
+        if (categoryIds.Any(id => !SafetyPolicyEvaluator.IsCategoryPermitted(id, rules)))
         {
-            return ChildRoadmapSkipReason.StoryUnavailable;
+            return ChildRoadmapSkipReason.BlockedTopic;
         }
 
-        if (!RoadmapAge.Matches(story, child) && !parentSelected
-            && !await ParentStorySelection.ExistsAsync(_unitOfWork, child.Id, story.Id, cancellationToken))
+        return policy.MaxStoryLength > 0 && StoryWordCounter.Count(story.Content ?? string.Empty) > policy.MaxStoryLength
+            ? ChildRoadmapSkipReason.TooLong
+            : null;
+    }
+
+    private async Task<ChildRoadmapSkipReason?> EvaluateCoreAsync(
+        ChildProfile child, Story? story, bool parentSelected, CancellationToken cancellationToken)
+    {
+        if (AvailabilityProblem(story, parentSelected) is { } unavailable)
+        {
+            return unavailable;
+        }
+
+        if (!RoadmapAge.Matches(story!, child) && !parentSelected
+            && !await ParentStorySelection.ExistsAsync(_unitOfWork, child.Id, story!.Id, cancellationToken))
         {
             return ChildRoadmapSkipReason.WrongAge;
         }
@@ -90,19 +148,9 @@ public class ChildRoadmapEligibility : IChildRoadmapEligibility
         var policyId = policy.Id;
         var rules = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
             rule => rule.SafetyPolicyId == policyId, cancellationToken: cancellationToken);
-        var storyId = story.Id;
+        var storyId = story!.Id;
         var links = await _unitOfWork.Repository<StoryCategory>().FindAsync(
             link => link.StoryId == storyId, cancellationToken: cancellationToken);
-        if (links.Any(link => !SafetyPolicyEvaluator.IsCategoryPermitted(link.ContentCategoryId, rules)))
-        {
-            return ChildRoadmapSkipReason.BlockedTopic;
-        }
-
-        if (policy.MaxStoryLength > 0 && StoryWordCounter.Count(story.Content ?? string.Empty) > policy.MaxStoryLength)
-        {
-            return ChildRoadmapSkipReason.TooLong;
-        }
-
-        return null;
+        return PolicyProblem(policy, rules, links.Select(link => link.ContentCategoryId), story);
     }
 }

@@ -439,7 +439,12 @@ public class ChildReadingService : IChildReadingService
             OccurredAt = DateTime.UtcNow
         }, ct);
 
-    private async Task<ReadingSession> RequireSessionAsync(int childProfileId, int sessionId, CancellationToken ct)
+    private async Task<ReadingSession> RequireSessionAsync(int childProfileId, int sessionId, CancellationToken ct) =>
+        (await RequireSessionWithPackageAsync(childProfileId, sessionId, ct)).Session;
+
+    /// <summary>Phiên đọc của bé kèm gói gia đình vừa được kiểm tra; Package là null khi phiên không đọc từ gói.</summary>
+    private async Task<(ReadingSession Session, ParentStoryPackage? Package)> RequireSessionWithPackageAsync(
+        int childProfileId, int sessionId, CancellationToken ct)
     {
         // Read without tracking so a second read after the workflow lock sees the latest saved state.
         var session = await _unitOfWork.Repository<ReadingSession>().FirstOrDefaultAsync(
@@ -449,9 +454,9 @@ public class ChildReadingService : IChildReadingService
             throw new NotFoundException("Phiên đọc", sessionId);
         }
 
-        await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
+        var package = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
         await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
-        return session;
+        return (session, package);
     }
 
     /// <summary>
@@ -481,7 +486,7 @@ public class ChildReadingService : IChildReadingService
 
     public async Task<ReadingContentDto> GetContentAsync(int childProfileId, int sessionId, CancellationToken ct = default)
     {
-        var session = await RequireSessionAsync(childProfileId, sessionId, ct);
+        var (session, parentPackage) = await RequireSessionWithPackageAsync(childProfileId, sessionId, ct);
         if (session.Status == SessionStatus.ForceExited || session.ForceExitRequestedAt != null)
         {
             throw new ForbiddenException(ReadingSessionInterruptPolicy.ChildMessage);
@@ -489,7 +494,6 @@ public class ChildReadingService : IChildReadingService
 
         var version = await RequireSessionVersionAsync(session, ct);
         var versionId = version.Id;
-        var parentPackage = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
         var manifest = ChildListeningCatalog.ManifestOf(parentPackage);
         var allowedWords = manifest?.VocabularyIds.ToList() ?? [];
         var (scenes, segments, beats, assets, interactions, options) =

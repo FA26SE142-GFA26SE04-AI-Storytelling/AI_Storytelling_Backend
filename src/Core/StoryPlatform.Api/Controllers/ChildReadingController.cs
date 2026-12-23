@@ -290,6 +290,24 @@ public sealed class ChildReadingController : ControllerBase
         return Ok(ApiResponse<StorytellingWakeCheckDto>.Ok(result));
     }
 
+    /// <summary>Bé kể lại truyện vừa đọc xong; trả mức nhớ truyện, lời khen và gợi ý. Không lưu âm thanh hay lời kể.</summary>
+    [HttpPost("sessions/{sessionId:int}/storytelling/retell")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(StorytellingRetellPolicy.MaxAudioBytes + 100_000)]
+    [RequestFormLimits(MemoryBufferThreshold = StorytellingRetellPolicy.MaxAudioBytes + 100_000,
+        MultipartBodyLengthLimit = StorytellingRetellPolicy.MaxAudioBytes + 100_000)]
+    [RequireChildFeature(ChildFeatures.Voice)]
+    public async Task<ActionResult<ApiResponse<StorytellingRetellDto>>> RetellStory(
+        int sessionId, [FromForm] StorytellingRetellForm form, CancellationToken ct)
+    {
+        var audio = await ReadAudioBytesAsync(form.Audio, ct, StorytellingRetellPolicy.MaxAudioBytes, StorySummaryPolicy.AudioTooLargeMessage);
+        var result = await _storytelling.HearRetellAsync(ChildId, sessionId, new StorytellingRetellRequest
+        {
+            Audio = audio, ContentType = form.Audio?.ContentType, ToldSceneIds = form.ToldSceneIds ?? []
+        }, ct);
+        return Ok(ApiResponse<StorytellingRetellDto>.Ok(result));
+    }
+
     private static async Task<StorytellingVoiceInteractRequest> ReadStorytellingVoiceAsync(
         StorytellingVoiceInteractForm form, long startedAtTimestamp, CancellationToken ct)
     {
@@ -317,11 +335,13 @@ public sealed class ChildReadingController : ControllerBase
     }
 
     // Chặn file quá lớn trước khi đọc vào bộ nhớ.
-    private static async Task<byte[]> ReadAudioBytesAsync(IFormFile? file, CancellationToken ct)
+    private static async Task<byte[]> ReadAudioBytesAsync(
+        IFormFile? file, CancellationToken ct, int maxBytes = ReadAloudPolicy.MaxAudioBytes,
+        string tooLargeMessage = ReadAloudPolicy.AudioTooLargeMessage)
     {
-        if (file is { Length: > ReadAloudPolicy.MaxAudioBytes })
+        if (file?.Length > maxBytes)
         {
-            throw new BadRequestException(ReadAloudPolicy.AudioTooLargeMessage);
+            throw new BadRequestException(tooLargeMessage);
         }
 
         if (file is not { Length: > 0 }) return [];
@@ -351,6 +371,14 @@ public sealed class StorytellingWakeCheckForm
     public IFormFile? Audio { get; set; }
     /// <summary>Tale vừa kể lại một đoạn theo lời bé.</summary>
     public bool AfterReplay { get; set; }
+}
+
+public sealed class StorytellingRetellForm
+{
+    /// <summary>Lời bé kể (webm/ogg/wav/mp3/m4a/flac), dưới 1 phút.</summary>
+    public IFormFile? Audio { get; set; }
+    /// <summary>Các cảnh bé đã kể ở lần ghi trước trong cùng màn.</summary>
+    public List<int>? ToldSceneIds { get; set; }
 }
 
 public sealed class StorytellingVoiceInteractForm

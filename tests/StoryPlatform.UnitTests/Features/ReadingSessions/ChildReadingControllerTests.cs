@@ -67,7 +67,7 @@ public class ChildReadingControllerTests
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(method => method.Name).OrderBy(name => name).ToArray();
 
-        Assert.Equal(new[] { "CheckStorytellingWakeWord", "Complete", "EnsureVocabularyAudio", "GetContent", "GetDefinition", "GetSignal", "InteractStorytelling", "InteractStorytellingVoice", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt", "UpdateStorytellingPreferences" }, methods);
+        Assert.Equal(new[] { "CheckStorytellingWakeWord", "Complete", "EnsureVocabularyAudio", "GetContent", "GetDefinition", "GetSignal", "InteractStorytelling", "InteractStorytellingVoice", "LogEvent", "ReadAloud", "ReadAloudPractice", "ReplayListening", "RetellStory", "SaveFreeAnswer", "SaveListeningSteps", "SaveProgress", "SearchStories", "SetBookmark", "SetFavorite", "SetFeeling", "SetListenOnly", "Start", "SubmitListeningAttempt", "UpdateStorytellingPreferences" }, methods);
     }
 
     [Fact]

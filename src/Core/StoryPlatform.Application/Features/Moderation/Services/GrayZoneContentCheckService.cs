@@ -80,7 +80,7 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
         var prior = CreatorSafetyCheckService.Read(version);
         var phase = prior?.Phase == "phase3" ? "phase3" : "phase1";
         var parts = GrayZoneEvaluator.TextParts(version.Title ?? "", version.Content ?? "");
-        if (phase == "phase3") parts = parts.Concat([new ModerationText("section", "lesson", version.Lesson ?? "")]).ToArray();
+        if (phase == "phase3") parts = parts.Concat(GrayZoneEvaluator.LessonParts(version.Lesson, version.LessonMessage)).ToArray();
         var scan = story.Scope == StoryScope.Creator ? await validity.BuildScanAsync(story, version, ct)
             : new GrayZoneScan(phase, story.AgeBand, story.Language, parts, blocked) { ReadingLevel = story.ReadingLevel };
         var current = prior is not null && (story.Scope == StoryScope.Creator

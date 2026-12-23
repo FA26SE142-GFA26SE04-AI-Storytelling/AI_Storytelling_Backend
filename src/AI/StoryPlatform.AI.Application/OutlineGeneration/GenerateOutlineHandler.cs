@@ -13,6 +13,9 @@ namespace StoryPlatform.AI.Application.OutlineGeneration;
 
 public sealed class GenerateOutlineHandler
 {
+    /// <summary>Core lưu bài học ở Story.MoralLesson (tối đa 500 ký tự).</summary>
+    private const int MaxLessonLength = 500;
+
     private readonly ILlmClient _llmClient;
     private readonly IPromptTemplateProvider _promptProvider;
     private readonly IOutlineOutputGuardrail _outputGuardrail;
@@ -44,6 +47,8 @@ public sealed class GenerateOutlineHandler
         prompt += ContentGeneration.ContentWritingPrompt.FieldRoles(request.StoryParameters, request.Constraints.RequiresDialogue);
         if (request.Constraints.RequiresDialogue)
             prompt += "\nPlan at least one moment in the development where two named characters talk to each other, so the story can include dialogue.";
+        prompt += "\nlesson output: 1 to 3 short sentences (at most 400 characters) in the requested language, saying what a child learns from this outline. " +
+            "Keep the goal of the lesson field and make it concrete for the planned events; do not retell the plot and do not introduce another moral.";
         if (request.StrongSafetyGuidance)
             prompt += "\nSafety revision: choose clearly age-appropriate events, avoid ambiguous encouragement of dangerous behavior, " +
                 "respect all supplied restrictions, exclude personal contact data, and preserve the educational intent. " +
@@ -78,6 +83,7 @@ public sealed class GenerateOutlineHandler
                     RequestId = request.RequestId,
                     GenerationId = Guid.NewGuid().ToString("N"),
                     Title = payload.Title.Trim(),
+                    Lesson = LessonOf(payload.Lesson, request.StoryParameters.Lesson),
                     Outline = new StoryOutlineDto(
                         payload.Outline.Opening.Trim(),
                         payload.Outline.Development.Trim(),
@@ -87,7 +93,7 @@ public sealed class GenerateOutlineHandler
                 // Không tính dàn ý trước vào nguồn: chữ lạ AI lỡ thêm ở bản cũ không thành hợp lệ khi viết lại.
                 ForeignScriptCheck.EnsureVietnamese(request.Language,
                     ForeignScriptCheck.Source(request.StoryParameters, [.. request.Interests, request.ComprehensionGoal]),
-                    response.Title, response.Outline.Opening, response.Outline.Development, response.Outline.Ending);
+                    response.Title, response.Lesson, response.Outline.Opening, response.Outline.Development, response.Outline.Ending);
                 var safety = _outputGuardrail.Validate(request, response);
                 if (!safety.IsAllowed)
                 {
@@ -111,6 +117,13 @@ public sealed class GenerateOutlineHandler
         }
 
         throw new InvalidOperationException("Outline generation failed after the configured attempts.", lastError);
+    }
+
+    /// <summary>AI bỏ trống hoặc viết quá dài thì giữ bài học người dùng đã nhập, không bắt viết lại cả dàn ý.</summary>
+    private static string LessonOf(string? generated, string requested)
+    {
+        var lesson = generated?.Trim() ?? string.Empty;
+        return lesson.Length is > 0 and <= MaxLessonLength ? lesson : requested.Trim();
     }
 
     private TimeSpan GetRetryDelay(int attempt)
@@ -137,7 +150,7 @@ public sealed class GenerateOutlineHandler
         _ => false
     };
 
-    private sealed record OutlinePayload(string Title, StoryOutlineDto Outline);
+    private sealed record OutlinePayload(string Title, StoryOutlineDto Outline, string? Lesson = null);
 }
 
 public sealed class OutlineRejectedException : Exception

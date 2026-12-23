@@ -7511,6 +7511,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("Lesson")
                         .HasColumnType("text");
 
+                    b.Property<string>("LessonMessage")
+                        .HasColumnType("text");
+
                     b.Property<DateTime?>("OutlineApprovedAt")
                         .HasColumnType("timestamp with time zone");
 

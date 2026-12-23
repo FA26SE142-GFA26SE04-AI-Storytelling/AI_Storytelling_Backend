@@ -18,6 +18,7 @@ public class StoryVersionConfiguration : IEntityTypeConfiguration<StoryVersion>
         builder.Property(x => x.OutlineEnding).HasColumnType("text");
         builder.Property(x => x.Content).HasColumnType("text");
         builder.Property(x => x.Lesson).HasColumnType("text");
+        builder.Property(x => x.LessonMessage).HasColumnType("text");
         builder.Property(x => x.ReadabilityFkgl).HasColumnType("decimal(6,3)");
         builder.Property(x => x.ReadabilityFre).HasColumnType("decimal(6,3)");
         builder.Property(x => x.SafetyScore).HasColumnType("decimal(6,3)");

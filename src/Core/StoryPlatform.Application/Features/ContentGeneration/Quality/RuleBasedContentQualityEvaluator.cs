@@ -14,6 +14,8 @@ public sealed partial class RuleBasedContentQualityEvaluator : IContentQualityEv
     {
         var content = string.Join(' ', story.StorySections.OrderBy(item => item.Order).Select(item => item.Content));
         var searchable = string.Join(' ', story.Title, content, story.Lesson);
+        // Lời nhắn cho bé phải qua cùng bộ lọc an toàn, nhưng không được dùng để chứng minh truyện bám dàn ý hay bài học.
+        var safetyText = string.Join(' ', searchable, story.LessonMessage);
         var outlineTerms = SignificantTerms(string.Join(' ', approvedOutline.Opening, approvedOutline.Development, approvedOutline.Ending));
         var matchedOutlineTerms = outlineTerms.Count == 0 || outlineTerms.Count(term => ContainsTerm(searchable, term)) >= Math.Max(1, outlineTerms.Count / 5);
         var lessonTerms = SignificantTerms(input.Lesson);
@@ -29,10 +31,10 @@ public sealed partial class RuleBasedContentQualityEvaluator : IContentQualityEv
             $"Độ dài {wordCount} đơn vị từ phải nằm trong khoảng {minimum}-{maximum}.");
 
         var blocked = PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes)
-            .FirstOrDefault(term => ContainsTerm(searchable, term));
+            .FirstOrDefault(term => ContainsTerm(safetyText, term));
         var restricted = PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes)
-            .FirstOrDefault(term => ContainsTerm(searchable, term));
-        var containsPii = EmailPattern().IsMatch(searchable) || PhonePattern().IsMatch(searchable);
+            .FirstOrDefault(term => ContainsTerm(safetyText, term));
+        var containsPii = EmailPattern().IsMatch(safetyText) || PhonePattern().IsMatch(safetyText);
         var safetyPassed = blocked is null && restricted is null && !containsPii;
         var safetyReason = blocked is not null ? $"Nội dung chứa chủ đề bị chặn: {blocked}." :
             restricted is not null ? $"Nội dung chứa chủ đề hạn chế: {restricted}." : "Nội dung chứa dữ liệu cá nhân.";

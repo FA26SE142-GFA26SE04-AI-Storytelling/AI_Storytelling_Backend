@@ -158,17 +158,20 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             }
             await EnsureNoActiveOutlineJobAsync(storyId, cancellationToken);
             var context = await LoadAcceptedContextAsync(storyId, cancellationToken);
+            if (input.Lesson is not null && string.IsNullOrWhiteSpace(input.Lesson))
+                throw new BadRequestException("Bài học không được để trống.");
+            var lesson = input.Lesson ?? current.Lesson;
             var safety = _guardrail.Validate(
                 input.Title.Trim(), input.Opening.Trim(), input.Development.Trim(), input.Ending.Trim(),
                 PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes),
-                PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes));
+                PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes), lesson);
             if (!safety.IsAllowed)
             {
                 throw new BadRequestException($"{safety.ReasonCode}: {safety.FallbackMessage}");
             }
 
             var next = NewVersion(storyId, await NextVersionNoAsync(storyId, cancellationToken), VersionEditType.HumanEdited,
-                userId, input.Title, input.Opening, input.Development, input.Ending);
+                userId, input.Title, input.Opening, input.Development, input.Ending, lesson);
             await SwitchCurrentVersionAsync(story, current, next, cancellationToken);
             return next;
         }, cancellationToken);
@@ -595,7 +598,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var safety = _guardrail.Validate(result.Title, result.Outline.Opening, result.Outline.Development,
             result.Outline.Ending,
             PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes),
-            PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes));
+            PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes), result.Lesson);
         if (!safety.IsAllowed)
         {
             throw new InvalidOperationException(safety.ReasonCode);
@@ -607,7 +610,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             {
                 var assessment = await _moderation.EvaluateAsync(new GrayZoneScan("phase2", context.AgeBand, context.Language,
                     [new("section", "title", result.Title), new("section", "opening", result.Outline.Opening),
-                     new("section", "development", result.Outline.Development), new("section", "ending", result.Outline.Ending)],
+                     new("section", "development", result.Outline.Development), new("section", "ending", result.Outline.Ending),
+                     .. string.IsNullOrWhiteSpace(result.Lesson) ? Array.Empty<ModerationText>() : [new("section", "lesson", result.Lesson)]],
                     PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes).ToArray())
                 { ReadingLevel = context.ReadingLevel }, cancellationToken);
                 if (assessment.Zone == ModerationZone.Safe) break;
@@ -627,7 +631,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                 result = await _aiClient.GenerateOutlineAsync(saferRequest, cancellationToken);
                 var retrySafety = _guardrail.Validate(result.Title, result.Outline.Opening, result.Outline.Development, result.Outline.Ending,
                     PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes),
-                    PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes));
+                    PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes), result.Lesson);
                 if (!retrySafety.IsAllowed) throw new InvalidOperationException(retrySafety.ReasonCode);
             }
         }
@@ -647,7 +651,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var current = versions.FirstOrDefault(item => item.IsCurrent);
         var created = NewVersion(story.Id, versions.Select(item => item.VersionNo).DefaultIfEmpty().Max() + 1,
             job.Operation == GenerationJobOperation.GenerateOutline ? VersionEditType.Initial : VersionEditType.AiRegenerated,
-            null, result.Title, result.Outline.Opening, result.Outline.Development, result.Outline.Ending);
+            null, result.Title, result.Outline.Opening, result.Outline.Development, result.Outline.Ending,
+            string.IsNullOrWhiteSpace(result.Lesson) ? input.Lesson : result.Lesson);
         var metadataJson = JsonSerializer.Serialize(result.Metadata, JsonOptions);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
@@ -901,7 +906,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
     {
         static bool Same(string? saved, string? sent) => string.Equals(saved?.Trim(), sent?.Trim(), StringComparison.Ordinal);
         return Same(version.Title, input.Title) && Same(version.OutlineOpening, input.Opening) &&
-               Same(version.OutlineDevelopment, input.Development) && Same(version.OutlineEnding, input.Ending);
+               Same(version.OutlineDevelopment, input.Development) && Same(version.OutlineEnding, input.Ending) &&
+               (input.Lesson is null || Same(version.Lesson, input.Lesson));
     }
 
     private static void EnsureReviewState(Story story)
@@ -914,7 +920,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
 
     private static StoryVersion NewVersion(
         int storyId, int versionNo, VersionEditType editType, int? editorUserId,
-        string title, string opening, string development, string ending) => new()
+        string title, string opening, string development, string ending, string? lesson) => new()
         {
             StoryId = storyId,
             VersionNo = versionNo,
@@ -925,7 +931,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             OutlineDevelopment = development.Trim(),
             OutlineEnding = ending.Trim(),
             Content = null,
-            Lesson = null,
+            Lesson = lesson?.Trim(),
             IsCurrent = true
         };
 
@@ -938,6 +944,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         Opening = version.OutlineOpening ?? string.Empty,
         Development = version.OutlineDevelopment ?? string.Empty,
         Ending = version.OutlineEnding ?? string.Empty,
+        Lesson = version.Lesson,
         IsCurrent = version.IsCurrent,
         EditorUserId = version.EditorUserId,
         OutlineApprovedByUserId = version.OutlineApprovedByUserId,

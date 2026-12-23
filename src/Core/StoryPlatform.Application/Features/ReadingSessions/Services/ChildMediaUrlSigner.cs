@@ -77,7 +77,7 @@ public static class ChildMediaUrlSigning
             .Concat(interactions.SelectMany(interaction => interaction.Lines ?? []).Select(line => line.AudioUrl))
             .Concat(interactions.SelectMany(interaction => (interaction.Effects ?? []).Concat(interaction.Causes ?? [])).Select(card => card.AudioUrl))
             .Concat(interactions.Select(interaction => interaction.SceneImageUrl))
-            .Concat(new[] { content.ReadAloudPractice?.AudioUrl, content.ReadAloudPractice?.PraiseAudioUrl });
+            .Concat(new[] { content.ReadAloudPractice?.AudioUrl, content.ReadAloudPractice?.PraiseAudioUrl, content.LessonAudioUrl });
         var url = await signer.SignAsync(paths, ct);
 
         foreach (var scene in content.Scenes)
@@ -88,6 +88,7 @@ public static class ChildMediaUrlSigning
             foreach (var segment in scene.Segments) segment.AudioUrl = url(segment.AudioUrl);
         }
         foreach (var word in content.Vocabulary) word.AudioUrl = url(word.AudioUrl);
+        content.LessonAudioUrl = url(content.LessonAudioUrl);
         foreach (var interaction in interactions)
         {
             interaction.Facts = interaction.Facts?.Select(fact => fact with { AudioUrl = url(fact.AudioUrl) }).ToArray();

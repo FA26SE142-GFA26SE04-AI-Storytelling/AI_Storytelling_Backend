@@ -37,6 +37,8 @@ public sealed record StoryContentDto
     public string? Description { get; init; }
     public IReadOnlyList<StorySectionDto> StorySections { get; init; } = [];
     public string Lesson { get; init; } = string.Empty;
+    /// <summary>Lời nhắn nói với bé sau khi đọc xong, dựa trên truyện hoàn chỉnh; null khi truyện không có phần này.</summary>
+    public string? LessonMessage { get; init; }
 }
 
 public sealed record GeneratedVocabularyItemDto(string Term, string Definition)

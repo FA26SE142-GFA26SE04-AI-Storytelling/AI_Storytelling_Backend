@@ -65,6 +65,7 @@ public static class PublicVersionComparer
 
         AddChangedField(result, "title", before.Version.Title, current.Version.Title);
         AddChangedField(result, "lesson", before.Version.Lesson, current.Version.Lesson);
+        AddChangedField(result, "lessonMessage", before.Version.LessonMessage, current.Version.LessonMessage);
         AddChangedField(result, "outlineOpening", before.Version.OutlineOpening, current.Version.OutlineOpening);
         AddChangedField(result, "outlineDevelopment", before.Version.OutlineDevelopment, current.Version.OutlineDevelopment);
         AddChangedField(result, "outlineEnding", before.Version.OutlineEnding, current.Version.OutlineEnding);

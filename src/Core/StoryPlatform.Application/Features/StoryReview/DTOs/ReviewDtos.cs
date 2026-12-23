@@ -17,6 +17,8 @@ public sealed record ReviewPackageDto
     public string Title { get; init; } = string.Empty;
     public string Content { get; init; } = string.Empty;
     public string Lesson { get; init; } = string.Empty;
+    /// <summary>Lời nhắn bé nghe sau khi đọc xong; null khi truyện không có phần này.</summary>
+    public string? LessonMessage { get; init; }
     public string ReadabilityAlgorithm { get; init; } = string.Empty;
     public decimal? ReadabilityFkgl { get; init; }
     public decimal? ReadabilityFre { get; init; }
@@ -61,6 +63,8 @@ public sealed record StoryReviewDto
     public string Title { get; init; } = string.Empty;
     public string Content { get; init; } = string.Empty;
     public string Lesson { get; init; } = string.Empty;
+    /// <summary>Lời nhắn bé nghe sau khi đọc xong; null khi truyện không có phần này.</summary>
+    public string? LessonMessage { get; init; }
     public string ReadabilityAlgorithm { get; init; } = string.Empty;
     public decimal? ReadabilityFkgl { get; init; }
     public decimal? ReadabilityFre { get; init; }
@@ -74,6 +78,8 @@ public sealed record UpdateStoryRequestDto
     public string Title { get; init; } = string.Empty;
     public string Content { get; init; } = string.Empty;
     public string Lesson { get; init; } = string.Empty;
+    /// <summary>Bỏ trống trường (null) thì giữ lời nhắn đang có.</summary>
+    public string? LessonMessage { get; init; }
 }
 
 public sealed record PartialEditRequestDto

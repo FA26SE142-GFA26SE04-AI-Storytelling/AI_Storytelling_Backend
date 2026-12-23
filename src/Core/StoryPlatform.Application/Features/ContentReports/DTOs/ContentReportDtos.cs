@@ -103,6 +103,7 @@ public class ReportedVersionDto
     public string Title { get; set; } = string.Empty;
     public string? Content { get; set; }
     public string? Lesson { get; set; }
+    public string? LessonMessage { get; set; }
 }
 
 public class ReportedSceneDto

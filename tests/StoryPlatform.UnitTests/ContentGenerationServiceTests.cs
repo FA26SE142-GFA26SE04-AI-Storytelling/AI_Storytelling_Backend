@@ -1101,6 +1101,40 @@ public sealed class ContentGenerationServiceTests
         Assert.Equal(GenerationJobOperation.GenerateQuiz, PendingJob(store).Operation);
     }
 
+    [Theory]
+    [InlineData("  Cáo nhỏ đã chia bánh. ", "Cáo nhỏ đã chia bánh.")]
+    [InlineData(null, "")] // AI không viết: lưu trống để bước duyệt chặn lại, không lẫn với truyện cũ (null)
+    public async Task Generated_story_saves_the_lesson_message(string? fromAi, string expected)
+    {
+        var store = Seed();
+        var ai = new FakeAIClient { LessonMessage = fromAi };
+        var service = new ContentGenerationService(store, ai, new PassingQualityEvaluator(), new FakeFailureFinalizer(store), new RecordingHandoffService(store), new ContentGenerationOptions());
+
+        Assert.True(await service.ProcessNextAsync());
+
+        Assert.Equal(expected, store.Items<StoryVersion>().Single(v => v.IsCurrent).LessonMessage);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Lesson_approved_with_the_outline_is_sent_to_ai_and_never_replaced(bool refined)
+    {
+        const string approved = "Chia sẻ với bạn làm cả hai cùng vui.";
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Lesson = approved;
+        var ai = new FakeAIClient(); // AI trả bài học khác: "Biết chia sẻ"
+        IContentQualityEvaluator quality = refined ? new FailOnceQualityEvaluator() : new PassingQualityEvaluator();
+        var service = new ContentGenerationService(store, ai, quality, new FakeFailureFinalizer(store), new RecordingHandoffService(store), new ContentGenerationOptions());
+
+        Assert.True(await service.ProcessNextAsync());
+
+        Assert.Equal(approved, ai.LastContentRequest!.StoryParameters.Lesson);
+        if (refined) Assert.Equal(approved, ai.LastRefinement!.Story.Lesson);
+        Assert.All(store.Items<StoryVersion>(), version => Assert.Equal(approved, version.Lesson));
+        Assert.Equal(approved, store.Items<Story>().Single().MoralLesson);
+    }
+
     [Fact]
     public async Task Refinable_content_creates_new_immutable_version_before_stable_promotion()
     {
@@ -1937,6 +1971,7 @@ public sealed class ContentGenerationServiceTests
     {
         private int _vocabularyCalls;
         public List<string> Calls { get; } = [];
+        public string? LessonMessage { get; init; }
         public RefineStoryContentRequest? LastRefinement { get; private set; }
         public GenerateStoryContentRequest? LastContentRequest { get; private set; }
         public CancellationToken ContentToken { get; private set; }
@@ -1953,6 +1988,7 @@ public sealed class ContentGenerationServiceTests
                     Title = "Tình bạn",
                     Description = "Một câu chuyện về tình bạn và sự sẻ chia.",
                     Lesson = "Biết chia sẻ",
+                    LessonMessage = LessonMessage,
                     StorySections = [storyText is null
                         ? new StorySectionDto(1, "Câu chuyện", "Lan và Minh cùng chia sẻ một quyển sách.")
                         : new StorySectionDto(1, string.Empty, storyText)]

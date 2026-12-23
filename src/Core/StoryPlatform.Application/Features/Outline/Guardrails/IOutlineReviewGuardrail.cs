@@ -10,5 +10,6 @@ public interface IOutlineReviewGuardrail
         string development,
         string ending,
         IReadOnlyList<string> blockedTerms,
-        IReadOnlyList<string> restrictedTerms);
+        IReadOnlyList<string> restrictedTerms,
+        string? lesson = null);
 }

@@ -155,6 +155,9 @@ public sealed record PublicVersionSnapshot(
             }
         };
 
+        // Chỉ thêm khi có chữ: dấu vân tay đã lưu của truyện cũ không đổi.
+        if (!string.IsNullOrWhiteSpace(Version.LessonMessage)) rows.Add(new[] { "lessonMessage", Version.LessonMessage });
+
         foreach (var scene in Scenes)
         {
             rows.Add(new[]

@@ -551,11 +551,11 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             if (handoff.Job.OperationKey?.StartsWith(RepairPrefix, StringComparison.Ordinal) == true)
             {
                 if (_maxRefinementAttempts < 1) throw new InvalidOperationException("CONTENT_QUALITY_NOT_MET");
-                var source = ToContent(handoff.BaseVersion);
+                var source = ToContent(handoff.BaseVersion) with { LessonMessage = handoff.BaseVersion.LessonMessage };
                 var quality = _qualityEvaluator.Evaluate(source, ToOutline(handoff.BaseVersion), handoff.Input, handoff.Context);
                 if (!quality.Safety.Passed && !quality.Safety.CanRefine) throw new ConflictException("CONTENT_SAFETY_BLOCKED");
                 var repaired = await RefineContentAsync(handoff, source, quality, 1, RemainingCallBudget(timer, 90), cancellationToken);
-                storyContent = CanonicalStoryContent.WithoutHeadings(repaired.Story);
+                storyContent = Accept(repaired.Story, handoff.BaseVersion);
                 metadata = repaired.Metadata;
                 refinement = 1;
             }
@@ -564,13 +564,13 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 var response = await _aiClient.GenerateStoryContentAsync(
                     BuildContentRequest(handoff.Job, handoff.BaseVersion, handoff.Input, handoff.Context, handoff.SplitParagraphs) with
                     { ExecutionBudgetSeconds = RemainingCallBudget(timer, 90) }, cancellationToken);
-                storyContent = CanonicalStoryContent.WithoutHeadings(response.Story);
+                storyContent = Accept(response.Story, handoff.BaseVersion);
                 metadata = response.Metadata;
             }
         }
         else
         {
-            storyContent = ToContent(persistedCandidate);
+            storyContent = ToContent(persistedCandidate) with { LessonMessage = persistedCandidate.LessonMessage };
             var candidateEnvelope = string.IsNullOrWhiteSpace(handoff.Job.GenerationMetadataJson)
                 ? null
                 : JsonSerializer.Deserialize<CandidateMetadataEnvelope>(handoff.Job.GenerationMetadataJson, JsonOptions);
@@ -706,9 +706,16 @@ public sealed partial class ContentGenerationService : IContentGenerationService
 
             refinement++;
             var refined = await RefineContentAsync(handoff, storyContent, quality, refinement, RemainingCallBudget(timer, 90), cancellationToken);
-            storyContent = CanonicalStoryContent.WithoutHeadings(refined.Story);
+            storyContent = Accept(refined.Story, handoff.BaseVersion);
             metadata = refined.Metadata;
         }
+    }
+
+    /// <summary>Bài học người dùng đã duyệt cùng dàn ý là bản chốt: AI viết truyện theo nó, không được thay bằng bài học khác.</summary>
+    private static StoryContentDto Accept(StoryContentDto generated, StoryVersion approved)
+    {
+        var story = CanonicalStoryContent.WithoutHeadings(generated);
+        return string.IsNullOrWhiteSpace(approved.Lesson) ? story : story with { Lesson = approved.Lesson.Trim() };
     }
 
     private async Task<GrayZoneAssessment> ModerateAsync(
@@ -716,7 +723,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
     {
         var scan = new GrayZoneScan("phase3", handoff.Context.AgeBand, handoff.Context.Language,
             GrayZoneEvaluator.TextParts(storyContent.Title, Flatten(storyContent)).Concat(
-                [new ModerationText("section", "lesson", storyContent.Lesson)]).ToArray(),
+                GrayZoneEvaluator.LessonParts(storyContent.Lesson, storyContent.LessonMessage)).ToArray(),
             PolicyTerms(handoff.Context.BlockedCategoryTerms, handoff.Context.BlockedCategoryCodes).ToArray())
         { ReadingLevel = handoff.Context.ReadingLevel };
         var prior = persistedCandidate is null ? null : GrayZoneWorkflowService.ReadAssessment(persistedCandidate);
@@ -955,6 +962,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                 OutlineApprovedByUserId = baseVersion.OutlineApprovedByUserId,
                 Content = storyText,
                 Lesson = content.Lesson.Trim(),
+                LessonMessage = content.LessonMessage?.Trim() ?? string.Empty,
                 ReadabilityFkgl = readability.Fkgl,
                 ReadabilityFre = readability.Fre,
                 SafetyScore = quality.SafetyScore ?? (quality.Safety.Passed ? 1m : 0m),
@@ -1091,6 +1099,7 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         var context = JsonSerializer.Deserialize<AIStoryInputContextSnapshot>(request.ContextSnapshotJson, JsonOptions)
                       ?? throw new InvalidOperationException("INVALID_PHASE3_HANDOFF");
         GenerationStoryAccess.ValidateSnapshot(story!, context);
+        if (!string.IsNullOrWhiteSpace(baseVersion.Lesson)) input = input with { Lesson = baseVersion.Lesson.Trim() };
         if (job.OperationKey?.StartsWith(RepairPrefix, StringComparison.Ordinal) == true)
         {
             var fingerprint = ReadabilityEvaluationEvidence.Hash(baseVersion.Content ?? string.Empty);

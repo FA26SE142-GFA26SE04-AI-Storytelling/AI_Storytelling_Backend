@@ -189,6 +189,9 @@ public sealed record RewriteFragmentContext
     public string After { get; init; } = string.Empty;
 }
 
+/// <summary>Vai trò của một lựa chọn trong tương tác nghe. AI cần biết để không đổi đáp án; bản viết lại không trả các giá trị này.</summary>
+public sealed record RewriteFragmentOption(int SortOrder, bool IsMatch, string Role);
+
 /// <summary>Viết lại đúng một phần (một đoạn chữ, một từ vựng, một câu đố…) theo ghi chú của Moderator.</summary>
 public sealed record RewriteFragmentRequest
 {
@@ -208,6 +211,14 @@ public sealed record RewriteFragmentRequest
     public IReadOnlyList<string> SafetyReasons { get; init; } = [];
     /// <summary>Từ vựng của truyện đang nằm trong phần gốc; bản viết lại phải giữ nguyên, nếu không Core sẽ từ chối.</summary>
     public IReadOnlyList<string> KeepTerms { get; init; } = [];
+    /// <summary>Chỉ phần listening: loại tương tác (TrueFalse, FollowAction…).</summary>
+    public string? InteractionType { get; init; }
+    /// <summary>Chỉ phần listening: lựa chọn nào đúng và vai trò của nó.</summary>
+    public IReadOnlyList<RewriteFragmentOption> InteractionOptions { get; init; } = [];
+    /// <summary>Từ chê trách bị cấm trong lời nói với trẻ; Core từ chối bản viết lại có các từ này.</summary>
+    public IReadOnlyList<string> AvoidWords { get; init; } = [];
+    /// <summary>Lý do Core từ chối bản viết lại ngay trước đó; null ở lần đầu.</summary>
+    public string? PreviousRejection { get; init; }
     public RewriteFragmentContext Context { get; init; } = new();
     public string AgeBand { get; init; } = string.Empty;
     public string ReadingLevel { get; init; } = string.Empty;

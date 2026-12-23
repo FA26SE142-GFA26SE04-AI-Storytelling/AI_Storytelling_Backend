@@ -18,7 +18,7 @@ public sealed class ModerationFindingDto
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public FindingSeverity Severity { get; init; } = FindingSeverity.Minor;
     public IReadOnlyList<string> SafetyReasons { get; init; } = [];
-    public JsonElement Snapshot { get; init; }
+    public JsonElement Snapshot { get; set; }
     public string Note { get; init; } = string.Empty;
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public FindingCreatorResponse? CreatorResponse { get; init; }

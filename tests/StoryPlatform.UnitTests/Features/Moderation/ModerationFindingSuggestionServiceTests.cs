@@ -168,6 +168,18 @@ public sealed class FindingFragmentsTests
     }
 
     [Fact]
+    public void Normalize_Listening_PictureDetailIsRequiredAndShort_OnlyWhenTheOriginalHasOne()
+    {
+        string Part(string text, string? evidence) => J(new ListeningFragment(null, null, null, null, null, null, null, [new(1, text, null, null, evidence)]));
+        string Fix(string? was, string? now) => FindingFragments.Normalize("listening", Part("Bé mở giấy.", was), Part("Bé thấy hình tròn.", now), NoRules);
+
+        Assert.Equal("hình tròn đỏ", FindingFragments.Read<ListeningFragment>(Fix("tờ giấy", "hình tròn đỏ")).Options[0].EvidenceLabel);
+        Assert.Null(FindingFragments.Read<ListeningFragment>(Fix(null, "hình tròn đỏ")).Options[0].EvidenceLabel);
+        Assert.Throws<FragmentInvalidException>(() => Fix("tờ giấy", ""));
+        Assert.Throws<FragmentInvalidException>(() => Fix("tờ giấy", "một hình tròn màu đỏ rất to"));
+    }
+
+    [Fact]
     public void Normalize_RejectsMalformedJson_AndUnsupportedPart()
     {
         var original = J(new SceneTextFragment("a"));
@@ -244,6 +256,18 @@ public abstract class SuggestionHarnessBase
         RequestId = "r", Replacement = JsonDocument.Parse(replacementJson).RootElement.Clone(), Explanation = explanation
     };
 
+    protected List<RewriteFragmentRequest> AiAnswersInTurn(params string[] replacements)
+    {
+        var requests = new List<RewriteFragmentRequest>();
+        Ai.Setup(x => x.RewriteFragmentAsync(It.IsAny<RewriteFragmentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RewriteFragmentRequest request, CancellationToken _) =>
+            {
+                requests.Add(request);
+                return Rewrite(replacements[requests.Count - 1]);
+            });
+        return requests;
+    }
+
     protected void AiReturns(string replacementJson) =>
         Ai.Setup(x => x.RewriteFragmentAsync(It.IsAny<RewriteFragmentRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(Rewrite(replacementJson));
 }
@@ -295,9 +319,213 @@ public sealed class ModerationFindingSuggestionCreateTests : SuggestionHarnessBa
 
         await Assert.ThrowsAsync<AssistanceException>(() => sut.CreateAsync(Creator, StoryId, FindingId));
 
-        var call = Assert.Single(logger.Invocations, i => i.Method.Name == "Log");
-        Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, call.Arguments[0]);
-        Assert.Contains("phải giữ từ vựng \"mưa\"", call.Arguments[2]!.ToString());
+        var calls = logger.Invocations.Where(i => i.Method.Name == "Log").ToArray();
+        Assert.Equal(2, calls.Length); // bản đầu và bản viết lại đều bị từ chối
+        Assert.All(calls, call =>
+        {
+            Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Warning, call.Arguments[0]);
+            Assert.Contains("phải giữ từ vựng \"mưa\"", call.Arguments[2]!.ToString());
+        });
+    }
+
+    [Fact]
+    public async Task Create_WhenTheFirstRewriteIsRejected_AsksAgainOnceWithTheReason()
+    {
+        var requests = AiAnswersInTurn("{\"text\":\"Minh chạy một mình dưới mưa\"}", "{\"text\":\"Minh đi cùng bà dưới chiếc ô\"}");
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, FindingId);
+
+        Assert.Equal("Minh đi cùng bà dưới chiếc ô", dto.Suggested!.Value.GetProperty("text").GetString());
+        Assert.Equal(2, requests.Count);
+        Assert.Null(requests[0].PreviousRejection);
+        Assert.Equal("AI chưa thay đổi nội dung nào.", requests[1].PreviousRejection);
+        Assert.True(requests[1].ExecutionBudgetSeconds <= requests[0].ExecutionBudgetSeconds);
+        Assert.Single(H.Suggestions); // chỉ tính một lượt
+    }
+
+    [Fact]
+    public async Task Create_WhenTheTimeBudgetIsUsedUp_DoesNotAskAgain()
+    {
+        var clock = new SteppingClock();
+        var sut = new ModerationFindingSuggestionService(H.UnitOfWork.Object, Ai.Object, H.Audit.Object, clock: clock);
+        var calls = 0;
+        Ai.Setup(x => x.RewriteFragmentAsync(It.IsAny<RewriteFragmentRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => { calls++; clock.Seconds += 55; return Rewrite("{\"text\":\" \"}"); });
+
+        await Assert.ThrowsAsync<AssistanceException>(() => sut.CreateAsync(Creator, StoryId, FindingId));
+
+        Assert.Equal(1, calls);
+        Assert.Empty(H.Suggestions);
+    }
+
+    /// <summary>Câu đúng/sai không có câu hỏi: AI chỉ viết thêm câu hỏi thì bị từ chối, lần sau phải sửa hai câu nhận định.</summary>
+    [Fact]
+    public async Task Create_ListeningTrueFalse_TellsAiTheTypeAnswerAndHeardStory_AndRecoversFromAnAddedQuestion()
+    {
+        foreach (var (id, version) in new[] { (721, SourceVersionId), (821, DraftId) })
+        {
+            H.AddListening(id, version, ListeningInteractionType.TrueFalse, SceneText.IndexOf("\n\n", StringComparison.Ordinal), null,
+                "Minh chạy dưới mưa lớn.", "Minh chạy dưới nắng to.");
+        }
+        AddFinding(921, "listening", 721);
+        const string options = "[{\"sortOrder\":1,\"text\":\"Minh chạy dưới mưa lớn.\",\"feedback\":\"Phản hồi 1\",\"counterpoint\":\"\"},{\"sortOrder\":2,\"text\":\"Minh chạy dưới nắng to.\",\"feedback\":\"Phản hồi 2\",\"counterpoint\":\"\"}]";
+        string Answer(string prompt, string items) => "{\"prompt\":\"" + prompt + "\",\"hint\":\"\",\"explanation\":\"\",\"targetLabel\":\"\",\"matchFeedback\":\"Giỏi lắm!\",\"noMatchFeedback\":\"Cùng nghe tiếp nhé.\",\"waitFeedback\":\"\",\"options\":" + items + "}";
+        var requests = AiAnswersInTurn(Answer("Câu nào kể đúng?", options), Answer("", options.Replace("nắng to", "trời nắng")));
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, 921);
+
+        Assert.Equal("Minh chạy dưới trời nắng.", dto.Suggested!.Value.GetProperty("options")[1].GetProperty("text").GetString());
+        Assert.Equal("AI chưa thay đổi nội dung nào.", requests[1].PreviousRejection);
+        var first = requests[0];
+        Assert.Equal("TrueFalse", first.InteractionType);
+        Assert.Equal([new RewriteFragmentOption(1, true, "None"), new RewriteFragmentOption(2, false, "None")], first.InteractionOptions);
+        Assert.Contains("sai", first.AvoidWords);
+        Assert.Equal("Trời đổ cơn mưa rào. Minh chạy một mình dưới mưa lớn.", first.Context.Before);
+        Assert.Empty(first.Context.After); // không gửi phần trẻ chưa nghe
+    }
+
+    [Fact]
+    public async Task Create_ListeningTrueFalse_LetsAiMoveThePictureDetailWithTheStatement_AndSaysWhichStatementIsTrue()
+    {
+        AddTrueFalse(731, 831, 931);
+        AiAnswersInTurn("{\"prompt\":\"\",\"hint\":\"\",\"explanation\":\"\",\"targetLabel\":\"\",\"matchFeedback\":\"Giỏi lắm!\",\"noMatchFeedback\":\"Cùng nghe tiếp nhé.\",\"waitFeedback\":\"\",\"options\":["
+            + "{\"sortOrder\":1,\"text\":\"Bà nấu cháo ở nhà.\",\"feedback\":\"Phản hồi 1\",\"counterpoint\":\"\",\"evidenceLabel\":\"cháo\"},"
+            + "{\"sortOrder\":2,\"text\":\"Minh chạy dưới nắng to.\",\"feedback\":\"Phản hồi 2\",\"counterpoint\":\"\",\"evidenceLabel\":\"mưa lớn\"}]}");
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, 931);
+        var list = await Sut.ListAsync(Creator, StoryId, 931);
+        await Sut.ApplyAsync(Creator, StoryId, dto.Id, null);
+
+        Assert.Equal("mưa rào", dto.Original.GetProperty("options")[0].GetProperty("evidenceLabel").GetString());
+        Assert.Equal("TrueFalse", list.Interaction!.Type);
+        Assert.Equal([(1, true), (2, false)], list.Interaction.Options.Select(x => (x.SortOrder, x.IsMatch)));
+        var changed = H.ListeningOptions.Single(x => x.Id == 8311);
+        Assert.Equal("cháo", changed.ImageDescription);
+        Assert.Null(changed.HotspotJson); // khung cũ chỉ vào chi tiết cũ
+        var kept = H.ListeningOptions.Single(x => x.Id == 8312);
+        Assert.Equal("mưa lớn", kept.ImageDescription);
+        Assert.Equal("{\"old\":2}", kept.HotspotJson);
+    }
+
+    [Fact]
+    public async Task Apply_ListeningSuggestionSavedBeforePictureDetails_StillAppliesAndKeepsTheDetail()
+    {
+        AddTrueFalse(741, 841, 941);
+        string Saved(string first) => "{\"prompt\":null,\"hint\":null,\"explanation\":null,\"targetLabel\":null,\"matchFeedback\":\"Giỏi lắm!\",\"noMatchFeedback\":\"Cùng nghe tiếp nhé.\",\"waitFeedback\":null,\"options\":["
+            + "{\"sortOrder\":1,\"text\":\"" + first + "\",\"feedback\":\"Phản hồi 1\",\"counterpoint\":null},{\"sortOrder\":2,\"text\":\"Minh chạy dưới nắng to.\",\"feedback\":\"Phản hồi 2\",\"counterpoint\":null}]}";
+        H.Suggestions.Add(new ModerationFindingSuggestion
+        {
+            Id = 77, FindingId = 941, PartType = "listening", PartId = 741, Status = FindingSuggestionStatus.Ready,
+            OriginalJson = Saved("Minh chạy dưới mưa lớn."), SuggestedJson = Saved("Minh chạy trong mưa lớn.")
+        });
+
+        await Sut.ApplyAsync(Creator, StoryId, 77, null);
+
+        var option = H.ListeningOptions.Single(x => x.Id == 8411);
+        Assert.Equal("Minh chạy trong mưa lớn.", option.Text);
+        Assert.Equal("mưa rào", option.ImageDescription);
+    }
+
+    [Fact]
+    public async Task List_Interaction_FollowsTheDraftWhenTheCreatorSwappedTheAnswer()
+    {
+        AddTrueFalse(751, 851, 951);
+        foreach (var option in H.ListeningOptions.Where(x => x.ListeningInteractionId == 851)) option.IsMatch = !option.IsMatch;
+
+        var list = await Sut.ListAsync(Creator, StoryId, 951);
+
+        Assert.Equal([(1, false), (2, true)], list.Interaction!.Options.Select(x => (x.SortOrder, x.IsMatch)));
+    }
+
+    [Fact]
+    public async Task List_ForOtherParts_HasNoInteraction() =>
+        Assert.Null((await Sut.ListAsync(Creator, StoryId, FindingId)).Interaction);
+
+    /// <summary>Truyện 976: AI tưởng nơi cần dán và cảnh kết quả là lựa chọn sai nên đổi thành hai tờ giấy khác.</summary>
+    [Fact]
+    public async Task Create_FollowAction_RejectsAChangedPlaceOrPrompt_AndAsksAgainWithTheReason()
+    {
+        AddFollowAction(761, 861, 961);
+        var requests = AiAnswersInTurn(
+            FollowAction("Bé giúp Minh che chiếc ô nhé!", "Cái nồi cháo", "Bà có Chiếc ô to"),
+            FollowAction("Bé giúp Minh che chiếc ô to nhé!", "Bà", "Bà có Chiếc ô to"));
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, 961);
+        var list = await Sut.ListAsync(Creator, StoryId, 961);
+
+        Assert.Equal("Phải giữ nguyên chữ của nơi cần đặt vào: \"Bà\".", requests[1].PreviousRejection);
+        Assert.Equal("Bé giúp Minh che chiếc ô to nhé!", dto.Suggested!.Value.GetProperty("prompt").GetString());
+        Assert.Equal(["Item", "Item", "Target", "Result"], list.Interaction!.Options.Select(x => x.Role));
+    }
+
+    [Fact]
+    public async Task Create_FollowAction_ChecksTheRulesOfTheType()
+    {
+        AddFollowAction(771, 871, 971);
+        var requests = AiAnswersInTurn(
+            FollowAction("Minh cần chọn chiếc ô nào?", "Bà", "Bà có Chiếc ô to"),
+            FollowAction("Minh cần chọn chiếc ô nào?", "Bà", "Bà có Chiếc ô to"));
+
+        var ex = await Assert.ThrowsAsync<AssistanceException>(() => Sut.CreateAsync(Creator, StoryId, 971));
+
+        Assert.Equal("AI_OUTPUT_INVALID", ex.Message);
+        Assert.Contains("câu yêu cầu cho bé phải bắt đầu bằng \"Bé giúp\" (SCHEMA_INVALID, question)", requests[1].PreviousRejection);
+        Assert.Empty(H.Suggestions);
+    }
+
+    [Fact]
+    public async Task Apply_FollowAction_RejectsASavedSuggestionThatChangedThePlace()
+    {
+        AddFollowAction(781, 881, 981);
+        H.Suggestions.Add(new ModerationFindingSuggestion
+        {
+            Id = 78, FindingId = 981, PartType = "listening", PartId = 781, Status = FindingSuggestionStatus.Ready,
+            OriginalJson = FollowAction("Bé giúp Minh che ô nhé!", "Bà", "Bà có Chiếc ô to"),
+            SuggestedJson = FollowAction("Bé giúp Minh che chiếc ô nhé!", "Cái nồi cháo", "Bà có Chiếc ô to")
+        });
+
+        await Assert.ThrowsAsync<BadRequestException>(() => Sut.ApplyAsync(Creator, StoryId, 78, null));
+
+        Assert.Equal("Bà", H.ListeningOptions.Single(x => x.Id == 8813).Text);
+    }
+
+    private static string FollowAction(string prompt, string place, string result)
+    {
+        string[] texts = ["Chiếc ô to", "Bát cháo", place, result];
+        return JsonSerializer.Serialize(new ListeningFragment(prompt, null, null, null, "Giỏi lắm!", "Cùng nghe tiếp nhé.", null,
+            texts.Select((text, i) => new ListeningOptionFragment(i + 1, text, null, null)).ToList()), FindingFragments.Json);
+    }
+
+    private void AddFollowAction(int sourceId, int draftId, int findingId)
+    {
+        ListeningOptionRole[] roles = [ListeningOptionRole.Item, ListeningOptionRole.Item, ListeningOptionRole.Target, ListeningOptionRole.Result];
+        foreach (var (id, version) in new[] { (sourceId, SourceVersionId), (draftId, DraftId) })
+        {
+            H.AddListening(id, version, ListeningInteractionType.FollowAction, SceneText.IndexOf("\n\n", StringComparison.Ordinal),
+                "Bé giúp Minh che ô nhé!", "Chiếc ô to", "Bát cháo", "Bà", "Bà có Chiếc ô to").CharacterName = "Minh";
+            foreach (var (option, i) in H.ListeningOptions.Where(x => x.ListeningInteractionId == id).Select((x, i) => (x, i)))
+                (option.Role, option.Feedback, option.ImageDescription) = (roles[i], null, "A picture");
+        }
+        AddFinding(findingId, "listening", sourceId);
+    }
+
+    private void AddTrueFalse(int sourceId, int draftId, int findingId)
+    {
+        foreach (var (id, version) in new[] { (sourceId, SourceVersionId), (draftId, DraftId) })
+        {
+            H.AddListening(id, version, ListeningInteractionType.TrueFalse, SceneText.Length, null, "Minh chạy dưới mưa lớn.", "Minh chạy dưới nắng to.");
+            var options = H.ListeningOptions.Where(x => x.ListeningInteractionId == id).ToArray();
+            (options[0].ImageDescription, options[0].HotspotJson) = ("mưa rào", "{\"old\":1}");
+            (options[1].ImageDescription, options[1].HotspotJson) = ("mưa lớn", "{\"old\":2}");
+        }
+        AddFinding(findingId, "listening", sourceId);
+    }
+
+    private sealed class SteppingClock : TimeProvider
+    {
+        public long Seconds { get; set; }
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Seconds;
     }
 
     [Fact]
@@ -772,6 +1000,40 @@ public sealed class ModerationFindingSuggestionApplyTests : SuggestionHarnessBas
         Assert.Equal("Món ăn nấu từ gạo và nhiều nước", H.Vocabulary.Single(x => x.Id == 402).Definition);
         Assert.Equal("Nước rơi từ trời", H.Vocabulary.Single(x => x.Id == 401).Definition);
         Assert.Equal("Món ăn từ gạo", H.Vocabulary.Single(x => x.Id == 302).Definition);   // phiên bản gốc không đổi
+    }
+
+    /// <summary>Truyện 976: AI đổi "tiếng cười đùa vui vẻ" thành "tiếng cười nói", bước Duyệt báo từ này cần xem lại.</summary>
+    [Fact]
+    public async Task Create_Vocabulary_RejectsAnExampleThatIsNotInTheStory_AndAsksAgain()
+    {
+        AddVocabularyWithExample();
+        var requests = AiAnswersInTurn(
+            "{\"term\":\"cháo\",\"definition\":\"Gạo nấu nhừ\",\"example\":\"Bà nấu cháo rất ngon.\"}",
+            "{\"term\":\"cháo\",\"definition\":\"Gạo nấu nhừ\",\"example\":\"Bà nấu cháo ở nhà.\"}");
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, 904);
+
+        Assert.Equal("Câu ví dụ phải lấy nguyên văn từ truyện, hoặc giữ nguyên câu ví dụ cũ.", requests[1].PreviousRejection);
+        Assert.Equal("Bà nấu cháo ở nhà.", dto.Suggested!.Value.GetProperty("example").GetString());
+    }
+
+    [Fact]
+    public async Task Apply_Vocabulary_RejectsASavedSuggestionWhoseExampleIsNotInTheStory()
+    {
+        AddVocabularyWithExample();
+        var row = ReadySuggestion("vocabulary", 904, "{\"term\":\"cháo\",\"definition\":\"Món ăn từ gạo\",\"example\":\"Bà nấu cháo ở nhà.\"}",
+            "{\"term\":\"cháo\",\"definition\":\"Gạo nấu nhừ\",\"example\":\"Bà nấu cháo rất ngon.\"}");
+
+        await Assert.ThrowsAsync<BadRequestException>(() => Sut.ApplyAsync(Creator, StoryId, row.Id, null));
+
+        Assert.Equal("Món ăn từ gạo", H.Vocabulary.Single(x => x.Id == 402).Definition);
+    }
+
+    private void AddVocabularyWithExample()
+    {
+        foreach (var (id, version) in new[] { (302, SourceVersionId), (402, DraftId) })
+            H.Vocabulary.Add(new StoryVocabulary { Id = id, StoryVersionId = version, Term = "cháo", Definition = "Món ăn từ gạo", Example = "Bà nấu cháo ở nhà." });
+        AddFinding(904, "vocabulary", 302);
     }
 
     [Fact]

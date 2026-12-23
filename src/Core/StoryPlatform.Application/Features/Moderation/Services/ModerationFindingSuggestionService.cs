@@ -8,6 +8,7 @@ using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.CreatorAssistance;
 using StoryPlatform.Application.Features.CreatorAuthoring;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Contracts.AI.Models;
@@ -27,6 +28,9 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     ILogger<ModerationFindingSuggestionService>? logger = null) : IModerationFindingSuggestionService
 {
     private const int MaxExplanationLength = 500;
+    /// <summary>Còn ít hơn chừng này thì không gọi AI viết lại lần hai.</summary>
+    private const int MinRetryBudgetSeconds = 10;
+    private const int MaxHeardTextLength = 3000;
     private readonly AiFixOptions _options = options ?? new();
     private readonly CreatorAuthoringOptions _authoring = authoring ?? new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -50,19 +54,40 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         var rules = await RulesAsync(draft.Id, ct);
         var blocked = await LearningSafetyText.BlockedTermsAsync(uow, story, ct);
 
-        var response = await RewriteAsync(story, draft, finding, originalJson, target, rules, ct);
-        string suggestedJson;
-        try
+        // Hai lần gọi dùng chung một ngân sách thời gian nên Creator không phải chờ lâu hơn trước.
+        var budget = _options.EffectiveExecutionBudgetSeconds;
+        var started = _clock.GetTimestamp();
+        var response = await RewriteAsync(story, draft, finding, originalJson, target, rules, budget, null, ct);
+        if (!TryAccept(response, out var suggestedJson, out var rejection))
         {
-            suggestedJson = FindingFragments.Normalize(finding.PartType, originalJson, response.Replacement.GetRawText(), rules);
-            if (LearningSafetyText.IsAllowed(FindingFragments.TextOf(suggestedJson), blocked))
-                _applier.CheckInContext(story, target, suggestedJson, blocked);
+            var remaining = budget - (int)_clock.GetElapsedTime(started).TotalSeconds;
+            if (remaining >= MinRetryBudgetSeconds)
+            {
+                response = await RewriteAsync(story, draft, finding, originalJson, target, rules, remaining, rejection, ct);
+                TryAccept(response, out suggestedJson, out _);
+            }
         }
-        catch (Exception ex) when (ex is FragmentInvalidException or InvalidOperationException)
+        // AI trả sai khuôn: lỗi phía AI, không lưu dòng nên không mất lượt.
+        if (suggestedJson is null) throw new AssistanceException("AI_OUTPUT_INVALID", 502);
+
+        bool TryAccept(RewriteFragmentResponse candidate, out string? accepted, out string? reason)
         {
-            // AI trả sai khuôn: lỗi phía AI, không lưu dòng nên không mất lượt.
-            logger?.LogWarning("AI fix for finding {FindingId} ({PartType}) was rejected: {Reason}", finding.Id, finding.PartType, ex.Message);
-            throw new AssistanceException("AI_OUTPUT_INVALID", 502);
+            accepted = null;
+            reason = null;
+            try
+            {
+                var json = FindingFragments.Normalize(finding.PartType, originalJson, candidate.Replacement.GetRawText(), rules);
+                if (LearningSafetyText.IsAllowed(FindingFragments.TextOf(json), blocked))
+                    _applier.CheckInContext(story, target, json, blocked);
+                accepted = json;
+                return true;
+            }
+            catch (Exception ex) when (ex is FragmentInvalidException or InvalidOperationException)
+            {
+                reason = ex.Message;
+                logger?.LogWarning("AI fix for finding {FindingId} ({PartType}) was rejected: {Reason}", finding.Id, finding.PartType, ex.Message);
+                return false;
+            }
         }
 
         var safe = await IsSafeAsync(story, draft, finding.PartType, suggestedJson, blocked, ct);
@@ -81,19 +106,19 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         {
             Items = rows.Select(ToDto).ToList(),
             AttemptsUsed = rows.Count,
-            AttemptsMax = _options.EffectiveMaxAttemptsPerFinding
+            AttemptsMax = _options.EffectiveMaxAttemptsPerFinding,
+            Interaction = await _applier.InteractionAsync(finding, ct)
         };
     }
 
     // ---- AI ----
 
     private async Task<RewriteFragmentResponse> RewriteAsync(Story story, StoryVersion draft, ModerationReviewFinding finding,
-        string originalJson, FragmentTarget target, FragmentRules rules, CancellationToken ct)
+        string originalJson, FragmentTarget target, FragmentRules rules, int budget, string? previousRejection, CancellationToken ct)
     {
-        var budget = _options.EffectiveExecutionBudgetSeconds;
         var (before, after) = target.PartType == PublicReviewRequirements.SceneTextPart
             ? FindingFragments.Surround(draft.Content ?? string.Empty, target.Start, target.FragmentText.Length)
-            : (string.Empty, string.Empty);
+            : (target.Listening is { } heard ? HeardText(draft.Content ?? string.Empty, heard.AnchorOffset) : string.Empty, string.Empty);
         using var original = JsonDocument.Parse(originalJson);
         var request = new RewriteFragmentRequest
         {
@@ -109,6 +134,11 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
             KeepTerms = target.PartType == PublicReviewRequirements.SceneTextPart
                 ? rules.ProtectedTerms.Where(term => target.FragmentText.Contains(term, StringComparison.OrdinalIgnoreCase)).ToArray()
                 : [],
+            InteractionType = target.Listening?.Type.ToString(),
+            InteractionOptions = target.Options.OrderBy(x => x.SortOrder)
+                .Select(x => new RewriteFragmentOption(x.SortOrder, x.IsMatch, x.Role.ToString())).ToArray(),
+            AvoidWords = target.Listening is null ? [] : ListeningInteractionRules.DefaultGradingWords,
+            PreviousRejection = previousRejection,
             Context = new()
             {
                 Title = draft.Title ?? string.Empty,
@@ -123,6 +153,13 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         linked.CancelAfter(TimeSpan.FromSeconds(budget + 15));
         try { return await ai.RewriteFragmentAsync(request, linked.Token); }
         catch (Exception ex) when (IsAiFailure(ex, ct)) { throw new AssistanceException(AiFixErrors.Unavailable, 503); }
+    }
+
+    /// <summary>Đoạn truyện trẻ đã nghe tới chỗ dừng (phần cuối nếu dài); không gửi phần sau để AI không lộ diễn biến.</summary>
+    private static string HeardText(string content, int anchor)
+    {
+        var end = Math.Clamp(anchor, 0, content.Length);
+        return content[Math.Max(0, end - MaxHeardTextLength)..end];
     }
 
     /// <summary>Kiểm tra an toàn riêng phần được viết lại: từ bị chặn của hệ thống rồi AI chấm điểm. AI không phản hồi → 503 (không mất lượt).</summary>

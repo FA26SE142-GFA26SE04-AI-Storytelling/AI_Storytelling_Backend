@@ -322,7 +322,7 @@ public sealed partial class StoryReviewService
         state.Error is not null
             ? [new ListeningIssueDto { Code = state.Error }]
             : state.Inspection?.Issues.Select(i => new ListeningIssueDto
-                { Code = i.Code, Type = i.Type?.ToString(), ItemIndex = i.ItemIndex, Field = i.Field }) ?? [];
+                { Code = i.Code, Type = i.Type?.ToString(), ItemIndex = i.ItemIndex, Field = i.Field, Message = ListeningInteractionRules.Reason(i.Code, i.Field, i.Type) }) ?? [];
 
     internal static ListeningInteractionReviewDto ToListeningItemDto(
         ListeningSavedItem item, IReadOnlyDictionary<int, int>? sceneIndexes = null) => new()

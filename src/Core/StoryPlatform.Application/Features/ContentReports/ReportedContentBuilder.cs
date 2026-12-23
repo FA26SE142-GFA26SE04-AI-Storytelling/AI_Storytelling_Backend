@@ -89,6 +89,7 @@ internal static class ReportedContentBuilder
                 Text = mask(option.Text) ?? string.Empty,
                 Feedback = mask(option.Feedback),
                 IsMatch = option.IsMatch,
+                Role = option.Role.ToString(),
                 CorrectOrder = option.CorrectOrder,
                 ImageDescription = mask(option.ImageDescription),
                 ImageUrl = snapshot.ListeningImageUrl(option.Id)

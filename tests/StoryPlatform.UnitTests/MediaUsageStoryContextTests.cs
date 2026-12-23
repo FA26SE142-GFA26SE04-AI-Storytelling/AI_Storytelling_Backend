@@ -68,7 +68,8 @@ public sealed partial class MediaGenerationServiceTests
     public async Task UsageContext_MediaPackage_CoversPreparationImagesAndNarration()
     {
         var probe = new UsageContextProbe();
-        Assert.True((await Create(Seed(), image: probe, tts: probe, planner: probe).RunPackageAsync()).Success);
+        Assert.True((await Create(Seed(), image: probe, tts: probe, planner: probe,
+            options: new() { IllustrationsPerSceneWithoutInteractions = 3 }).RunPackageAsync()).Success);
         probe.AssertAllForStoryOne(hasJob: true, "plan", "image", "speech");
     }
 

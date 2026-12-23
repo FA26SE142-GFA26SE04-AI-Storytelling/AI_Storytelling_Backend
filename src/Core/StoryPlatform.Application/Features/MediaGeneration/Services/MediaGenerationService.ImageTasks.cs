@@ -261,7 +261,7 @@ public sealed partial class MediaGenerationService
                 }
                 var running = await _unitOfWork.Repository<MediaAssetGenerationTask>().CountAsync(x => x.StoryId == task.StoryId &&
                     x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt > now, ct);
-                if (running >= Math.Clamp(_options.MaxConcurrentImagesPerStory, 1, 8))
+                if (running >= Math.Clamp(_options.MaxConcurrentImagesPerStory, 1, 24))
                 { await RollbackMediaAsync(ct); continue; }
                 _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
                 task.ConcurrencyToken = Guid.NewGuid().ToString("N");

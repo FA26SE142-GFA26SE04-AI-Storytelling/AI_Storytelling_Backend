@@ -85,6 +85,59 @@ public sealed class MediaProviderCooldownTests
         if (retryAfterSeconds == 0) Assert.InRange(reset.RetryAfter!.Value.TotalSeconds, 10, 12.5);
     }
 
+    private static Task<GeneratedMedia> Refuse(CancellationToken _) =>
+        throw new TransientMediaGenerationException("GEMINI_IMAGE_HTTP_429");
+
+    private static async Task<TimeSpan> RefusedAsync(Task<GeneratedMedia> call) =>
+        (await Assert.ThrowsAsync<TransientMediaGenerationException>(() => call)).RetryAfter!.Value;
+
+    [Fact]
+    public async Task Refusals_of_requests_sent_together_count_as_one()
+    {
+        var clock = new Clock();
+        var gate = Gate(clock);
+        var replies = Enumerable.Range(0, 5).Select(_ =>
+            new TaskCompletionSource<GeneratedMedia>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var calls = replies.Select(reply => gate.ExecuteAsync(_ => reply.Task, default)).ToArray();
+        for (var i = 0; i < calls.Length; i++)
+        {
+            replies[i].SetException(new TransientMediaGenerationException("GEMINI_IMAGE_HTTP_429"));
+            Assert.InRange((await RefusedAsync(calls[i])).TotalSeconds, 9, 12.5);
+            clock.Now += TimeSpan.FromMilliseconds(100);
+        }
+
+        // The next round is refused again: only now does the rest double.
+        clock.Now += TimeSpan.FromSeconds(13);
+        Assert.InRange((await RefusedAsync(gate.ExecuteAsync(Refuse, default))).TotalSeconds, 20, 25);
+    }
+
+    [Fact]
+    public async Task Refusal_from_the_same_round_still_honours_a_longer_retry_after()
+    {
+        var clock = new Clock();
+        var gate = Gate(clock);
+        var reply = new TaskCompletionSource<GeneratedMedia>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slower = gate.ExecuteAsync(_ => reply.Task, default);
+        await RefusedAsync(gate.ExecuteAsync(Refuse, default));
+        reply.SetException(new TransientMediaGenerationException("GEMINI_IMAGE_HTTP_429", retryAfter: TimeSpan.FromSeconds(90)));
+        Assert.Equal(TimeSpan.FromSeconds(90), await RefusedAsync(slower));
+        clock.Now += TimeSpan.FromSeconds(60);
+        Assert.Equal(TimeSpan.FromSeconds(30), await RefusedAsync(gate.ExecuteAsync(Refuse, default)));
+    }
+
+    [Theory]
+    [InlineData(5, 40, 45)]
+    [InlineData(60, 10, 12.5)]
+    public async Task Quiet_minute_after_a_rest_forgets_earlier_refusals(int quietSeconds, double min, double max)
+    {
+        var clock = new Clock();
+        var gate = Gate(clock);
+        for (var i = 0; i < 2; i++)
+            clock.Now += await RefusedAsync(gate.ExecuteAsync(Refuse, default));
+        clock.Now += TimeSpan.FromSeconds(quietSeconds);
+        Assert.InRange((await RefusedAsync(gate.ExecuteAsync(Refuse, default))).TotalSeconds, min, max);
+    }
+
     [Fact]
     public async Task Worker_already_waiting_for_a_rate_token_rechecks_shared_cooldown()
     {

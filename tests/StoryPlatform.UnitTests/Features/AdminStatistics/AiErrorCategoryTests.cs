@@ -8,6 +8,7 @@ public class AiErrorCategoryTests
     [Theory]
     [InlineData("BLOCKED_TERM", "blockedContent")]
     [InlineData("GRAY_ZONE_BLOCKED", "blockedContent")]
+    [InlineData("GEMINI_IMAGE_LIKENESS_REFUSED", "blockedContent")]
     [InlineData("OUTLINE_CONTAINS_PII", "blockedContent")]
     [InlineData("CONTENT_SAFETY_SCORE_NOT_MET", "blockedContent")]
     [InlineData("AI_OUTPUT_REJECTED", "blockedContent")]

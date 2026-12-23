@@ -130,3 +130,18 @@ Migration [`SplitPhaseFiveMediaJobs`](../src/Core/StoryPlatform.Infrastructure/M
 Backfill asset cũ là current theo liên kết đang dùng; giữ RequestedPackageRevision NULL cho media cũ. Không tự chọn một bản nếu dữ liệu cũ có nhiều asset hợp lệ cùng target. Giữ revision và xác nhận gói cũ; không reset hoặc seed thay thế dữ liệu.
 
 Dừng worker cũ, đợi request/lease kết thúc rồi mới áp dụng migration được cho phép và bật ba worker mới. Job cũ chưa hoàn tất sẽ chuẩn bị/tái sử dụng cấu trúc và media đã đạt để tạo hai nhánh còn thiếu. Không chạy hai phiên bản worker đồng thời. Chưa chạy runtime mới trên schema cũ.
+
+### Vẽ chung một tấm rồi cắt (2026-12-23)
+
+Vertex đếm số lần gọi, không đếm số ảnh, nên các ảnh cùng loại của một truyện được vẽ chung trong một lần gọi theo lưới 2x2 hoặc 3x3 rồi cắt ra (`ImageSheetProvider`). Tranh truyện và ảnh tương tác nằm ở hai tấm riêng. Từng ảnh vẫn được chấm an toàn riêng; tranh vẽ chung hoặc vẽ bằng model nhanh còn được chấm khớp nội dung, trừ lượt thử cuối. Ảnh bị loại được vẽ lại riêng.
+
+Cấu hình `AI:ImageGeneration`:
+
+- `UseSheets` (mặc định `true`): tắt thì mỗi ảnh một lần gọi như trước.
+- `SheetGatherMilliseconds` (`700`): thời gian chờ thêm ảnh trước khi vẽ tấm chung.
+- `SheetImageSize` (`2K`), `LargeSheetImageSize` (`4K`): cỡ tấm 2x2 và cỡ tấm 3x3 của tranh truyện.
+- `FastModel` (`gemini-3.1-flash-lite-image`): vẽ ảnh lẻ và ảnh phải vẽ lại; để trống là tắt. Chỉ dùng với Vertex, chỉ có ở location `global`.
+
+Cấu hình `AI:MediaGeneration`: `ImageEvaluationSecondCallMilliseconds` (`6000`, `0` là tắt) gửi thêm một lượt chấm y hệt khi lượt đầu bị treo và lấy kết quả về trước. `MaxConcurrentImagesPerStory` và `Images:Concurrency` cần đủ lớn (`24`) để cả truyện cùng chờ một tấm. `RateLimit` (`300`/phút, burst `40`) là nhịp chung của các lượt chấm.
+
+Nếu mạng có quảng bá IPv6 nhưng IPv6 không ra được Internet, mỗi lần gọi Google chậm thêm hàng chục giây. Các profile trong `launchSettings.json` đã đặt `DOTNET_SYSTEM_NET_DISABLEIPV6=1`; chạy cách khác trên mạng như vậy thì đặt biến này trước.

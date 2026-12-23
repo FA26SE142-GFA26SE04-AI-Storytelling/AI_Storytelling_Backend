@@ -45,7 +45,7 @@ public sealed partial class MediaGenerationService
                 x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt > now &&
                 (image ? x.Kind == MediaTaskKind.GenerateChosenImage || x.Kind == MediaTaskKind.ValidateUploadedImage || x.Kind == MediaTaskKind.GenerateImage
                     : x.Kind == MediaTaskKind.GenerateChosenAudio || x.Kind == MediaTaskKind.ValidateUploadedAudio), ct);
-            if (running >= (image ? Math.Clamp(_options.MaxConcurrentImagesPerStory, 1, 8) : 1))
+            if (running >= (image ? Math.Clamp(_options.MaxConcurrentImagesPerStory, 1, 24) : 1))
             { await RollbackMediaAsync(ct); return MediaJobProcessResult.NoJob; }
             _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
             task.Status = GenerationJobStatus.Processing; task.AttemptNo++; task.StartedAt = now;
@@ -96,11 +96,9 @@ public sealed partial class MediaGenerationService
                     throw new PermanentMediaGenerationException("MEDIA_UPLOAD_HASH_MISMATCH");
                 if (image)
                 {
-                    var alignment = await _alignmentEvaluator.EvaluateAsync(spec, binary, ct);
                     var safety = await _safetyEvaluator.EvaluateAsync(spec, binary, ct);
-                    if (!alignment.Passed) throw new PermanentMediaGenerationException("UPLOADED_IMAGE_ALIGNMENT_FAILED");
                     if (!safety.Passed) throw new PermanentMediaGenerationException("UPLOADED_IMAGE_SAFETY_FAILED");
-                    metadata["imageValidation"] = JsonNode.Parse(BuildValidationResultJson(alignment, safety));
+                    metadata["imageValidation"] = JsonNode.Parse(BuildValidationResultJson(null, safety));
                 }
                 else
                 {

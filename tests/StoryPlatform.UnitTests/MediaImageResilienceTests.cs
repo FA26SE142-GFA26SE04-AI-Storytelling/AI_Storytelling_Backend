@@ -61,6 +61,52 @@ public sealed partial class MediaGenerationServiceTests
         Assert.All(store.Items<MediaAssetGenerationTask>(), task => Assert.Equal(GenerationJobStatus.Completed, task.Status));
     }
 
+    [Fact]
+    public async Task A_provider_that_stays_busy_is_reported_then_given_up_and_can_be_retried()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A";
+        var provider = new DeferredImage("GEMINI_IMAGE_HTTP_429");
+        var service = Create(store, image: provider);
+        await service.ProcessNextAsync();
+        var clock = MediaTestPump.ClockOf(service);
+        Assert.False((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+        var task = store.Items<MediaAssetGenerationTask>().Single();
+        var started = task.QueuedAt;
+
+        clock.AdvanceTo(started.AddMinutes(29));
+        Assert.False((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+        Assert.Equal(GenerationJobStatus.Pending, task.Status);
+        var images = (await service.GetProgressAsync(1, 1)).Images;
+        Assert.Equal((1, started, started.AddMinutes(30)), (images.WaitingCount, images.WaitingSince!.Value, images.StopsWaitingAt!.Value));
+
+        clock.AdvanceTo(started.AddMinutes(31));
+        Assert.False((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+        Assert.Equal((GenerationJobStatus.Failed, "MEDIA_PROVIDER_WAIT_EXCEEDED", 0), (task.Status, task.ErrorCode, task.AttemptNo));
+        images = (await service.GetProgressAsync(1, 1)).Images;
+        Assert.Equal(("Failed", 0), (images.Status, images.WaitingCount));
+
+        provider.Block = false;
+        await service.RetryAsync(1, 1);
+        Assert.True((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+        Assert.Equal(GenerationJobStatus.Completed, task.Status);
+    }
+
+    [Fact]
+    public async Task A_real_failure_between_busy_replies_starts_a_new_wait()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A";
+        var service = Create(store, image: new DeferredImage("GEMINI_IMAGE_HTTP_429"));
+        await service.ProcessNextAsync();
+        Assert.False((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+        var task = store.Items<MediaAssetGenerationTask>().Single();
+        task.ErrorCode = "MEDIA_PROVIDER_TIMEOUT";
+        MediaTestPump.ClockOf(service).AdvanceTo(task.QueuedAt.AddMinutes(40));
+        Assert.False((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+        Assert.Equal(GenerationJobStatus.Pending, task.Status);
+    }
+
     private sealed class FaultingEvaluators(string failure) : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
     {
         public bool SafetyStarted { get; private set; }
@@ -83,6 +129,13 @@ public sealed partial class MediaGenerationServiceTests
         }
     }
 
+    private static void DeferSceneIllustrations(StoryReviewServiceTests.FakeUnitOfWork store)
+    {
+        var sceneIds = store.Items<MediaAsset>().Where(x => x.Type == MediaType.Illustration).Select(x => x.Id).ToHashSet();
+        foreach (var task in store.Items<MediaAssetGenerationTask>().Where(x => sceneIds.Contains(x.MediaAssetId)))
+            task.NextAttemptAt = DateTime.UtcNow.AddMinutes(10);
+    }
+
     [Theory]
     [InlineData("alignment", "ALIGNMENT_EVALUATOR_HTTP_503")]
     [InlineData("safety", "SAFETY_EVALUATOR_HTTP_503")]
@@ -92,7 +145,7 @@ public sealed partial class MediaGenerationServiceTests
     {
         var store = Seed();
         var evaluator = new FaultingEvaluators(failure);
-        store.Items<StoryVersion>().Single().Content = "A";
+        SeedPicturePrediction(store);
         var storage = new RecordingMediaStorage();
         var service = Create(store, evaluator: evaluator, storage: storage, options: new()
         {
@@ -100,14 +153,71 @@ public sealed partial class MediaGenerationServiceTests
             Images = new() { ProviderTimeoutSeconds = 1 }
         });
         await service.ProcessNextAsync();
+        DeferSceneIllustrations(store);
         var result = await service.ProcessBranchNextAsync(MediaType.Illustration);
         Assert.False(result.Success);
-        Assert.Equal(code, store.Items<MediaAssetGenerationTask>().Single().ErrorCode);
-        Assert.Equal(1, store.Items<MediaAsset>().Single().AttemptCount);
+        Assert.Equal(code, store.Items<MediaAssetGenerationTask>().Single(x => x.ErrorCode != null).ErrorCode);
+        Assert.Equal(1, store.Items<MediaAsset>().Single(x => x.AttemptCount > 0).AttemptCount);
         Assert.True(evaluator.SafetyStarted);
         Assert.True(evaluator.SafetyFinished);
         Assert.Empty(storage.UploadedPaths);
         Assert.DoesNotContain(store.Items<MediaAsset>(), x => x.Status == MediaStatus.Ready);
+    }
+
+    // The first safety call hangs; what the second one answers is up to the test.
+    private sealed class SlowSafety(Func<Task<MediaEvaluationResult>> second, bool firstAnswersLater = false)
+        : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
+    {
+        public int SafetyCalls;
+        public bool FirstCancelled { get; private set; }
+        public Task<MediaEvaluationResult> EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+            => Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Pass));
+        async Task<MediaEvaluationResult> IMediaSafetyEvaluator.EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+        {
+            if (Interlocked.Increment(ref SafetyCalls) > 1) return await second();
+            if (firstAnswersLater)
+            {
+                await Task.Delay(200, ct);
+                return new(MediaEvaluationDecision.Pass);
+            }
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException) { FirstCancelled = true; throw; }
+            throw new InvalidOperationException();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Slow_check_gets_a_second_call_and_the_first_answer_counts(bool passes)
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A";
+        var evaluator = new SlowSafety(() => Task.FromResult(new MediaEvaluationResult(
+            passes ? MediaEvaluationDecision.Pass : MediaEvaluationDecision.Fail, "blood")));
+        var service = Create(store, evaluator: evaluator, options: new() { ImageEvaluationSecondCallMilliseconds = 30 });
+        await service.ProcessNextAsync();
+
+        await service.ProcessBranchNextAsync(MediaType.Illustration).WaitAsync(TimeSpan.FromSeconds(20));
+
+        Assert.Equal((2, true), (evaluator.SafetyCalls, evaluator.FirstCancelled));
+        Assert.Equal(passes, Assert.Single(store.Items<MediaAsset>()).Status == MediaStatus.Ready);
+    }
+
+    [Fact]
+    public async Task Failed_second_call_does_not_discard_the_first_check()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "A";
+        var evaluator = new SlowSafety(() => Task.FromException<MediaEvaluationResult>(
+            new TransientMediaGenerationException("SAFETY_EVALUATOR_HTTP_503")), firstAnswersLater: true);
+        var service = Create(store, evaluator: evaluator, options: new() { ImageEvaluationSecondCallMilliseconds = 30 });
+        await service.ProcessNextAsync();
+
+        Assert.True((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
+
+        Assert.Equal(2, evaluator.SafetyCalls);
+        Assert.Equal(MediaStatus.Ready, Assert.Single(store.Items<MediaAsset>()).Status);
     }
 
     private sealed class FlakyEvaluators : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
@@ -138,10 +248,36 @@ public sealed partial class MediaGenerationServiceTests
         Assert.True((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
 
         Assert.Equal(1, image.Calls);
-        Assert.Equal((2, 2), (evaluator.AlignmentCalls, evaluator.SafetyCalls));
+        Assert.Equal((0, 2), (evaluator.AlignmentCalls, evaluator.SafetyCalls));
         var asset = Assert.Single(store.Items<MediaAsset>());
         Assert.Equal((MediaStatus.Ready, ValidationStatus.Passed, 1), (asset.Status, asset.ValidationStatus, asset.AttemptCount));
         Assert.Single(storage.UploadedPaths);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_listening_images_need_alignment_and_every_image_needs_safety(bool parallel)
+    {
+        var store = Seed();
+        SeedPicturePrediction(store);
+        var evaluator = new FlakyEvaluators();
+        var service = Create(store, evaluator: evaluator, options: new() { ParallelImageEvaluation = parallel });
+
+        Assert.True((await service.RunPackageAsync()).Success);
+
+        var images = store.Items<MediaAsset>().Where(x => x.Type is MediaType.Illustration or MediaType.ListeningImage).ToList();
+        Assert.Contains(images, x => x.Type == MediaType.Illustration);
+        Assert.Equal(2, images.Count(x => x.Type == MediaType.ListeningImage));
+        // Each evaluator times out or fails transiently once, then succeeds on retry.
+        Assert.Equal(3, evaluator.AlignmentCalls);
+        Assert.Equal(images.Count + 1, evaluator.SafetyCalls);
+        foreach (var image in images)
+        {
+            using var result = System.Text.Json.JsonDocument.Parse(image.ValidationResultJson!);
+            Assert.Equal(image.Type == MediaType.ListeningImage, result.RootElement.GetProperty("alignmentScore").GetString() != null);
+            Assert.Equal("Pass", result.RootElement.GetProperty("safetyScore").GetString());
+        }
     }
 
     private sealed class TimedEvaluators : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
@@ -163,9 +299,10 @@ public sealed partial class MediaGenerationServiceTests
             for (var i = 0; i < 5; i++)
             {
                 var store = Seed();
-                store.Items<StoryVersion>().Single().Content = "A";
+                SeedPicturePrediction(store);
                 var service = Create(store, evaluator: new TimedEvaluators(), options: new() { ParallelImageEvaluation = parallel });
                 await service.ProcessNextAsync();
+                DeferSceneIllustrations(store);
                 var timer = Stopwatch.StartNew();
                 Assert.True((await service.ProcessBranchNextAsync(MediaType.Illustration)).Success);
                 durations.Add(timer.Elapsed.TotalMilliseconds);
@@ -265,5 +402,224 @@ public sealed partial class MediaGenerationServiceTests
 
         Assert.Equal(GenerationJobStatus.Pending, parent.Status);
         Assert.Equal(JobStage.MediaPending, parent.Stage);
+    }
+
+    private sealed class CountingEvaluators : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
+    {
+        public int AlignmentCalls { get; private set; }
+        public int SafetyCalls { get; private set; }
+        public Task<MediaEvaluationResult> EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+        {
+            AlignmentCalls++;
+            return Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Pass));
+        }
+        Task<MediaEvaluationResult> IMediaSafetyEvaluator.EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+        {
+            SafetyCalls++;
+            return Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Pass));
+        }
+    }
+
+    private sealed class PanelImages(bool sheet) : IImageGenerationProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<SceneSpecification> Calls { get; } = [];
+        public Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
+        {
+            Calls.Enqueue(specification);
+            return Task.FromResult(new GeneratedMedia([1, 2, 3], "image/png",
+                sheet ? new Dictionary<string, string> { [GeneratedImageMetadata.MatchCheck] = "true" } : null));
+        }
+    }
+
+    private sealed class NeverMatches : IMediaAlignmentEvaluator, IMediaSafetyEvaluator
+    {
+        public int SafetyCalls { get; private set; }
+        public Task<MediaEvaluationResult> EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct) =>
+            Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Fail, "Khác cảnh"));
+        Task<MediaEvaluationResult> IMediaSafetyEvaluator.EvaluateAsync(SceneSpecification specification, GeneratedMedia media, CancellationToken ct)
+        {
+            SafetyCalls++;
+            return Task.FromResult(new MediaEvaluationResult(MediaEvaluationDecision.Pass));
+        }
+    }
+
+    [Fact]
+    public async Task Story_picture_that_keeps_missing_its_scene_goes_to_the_reviewer_on_the_last_try()
+    {
+        var store = Seed();
+        var evaluators = new NeverMatches();
+        var images = new PanelImages(true);
+        var service = Create(store, image: images, evaluator: evaluators);
+        await service.ProcessNextAsync();
+        for (var i = 0; i < 12; i++)
+        {
+            foreach (var task in store.Items<MediaAssetGenerationTask>().Where(x => x.Status == GenerationJobStatus.Pending)) task.NextAttemptAt = null;
+            await DrainImageBranchAsync(service);
+        }
+        // Before sheets existed these pictures were only checked for safety, so the last try keeps that rule.
+        Assert.All(store.Items<MediaAsset>().Where(x => x.Type == MediaType.Illustration), x =>
+            Assert.Equal((MediaStatus.Ready, 3), (x.Status, x.AttemptCount)));
+        Assert.True(evaluators.SafetyCalls >= 3);
+        // That last try has no match check, so it must not come from a shared sheet.
+        Assert.All(images.Calls.GroupBy(x => x.StorySceneId), x => Assert.Equal([false, false, true], x.Select(call => call.DrawAlone)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Story_picture_cut_from_a_sheet_must_also_match_its_scene(bool sheet)
+    {
+        var store = Seed();
+        var evaluators = new CountingEvaluators();
+        var service = Create(store, image: new PanelImages(sheet), evaluator: evaluators);
+        await service.ProcessNextAsync();
+        await DrainImageBranchAsync(service);
+        Assert.True(evaluators.SafetyCalls > 0);
+        Assert.Equal(sheet ? evaluators.SafetyCalls : 0, evaluators.AlignmentCalls);
+    }
+
+    [Fact]
+    public async Task CharacterPortrait_ReusesSingleAssetAndSkipsAlignment_WhilePicturePredictionRunsAlignment()
+    {
+        var store = Seed();
+        store.Seed(new ListeningInteraction
+        {
+            Id = 71, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.WhoSaidIt,
+            AnchorOffset = 3, SourceQuote = "Ai đó?", MatchFeedback = "Giỏi quá!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 90, ListeningInteractionId = 71, SortOrder = 0, Text = "Thỏ Trắng", IsMatch = true, ImageDescription = "Thỏ trắng nhỏ" });
+        store.Seed(new ListeningInteraction
+        {
+            Id = 72, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.CharacterLetter,
+            AnchorOffset = 3, CharacterName = "  thỏ   trắng ", BlankIndex = 0, MatchFeedback = "Hay quá!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 91, ListeningInteractionId = 72, SortOrder = 0, Text = "th", IsMatch = true, ImageDescription = "Thỏ trắng đang cười" });
+        store.Seed(new ListeningInteraction
+        {
+            Id = 73, StoryVersionId = 10, TargetAge = 9, Type = ListeningInteractionType.RelationshipMap,
+            AnchorOffset = 3, Prompt = "Nối nhân vật", MatchFeedback = "Đúng rồi!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 92, ListeningInteractionId = 73, SortOrder = 0, Role = ListeningOptionRole.Node, Text = "Thỏ Trắng", ImageDescription = "Thỏ trắng hiền lành" });
+        store.Seed(new ListeningInteraction
+        {
+            Id = 74, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.PicturePrediction,
+            AnchorOffset = 3, RevealOffset = 4, Prompt = "Chuyện gì xảy ra?", WaitFeedback = "Nghe tiếp nhé!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 93, ListeningInteractionId = 74, SortOrder = 0, Text = "Cầu vồng", IsMatch = true, ImageDescription = "Cầu vồng trên rừng" });
+
+        var images = new CountingImages();
+        var evaluators = new CountingEvaluators();
+        var storage = new RecordingMediaStorage();
+        var service = Create(store, image: images, evaluator: evaluators, storage: storage);
+        await service.ProcessNextAsync();
+        DeferSceneIllustrations(store);
+        await DrainImageBranchAsync(service);
+
+        var listeningAssets = store.Items<MediaAsset>().Where(x => x.Type == MediaType.ListeningImage).ToArray();
+        Assert.Equal(4, listeningAssets.Length);
+        Assert.All(listeningAssets, x =>
+        {
+            Assert.Equal(MediaStatus.Ready, x.Status);
+            Assert.Equal(ValidationStatus.Passed, x.ValidationStatus);
+            Assert.False(string.IsNullOrWhiteSpace(x.Url));
+        });
+        var portraitAssets = listeningAssets.Where(x => x.ListeningInteractionId is 71 or 72 or 73).ToArray();
+        Assert.Single(portraitAssets.Select(x => x.Url).Distinct());
+        // 1 portrait draw + 1 PicturePrediction draw = 2 AI calls; 3 portrait assets share 1 URL.
+        Assert.Equal(2, images.Calls);
+        // Alignment runs ONLY for PicturePrediction (not for the character portrait).
+        Assert.Equal(1, evaluators.AlignmentCalls);
+        // Safety runs for every generated image (1 portrait + 1 PicturePrediction).
+        Assert.Equal(2, evaluators.SafetyCalls);
+    }
+
+    [Fact]
+    public async Task ReadingOnlyStory_UsesDefaultOneIllustrationPerScene()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = "Cảnh một.\n\nCảnh hai.";
+        var service = Create(store);
+        await service.ProcessNextAsync();
+        var beats = store.Items<IllustrationBeat>().ToArray();
+        Assert.Equal(2, beats.Length);
+        Assert.All(beats, b => Assert.Equal(1, b.BeatOrder));
+    }
+
+    [Fact]
+    public async Task CharacterPortrait_ConcurrentWorkers_DrawOnlyOnceAndShareUrl()
+    {
+        var store = Seed();
+        store.Seed(new ListeningInteraction
+        {
+            Id = 71, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.WhoSaidIt,
+            AnchorOffset = 3, SourceQuote = "Ai đó?", MatchFeedback = "Giỏi quá!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 90, ListeningInteractionId = 71, SortOrder = 0, Text = "Cáo Đỏ", IsMatch = true, ImageDescription = "Cáo đỏ nhỏ" });
+        store.Seed(new ListeningInteraction
+        {
+            Id = 72, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.CharacterLetter,
+            AnchorOffset = 3, CharacterName = "cáo đỏ", BlankIndex = 0, MatchFeedback = "Hay quá!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 91, ListeningInteractionId = 72, SortOrder = 0, Text = "c", IsMatch = true, ImageDescription = "Cáo đỏ tươi cười" });
+
+        var images = new BlockingImages();
+        var storage = new RecordingMediaStorage();
+        var first = Create(store, image: images, storage: storage);
+        var second = Create(store, image: images, storage: storage);
+        await first.ProcessNextAsync();
+        DeferSceneIllustrations(store);
+
+        var t1 = first.ProcessBranchNextAsync(MediaType.Illustration);
+        await images.Started(0);
+        var t2 = second.ProcessBranchNextAsync(MediaType.Illustration);
+        // Wait briefly to confirm the second worker blocks on the portrait lock instead of drawing a second portrait.
+        await Task.Delay(100);
+        Assert.Equal(1, images.Calls);
+        images.Release(0);
+        Assert.True((await t1).Success);
+        Assert.True((await t2).Success);
+
+        Assert.Equal(1, images.Calls);
+        var portraits = store.Items<MediaAsset>().Where(x => x.Type == MediaType.ListeningImage).ToArray();
+        Assert.Equal(2, portraits.Length);
+        Assert.All(portraits, p =>
+        {
+            Assert.Equal(MediaStatus.Ready, p.Status);
+            Assert.Equal(ValidationStatus.Passed, p.ValidationStatus);
+        });
+        Assert.Single(portraits.Select(p => p.Url).Distinct());
+    }
+
+    [Fact]
+    public async Task CharacterPortrait_WithRegenerationFeedbackOrReplacement_DrawsFreshInsteadOfReusing()
+    {
+        var store = Seed();
+        store.Seed(new ListeningInteraction
+        {
+            Id = 71, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.WhoSaidIt,
+            AnchorOffset = 3, SourceQuote = "Ai đó?", MatchFeedback = "Giỏi quá!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 90, ListeningInteractionId = 71, SortOrder = 0, Text = "Gấu Nâu", IsMatch = true, ImageDescription = "Gấu nâu hiền" });
+        store.Seed(new ListeningInteraction
+        {
+            Id = 72, StoryVersionId = 10, TargetAge = 6, Type = ListeningInteractionType.CharacterLetter,
+            AnchorOffset = 3, CharacterName = "Gấu Nâu", BlankIndex = 0, MatchFeedback = "Hay quá!"
+        });
+        store.Seed(new ListeningInteractionOption { Id = 91, ListeningInteractionId = 72, SortOrder = 0, Text = "g", IsMatch = true, ImageDescription = "Gấu nâu cười" });
+
+        var images = new CountingImages();
+        var service = Create(store, image: images, storage: new RecordingMediaStorage());
+        await service.ProcessNextAsync();
+        DeferSceneIllustrations(store);
+
+        // Set RegenerationFeedback on one portrait asset before generating so it must not reuse the other one.
+        var secondAsset = store.Items<MediaAsset>().Single(x => x.ListeningInteractionId == 72 && x.Type == MediaType.ListeningImage);
+        secondAsset.RegenerationFeedback = "Draw a brighter smile";
+
+        await DrainImageBranchAsync(service);
+
+        Assert.Equal(2, images.Calls);
+        var portraits = store.Items<MediaAsset>().Where(x => x.Type == MediaType.ListeningImage).ToArray();
+        Assert.Equal(2, portraits.Select(p => p.Url).Distinct().Count());
     }
 }

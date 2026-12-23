@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -25,6 +27,7 @@ namespace StoryPlatform.Infrastructure.AI;
 public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
 {
     private const string OperationName = "ImageGeneration";
+    internal const string RequestTypeHeader = "X-Vertex-AI-LLM-Request-Type";
     internal const string PriorityHeader = "X-Vertex-AI-LLM-Shared-Request-Type";
     private readonly HttpClient _httpClient;
     private readonly GeminiOptions _gemini;
@@ -32,6 +35,9 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
     private readonly ImageGenerationOptions _image;
     private readonly ILogger<GeminiImageGenerationProvider> _logger;
     private readonly IMediaOutboundPrivacyGuard _privacyGuard;
+    private const int MaxRefusedPrompts = 1000;
+    // Mã băm của mô tả từng bị từ chối; các khu vực dùng chung để lượt thử lại (kể cả sau 429) không gửi lại mô tả đó.
+    private ConcurrentDictionary<string, bool> _refusedPrompts = new(StringComparer.Ordinal);
 
     public GeminiImageGenerationProvider(
         HttpClient httpClient,
@@ -51,19 +57,70 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
             _httpClient.Timeout = TimeSpan.FromSeconds(_image.TimeoutSeconds);
     }
 
-    /// <summary>Cùng cấu hình và HttpClient, nhưng gọi một khu vực Vertex AI khác.</summary>
-    internal GeminiImageGenerationProvider At(string location) => new(_httpClient, Options.Create(_gemini),
+    /// <summary>Cùng cấu hình và HttpClient, nhưng gọi một khu vực Vertex AI khác (tùy chọn bật/tắt Priority PayGo).</summary>
+    internal GeminiImageGenerationProvider At(string location) => At(location, (bool?)null);
+
+    internal GeminiImageGenerationProvider At(string location, bool? usePriority) =>
+        At(location, usePriority.HasValue ? _image.WithPriority(usePriority.Value) : _image);
+
+    /// <summary>Cùng tài khoản nhưng dùng model nhanh, vốn chỉ có ở global.</summary>
+    internal GeminiImageGenerationProvider Fast() => At("global", _image.WithFastModel());
+
+    private GeminiImageGenerationProvider At(string location, ImageGenerationOptions options) => new(_httpClient, Options.Create(_gemini),
         Options.Create(new VertexOptions { UseVertex = _vertex.UseVertex, ProjectId = _vertex.ProjectId, Location = location }),
-        Options.Create(_image), _logger, _privacyGuard);
+        Options.Create(options), _logger, _privacyGuard)
+        { _refusedPrompts = _refusedPrompts };
+
+    /// <summary>Google từ chối vì hình quá giống nhân vật, tác phẩm có sẵn.</summary>
+    internal const string LikenessRefused = "GEMINI_IMAGE_LIKENESS_REFUSED";
+    /// <summary>Google từ chối vì lý do khác, thường là an toàn.</summary>
+    internal const string Refused = "GEMINI_IMAGE_REFUSED";
+    private const string NoPicture = "GEMINI_IMAGE_NO_INLINE_DATA";
+
+    // Chỉ thêm khi bị từ chối: nhân vật của truyện là nhân vật mới, không được giống nhân vật đã có.
+    internal const string OriginalDesignPolicy =
+        "\n--- Original character design ---\n" +
+        "Every character here is an ORIGINAL character invented for this story. Design it with its own face, proportions and markings. " +
+        "It must not look like, or be a variation of, any existing character from a film, cartoon, game, book or brand.\n";
+
+    // Chân dung cận mặt trên nền trơn dễ giống nhân vật có sẵn nhất; đặt nhân vật vào bối cảnh truyện như tranh cảnh thì được chấp nhận.
+    private const string PortraitInStorySetting =
+        "This replaces the portrait framing above: show the same single character full body, seen from a little further away, inside the place where the story happens, " +
+        "calmly doing something simple. Keep the clothing and colors from the design sheet and still show no other character.\n";
 
     public async Task<GeneratedMedia> GenerateAsync(
         SceneSpecification specification, CancellationToken cancellationToken = default)
+    {
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(BuildPrompt(specification, _image))));
+        if (_refusedPrompts.ContainsKey(key))
+            return await GenerateOnceAsync(specification, originalDesign: true, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await GenerateOnceAsync(specification, originalDesign: false, cancellationToken).ConfigureAwait(false);
+        }
+        catch (PermanentMediaGenerationException ex) when (ex.ErrorCode is LikenessRefused or NoPicture)
+        {
+            if (ex.ErrorCode == LikenessRefused)
+            {
+                if (_refusedPrompts.Count >= MaxRefusedPrompts) _refusedPrompts.Clear();
+                _refusedPrompts[key] = true;
+            }
+            // Gửi lại y nguyên thì vẫn bị từ chối, nên lần này yêu cầu thiết kế riêng. Chỉ thêm đúng một lần.
+            _logger.LogWarning("Image drawn again after a reply without a picture Model={Model} Code={Code}", _image.Model, ex.ErrorCode);
+            return await GenerateOnceAsync(specification, originalDesign: ex.ErrorCode == LikenessRefused, cancellationToken)
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task<GeneratedMedia> GenerateOnceAsync(
+        SceneSpecification specification, bool originalDesign, CancellationToken cancellationToken)
     {
         var provider = _vertex.UseVertex ? "VertexAI" : "Gemini";
         var elapsed = Stopwatch.StartNew();
         ProviderMediaContextSerializer.Validate(specification.MediaContext);
 
         var prompt = BuildPrompt(specification, _image);
+        if (originalDesign) prompt += OriginalDesignPolicy + (specification.IsCharacterPortrait ? PortraitInStorySetting : string.Empty);
         try
         {
             _privacyGuard.EnsureSafeForProvider(OperationName, prompt);
@@ -79,7 +136,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         if (!_vertex.UseVertex && string.IsNullOrWhiteSpace(_gemini.ApiKey))
             throw new PermanentMediaGenerationException("IMAGE_PROVIDER_NOT_CONFIGURED");
 
-        var body = BuildRequestBody(prompt, _image);
+        var body = BuildRequestBody(prompt, specification, _image, _vertex.UseVertex);
         var payloadJson = JsonSerializer.Serialize(body);
         var requestBytes = Encoding.UTF8.GetByteCount(payloadJson);
         MediaProviderDiagnostics.LogStarted(_logger, OperationName, provider, _image.Model, prompt.Length, requestBytes);
@@ -133,7 +190,14 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
 
             // ON_DEMAND dù đã xin ưu tiên nghĩa là Google chuyển ảnh này về mức thường.
             if (_image.UsePriorityPayGo)
-                _logger.LogInformation("Image traffic type Model={Model} TrafficType={TrafficType}", _image.Model, trafficType);
+            {
+                if (string.Equals(trafficType, "ON_DEMAND_PRIORITY", StringComparison.OrdinalIgnoreCase))
+                    _logger.LogInformation("Image traffic type Model={Model} Region={Region} TrafficType={TrafficType}",
+                        _image.Model, _vertex.UseVertex ? _vertex.Location : "Gemini", trafficType);
+                else
+                    _logger.LogWarning("Image priority request downgraded Model={Model} Region={Region} TrafficType={TrafficType}",
+                        _image.Model, _vertex.UseVertex ? _vertex.Location : "Gemini", trafficType);
+            }
 
             return new GeneratedMedia(bytes, validation.DetectedMime!, new Dictionary<string, string>
             {
@@ -181,6 +245,7 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         // Model ảnh chỉ hỗ trợ Priority PayGo ở global.
         else if (_image.UsePriorityPayGo && string.Equals(_vertex.Location, "global", StringComparison.OrdinalIgnoreCase))
         {
+            message.Headers.Add(RequestTypeHeader, "shared");
             message.Headers.Add(PriorityHeader, "priority");
         }
         // Bearer token is injected by VertexAuthDelegatingHandler in the HttpClient pipeline.
@@ -227,8 +292,77 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         return "Unknown";
     }
 
+    internal const string SheetPolicy =
+        "Every panel has exactly the same size and is a complete 16:9 picture on its own. Separate the panels with straight, plain pure white gutters of equal width " +
+        "at exactly equal spacing, with no outer border. No drawing, character or object may cross a gutter, and no panel may be divided further. " +
+        "Never write numbers, position names or captions on the panels. Each panel shows ONLY its own description; never mix characters, objects or events between panels. " +
+        "The rules about drawing something only once and about one frozen moment apply inside EACH panel.";
+
+    // Gọi ô theo vị trí chứ không đánh số: có số thì model viết luôn số vào hình.
+    private static string PanelName(int index, int side) => side == 2
+        ? new[] { "top-left", "top-right", "bottom-left", "bottom-right" }[index]
+        : new[] { "top-left", "top-center", "top-right", "middle-left", "center", "middle-right", "bottom-left", "bottom-center", "bottom-right" }[index];
+
+    private static string KeyMoment(SceneSpecification panel) =>
+        panel.IsCharacterPortrait ? panel.SceneText : panel.BeatVisualFocus ?? panel.VisualDescription ?? panel.SceneText;
+
+    // Nhiều hình trên một tấm: chỉ gửi ý chính của từng hình, không gửi cả đoạn văn, để nội dung các ô không lẫn nhau.
+    private static string BuildSheetPrompt(SceneSpecification spec, IReadOnlyList<SceneSpecification> panels, ImageGenerationOptions options)
+    {
+        var side = (int)Math.Sqrt(panels.Count);
+        var sb = new StringBuilder();
+        sb.AppendLine($"Create ONE image that is a contact sheet of exactly {panels.Count} separate, finished, wordless paintings for children, arranged in an exact grid of {side} columns and {side} rows. " +
+            "It is not a comic page: the paintings will be cut apart and shown one at a time, and each one tells its moment only through faces, poses and scenery, with no speech bubbles, captions or sound words.");
+        sb.AppendLine(IllustrationTextPolicy.Instruction);
+        sb.AppendLine("Avoid any unsafe content for children aged 6-12.");
+        sb.AppendLine(SheetPolicy);
+        sb.AppendLine($"People policy: {options.PersonGeneration}. Do not depict children in unsafe, sexualized, or exploitative situations.");
+        ProviderMediaContextSerializer.Validate(spec.MediaContext);
+        sb.AppendLine(spec.MediaContext.VisualDesign.ContinuityRule);
+        if (!string.IsNullOrWhiteSpace(spec.MediaContext.VisualDesign.Setting))
+        {
+            sb.AppendLine("--- Setting of the whole story ---");
+            sb.AppendLine(spec.MediaContext.VisualDesign.Setting);
+        }
+        if (!string.IsNullOrWhiteSpace(spec.MediaContext.VisualDesign.Characters))
+        {
+            sb.AppendLine("--- Character design sheet (fixed for the whole story) ---");
+            sb.AppendLine("Draw each character below with EXACTLY this face, hair, skin tone, clothing and colors in every panel, unless a panel says otherwise:");
+            sb.AppendLine(spec.MediaContext.VisualDesign.Characters);
+        }
+        sb.AppendLine("--- Art style (identical in every panel) ---");
+        sb.AppendLine(spec.MediaContext.VisualDesign.Style);
+        sb.AppendLine("--- What to paint at each position in the grid (instructions for the painter, never words to write) ---");
+        for (var i = 0; i < panels.Count; i++)
+        {
+            var panel = panels[i];
+            var same = panels.Take(i).ToList().FindIndex(x => ReferenceEquals(x, panel));
+            var content = IllustrationTextPolicy.WithoutQuotedWords(KeyMoment(panel));
+            // Hai cảnh khác nhau có khi chung một ý chính; thêm đoạn văn riêng để model vẽ ra hai tranh khác nhau.
+            if (same < 0 && !panel.IsCharacterPortrait && panel.BeatText is { Length: > 0 } own &&
+                panels.Any(x => !ReferenceEquals(x, panel) && KeyMoment(x) == KeyMoment(panel)))
+                content += " This picture shows this part of it: " + IllustrationTextPolicy.WithoutQuotedWords(own);
+            sb.AppendLine($"- {PanelName(i, side)} picture: " +
+                (same >= 0 ? $"Same moment as the {PanelName(same, side)} picture, seen from a slightly different angle. " : string.Empty) +
+                (panel.IsCharacterPortrait
+                    ? "Portrait of ONLY this single character, centered, facing the viewer, head and upper body fully visible, on a simple soft pastel background that is not white, no other character or animal: "
+                    : string.Empty) + content +
+                (string.IsNullOrWhiteSpace(panel.PromptFeedback) ? string.Empty
+                    : " Corrections for this picture only: " + string.Join(' ', panel.PromptFeedback.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
+        }
+        sb.AppendLine("--- Must not contradict ---");
+        foreach (var mustNot in spec.MustNotContradict) sb.AppendLine($"- {mustNot}");
+        sb.AppendLine("--- Mandatory final image constraint ---");
+        sb.AppendLine(IllustrationTextPolicy.Instruction);
+        sb.AppendLine(SingleSubjectPolicy);
+        sb.AppendLine(AnatomyPolicy);
+        sb.AppendLine(SheetPolicy);
+        return sb.ToString();
+    }
+
     private static string BuildPrompt(SceneSpecification spec, ImageGenerationOptions options)
     {
+        if (spec.Panels is { Count: > 1 } panels) return BuildSheetPrompt(spec, panels, options);
         var sb = new StringBuilder();
         sb.AppendLine("Child-friendly storybook illustration. Avoid any unsafe content for children aged 6-12.");
         sb.AppendLine(IllustrationTextPolicy.Instruction);
@@ -283,23 +417,46 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
         return sb.ToString();
     }
 
-    private static object BuildRequestBody(string prompt, ImageGenerationOptions options) => new
+    private static object BuildRequestBody(string prompt, SceneSpecification spec, ImageGenerationOptions options, bool vertex)
     {
-        contents = new[]
-        {
-            new { role = "user", parts = new[] { new { text = prompt } } }
-        },
-        generationConfig = new
-        {
-            responseModalities = new[] { "TEXT", "IMAGE" },
-            candidateCount = 1,
-            imageConfig = new
+        var imageSize = spec.Panels is { } panels
+            ? (spec.IsListeningImage, panels.Count > 4) switch
             {
-                aspectRatio = options.AspectRatio
+                (true, false) => options.IllustrationImageSize,
+                (false, true) => options.LargeSheetImageSize,
+                _ => options.SheetImageSize
             }
-        },
-        safetySettings = BuildSafetySettings(options.SafetySetting)
-    };
+            : spec.IsListeningImage ? options.ListeningImageSize : options.IllustrationImageSize;
+        var modalities = options.ResponseModalities is { Length: > 0 }
+            ? options.ResponseModalities.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToArray()
+            : ["TEXT", "IMAGE"];
+        if (modalities.Length == 0) modalities = ["TEXT", "IMAGE"];
+
+        var imageConfig = new Dictionary<string, object> { ["aspectRatio"] = options.AspectRatio };
+        if (!string.IsNullOrWhiteSpace(imageSize))
+            imageConfig["imageSize"] = imageSize.Trim();
+        // Mặc định là PNG, nặng gấp khoảng 6 lần nên tải về và lưu đều chậm. Chỉ Vertex có tuỳ chọn này.
+        if (vertex) imageConfig["imageOutputOptions"] = new { mimeType = MagicByteValidators.JpegMime, compressionQuality = 95 };
+
+        var generationConfig = new Dictionary<string, object>
+        {
+            ["responseModalities"] = modalities,
+            ["candidateCount"] = 1,
+            ["imageConfig"] = imageConfig
+        };
+        if (!string.IsNullOrWhiteSpace(options.ThinkingLevel))
+            generationConfig["thinkingConfig"] = new { thinkingLevel = options.ThinkingLevel.Trim() };
+
+        return new
+        {
+            contents = new[]
+            {
+                new { role = "user", parts = new[] { new { text = prompt } } }
+            },
+            generationConfig,
+            safetySettings = BuildSafetySettings(options.SafetySetting)
+        };
+    }
 
     private static object[] BuildSafetySettings(string setting)
     {
@@ -336,8 +493,13 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
             metadata.TryGetProperty("trafficType", out var traffic) && traffic.ValueKind == JsonValueKind.String
             ? traffic.GetString()! : "unknown";
         if (!root.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array || candidates.GetArrayLength() == 0)
-            throw new PermanentMediaGenerationException("GEMINI_IMAGE_NO_CANDIDATES");
-        var parts = candidates[0].GetProperty("content").GetProperty("parts");
+            throw new PermanentMediaGenerationException(
+                root.TryGetProperty("promptFeedback", out var feedback) && feedback.ValueKind == JsonValueKind.Object &&
+                feedback.TryGetProperty("blockReason", out _) ? Refused : "GEMINI_IMAGE_NO_CANDIDATES");
+        // Bị từ chối thì phản hồi vẫn là 200 nhưng không có "parts", chỉ có finishReason.
+        if (!candidates[0].TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Object ||
+            !content.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            throw new PermanentMediaGenerationException(RefusalCode(candidates[0]) ?? NoPicture);
         foreach (var part in parts.EnumerateArray())
         {
             if (part.TryGetProperty("inlineData", out var inline))
@@ -348,6 +510,14 @@ public sealed class GeminiImageGenerationProvider : IImageGenerationProvider
                 return (Convert.FromBase64String(b64), mime, usage, trafficType);
             }
         }
-        throw new PermanentMediaGenerationException("GEMINI_IMAGE_NO_INLINE_DATA");
+        throw new PermanentMediaGenerationException(RefusalCode(candidates[0]) ?? NoPicture);
     }
+
+    private static string? RefusalCode(JsonElement candidate) =>
+        (candidate.TryGetProperty("finishReason", out var reason) && reason.ValueKind == JsonValueKind.String ? reason.GetString() : null) switch
+        {
+            "IMAGE_PROHIBITED_CONTENT" or "IMAGE_RECITATION" or "RECITATION" => LikenessRefused,
+            "IMAGE_SAFETY" or "SAFETY" or "PROHIBITED_CONTENT" or "BLOCKLIST" or "SPII" => Refused,
+            _ => null
+        };
 }

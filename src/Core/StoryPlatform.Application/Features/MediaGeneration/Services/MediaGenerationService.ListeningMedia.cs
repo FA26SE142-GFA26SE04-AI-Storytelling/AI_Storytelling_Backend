@@ -1,3 +1,4 @@
+using System.Text;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
@@ -377,6 +378,127 @@ public sealed partial class MediaGenerationService
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
     }
 
+    private sealed class RefCountedLock
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public int Refs;
+    }
+
+    private static readonly object PortraitLocksSync = new();
+    private static readonly Dictionary<(int VersionId, int? PackageId, string Key), RefCountedLock> PortraitLocks = new();
+
+    private static async Task<IDisposable> AcquirePortraitLockAsync((int VersionId, int? PackageId, string Key) key, CancellationToken ct)
+    {
+        RefCountedLock entry;
+        lock (PortraitLocksSync)
+        {
+            if (!PortraitLocks.TryGetValue(key, out entry!))
+            {
+                entry = new RefCountedLock();
+                PortraitLocks[key] = entry;
+            }
+            entry.Refs++;
+        }
+        try
+        {
+            await entry.Semaphore.WaitAsync(ct);
+            return new PortraitLockLease(key, entry);
+        }
+        catch
+        {
+            lock (PortraitLocksSync)
+            {
+                if (--entry.Refs == 0)
+                    PortraitLocks.Remove(key);
+            }
+            throw;
+        }
+    }
+
+    private sealed class PortraitLockLease((int VersionId, int? PackageId, string Key) key, RefCountedLock entry) : IDisposable
+    {
+        private RefCountedLock? _entry = entry;
+        public void Dispose()
+        {
+            var current = Interlocked.Exchange(ref _entry, null);
+            if (current is null) return;
+            current.Semaphore.Release();
+            lock (PortraitLocksSync)
+            {
+                if (--current.Refs == 0)
+                    PortraitLocks.Remove(key);
+            }
+        }
+    }
+
+    private static string NormalizePortraitKey(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        var normalized = raw.Trim().Normalize(NormalizationForm.FormC);
+        var sb = new StringBuilder(normalized.Length);
+        var prevSpace = false;
+        foreach (var ch in normalized)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!prevSpace) sb.Append(' ');
+                prevSpace = true;
+            }
+            else
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                prevSpace = false;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string ResolvePortraitKey(ListeningInteraction interaction, ListeningInteractionOption option)
+    {
+        var raw = interaction.Type == ListeningInteractionType.CharacterLetter
+            ? (!string.IsNullOrWhiteSpace(interaction.CharacterName) ? interaction.CharacterName : option.ImageDescription)
+            : (!string.IsNullOrWhiteSpace(option.Text) ? option.Text : option.ImageDescription);
+        return NormalizePortraitKey(raw);
+    }
+
+    private async Task<MediaAsset?> FindReusableCharacterPortraitAsync(MediaAsset asset, string portraitKey, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(portraitKey)) return null;
+        var packageId = asset.ParentStoryPackageId;
+        var candidates = await _unitOfWork.Repository<MediaAsset>().FindAsync(x =>
+            x.StoryVersionId == asset.StoryVersionId &&
+            x.ParentStoryPackageId == packageId &&
+            x.Type == MediaType.ListeningImage &&
+            x.Id != asset.Id &&
+            x.IsCurrent && !x.IsDeleted &&
+            x.Status == MediaStatus.Ready &&
+            x.ValidationStatus == ValidationStatus.Passed,
+            cancellationToken: ct);
+        var usable = candidates
+            .Where(x => !string.IsNullOrWhiteSpace(x.Url) && x.ListeningInteractionId.HasValue && x.ListeningInteractionOptionId.HasValue)
+            .OrderByDescending(x => x.CompletedAt ?? x.CreatedAt)
+            .ThenByDescending(x => x.Id)
+            .ToArray();
+        if (usable.Length == 0) return null;
+
+        var interactionIds = usable.Select(x => x.ListeningInteractionId!.Value).Distinct().ToList();
+        var optionIds = usable.Select(x => x.ListeningInteractionOptionId!.Value).Distinct().ToList();
+        var interactions = (await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
+            x => interactionIds.Contains(x.Id) && !x.IsDeleted, cancellationToken: ct)).ToDictionary(x => x.Id);
+        var options = (await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(
+            x => optionIds.Contains(x.Id) && !x.IsDeleted, cancellationToken: ct)).ToDictionary(x => x.Id);
+
+        foreach (var candidate in usable)
+        {
+            if (!interactions.TryGetValue(candidate.ListeningInteractionId!.Value, out var candInteraction)) continue;
+            if (!ListeningMediaRequirements.UsesCharacterPortrait(candInteraction)) continue;
+            if (!options.TryGetValue(candidate.ListeningInteractionOptionId!.Value, out var candOption)) continue;
+            if (string.Equals(ResolvePortraitKey(candInteraction, candOption), portraitKey, StringComparison.Ordinal))
+                return candidate;
+        }
+        return null;
+    }
+
     private async Task EnsureListeningImageAsync(
         int jobId, string claimedToken, int storyId, MediaContext mediaContext,
         MediaAsset asset, SceneSpecification sceneSpecification, CancellationToken ct)
@@ -389,11 +511,45 @@ public sealed partial class MediaGenerationService
             throw new InvalidOperationException("STALE_MEDIA_RESULT");
         var interaction = asset.ListeningInteractionId is int interactionId
             ? await FreshAsync<ListeningInteraction>(interactionId, ct) : null;
-        var spec = interaction is not null && ListeningMediaRequirements.UsesCharacterPortrait(interaction)
-            ? sceneSpecification.ForCharacterPortrait(option.ImageDescription)
-            : sceneSpecification.ForListeningOption(option.ImageDescription);
+        if (interaction is not null && ListeningMediaRequirements.UsesCharacterPortrait(interaction))
+        {
+            var portraitKey = ResolvePortraitKey(interaction, option);
+            var spec = sceneSpecification.ForCharacterPortrait(option.ImageDescription);
+            var allowReuse = !asset.ReplacesMediaAssetId.HasValue && string.IsNullOrWhiteSpace(asset.RegenerationFeedback);
+            if (!string.IsNullOrEmpty(portraitKey))
+            {
+                using var _ = await AcquirePortraitLockAsync((asset.StoryVersionId, asset.ParentStoryPackageId, portraitKey), ct);
+                if (allowReuse)
+                {
+                    var reusable = await FindReusableCharacterPortraitAsync(asset, portraitKey, ct);
+                    if (reusable is not null)
+                    {
+                        await AssertFreshAsync(jobId, claimedToken, asset.StoryVersionId, mediaContext.Id, ct);
+                        asset.Url = reusable.Url;
+                        asset.MimeType = reusable.MimeType;
+                        asset.Provider = reusable.Provider;
+                        asset.Model = reusable.Model;
+                        asset.ValidationResultJson = reusable.ValidationResultJson;
+                        asset.Status = MediaStatus.Ready;
+                        asset.ValidationStatus = ValidationStatus.Passed;
+                        asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
+                        await PersistReadyAssetAsync(jobId, claimedToken, mediaContext.Id, asset, ct);
+                        _logger.LogInformation(
+                            "Character portrait reused Story={StoryId} Version={VersionId} Asset={AssetId} ReusedFrom={ReusedAssetId} Interaction={InteractionId}",
+                            storyId, asset.StoryVersionId, asset.Id, reusable.Id, interaction.Id);
+                        return;
+                    }
+                }
+                await GenerateImageAssetAsync(jobId, claimedToken, storyId, asset.StoryVersionId, mediaContext, asset,
+                    spec, $"listening-{asset.ListeningInteractionId}-o{option.Id}", ct);
+                return;
+            }
+            await GenerateImageAssetAsync(jobId, claimedToken, storyId, asset.StoryVersionId, mediaContext, asset,
+                spec, $"listening-{asset.ListeningInteractionId}-o{option.Id}", ct);
+            return;
+        }
         await GenerateImageAssetAsync(jobId, claimedToken, storyId, asset.StoryVersionId, mediaContext, asset,
-            spec,
+            sceneSpecification.ForListeningOption(option.ImageDescription),
             $"listening-{asset.ListeningInteractionId}-o{option.Id}", ct);
     }
 }

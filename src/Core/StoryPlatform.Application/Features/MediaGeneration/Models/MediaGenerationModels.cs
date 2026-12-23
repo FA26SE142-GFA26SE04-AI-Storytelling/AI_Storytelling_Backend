@@ -43,15 +43,23 @@ public sealed record SceneSpecification(
     string? PromptFeedback = null,
     string? BeatText = null,
     string? BeatVisualFocus = null,
-    bool IsCharacterPortrait = false)
+    bool IsCharacterPortrait = false,
+    // Ảnh thẻ nhỏ của tương tác (gồm cả chân dung), không phải tranh truyện.
+    bool IsListeningImage = false)
 {
+    /// <summary>Các ảnh cần vẽ chung trên một tấm lưới vuông (4 hoặc 9 ô). Null là vẽ một ảnh như bình thường.</summary>
+    public IReadOnlyList<SceneSpecification>? Panels { get; init; }
+
+    /// <summary>Không gom vào tấm chung; dùng cho lượt cuối vì lượt đó không còn được kiểm tra khớp nội dung.</summary>
+    public bool DrawAlone { get; init; }
+
     /// <summary>
     /// Returns a new SceneSpecification with prompt feedback appended for failure-aware regeneration.
     /// Pass null to indicate first attempt (no feedback).
     /// </summary>
     public SceneSpecification WithFeedback(string? feedback) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
-            MediaContext, MustShow, MustNotContradict, feedback, BeatText, BeatVisualFocus, IsCharacterPortrait);
+            MediaContext, MustShow, MustNotContradict, feedback, BeatText, BeatVisualFocus, IsCharacterPortrait, IsListeningImage);
 
     public SceneSpecification ForBeat(string beatText, string visualFocus) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
@@ -60,13 +68,19 @@ public sealed record SceneSpecification(
     // Ảnh lựa chọn Đoán tranh dùng bối cảnh scene và mô tả hình của option.
     public SceneSpecification ForListeningOption(string imageDescription) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
-            MediaContext, new[] { imageDescription }, MustNotContradict, null, imageDescription, imageDescription);
+            MediaContext, new[] { imageDescription }, MustNotContradict, null, imageDescription, imageDescription, IsListeningImage: true);
 
     // Ảnh đáp án là một nhân vật (Ai đã nói, Sơ đồ quan hệ, Chữ cái): chỉ vẽ đúng nhân vật đó, không dùng nội dung cảnh
     // để ảnh không lẫn nhân vật khác; ngoại hình và phong cách vẫn theo MediaContext của truyện.
     public SceneSpecification ForCharacterPortrait(string imageDescription) =>
         new(StoryVersionId, StorySceneId, SceneIndex, imageDescription, null,
-            MediaContext, new[] { imageDescription }, MustNotContradict, null, null, null, true);
+            MediaContext, new[] { imageDescription }, MustNotContradict, null, null, null, IsCharacterPortrait: true, IsListeningImage: true);
+}
+
+public static class GeneratedImageMetadata
+{
+    /// <summary>Ảnh có khóa này phải được kiểm tra khớp nội dung dù loại ảnh đó bình thường chỉ kiểm tra an toàn.</summary>
+    public const string MatchCheck = "matchCheck";
 }
 
 public enum MediaEvaluationDecision { Pass = 1, Fail = 2, Uncertain = 3 }

@@ -14,7 +14,7 @@ public abstract class MediaBranchGenerationWorker(IServiceScopeFactory scopes, M
     {
         if (!options.WorkerEnabled) return Task.CompletedTask;
         var branch = type == MediaType.Illustration ? options.Images : options.Audio;
-        return Task.WhenAll(Enumerable.Range(0, Math.Clamp(branch.Concurrency, 1, 8)).Select(_ => RunAsync(stoppingToken)));
+        return Task.WhenAll(Enumerable.Range(0, Math.Clamp(branch.Concurrency, 1, type == MediaType.Illustration ? 24 : 8)).Select(_ => RunAsync(stoppingToken)));
     }
 
     private async Task RunAsync(CancellationToken ct)

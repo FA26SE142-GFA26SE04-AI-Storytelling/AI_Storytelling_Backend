@@ -39,7 +39,7 @@ public static class AiErrorCategory
         bool Starts(string prefix) => code.StartsWith(prefix, StringComparison.Ordinal);
         bool Has(string part) => code.Contains(part, StringComparison.Ordinal);
 
-        if (GenerationFailureClassifier.NeedsAttribution(code) || Starts("BLOCKED_") || Ends("_BLOCKED")
+        if (GenerationFailureClassifier.NeedsAttribution(code) || Starts("BLOCKED_") || Ends("_BLOCKED", "_REFUSED")
             || code is "AI_OUTPUT_REJECTED" or "MEDIA_PROVIDER_PRIVACY_REVIEW_REQUIRED")
             return BlockedContent;
         if (Ends("_429", "_RATE_LIMITED") || code is "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_PROVIDER_WAIT_EXCEEDED" or "AI_RETRY_COOLDOWN")

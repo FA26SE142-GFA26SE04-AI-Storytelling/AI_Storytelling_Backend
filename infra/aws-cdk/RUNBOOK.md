@@ -179,6 +179,48 @@ aws sns subscribe --topic-arn "$(aws cloudformation describe-stacks --stack-name
 
 List or remove subscriptions with `aws sns list-subscriptions-by-topic` / `aws sns unsubscribe`.
 
+## Request timing (find slow APIs)
+
+The Core API writes one log entry per API request to `/ecs/storyplatform-core-api` (kept for 7 days):
+
+```text
+RequestTiming Method=GET Route=api/v1/child/reading/stories Status=200 DurationMs=143
+```
+
+`Route` is the route template, never the real path. Query strings, headers, bodies, IP addresses and user
+or child ids are not logged. CORS preflights, health checks, SignalR hubs and Swagger are skipped.
+`Status=499` means the client disconnected before a response started.
+
+In CloudWatch Logs Insights (region ap-southeast-1), select that log group and run:
+
+```text
+filter @message like /RequestTiming Method=/
+| parse @message "Method=* Route=* Status=* DurationMs=*" as method, route, status, ms
+| stats count(*) as requests, pct(ms, 50) as p50, pct(ms, 95) as p95, max(ms) as slowest by method, route
+| sort p95 desc
+| limit 30
+```
+
+To find where the API spends the most time overall:
+
+```text
+filter @message like /RequestTiming Method=/
+| parse @message "Method=* Route=* Status=* DurationMs=*" as method, route, status, ms
+| stats sum(ms) as totalMs, count(*) as requests by method, route
+| sort totalMs desc
+| limit 30
+```
+
+When reading the numbers:
+
+- Routes that call an AI provider directly are slow because of the provider.
+- The first minutes after a deploy are slower than usual.
+- p95 means little for a route with few requests.
+- Network, Cloudflare and time queued before the pipeline are not included, so users may see longer times.
+
+It is on by default. To turn it off, set `RequestTiming__Enabled=false` on the API container in the CDK stack
+and run `cdk deploy`.
+
 ## Cloudflare Tunnel (public entry point)
 
 `api.taletale.site` reaches the API through a remotely-managed Cloudflare Tunnel: the

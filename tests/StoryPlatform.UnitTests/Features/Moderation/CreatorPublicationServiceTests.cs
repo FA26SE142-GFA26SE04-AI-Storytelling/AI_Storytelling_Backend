@@ -46,6 +46,46 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal(5, Assert.Single(status.LastProposedLabels).ContentCategoryId);
     }
 
+    /// <summary>Quyền gửi duyệt phải khớp với API nhận yêu cầu: bản đã có yêu cầu bị đóng thì chỉ còn cách tạo bản chỉnh sửa.</summary>
+    [Theory]
+    [InlineData(new ModerationItemStatus[0], true)]
+    [InlineData(new[] { ModerationItemStatus.Withdrawn }, true)]
+    [InlineData(new[] { ModerationItemStatus.Closed }, false)]
+    [InlineData(new[] { ModerationItemStatus.Withdrawn, ModerationItemStatus.Closed }, false)]
+    public async Task PublicationStatus_CanSubmitReview_FollowsEarlierSubmissionsOfTheVersion(ModerationItemStatus[] earlier, bool expected)
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Stories[0].CoverImageUrl = "https://cdn/cover.png";
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.None;
+        h.Versions[0].Moderation.ReviewSubmittedAt = null;
+        for (var i = 0; i < earlier.Length; i++)
+            h.Items.Add(new ModerationItem { Id = 120 + i, StoryId = StoryId, StoryVersionId = VersionId, CreatedByUserId = Creator,
+                ItemType = ModerationItemType.PublicStoryReview, Status = earlier[i],
+                WithdrawnAt = earlier[i] == ModerationItemStatus.Withdrawn ? DateTime.UtcNow : null,
+                DecidedAt = earlier[i] == ModerationItemStatus.Closed ? DateTime.UtcNow : null });
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.Equal(expected, status.AllowedActions.CanSubmitReview);
+        Assert.Equal(expected && earlier.Length > 0, status.CanResubmitWithdrawn);
+        Assert.True(status.AllowedActions.CanCreateRevision);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_CanSubmitReview_StaysAllowedWhenReturnedForLabelsOnly()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Stories[0].CoverImageUrl = "https://cdn/cover.png";
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        h.Items.Add(new ModerationItem { Id = 110, StoryId = StoryId, StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+            DecidedAt = DateTime.UtcNow, Feedback = "{\"parts\":[{\"partType\":\"metadata\"}]}" });
+
+        Assert.True((await service.GetStatusAsync(Creator, StoryId)).AllowedActions.CanSubmitReview);
+    }
+
     [Theory]
     [InlineData("{\"parts\":[{\"partType\":\"metadata\"}]}", true)]
     [InlineData("{\"parts\":[{\"partType\":\"metadata\"},{\"partType\":\"scene_text\"}]}", false)]

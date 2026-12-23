@@ -118,8 +118,9 @@ public sealed partial class ParentStoryPackageService
         var completedManifest = p.ManifestJson == "{}" ? null : JsonSerializer.Deserialize<ParentPackageManifest>(p.ManifestJson, Json);
         var ownAssets = await uow.Repository<MediaAsset>().FindAsync(x => x.ParentStoryPackageId == p.Id && x.IsCurrent && !x.IsDeleted,
             cancellationToken: ct);
-        var selectedIds = completedManifest?.MediaAssetIds ?? [];
-        var selectedAssets = selectedIds.Length == 0 ? [] : await uow.Repository<MediaAsset>().FindAsync(x => selectedIds.Contains(x.Id) && !x.IsDeleted,
+        // List rather than arrays: EF Core 8 cannot evaluate array.Contains in a query on .NET 10.
+        var selectedIds = completedManifest?.MediaAssetIds?.ToList() ?? [];
+        var selectedAssets = selectedIds.Count == 0 ? [] : await uow.Repository<MediaAsset>().FindAsync(x => selectedIds.Contains(x.Id) && !x.IsDeleted,
             cancellationToken: ct);
         var assets = completedManifest is null ? ownAssets : selectedAssets;
         var ready = assets.Where(x => IsUsableMedia(x.Status, x.ValidationStatus, x.Url)).ToArray();
@@ -130,7 +131,7 @@ public sealed partial class ParentStoryPackageService
         var listeningIds = listening.Select(x => x.Id).ToList();
         var options = await uow.Repository<ListeningInteractionOption>().FindAsync(x => listeningIds.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct);
         var scenes = await uow.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == p.StoryVersionId && !x.IsDeleted, cancellationToken: ct);
-        var sceneIds = scenes.Select(x => x.Id).ToArray();
+        var sceneIds = scenes.Select(x => x.Id).ToList();
         var beats = await uow.Repository<IllustrationBeat>().FindAsync(x => sceneIds.Contains(x.StorySceneId) && !x.IsDeleted, cancellationToken: ct);
         var segments = await uow.Repository<StorySegment>().FindAsync(x => sceneIds.Contains(x.StorySceneId) && !x.IsDeleted, cancellationToken: ct);
         var sceneById = scenes.ToDictionary(x => x.Id);

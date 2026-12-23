@@ -499,8 +499,9 @@ public class CreatorPayoutService : ICreatorPayoutService
     {
         var today = DateTime.SpecifyKind(VietnamTime.LocalDate(now), DateTimeKind.Utc);
         var previousMonthStart = DateTime.SpecifyKind(new DateTime(today.Year, today.Month, 1).AddMonths(-1), DateTimeKind.Utc);
-        var closed = await ClosePeriodAsync(previousMonthStart, today, now, adminUserId, cancellationToken)
-            ?? throw new ConflictException("Thu nhập đã được chốt đến hết hôm nay. Lần chốt sau bắt đầu từ ngày mai.");
+        // Hôm nay chưa kết thúc nên để sang kỳ sau; chốt cả hôm nay thì lượt đọc sau lúc bấm sẽ không vào kỳ nào.
+        var closed = await ClosePeriodAsync(previousMonthStart, today.AddDays(-1), now, adminUserId, cancellationToken)
+            ?? throw new ConflictException("Thu nhập đã được chốt đến hết hôm qua. Lượt đọc của hôm nay chốt được từ ngày mai.");
         var (period, creditedCreators) = closed;
         return new CreatorEarningPeriodDto
         {
@@ -559,6 +560,7 @@ public class CreatorPayoutService : ICreatorPayoutService
                 TotalValidReads = earnings.TotalValidReads,
                 DistributedVnd = credited.Sum(row => row.EarningsVnd),
                 ClosedAt = now,
+                ReadsCountedUntil = VietnamTime.DayStartUtc(periodEnd.AddDays(1)),
                 CreatedAt = now
             };
             await periods.AddAsync(period, cancellationToken);

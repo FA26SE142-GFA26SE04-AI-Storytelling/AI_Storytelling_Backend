@@ -13,6 +13,13 @@ public static class VietnamTime
     public static DateTime StartOfDayUtc(DateTime utcNow) =>
         DateTime.SpecifyKind(LocalDate(utcNow) - Offset, DateTimeKind.Utc);
 
+    /// <summary>
+    /// 00:00 giờ Việt Nam (đổi sang UTC) của một nhãn ngày, tức ngày lịch Việt Nam như <see cref="LocalDate"/> trả về,
+    /// không phải một thời điểm UTC.
+    /// </summary>
+    public static DateTime DayStartUtc(DateTime localDay) =>
+        DateTime.SpecifyKind(localDay.Date - Offset, DateTimeKind.Utc);
+
     /// <summary>00:00 thứ Hai của tuần hiện tại theo giờ Việt Nam.</summary>
     public static DateTime StartOfWeekUtc(DateTime utcNow)
     {

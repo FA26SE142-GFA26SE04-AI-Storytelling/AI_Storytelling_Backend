@@ -10,6 +10,7 @@ using System.Text.Json;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Caching;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.AiActivity.Services;
@@ -84,18 +85,17 @@ public class StoryService : IStoryService
         return new PagedResult<StoryDto>(dtos, totalCount, filter.PageIndex, filter.PageSize);
     }
 
-    public Task<StorySummaryDto> GetStorySummaryAsync(int currentUserId, CancellationToken cancellationToken = default)
+    public async Task<StorySummaryDto> GetStorySummaryAsync(int currentUserId, CancellationToken cancellationToken = default)
     {
-        cancellationToken.ThrowIfCancellationRequested();
         // Cùng tập truyện với GetStoriesAsync khi không lọc: sửa điều kiện ở một nơi thì sửa cả nơi kia.
-        var groups = _unitOfWork.Repository<DomainStory>().Query()
+        var groups = await _unitOfWork.Repository<DomainStory>().Query()
             .Where(s => s.Scope == StoryScope.Parent && s.AuthorUserId == currentUserId &&
                 (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == ""))
             .GroupBy(s => new { s.Status, s.IsPublished, s.Source })
             .Select(g => new { g.Key.Status, g.Key.IsPublished, g.Key.Source, Count = g.Count() })
-            .ToList();
-        return Task.FromResult(new StorySummaryDto(groups
-            .Select(g => new StoryStatusGroupDto(g.Status.ToString(), g.IsPublished, g.Source.ToString(), g.Count)).ToList()));
+            .ReadListAsync(cancellationToken);
+        return new StorySummaryDto(groups
+            .Select(g => new StoryStatusGroupDto(g.Status.ToString(), g.IsPublished, g.Source.ToString(), g.Count)).ToList());
     }
 
     /// <summary>Tên các chủ đề đang bật đã gắn cho từng truyện (StoryCategory), xếp theo tên.</summary>
@@ -168,38 +168,51 @@ public class StoryService : IStoryService
 
     private async Task<List<CommunityStoryDto>> BuildCommunityDtosAsync(IReadOnlyList<DomainStory> items, CancellationToken cancellationToken)
     {
+        if (items.Count == 0) return [];
+
         var storyIds = items.Select(story => story.Id).ToList();
-        var views = (await _unitOfWork.Repository<ReadingSession>().FindAsync(
-                session => storyIds.Contains(session.StoryId), cancellationToken: cancellationToken))
-            .GroupBy(session => session.StoryId).ToDictionary(group => group.Key, group => group.Count());
-        var favorites = (await _unitOfWork.Repository<ReadingProgress>().FindAsync(
-                progress => progress.IsFavorited && storyIds.Contains(progress.StoryId), cancellationToken: cancellationToken))
-            .GroupBy(progress => progress.StoryId).ToDictionary(group => group.Key, group => group.Count());
-        var ratings = (await _unitOfWork.Repository<StoryRating>().FindAsync(
-                rating => rating.Status == StoryRatingStatus.Published && !rating.IsDeleted && storyIds.Contains(rating.StoryId),
-                cancellationToken: cancellationToken))
-            .GroupBy(rating => rating.StoryId)
-            .ToDictionary(group => group.Key, group => (
-                Average: Math.Round(group.Average(rating => rating.Rating), 1, MidpointRounding.AwayFromZero),
-                Count: group.Count()));
+        // Đếm trong DB: số dòng trả về theo số truyện của trang, không theo số lượt đọc.
+        var views = (await _unitOfWork.Repository<ReadingSession>().Query()
+                .Where(session => storyIds.Contains(session.StoryId))
+                .GroupBy(session => session.StoryId)
+                .Select(group => new { StoryId = group.Key, Count = group.Count() })
+                .ReadListAsync(cancellationToken))
+            .ToDictionary(row => row.StoryId, row => row.Count);
+        var favorites = (await _unitOfWork.Repository<ReadingProgress>().Query()
+                .Where(progress => progress.IsFavorited && storyIds.Contains(progress.StoryId))
+                .GroupBy(progress => progress.StoryId)
+                .Select(group => new { StoryId = group.Key, Count = group.Count() })
+                .ReadListAsync(cancellationToken))
+            .ToDictionary(row => row.StoryId, row => row.Count);
+        // Làm tròn ở đây, không làm trong SQL, để điểm hiển thị không đổi.
+        var ratings = (await _unitOfWork.Repository<StoryRating>().Query()
+                .Where(rating => rating.Status == StoryRatingStatus.Published && !rating.IsDeleted && storyIds.Contains(rating.StoryId))
+                .GroupBy(rating => rating.StoryId)
+                .Select(group => new { StoryId = group.Key, Sum = group.Sum(rating => rating.Rating), Count = group.Count() })
+                .ReadListAsync(cancellationToken))
+            .ToDictionary(row => row.StoryId, row => (
+                Average: Math.Round((double)row.Sum / row.Count, 1, MidpointRounding.AwayFromZero),
+                row.Count));
 
         // Giống luồng bé: bản IsCurrent (ChildStoryLookup) và quiz chung ParentStoryPackageId == null (ChildQuizService).
         var quizItems = _unitOfWork.Repository<QuizItem>().Query();
-        var withQuiz = (await _unitOfWork.Repository<StoryVersion>().FindAsync(
-                version => version.IsCurrent && !version.IsDeleted && storyIds.Contains(version.StoryId)
-                           && quizItems.Any(item => item.StoryVersionId == version.Id && item.ParentStoryPackageId == null && !item.IsDeleted),
-                cancellationToken: cancellationToken))
-            .Select(version => version.StoryId).ToHashSet();
+        var withQuiz = (await _unitOfWork.Repository<StoryVersion>().Query()
+                .Where(version => version.IsCurrent && !version.IsDeleted && storyIds.Contains(version.StoryId)
+                           && quizItems.Any(item => item.StoryVersionId == version.Id && item.ParentStoryPackageId == null && !item.IsDeleted))
+                .Select(version => version.StoryId)
+                .ReadListAsync(cancellationToken))
+            .ToHashSet();
 
         // Giống ChildReadingService: audio TtsAudio Ready của bản hiện hành (không thuộc gói phụ huynh) có mốc thời gian từng chữ thì bé được tô sáng chữ.
         var mediaAssets = _unitOfWork.Repository<MediaAsset>().Query();
-        var withHighlight = (await _unitOfWork.Repository<StoryVersion>().FindAsync(
-                version => version.IsCurrent && !version.IsDeleted && storyIds.Contains(version.StoryId)
+        var withHighlight = (await _unitOfWork.Repository<StoryVersion>().Query()
+                .Where(version => version.IsCurrent && !version.IsDeleted && storyIds.Contains(version.StoryId)
                            && mediaAssets.Any(asset => asset.StoryVersionId == version.Id && asset.Type == MediaType.TtsAudio
                                                        && asset.ParentStoryPackageId == null && asset.Status == MediaStatus.Ready
-                                                       && !asset.IsDeleted && asset.WordTimings != null && asset.WordTimings != ""),
-                cancellationToken: cancellationToken))
-            .Select(version => version.StoryId).ToHashSet();
+                                                       && !asset.IsDeleted && asset.WordTimings != null && asset.WordTimings != ""))
+                .Select(version => version.StoryId)
+                .ReadListAsync(cancellationToken))
+            .ToHashSet();
 
         var cover = await CoverResolverAsync(items, cancellationToken);
         var categories = await CategoryNamesAsync(storyIds, cancellationToken);

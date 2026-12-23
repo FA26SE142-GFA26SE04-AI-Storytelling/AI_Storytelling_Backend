@@ -26,10 +26,15 @@ WORKDIR /workspace/src/Core/StoryPlatform.Api
 ENTRYPOINT ["/tools/dotnet-ef"]
 
 FROM restore AS publish-core
+# ReadyToRun precompiles for the target CPU to cut JIT work at startup.
+# It needs a restore for that architecture, so --no-restore is not used here.
+ARG TARGETARCH
 RUN dotnet publish src/Core/StoryPlatform.Api/StoryPlatform.Api.csproj \
     --configuration Release \
-    --no-restore \
+    --arch "$TARGETARCH" \
+    --self-contained false \
     --output /artifacts/core \
+    /p:PublishReadyToRun=true \
     /p:UseAppHost=false
 
 FROM restore AS publish-ai

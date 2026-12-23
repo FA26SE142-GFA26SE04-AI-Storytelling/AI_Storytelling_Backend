@@ -105,6 +105,11 @@ public sealed class ParentStoryReadAccessTests
     public async Task Summary_WithoutStories_IsEmpty() =>
         Assert.Empty((await Service([]).GetStorySummaryAsync(Me)).Groups);
 
+    [Fact]
+    public Task Summary_StopsWhenTheRequestIsCancelled() =>
+        Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Service(Mixed).GetStorySummaryAsync(Me, new CancellationToken(canceled: true)));
+
     private static StoryService Service(Story[]? rows = null)
     {
         var data = rows ?? Rows;

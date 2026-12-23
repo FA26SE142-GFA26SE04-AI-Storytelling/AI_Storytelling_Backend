@@ -12,7 +12,8 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 public sealed partial class DeterministicMediaOutboundPrivacyGuard : IMediaOutboundPrivacyGuard
 {
     public const int MaxSegmentCharacters = 262_144;
-    private const int RegexTimeoutMs = 100;
+    // Wall-clock limit: a throttled 0.25 vCPU task can pause longer than 100 ms, which blocked safe text.
+    private const int RegexTimeoutMs = 2_000;
 
     public void EnsureSafeForProvider(string channel, params string?[] textSegments) =>
         EnsureSafeForProvider(channel, (IEnumerable<string?>)textSegments);

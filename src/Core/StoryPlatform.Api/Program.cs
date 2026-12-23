@@ -24,6 +24,9 @@ if (builder.Environment.IsDevelopment() && OperatingSystem.IsWindows())
     builder.Logging.AddDebug();
 }
 
+// Production đặt mức log mặc định là Warning; riêng log thời gian xử lý API vẫn phải hiện.
+builder.Logging.AddFilter(RequestTimingMiddleware.Category, LogLevel.Information);
+
 // 1. Cấu hình Controllers và JSON options
 builder.Services.AddControllers();
 builder.Services.AddHealthChecks();
@@ -99,6 +102,10 @@ if (builder.Configuration.GetValue("Permissions:SeedOnStartup", true))
 // Pipeline xử lý HTTP Request
 // Phải chạy sớm để mọi middleware phía sau thấy IP client thật (không phải IP của ALB).
 app.UseForwardedHeaders();
+
+// Đặt ngoài cùng để tính cả xác thực, cache, xử lý lỗi và ghi đúng mã trạng thái cuối cùng.
+if (builder.Configuration.GetValue("RequestTiming:Enabled", true))
+    app.UseMiddleware<RequestTimingMiddleware>();
 
 // Security headers cho mọi response, kể cả response lỗi (DF06).
 app.UseMiddleware<SecurityHeadersMiddleware>();

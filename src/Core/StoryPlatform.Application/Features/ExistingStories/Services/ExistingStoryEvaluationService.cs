@@ -166,8 +166,8 @@ public sealed class ExistingStoryEvaluationService : IExistingStoryEvaluationSer
             .Where(c => string.Equals(c.Rule, PolicyRule.Blocked.ToString(), StringComparison.OrdinalIgnoreCase))
             .Select(c => c.ContentCategoryId)
             .Distinct()
-            .ToArray() ?? Array.Empty<int>();
-        if (blockedIds.Length == 0) return Array.Empty<ContentCategory>();
+            .ToList() ?? []; // List: EF Core 8 cannot evaluate array.Contains in a query on .NET 10.
+        if (blockedIds.Count == 0) return Array.Empty<ContentCategory>();
 
         return await _unitOfWork.Repository<ContentCategory>().FindAsync(
             category => blockedIds.Contains(category.Id) && category.IsActive,

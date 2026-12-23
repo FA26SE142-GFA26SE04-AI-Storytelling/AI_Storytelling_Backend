@@ -171,7 +171,9 @@ public sealed class GeminiTtsProvider : ITtsProvider
         var (bytes, detectedMime, usage) = await ExtractFirstInlineAudioAsync(stream, cancellationToken).ConfigureAwait(false);
         if (PcmAudioConverter.IsLinear16(detectedMime))
         {
-            bytes = PcmAudioConverter.WrapAsWav(bytes, detectedMime);
+            // Có lúc nhà cung cấp khai L16 nhưng gửi cả file WAV kèm nhãn C2PA: giữ nguyên, bọc thêm thì nhãn bị phát thành tiếng nhiễu.
+            if (MagicByteValidators.ValidateAudio(bytes).DetectedMime != MagicByteValidators.WavMime)
+                bytes = PcmAudioConverter.WrapAsWav(bytes, detectedMime);
             detectedMime = MagicByteValidators.WavMime;
         }
 

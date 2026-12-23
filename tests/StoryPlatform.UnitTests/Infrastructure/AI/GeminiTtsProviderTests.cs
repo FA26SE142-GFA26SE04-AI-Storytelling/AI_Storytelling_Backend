@@ -271,6 +271,25 @@ public sealed class GeminiTtsProviderTests
     }
 
     [Fact]
+    public async Task GenerateAsync_CompleteWavLabelledAsLinear16_IsKeptAsIs()
+    {
+        // Google khai audio/L16 nhưng gửi cả file WAV kèm nhãn nguồn gốc C2PA: bọc thêm lần nữa thì nhãn bị phát thành tiếng xoẹt.
+        byte[] wav = [.. PcmAudioConverter.WrapAsWav([1, 0, 2, 0], "audio/L16;rate=24000"), .. "C2PA"u8, 2, 0, 0, 0, 9, 9];
+        BitConverter.TryWriteBytes(wav.AsSpan(4), wav.Length - 8);
+        var json = CreateGeminiAudioResponseJson(wav, "audio/L16;codec=pcm;rate=24000");
+        var handler = new MockHttpMessageHandler((req, ct) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            }));
+
+        var result = await CreateProvider(handler).GenerateAsync("Ngày xửa ngày xưa...");
+
+        Assert.Equal("audio/wav", result.MimeType);
+        Assert.Equal(wav, result.Content);
+    }
+
+    [Fact]
     public async Task GenerateAsync_Linear16Pcm_WrapsAudioAsValidWav()
     {
         var pcm = Enumerable.Range(0, 64).Select(index => (byte)index).ToArray();

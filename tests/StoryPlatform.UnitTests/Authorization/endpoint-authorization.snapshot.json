@@ -1222,6 +1222,10 @@
     "ContentCreator",
     "User"
   ],
+  "MediaGenerationController.GetDraftNarration#POST draft-narration": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.GetFindingImageOptions#GET findings/{findingId:int}/image-options": [
     "ContentCreator",
     "User"

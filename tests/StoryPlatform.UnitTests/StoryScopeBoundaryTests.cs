@@ -354,6 +354,113 @@ public sealed class StoryScopeBoundaryTests
     }
 
     [Fact]
+    public async Task CommunityList_Statistics_AreNotLoadedAsRows()
+    {
+        var sessions = ReadOnlyRepo([new ReadingSession { StoryId = 10 }]);
+        var progress = ReadOnlyRepo([new ReadingProgress { StoryId = 10, IsFavorited = true }]);
+        var ratings = ReadOnlyRepo([new StoryRating { StoryId = 10, Rating = 5 }]);
+        var versions = ReadOnlyRepo([new StoryVersion { Id = 100, StoryId = 10, IsCurrent = true, Content = "Toàn văn" }]);
+        var quizzes = ReadOnlyRepo([new QuizItem { StoryVersionId = 100 }]);
+        var assets = ReadOnlyRepo([new MediaAsset
+            { StoryVersionId = 100, Type = MediaType.TtsAudio, Status = MediaStatus.Ready, WordTimings = "[1]" }]);
+        var stories = PagedStoryRepo(PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1)));
+
+        var item = Assert.Single((await StatisticsService(stories, sessions, progress, ratings, versions, quizzes, assets)
+            .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto())).Items);
+
+        Assert.Equal((1, 1, 5d, 1, true, true),
+            (item.ViewCount, item.FavoriteCount, item.AverageRating, item.RatingCount, item.HasQuiz, item.HasWordHighlight));
+        VerifyNoRowsLoaded(sessions);
+        VerifyNoRowsLoaded(progress);
+        VerifyNoRowsLoaded(ratings);
+        VerifyNoRowsLoaded(versions);
+    }
+
+    [Fact]
+    public async Task CommunityList_EmptyPage_SkipsStatistics()
+    {
+        var sessions = ReadOnlyRepo<ReadingSession>([]);
+        var progress = ReadOnlyRepo<ReadingProgress>([]);
+        var ratings = ReadOnlyRepo<StoryRating>([]);
+        var versions = ReadOnlyRepo<StoryVersion>([]);
+        var quizzes = ReadOnlyRepo<QuizItem>([]);
+        var assets = ReadOnlyRepo<MediaAsset>([]);
+        var stories = PagedStoryRepo(PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1)));
+
+        var result = await StatisticsService(stories, sessions, progress, ratings, versions, quizzes, assets)
+            .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto { PageIndex = 5 });
+
+        Assert.Empty(result.Items);
+        Assert.Equal(1, result.TotalCount);
+        VerifyNoRowsLoaded(sessions);
+        VerifyNoRowsLoaded(progress);
+        VerifyNoRowsLoaded(ratings);
+        VerifyNoRowsLoaded(versions);
+        versions.Verify(x => x.Query(), Times.Never);
+        quizzes.Verify(x => x.Query(), Times.Never);
+        assets.Verify(x => x.Query(), Times.Never);
+    }
+
+    [Fact]
+    public async Task CommunityList_RoundsAverageRatingAwayFromZero()
+    {
+        var ratings = new[] { 4, 4, 4, 5 }.Select(value => new StoryRating { StoryId = 10, Rating = value }).ToArray();
+
+        var item = Assert.Single((await Service(PagedStoryRepo(PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1))), ratings: ratings)
+            .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto())).Items);
+
+        Assert.Equal((4.3, 4), (item.AverageRating, item.RatingCount));
+    }
+
+    [Fact]
+    public async Task CommunityList_IgnoresActivityOfStoriesOutsideThePage()
+    {
+        var stories = PagedStoryRepo(PublishedCreatorStory(10, 7, new DateTime(2026, 11, 1)), PublishedCreatorStory(11, 7, new DateTime(2026, 11, 2)));
+        var sessions = Enumerable.Repeat(11, 5).Append(10).Select(id => new ReadingSession { StoryId = id }).ToArray();
+
+        var result = await Service(stories, sessions).GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto { PageSize = 1 });
+
+        var item = Assert.Single(result.Items);
+        Assert.Equal((10, 1), (item.Id, item.ViewCount));
+    }
+
+    [Fact]
+    public async Task Recommended_IncludesStatistics()
+    {
+        var service = RecommendationService(PagedStoryRepo(AgedStory(10, new DateTime(2026, 11, 3), "6-8")),
+            [new StoryCategory { StoryId = 10, ContentCategoryId = 1 }],
+            [new ContentCategory { Id = 1, Code = "ANIMAL", DisplayName = "Động vật" }], topics: ["Động vật"],
+            sessions: [new ReadingSession { StoryId = 10 }, new ReadingSession { StoryId = 10 }],
+            ratings: [new StoryRating { StoryId = 10, Rating = 5 }],
+            versions: [new StoryVersion { Id = 100, StoryId = 10, IsCurrent = true }],
+            quizzes: [new QuizItem { StoryVersionId = 100 }]);
+
+        var item = Assert.Single((await service.GetRecommendedForChildAsync(5, 1, new PageRequest())).Stories.Items);
+
+        Assert.Equal((2, 5d, true), (item.ViewCount, item.AverageRating, item.HasQuiz));
+    }
+
+    private static StoryService StatisticsService(Mock<IGenericRepository<Story>> stories, Mock<IGenericRepository<ReadingSession>> sessions,
+        Mock<IGenericRepository<ReadingProgress>> progress, Mock<IGenericRepository<StoryRating>> ratings,
+        Mock<IGenericRepository<StoryVersion>> versions, Mock<IGenericRepository<QuizItem>> quizzes, Mock<IGenericRepository<MediaAsset>> assets)
+    {
+        var uow = new Mock<IUnitOfWork>();
+        uow.Setup(x => x.Repository<Story>()).Returns(stories.Object);
+        uow.Setup(x => x.Repository<ReadingSession>()).Returns(sessions.Object);
+        uow.Setup(x => x.Repository<ReadingProgress>()).Returns(progress.Object);
+        uow.Setup(x => x.Repository<StoryRating>()).Returns(ratings.Object);
+        uow.Setup(x => x.Repository<StoryVersion>()).Returns(versions.Object);
+        uow.Setup(x => x.Repository<QuizItem>()).Returns(quizzes.Object);
+        uow.Setup(x => x.Repository<MediaAsset>()).Returns(assets.Object);
+        uow.Setup(x => x.Repository<StoryCategory>()).Returns(ReadOnlyRepo<StoryCategory>([]).Object);
+        uow.Setup(x => x.Repository<ContentCategory>()).Returns(ReadOnlyRepo<ContentCategory>([]).Object);
+        return new StoryService(uow.Object);
+    }
+
+    private static void VerifyNoRowsLoaded<T>(Mock<IGenericRepository<T>> repo) where T : class =>
+        repo.Verify(x => x.FindAsync(It.IsAny<Expression<Func<T, bool>>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
+
+    [Fact]
     public async Task MyPublishedList_UsesCallerAsAuthor_IgnoringRequestedAuthor()
     {
         var mine = PublishedCreatorStory(20, 7, new DateTime(2026, 11, 1));
@@ -552,7 +659,8 @@ public sealed class StoryScopeBoundaryTests
                 .GetRecommendedForChildAsync(99, 1, new PageRequest()));
 
     private static StoryService RecommendationService(Mock<IGenericRepository<Story>> storyRepo,
-        StoryCategory[] links, ContentCategory[] categories, string[] topics, int[]? blockedCategoryIds = null, int? childAge = null)
+        StoryCategory[] links, ContentCategory[] categories, string[] topics, int[]? blockedCategoryIds = null, int? childAge = null,
+        ReadingSession[]? sessions = null, StoryRating[]? ratings = null, StoryVersion[]? versions = null, QuizItem[]? quizzes = null)
     {
         var child = new ChildProfile
         {
@@ -580,11 +688,11 @@ public sealed class StoryScopeBoundaryTests
         uow.Setup(x => x.Repository<LearningProfileTopic>()).Returns(ReadOnlyRepo(topicRows).Object);
         uow.Setup(x => x.Repository<SafetyPolicy>()).Returns(policyRepo.Object);
         uow.Setup(x => x.Repository<SafetyPolicyCategory>()).Returns(ReadOnlyRepo(blockedRows).Object);
-        uow.Setup(x => x.Repository<ReadingSession>()).Returns(ReadOnlyRepo<ReadingSession>([]).Object);
+        uow.Setup(x => x.Repository<ReadingSession>()).Returns(ReadOnlyRepo(sessions ?? []).Object);
         uow.Setup(x => x.Repository<ReadingProgress>()).Returns(ReadOnlyRepo<ReadingProgress>([]).Object);
-        uow.Setup(x => x.Repository<StoryRating>()).Returns(ReadOnlyRepo<StoryRating>([]).Object);
-        uow.Setup(x => x.Repository<StoryVersion>()).Returns(ReadOnlyRepo<StoryVersion>([]).Object);
-        uow.Setup(x => x.Repository<QuizItem>()).Returns(ReadOnlyRepo<QuizItem>([]).Object);
+        uow.Setup(x => x.Repository<StoryRating>()).Returns(ReadOnlyRepo(ratings ?? []).Object);
+        uow.Setup(x => x.Repository<StoryVersion>()).Returns(ReadOnlyRepo(versions ?? []).Object);
+        uow.Setup(x => x.Repository<QuizItem>()).Returns(ReadOnlyRepo(quizzes ?? []).Object);
         uow.Setup(x => x.Repository<MediaAsset>()).Returns(ReadOnlyRepo<MediaAsset>([]).Object);
         uow.Setup(x => x.Repository<StoryCategory>()).Returns(ReadOnlyRepo(links).Object);
         uow.Setup(x => x.Repository<ContentCategory>()).Returns(ReadOnlyRepo(categories).Object);

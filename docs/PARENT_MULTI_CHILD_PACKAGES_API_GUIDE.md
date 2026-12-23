@@ -120,7 +120,7 @@ Poll:
 - `GET /api/v1/parent/stories/{storyId}/packages`
 - `GET /api/v1/parent/stories/{storyId}/packages/{packageId}`
 
-Theo dõi `status`, `check.passed`, `check.errors`, `check.safetyScore`, `check.evidence`, `check.reasonCode`, `componentStatus`, các count và `lastErrorCode`.
+Theo dõi `status`, `check.passed`, `check.errors`, `check.safetyScore`, `check.evidence`, `check.reasonCode`, `componentStatus`, các count, `mediaRevision` và `lastErrorCode`.
 
 Safety dùng thang thứ bậc `none/low/moderate/high/critical` → `100/90/70/40/0`, không phải xác suất an toàn. Mỗi bé được so với threshold riêng. Thiếu điểm hoặc bằng chứng không hợp lệ không được coi là đạt; không lấy trung bình điểm hai bé. Vùng xám tiếp tục có queue/claim/decision của Moderator, gắn riêng với package; Clear không bỏ qua safety/readability đã trượt.
 
@@ -369,7 +369,9 @@ Nếu mất response, gửi lại **đúng operationId + đúng payload**, gồm
 3. Sau generate/retry: tiếp tục poll GET package cho đến Review, Failed, Blocked, Stale, Cancelled hoặc Confirmed.
 4. Sau confirm: refresh package/list; sau deliver: lưu các confirmation trả về và refresh thư viện trẻ khi chuyển vai trò.
 
-Nhịp gợi ý: 2–3 giây khi tab đang mở; có thể backoff khi mất mạng. Mỗi package chỉ có một vòng poll; không dùng `setInterval` tạo các GET chồng nhau. Dừng khi rời màn hình/logout/đổi package. Hủy polling chỉ hủy request FE, không hủy job backend.
+Nhịp gợi ý: 2–3 giây khi tab đang mở; có thể backoff khi mất mạng. Mỗi package chỉ có một vòng poll; không dùng `setInterval` tạo các GET chồng nhau. Dừng khi rời màn hình/logout/đổi package. Hủy polling chỉ hủy request FE, không hủy job backend. Khi tab bị ẩn thì tạm dừng, tab hiện lại thì GET ngay.
+
+Chỉ poll GET packages; không gọi `/preview` theo nhịp cố định. Tải lại preview khi một trong các giá trị sau của package đổi: `packageToken`, `status`, `componentStatus`, `vocabularyCount`, `quizCount`, `listeningCount`, `mediaRevision`; hai lần tải của một package nên cách nhau ít nhất 5 giây.
 
 Nếu GET lỗi mạng hoặc 5xx, giữ trạng thái backend lần cuối và hiển thị “Chưa cập nhật được tiến độ”; không sửa local status thành Failed. 401/403/404 cần dừng và xử lý session/quyền/tài nguyên. Nếu job lâu không đổi, cho refresh và gửi thông tin story/package/error cho backend; không tự POST lại input/generate.
 
@@ -386,7 +388,9 @@ Nếu GET lỗi mạng hoặc 5xx, giữ trạng thái backend lần cuối và 
 
 `componentStatus` có các key `check`, `vocabulary`, `quiz`, `listening`, `media`. Các giá trị thường gặp là `NotRequested`, `NotStarted`, `Pending`, `Processing`, `Completed`, `Failed`, `Cancelled`; giữ nguyên cách viết hoa từ backend. `media` là nhóm chung cho images/narration/listening media, không có tiến độ ảnh và TTS riêng trong DTO package hiện tại.
 
-Các command POST trả DTO gọn; `componentStatus` có thể là `{}` và count là mặc định. Sau command phải GET package để dựng tiến độ, không dùng `{}` từ POST để xóa state GET trước đó.
+`mediaRevision` là chuỗi đổi mỗi khi có ảnh hoặc âm thanh mới, xong, lỗi hoặc được làm lại, kể cả khi `packageToken` và `componentStatus` chưa đổi. Client chỉ so sánh bằng nhau, không suy ra ý nghĩa. Chuỗi rỗng nghĩa là chưa có ảnh hoặc âm thanh nào.
+
+Các command POST trả DTO gọn; `componentStatus` có thể là `{}`, `mediaRevision` rỗng và count là mặc định. Sau command phải GET package để dựng tiến độ, không dùng `{}` từ POST để xóa state GET trước đó.
 
 ### 10.3. Điều kiện hiển thị nút
 

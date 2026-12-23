@@ -43,6 +43,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         int creatorUserId, DateTime periodStart, DateTime periodEnd, CancellationToken cancellationToken = default)
     {
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
+        var (fromUtc, toExclusiveUtc) = VietnamWindow(from, toExclusive);
         var creatorStories = await GetCreatorStoriesAsync(cancellationToken);
         var mine = creatorStories.Where(story => story.AuthorUserId == creatorUserId).ToList();
 
@@ -64,7 +65,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         var ready = unpublished.Count(story => !openReviewStoryIds.Contains(story.Id) && story.Status == StoryStatus.Ready);
 
         bool DecidedInPeriod(ModerationItem item, ModerationItemStatus status) =>
-            item.Status == status && item.DecidedAt >= from && item.DecidedAt < toExclusive;
+            item.Status == status && item.DecidedAt >= fromUtc && item.DecidedAt < toExclusiveUtc;
 
         var quota = await RequireTokenQuota().GetCreatorQuotaAsync(creatorUserId, cancellationToken);
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -81,7 +82,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             SubmissionsRejected = reviews.Count(item => DecidedInPeriod(item, ModerationItemStatus.Rejected)),
             SubmissionsChangesRequested = reviews.Count(item => DecidedInPeriod(item, ModerationItemStatus.ChangesRequested)),
             SubmissionsWithdrawn = reviews.Count(
-                item => item.Status == ModerationItemStatus.Withdrawn && item.WithdrawnAt >= from && item.WithdrawnAt < toExclusive),
+                item => item.Status == ModerationItemStatus.Withdrawn && item.WithdrawnAt >= fromUtc && item.WithdrawnAt < toExclusiveUtc),
             RemainingAiCredits = quota.AiCredits.TotalRemaining,
             RemainingSubmitCredits = quota.SubmitCredits.TotalRemaining,
             Tier = (await _unitOfWork.Repository<UserAccount>().GetByIdAsync(creatorUserId, cancellationToken))?.CreatorTier
@@ -101,7 +102,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
 
     /// <summary>
     /// Tiến độ Creator đối tác trên cửa sổ trượt theo số ngày cấu hình trong <see cref="PlanSettings.PartnerWindowDays"/> (mặc định 90),
-    /// từ [hôm nay − số ngày cấu hình, hôm nay] theo UTC: số truyện Published,
+    /// từ [hôm nay − số ngày cấu hình, hôm nay] theo ngày Việt Nam: số truyện Published,
     /// tỷ lệ đọc hoàn thành, lượt đọc hợp lệ và số truyện bị gỡ vì vi phạm. Chỉ tính, không nâng hạng (CreatorTierService
     /// dùng kết quả này để xét cấp). Phiên đọc và lượt đọc hợp lệ được đọc một lần cho mọi Creator cần tính.
     /// </summary>
@@ -110,14 +111,14 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         CancellationToken cancellationToken)
     {
         var settings = await GetPlanSettingsAsync(cancellationToken);
-        var today = DateTime.SpecifyKind(now.Date, DateTimeKind.Utc);
+        var today = DateTime.SpecifyKind(VietnamTime.LocalDate(now), DateTimeKind.Utc);
         var windowStart = today.AddDays(-settings.PartnerWindowDays);
-        var windowEnd = today.AddDays(1);
+        var (windowStartUtc, windowEndUtc) = VietnamWindow(windowStart, today.AddDays(1));
 
         var opened = await _unitOfWork.Repository<ReadingSession>().FindAsync(
-            session => session.StartedAt >= windowStart && session.StartedAt < windowEnd,
+            session => session.StartedAt >= windowStartUtc && session.StartedAt < windowEndUtc,
             cancellationToken: cancellationToken);
-        var validReads = await GetValidReadsAsync(creatorStories, windowStart, windowEnd, cancellationToken, settings);
+        var validReads = await GetValidReadsAsync(creatorStories, windowStart, today, cancellationToken, settings);
         var minCompletionRate = settings.PartnerMinCompletionPercent / 100m;
 
         var result = new Dictionary<int, PartnerProgressDto>();
@@ -131,7 +132,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             var completionRate = Rate(myOpened.Count(session => session.Status == SessionStatus.Completed), myOpened.Count);
             var myValidReads = validReads.Count(read => ownIds.Contains(read.StoryId));
             var violationRemovals = mine.Count(
-                story => story.ArchivedAt >= windowStart && story.ArchivedAt < windowEnd
+                story => story.ArchivedAt >= windowStartUtc && story.ArchivedAt < windowEndUtc
                          && story.ArchivedReason is not null and not ArchivedReason.SupervisorPreference);
 
             var criteria = new List<PartnerCriterionDto>
@@ -159,6 +160,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         CancellationToken cancellationToken = default)
     {
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
+        var (fromUtc, toExclusiveUtc) = VietnamWindow(from, toExclusive);
         var creatorStories = await GetCreatorStoriesAsync(cancellationToken);
         var stories = storyId.HasValue
             ? SelectOwnStories(creatorStories, creatorUserId, storyId)
@@ -167,7 +169,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
 
         // Lượt xem = phiên đọc được mở trong kỳ; lượt đọc hoàn thành = trong số đó, phiên đã Completed.
         var openedByStory = (await _unitOfWork.Repository<ReadingSession>().FindAsync(
-                session => session.StartedAt >= from && session.StartedAt < toExclusive,
+                session => session.StartedAt >= fromUtc && session.StartedAt < toExclusiveUtc,
                 cancellationToken: cancellationToken))
             .Where(session => storyIds.Contains(session.StoryId))
             .ToLookup(session => session.StoryId);
@@ -175,7 +177,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                 progress => progress.IsFavorited, cancellationToken: cancellationToken))
             .Where(progress => storyIds.Contains(progress.StoryId))
             .ToList();
-        var validReads = await GetValidReadsAsync(creatorStories, from, toExclusive, cancellationToken);
+        var validReads = await GetValidReadsAsync(creatorStories, from, toExclusive.AddDays(-1), cancellationToken);
         var validReadsByStory = validReads.ToLookup(read => read.StoryId);
 
         var rows = stories
@@ -233,11 +235,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         var closedShares = creatorEarning.ClosedShares;
         var closedEarnings = creatorEarning.ClosedEarningsVnd;
         var closedThrough = earnings.ClosedThrough;
-        var unclosedStart = earnings.UnclosedStart;
         var hasUnclosed = earnings.HasUnclosed;
-        var unclosedReads = earnings.HasUnclosed
-            ? validReads.Where(read => read.Day >= earnings.UnclosedStart && read.Day <= cappedEnd).ToList()
-            : [];
+        var unclosedReads = earnings.UnclosedReads;
         var fund = earnings.UnclosedFundVnd;
         var unclosedEstimated = creatorEarning.UnclosedEstimatedEarningsVnd;
         var visibleReads = validReads.Where(read => read.Day >= from && read.Day <= cappedEnd).ToList();
@@ -344,24 +343,24 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                 cancellationToken: cancellationToken)).ToList();
 
         var readStart = periods.Count == 0 ? from : Min(from, periods.Min(period => period.PeriodStart));
-        var readEndExclusive = periods.Count == 0
-            ? lastDay.AddDays(1)
-            : Max(lastDay.AddDays(1), periods.Max(period => period.PeriodEnd).AddDays(1));
-        var validReads = readStart < readEndExclusive
-            ? await GetValidReadsAsync(creatorStories, readStart, readEndExclusive, cancellationToken, settings)
+        var readEnd = periods.Count == 0 ? lastDay : Max(lastDay, periods.Max(period => period.PeriodEnd));
+        var validReads = readStart <= readEnd
+            ? await GetValidReadsAsync(creatorStories, readStart, readEnd, cancellationToken, settings)
             : [];
         var violationStories = creatorStories.Where(story => creatorIds.Contains(story.AuthorUserId)
                 && story.ArchivedAt != null && story.ArchivedReason != ArchivedReason.SupervisorPreference)
             .ToList();
-        var hypotheticalReads = violationStories.Count == 0 || readStart >= readEndExclusive
+        var hypotheticalReads = violationStories.Count == 0 || readStart > readEnd
             ? validReads
-            : await GetValidReadsAsync(creatorStories, readStart, readEndExclusive, cancellationToken, settings,
+            : await GetValidReadsAsync(creatorStories, readStart, readEnd, cancellationToken, settings,
                 ignoreViolationRemoval: true);
         var unclosedStart = periods.Count == 0 ? from : Max(from, periods.Max(period => period.PeriodEnd).AddDays(1));
         var hasUnclosed = unclosedStart <= cappedEnd;
-        var unclosedReads = hasUnclosed
-            ? validReads.Where(read => read.Day >= unclosedStart && read.Day <= cappedEnd).ToList()
-            : [];
+        // Cùng điểm nối với chốt kỳ: bỏ lượt kỳ liền trước đã trả, kể cả khi kỳ đó nằm ngoài khoảng xem.
+        var countedUntil = hasUnclosed ? await GetReadsCountedUntilAsync(unclosedStart, cancellationToken) : default;
+        bool IsUnclosed(ValidRead read) =>
+            hasUnclosed && read.Day >= unclosedStart && read.Day <= cappedEnd && read.CompletedAt >= countedUntil;
+        var unclosedReads = validReads.Where(IsUnclosed).ToList();
         var unclosedFund = hasUnclosed
             ? (await _revenueStatisticsService.GetAsync(unclosedStart, cappedEnd, cancellationToken)).CreatorFundVnd
             : 0L;
@@ -412,8 +411,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
 
                 if (hasUnclosed)
                 {
-                    var hypotheticalUnclosed = hypotheticalReads.Count(read => read.StoryId == story.Id
-                        && read.Day >= unclosedStart && read.Day <= cappedEnd);
+                    var hypotheticalUnclosed = hypotheticalReads.Count(read => read.StoryId == story.Id && IsUnclosed(read));
                     var actualUnclosed = unclosedReads.Count(read => read.StoryId == story.Id);
                     var unclosedForfeited = Math.Max(0, hypotheticalUnclosed - actualUnclosed);
                     forfeitedReads += unclosedForfeited;
@@ -435,7 +433,25 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         return new CreatorEarningsCalculation(
             settings, validReads, result,
             periods.Count == 0 ? null : periods.Max(period => (DateTime?)period.PeriodEnd),
-            unclosedStart, hasUnclosed, unclosedFund, cappedEnd);
+            unclosedReads, hasUnclosed, unclosedFund, cappedEnd);
+    }
+
+    /// <summary>Cửa sổ UTC của các ngày Việt Nam từ <paramref name="from"/> đến trước <paramref name="toExclusive"/> (nhãn ngày).</summary>
+    private static (DateTime FromUtc, DateTime ToExclusiveUtc) VietnamWindow(DateTime from, DateTime toExclusive) =>
+        (VietnamTime.DayStartUtc(from), VietnamTime.DayStartUtc(toExclusive));
+
+    /// <summary>
+    /// Mốc mà kỳ đã chốt liền trước <paramref name="firstDay"/> đã đếm lượt đọc tới; lượt trước mốc này đã được xét trả tiền.
+    /// Kỳ chốt theo ngày UTC không lưu mốc: khi đó nó đếm tới 00:00 UTC của ngày sau kỳ, hoặc tới lúc bấm chốt nếu sớm hơn.
+    /// </summary>
+    private async Task<DateTime> GetReadsCountedUntilAsync(DateTime firstDay, CancellationToken cancellationToken)
+    {
+        var dayBefore = firstDay.AddDays(-1);
+        var previous = (await _unitOfWork.Repository<CreatorEarningPeriod>().FindAsync(
+            period => period.PeriodEnd == dayBefore, cancellationToken: cancellationToken)).FirstOrDefault();
+        return previous == null
+            ? default
+            : previous.ReadsCountedUntil ?? Min(previous.ClosedAt, previous.PeriodEnd.AddDays(1));
     }
 
     private static DateTime Min(DateTime first, DateTime second) => first <= second ? first : second;
@@ -451,7 +467,10 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
         var creatorStories = await GetCreatorStoriesAsync(cancellationToken);
         var authorByStory = creatorStories.ToDictionary(story => story.Id, story => story.AuthorUserId);
-        var validReads = await GetValidReadsAsync(creatorStories, from, toExclusive, cancellationToken);
+        var countedUntil = await GetReadsCountedUntilAsync(from, cancellationToken);
+        var validReads = (await GetValidReadsAsync(creatorStories, from, toExclusive.AddDays(-1), cancellationToken))
+            .Where(read => read.CompletedAt >= countedUntil)
+            .ToList();
         var revenue = await _revenueStatisticsService.GetAsync(from, toExclusive.AddDays(-1), cancellationToken);
         var fund = revenue.CreatorFundVnd;
 
@@ -570,7 +589,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             events.AddRange(viewsBy[creatorId]
                 .Select(session => new CreatorActivityEvent(creatorId, CreatorActivityKind.View, session.StartedAt)));
             events.AddRange(readsBy[creatorId]
-                .Select(read => new CreatorActivityEvent(creatorId, CreatorActivityKind.ValidRead, read.CompletedAt)));
+                .Select(read => new CreatorActivityEvent(creatorId, CreatorActivityKind.ValidRead, read.Day)));
         }
 
         return new AdminCreatorActivity(overview, events);
@@ -616,12 +635,14 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     /// mỗi truyện của mỗi trẻ mỗi ngày, mỗi trẻ mỗi ngày, rồi mỗi gia đình mỗi tháng. Ngày và tháng tính theo giờ
     /// Việt Nam, kể cả khi chốt giữa tháng.
     /// Truyện tạm ẩn chờ chỉnh sửa giữ lượt có CompletedAt trước UnpublishedAt; ignoreViolationRemoval chỉ bỏ luật
-    /// loại do gỡ vi phạm để ước tính lượt bị loại.
+    /// loại do gỡ vi phạm để ước tính lượt bị loại. <paramref name="firstDay"/> và <paramref name="lastDay"/> là nhãn ngày
+    /// Việt Nam, gồm cả ngày cuối.
     /// </summary>
     private async Task<List<ValidRead>> GetValidReadsAsync(
-        IReadOnlyList<Story> creatorStories, DateTime from, DateTime toExclusive, CancellationToken cancellationToken,
+        IReadOnlyList<Story> creatorStories, DateTime firstDay, DateTime lastDay, CancellationToken cancellationToken,
         PlanSettings? settings = null, bool ignoreViolationRemoval = false)
     {
+        var (from, toExclusive) = VietnamWindow(firstDay, lastDay.AddDays(1));
         var budgetStart = VietnamTime.StartOfMonthUtc(from);
         var storyById = creatorStories.ToDictionary(story => story.Id);
         var completed = await _unitOfWork.Repository<ReadingSession>().FindAsync(
@@ -786,7 +807,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         List<ValidRead> ValidReads,
         Dictionary<int, CreatorEarningBreakdown> Creators,
         DateTime? ClosedThrough,
-        DateTime UnclosedStart,
+        List<ValidRead> UnclosedReads,
         bool HasUnclosed,
         long UnclosedFundVnd,
         DateTime CappedEnd);

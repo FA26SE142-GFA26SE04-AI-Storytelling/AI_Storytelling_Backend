@@ -66,6 +66,38 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(["question", "correct", "notMatched"], parts.Select(x => x.Key));
     }
 
+    [Theory]
+    [InlineData(true, "Bé nhớ nơi trồng cà rốt nhé.", true)]
+    [InlineData(false, "Bé nhớ nơi trồng cà rốt nhé.", false)]
+    [InlineData(true, "Thỏ ra vườn.", false)]
+    [InlineData(true, " ", false)]
+    public void QuizAudioParts_ReadsOnlyAnApprovedHintThatDoesNotRevealTheAnswer(bool approved, string hint, bool read)
+    {
+        var parts = QuizAudioParts.For(new QuizItem { Type = QuizType.ShortAnswer, Question = QuizQuestion, CorrectAnswer = "Vườn",
+            Hint = hint, HintApproved = approved });
+
+        Assert.Equal(read ? ["question", "hint", "correct", "notMatched"] : ["question", "correct", "notMatched"], parts.Select(x => x.Key));
+        if (read) Assert.Equal("Gợi ý: " + hint, parts[1].Text);
+    }
+
+    [Fact]
+    public async Task BackfillQuizAudio_AfterTheHintIsApproved_AddsItsAudio()
+    {
+        var uow = Seed();
+        var item = SeedQuiz(uow, type: QuizType.ShortAnswer, choices: null);
+        item.Hint = "Bé nhớ nơi trồng cà rốt nhé.";
+        var service = Create(uow);
+        await DrainQuizAudioAsync(service);
+        Assert.DoesNotContain(QuizAudio(uow), x => x.AudioPartKey == QuizAudioParts.Hint);
+
+        foreach (var old in QuizAudio(uow)) old.CreatedAt = DateTime.UtcNow.AddHours(-2);
+        item.HintApproved = true;
+        item.UpdatedAt = DateTime.UtcNow.AddHours(-1);
+        await DrainQuizAudioAsync(service);
+
+        Assert.Contains(QuizAudio(uow), x => x.AudioPartKey == QuizAudioParts.Hint && x.IsCurrent);
+    }
+
     [Fact]
     public async Task BackfillQuizAudio_CreatesEveryPartInOrder_ThenHasNothingLeft()
     {

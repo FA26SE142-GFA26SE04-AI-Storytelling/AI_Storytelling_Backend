@@ -77,14 +77,15 @@ public sealed partial class ParentStoryPackageTests
     }
 
     [Fact]
-    public async Task Confirm_WithConversation_NoApprovedPackage_Returns409()
+    public async Task Confirm_WithConversation_NoApprovedPackage_DoesNotBlockTheParent()
     {
         var f = new Fixture(); await f.Initialize();
         var p = await ReviewWithConversation(f, "conversation-missing");
-        var error = await Assert.ThrowsAsync<ConflictException>(() => f.Packages.ConfirmAsync(1, f.StoryId, p.PackageId,
-            new() { OperationId = "confirm-conversation-missing", PackageToken = p.PackageToken }, default));
-        Assert.Equal("PACKAGE_CONVERSATION_NOT_READY", error.Message);
-        Assert.Equal("Review", f.Store.Items<ParentStoryPackage>().Single().Status);
+        var confirmed = await f.Packages.ConfirmAsync(1, f.StoryId, p.PackageId,
+            new() { OperationId = "confirm-conversation-missing", PackageToken = p.PackageToken }, default);
+        Assert.Equal("Confirmed", confirmed.Status);
+        var manifest = JsonSerializer.Deserialize<ParentPackageManifest>(f.Store.Items<ParentStoryPackage>().Single().ManifestJson, ParentPackageContext.Json)!;
+        Assert.Null(manifest.StorytellingRevision);
     }
 
     [Fact]
@@ -229,6 +230,13 @@ public sealed partial class ParentStoryPackageTests
         }
         else confirmed = (await f.Ready(3))[0];
         var grants = await f.Packages.DeliverAsync(1, f.StoryId, f.Grant("deliver-family-conversation", confirmed), default);
+        if (pinned.HasValue)
+        {
+            // The confirmation fixture skips media generation. Model the delivered package's selected narration here.
+            var package = f.Store.Items<ParentStoryPackage>().Single(x => x.Id == confirmed.PackageId);
+            package.ComponentsJson = JsonSerializer.Serialize(
+                new ParentPackageComponents(Narration: true, Conversation: true), ParentPackageContext.Json);
+        }
         f.Store.Items<ReadingSession>().Add(new() { Id = 100, ChildProfileId = 3, StoryId = f.StoryId, StoryVersionId = version.Id,
             ParentStoryPackageId = confirmed.PackageId, FamilyConfirmationId = grants[0].ConfirmationId, Status = SessionStatus.Reading });
         var scene = f.Store.Items<StoryScene>().OrderBy(x => x.SceneIndex).First();

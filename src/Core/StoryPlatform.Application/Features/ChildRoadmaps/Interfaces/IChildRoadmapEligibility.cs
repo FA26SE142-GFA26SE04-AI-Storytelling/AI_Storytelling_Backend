@@ -14,6 +14,10 @@ public interface IChildRoadmapEligibility
     Task<ChildRoadmapSkipReason?> EvaluateForParentSelectionAsync(
         ChildProfile child, Story? story, CancellationToken cancellationToken = default);
 
+    /// <summary>Id các truyện hợp lệ với bé. Truyện không có trong kết quả là không hợp lệ.</summary>
+    Task<IReadOnlySet<int>> FindEligibleIdsAsync(
+        ChildProfile child, IReadOnlyCollection<Story> stories, CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Câu báo cho phụ huynh nêu đúng chủ đề làm truyện không đọc được: chủ đề đã chặn, hoặc chủ đề nằm ngoài danh sách cho phép.
     /// Null khi chủ đề của truyện không vướng gì.

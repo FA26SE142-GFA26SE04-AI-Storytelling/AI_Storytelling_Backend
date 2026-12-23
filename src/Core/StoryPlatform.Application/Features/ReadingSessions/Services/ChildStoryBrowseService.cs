@@ -97,10 +97,11 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
         var progress = _progress is null || rows.Count == 0
             ? new Dictionary<int, ChildStoryProgressDto>()
             : await _progress.ReadAsync(childProfileId, rows.Select(row => row.Id).ToList(), cancellationToken);
+        var eligibleIds = await _eligibility.FindEligibleIdsAsync(child, rows, cancellationToken);
         var items = new List<ChildStoryItemDto>();
         foreach (var story in rows)
         {
-            if (await _eligibility.EvaluateAsync(child, story, cancellationToken) != null)
+            if (!eligibleIds.Contains(story.Id))
             {
                 continue;
             }

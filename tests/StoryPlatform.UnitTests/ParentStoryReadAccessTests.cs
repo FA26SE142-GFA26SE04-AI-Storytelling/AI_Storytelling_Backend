@@ -70,8 +70,44 @@ public sealed class ParentStoryReadAccessTests
         Assert.False(story.IsPublished);
     }
 
-    private static StoryService Service()
+    private static readonly Story[] Mixed =
+    [
+        Mine(1, StorySource.Ai, StoryStatus.Draft),
+        Mine(2, StorySource.Ai, StoryStatus.Ready),
+        Mine(3, StorySource.Ai, StoryStatus.Ready),
+        Mine(4, StorySource.Ai, StoryStatus.Ready, published: true),
+        Mine(5, StorySource.Manual, StoryStatus.Draft),
+        Mine(6, StorySource.Manual, StoryStatus.Draft, operation: ""),
+        Mine(7, StorySource.Manual, StoryStatus.Draft, operation: "op"),
+        new() { Id = 8, AuthorUserId = Other, Scope = StoryScope.Parent, Title = "Khác", Source = StorySource.Ai, Status = StoryStatus.Ready },
+        new() { Id = 9, AuthorUserId = Me, Scope = StoryScope.Creator, Title = "Creator", Source = StorySource.Ai, Status = StoryStatus.Ready },
+    ];
+
+    private static Story Mine(int id, StorySource source, StoryStatus status, bool published = false, string? operation = null) => new()
     {
+        Id = id, AuthorUserId = Me, Scope = StoryScope.Parent, Title = $"Truyện {id}", Source = source, Status = status,
+        IsPublished = published, CreateOperationId = operation,
+    };
+
+    [Fact]
+    public async Task Summary_CountsTheSameStoriesAsTheList()
+    {
+        var list = await Service(Mixed).GetStoriesAsync(Me, new StoryFilterRequestDto());
+        var summary = await Service(Mixed).GetStorySummaryAsync(Me);
+
+        Assert.Equal(6, summary.Groups.Sum(group => group.Count));
+        Assert.Equal(
+            list.Items.GroupBy(story => (story.Status, story.IsPublished, story.Source)).ToDictionary(group => group.Key, group => group.Count()),
+            summary.Groups.ToDictionary(group => (group.Status, group.IsPublished, group.Source), group => group.Count));
+    }
+
+    [Fact]
+    public async Task Summary_WithoutStories_IsEmpty() =>
+        Assert.Empty((await Service([]).GetStorySummaryAsync(Me)).Groups);
+
+    private static StoryService Service(Story[]? rows = null)
+    {
+        var data = rows ?? Rows;
         var stories = new Mock<IGenericRepository<Story>>();
         stories.Setup(x => x.GetPagedAsync(It.IsAny<int>(), It.IsAny<int>(),
                 It.IsAny<Expression<Func<Story, bool>>>(), It.IsAny<Func<IQueryable<Story>, IOrderedQueryable<Story>>>(),
@@ -79,13 +115,14 @@ public sealed class ParentStoryReadAccessTests
             .Returns((int _, int _, Expression<Func<Story, bool>> filter,
                 Func<IQueryable<Story>, IOrderedQueryable<Story>>? _, string? _, CancellationToken _) =>
             {
-                IReadOnlyList<Story> rows = Rows.AsQueryable().Where(filter).ToArray();
-                return Task.FromResult((rows, rows.Count));
+                IReadOnlyList<Story> found = data.AsQueryable().Where(filter).ToArray();
+                return Task.FromResult((found, found.Count));
             });
         stories.Setup(x => x.FirstOrDefaultAsync(It.IsAny<Expression<Func<Story, bool>>>(),
                 It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .Returns((Expression<Func<Story, bool>> filter, string? _, CancellationToken _) =>
-                Task.FromResult(Rows.AsQueryable().FirstOrDefault(filter)));
+                Task.FromResult(data.AsQueryable().FirstOrDefault(filter)));
+        stories.Setup(x => x.Query()).Returns(data.AsQueryable());
 
         var uow = new Mock<IUnitOfWork>();
         uow.Setup(x => x.Repository<Story>()).Returns(stories.Object);

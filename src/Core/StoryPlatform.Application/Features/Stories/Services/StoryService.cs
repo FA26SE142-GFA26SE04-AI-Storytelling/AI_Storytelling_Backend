@@ -84,6 +84,20 @@ public class StoryService : IStoryService
         return new PagedResult<StoryDto>(dtos, totalCount, filter.PageIndex, filter.PageSize);
     }
 
+    public Task<StorySummaryDto> GetStorySummaryAsync(int currentUserId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        // Cùng tập truyện với GetStoriesAsync khi không lọc: sửa điều kiện ở một nơi thì sửa cả nơi kia.
+        var groups = _unitOfWork.Repository<DomainStory>().Query()
+            .Where(s => s.Scope == StoryScope.Parent && s.AuthorUserId == currentUserId &&
+                (s.Source != StorySource.Manual || s.CreateOperationId == null || s.CreateOperationId == ""))
+            .GroupBy(s => new { s.Status, s.IsPublished, s.Source })
+            .Select(g => new { g.Key.Status, g.Key.IsPublished, g.Key.Source, Count = g.Count() })
+            .ToList();
+        return Task.FromResult(new StorySummaryDto(groups
+            .Select(g => new StoryStatusGroupDto(g.Status.ToString(), g.IsPublished, g.Source.ToString(), g.Count)).ToList()));
+    }
+
     /// <summary>Tên các chủ đề đang bật đã gắn cho từng truyện (StoryCategory), xếp theo tên.</summary>
     private async Task<ILookup<int, string>> CategoryNamesAsync(List<int> storyIds, CancellationToken cancellationToken)
     {

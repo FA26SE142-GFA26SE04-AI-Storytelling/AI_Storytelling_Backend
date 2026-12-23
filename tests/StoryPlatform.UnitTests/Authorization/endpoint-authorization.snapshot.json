@@ -2178,6 +2178,9 @@
   "StoryController.GetStoryById#GET {id:int}": [
     "User"
   ],
+  "StoryController.GetStorySummary#GET summary": [
+    "User"
+  ],
   "StoryController.PublishStory#PATCH {id:int}/publish": [
     "User"
   ],

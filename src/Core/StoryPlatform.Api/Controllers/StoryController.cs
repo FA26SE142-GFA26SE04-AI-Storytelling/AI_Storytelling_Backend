@@ -33,6 +33,17 @@ public class StoryController : BaseApiController
     }
 
     /// <summary>
+    /// Đếm truyện của chính phụ huynh đang đăng nhập theo trạng thái, công khai và nguồn (cùng tập truyện với danh sách)
+    /// </summary>
+    [HttpGet("summary")]
+    [HasPermission(Permissions.Parent.StoryAuthor)]
+    public async Task<ActionResult<ApiResponse<StorySummaryDto>>> GetStorySummary(CancellationToken cancellationToken)
+    {
+        var summary = await _storyService.GetStorySummaryAsync(GetCurrentUserId(), cancellationToken);
+        return HandleResult(summary, "Lấy số lượng truyện thành công.");
+    }
+
+    /// <summary>
     /// Lấy chi tiết truyện theo ID (chỉ truyện của chính phụ huynh đang đăng nhập)
     /// </summary>
     [HttpGet("{id:int}")]

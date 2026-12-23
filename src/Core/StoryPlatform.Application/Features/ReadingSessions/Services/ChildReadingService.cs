@@ -446,6 +446,14 @@ public class ChildReadingService : IChildReadingService
     private async Task<(ReadingSession Session, ParentStoryPackage? Package)> RequireSessionWithPackageAsync(
         int childProfileId, int sessionId, CancellationToken ct)
     {
+        var session = await FindOwnSessionAsync(childProfileId, sessionId, ct);
+        var package = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
+        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
+        return (session, package);
+    }
+
+    private async Task<ReadingSession> FindOwnSessionAsync(int childProfileId, int sessionId, CancellationToken ct)
+    {
         // Read without tracking so a second read after the workflow lock sees the latest saved state.
         var session = await _unitOfWork.Repository<ReadingSession>().FirstOrDefaultAsync(
             value => value.Id == sessionId, cancellationToken: ct);
@@ -454,9 +462,7 @@ public class ChildReadingService : IChildReadingService
             throw new NotFoundException("Phiên đọc", sessionId);
         }
 
-        var package = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
-        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
-        return (session, package);
+        return session;
     }
 
     /// <summary>
@@ -942,7 +948,10 @@ public class ChildReadingService : IChildReadingService
 
     public async Task<ForceExitSignalDto> GetSignalAsync(int childProfileId, int sessionId, CancellationToken ct = default)
     {
-        var session = await RequireSessionAsync(childProfileId, sessionId, ct);
+        // Gọi mỗi 8 giây: chỉ kiểm tra những gì buộc bé dừng đọc, không đếm lại từ vựng, quiz và bài nghe của gói.
+        var session = await FindOwnSessionAsync(childProfileId, sessionId, ct);
+        await ParentStoryPackageReader.EnsureSessionStillAllowedAsync(_unitOfWork, session, ct);
+        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
         var interrupted = session.ForceExitRequestedAt != null;
         // ReadingSessionInterruptService chỉ đặt ForceExited khi có ForceExitRequestedAt, nên ForceExited không kèm
         // ForceExitRequestedAt nghĩa là phiên đã thoát vì hết giờ ở lần signal trước.

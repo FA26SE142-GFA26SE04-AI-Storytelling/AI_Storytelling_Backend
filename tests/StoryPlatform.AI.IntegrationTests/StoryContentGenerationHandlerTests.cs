@@ -417,6 +417,21 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal("Lan chia sẻ sách với Minh.", response.Story.Description);
     }
 
+    [Theory]
+    [InlineData(",\"lessonMessage\":\"Lan đã chia sẻ sách. Con cũng thử nhé.\"", "Lan đã chia sẻ sách. Con cũng thử nhé.")]
+    [InlineData("", null)] // thiếu lời nhắn không làm hỏng cả truyện: người duyệt sẽ viết
+    public async Task Content_handler_asks_for_and_returns_the_lesson_message(string field, string? expected)
+    {
+        var llm = new StubLlmClient($$"""{"title":"Tình bạn","storySections":[{"order":1,"heading":"","content":"Lan chia sẻ sách với Minh."}],"lesson":"Biết chia sẻ"{{field}}}""");
+        var options = Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 });
+
+        var response = await new GenerateStoryContentHandler(new StoryContentGenerationExecutor(llm, options), new StubPromptProvider()).HandleAsync(ValidRequest());
+
+        Assert.Equal(1, llm.CallCount);
+        Assert.Equal(expected, response.Story.LessonMessage);
+        Assert.Contains("lessonMessage: a short message spoken to the child", llm.LastPrompt);
+    }
+
     [Fact]
     public async Task Content_handler_retries_vertex_rate_limit_and_then_succeeds()
     {

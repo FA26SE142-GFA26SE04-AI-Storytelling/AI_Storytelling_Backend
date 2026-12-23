@@ -8,6 +8,8 @@ public sealed record GenerateOutlineResponse
     public string RequestId { get; init; } = string.Empty;
     public string GenerationId { get; init; } = string.Empty;
     public string Title { get; init; } = string.Empty;
+    /// <summary>Bài học định hướng của truyện để người dùng xem và sửa cùng dàn ý; trống khi AI không trả.</summary>
+    public string Lesson { get; init; } = string.Empty;
     public StoryOutlineDto Outline { get; init; } = new(string.Empty, string.Empty, string.Empty);
     public GenerationMetadataDto Metadata { get; init; } = new();
 }

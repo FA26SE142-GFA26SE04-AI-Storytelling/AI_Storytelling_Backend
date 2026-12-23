@@ -327,6 +327,8 @@ Enum MediaType {
   VocabularyAudio
   ListeningAudio
   ListeningImage
+  QuizAudio
+  LessonAudio
 }
 
 Enum ModerationItemStatus {
@@ -1867,6 +1869,7 @@ Table quiz_items {
   CreatedAt timestamptz [not null]
   Explanation text
   Hint text
+  HintApproved boolean [not null, default: false]
   Id int [pk, not null, increment]
   IsDeleted boolean [not null]
   LearningGoal text
@@ -2607,6 +2610,7 @@ Table story_versions {
   IsCurrent boolean [not null]
   IsDeleted boolean [not null]
   Lesson text
+  LessonMessage text
   OutlineApprovedAt timestamptz
   OutlineApprovedByUserId int
   OutlineDevelopment text

@@ -422,7 +422,7 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
             PublicReviewRequirements.QuizPart => QuizSnapshot(targets.Quizzes.Single(x => x.Id == part.PartId!.Value)),
             PublicReviewRequirements.VocabularyPart => VocabularySnapshot(targets.Vocabulary.Single(x => x.Id == part.PartId!.Value)),
             PublicReviewRequirements.ListeningPart => ListeningSnapshot(part, targets),
-            _ => new { title = version.Title, description = story.Description, lesson = version.Lesson }
+            _ => new { title = version.Title, description = story.Description, lesson = version.Lesson, lessonMessage = version.LessonMessage }
         };
         return JsonSerializer.Serialize(payload, JsonOptions);
     }

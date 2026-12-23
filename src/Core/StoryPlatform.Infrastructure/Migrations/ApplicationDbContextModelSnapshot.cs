@@ -5122,6 +5122,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("Hint")
                         .HasColumnType("text");
 
+                    b.Property<bool>("HintApproved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -7512,6 +7517,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<string>("Lesson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LessonMessage")
                         .HasColumnType("text");
 
                     b.Property<DateTime?>("OutlineApprovedAt")

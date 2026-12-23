@@ -40,6 +40,19 @@ public static class QuizRunCalculator
         return runs;
     }
 
+    /// <summary>Câu này đã được trả lời trong lần làm hiện tại (trả lời thêm lần nữa sẽ mở lần làm mới).</summary>
+    public static bool AnsweredInCurrentRun(IEnumerable<QuizAttempt> attemptsInOrder, int quizItemId)
+    {
+        var seen = new HashSet<int>();
+        foreach (var attempt in attemptsInOrder)
+        {
+            if (seen.Contains(attempt.QuizItemId)) seen.Clear();
+            seen.Add(attempt.QuizItemId);
+        }
+
+        return seen.Contains(quizItemId);
+    }
+
     public static decimal Percent(int correct, int totalQuestions) =>
         totalQuestions <= 0 ? 0m : Math.Round(correct * 100m / totalQuestions, 1);
 

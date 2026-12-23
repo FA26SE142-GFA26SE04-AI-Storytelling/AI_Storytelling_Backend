@@ -89,6 +89,15 @@ public static class QuizRules
         return string.Join(' ', builder.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 
+    /// <summary>Gợi ý có chứa nguyên đáp án (không tính dấu, hoa thường). Câu đúng/sai không xét vì "đúng", "sai" là từ thường gặp.</summary>
+    public static bool RevealsAnswer(QuizType type, string? correctAnswer, string? hint)
+    {
+        if (type == QuizType.TrueFalse || string.IsNullOrWhiteSpace(correctAnswer) || string.IsNullOrWhiteSpace(hint)) return false;
+        var text = $" {Fold(hint)} ";
+        var answers = type == QuizType.ShortAnswer ? AcceptedAnswers(correctAnswer) : new[] { correctAnswer };
+        return answers.Select(Fold).Any(answer => answer.Length > 0 && text.Contains($" {answer} ", StringComparison.Ordinal));
+    }
+
     private static string Normalize(string value) =>
         string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
             .ToLowerInvariant().Normalize(NormalizationForm.FormC);

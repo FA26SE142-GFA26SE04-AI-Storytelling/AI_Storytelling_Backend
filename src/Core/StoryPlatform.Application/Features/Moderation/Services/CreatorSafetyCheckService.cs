@@ -10,10 +10,10 @@ namespace StoryPlatform.Application.Features.Moderation.Services;
 public sealed class CreatorSafetyCheckService(IUnitOfWork uow, IGrayZoneEvaluator? evaluator)
 {
     public static GrayZoneScan CreateScan(string phase, Story story, string title, string content, string? lesson,
-        IEnumerable<string> blockedTerms)
+        IEnumerable<string> blockedTerms, string? lessonMessage = null)
     {
         var parts = GrayZoneEvaluator.TextParts(title, content);
-        if (phase == "phase3") parts = parts.Concat([new ModerationText("section", "lesson", lesson ?? "")]).ToArray();
+        if (phase == "phase3") parts = parts.Concat(GrayZoneEvaluator.LessonParts(lesson, lessonMessage)).ToArray();
         return new(phase, story.AgeBand, story.Language, parts,
             blockedTerms.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().Order().ToArray()) { ReadingLevel = story.ReadingLevel };
     }
@@ -26,7 +26,7 @@ public sealed class CreatorSafetyCheckService(IUnitOfWork uow, IGrayZoneEvaluato
         // A saved story/revision is a complete-content scan, even before its first assessment.
         // Deriving phase from the old assessment could omit Lesson and incorrectly reuse a phase1 result.
         var phase = string.IsNullOrWhiteSpace(version.Content) ? "phase1" : "phase3";
-        return CreateScan(phase, story, version.Title ?? "", version.Content ?? "", version.Lesson, terms);
+        return CreateScan(phase, story, version.Title ?? "", version.Content ?? "", version.Lesson, terms, version.LessonMessage);
     }
 
     public static GrayZoneAssessment? Read(StoryVersion version)

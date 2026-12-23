@@ -383,6 +383,30 @@ public class ChildReadingServiceTests
     }
 
     [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("", null, null)]
+    [InlineData("Thỏ đã chia cà rốt.", "Thỏ đã chia cà rốt.", "https://cdn.test/lesson.mp3")]
+    [InlineData("Đoạn chưa có giọng đọc.", "Đoạn chưa có giọng đọc.", null)]
+    public async Task GetContentAsync_ReturnsTheLessonMessageWithItsOwnAudio(string? message, string? expected, string? audioUrl)
+    {
+        var session = _h.AddSession();
+        _h.AddScene(0, "Thỏ con ra vườn.");
+        _h.Versions.Single(version => version.Id == ReadingHarness.Version).LessonMessage = message;
+        _h.Assets.Add(new MediaAsset
+        {
+            Id = 99, StoryVersionId = ReadingHarness.Version, Type = MediaType.LessonAudio, IsCurrent = true,
+            AudioPartKey = StoryPlatform.Application.Features.MediaGeneration.Services.LessonAudioParts.KeyFor("Thỏ đã chia cà rốt."),
+            Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, Url = "https://cdn.test/lesson.mp3", WordTimings = "[]"
+        });
+
+        var content = await _sut.GetContentAsync(ReadingHarness.Child, session.Id);
+
+        Assert.Equal(expected, content.LessonMessage);
+        Assert.Equal(audioUrl, content.LessonAudioUrl);
+        Assert.Equal(audioUrl is null ? null : "[]", content.LessonWordTimingsJson);
+    }
+
+    [Theory]
     [InlineData(StoryOutputMode.Learning)]
     [InlineData(StoryOutputMode.ReadingMediaOnly)]
     public async Task ST_TC_37_StorytellingConversationDoesNotDependOnLearningMode(StoryOutputMode mode)

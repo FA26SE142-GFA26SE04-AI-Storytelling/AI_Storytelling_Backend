@@ -181,6 +181,53 @@ public sealed class OutlineServiceTests
         Assert.Null(versions[1].Content);
     }
 
+    // ---------- Bài học ở bước dàn ý ----------
+
+    [Theory]
+    [InlineData("  Bạn bè biết chia sẻ thì cùng vui.  ", "Bạn bè biết chia sẻ thì cùng vui.")]
+    [InlineData("", "Biết chia sẻ")] // AI không trả bài học: giữ bài học người dùng đã nhập
+    public async Task Generated_outline_saves_the_lesson(string fromAi, string expected)
+    {
+        var store = Seed();
+        await Service(store, new FakeAIClient(fromAi)).ProcessNextAsync();
+
+        Assert.Equal(expected, store.Items<StoryVersion>().Single().Lesson);
+        Assert.Equal(expected, (await Service(store).GetVersionAsync(1, 1, 1)).Lesson);
+    }
+
+    [Theory]
+    [InlineData(null, "Bài học của AI")] // client cũ không gửi bài học
+    [InlineData("  Chia sẻ làm cả hai cùng vui. ", "Chia sẻ làm cả hai cùng vui.")]
+    public async Task Outline_edit_changes_the_lesson_only_when_it_is_sent(string? sent, string expected)
+    {
+        var store = Seed();
+        var service = Service(store, new FakeAIClient("Bài học của AI"));
+        await service.ProcessNextAsync();
+
+        var edited = await service.EditAsync(1, 1, 1, LessonEdit(sent));
+
+        Assert.Equal(expected, edited.Lesson);
+    }
+
+    [Theory]
+    [InlineData("   ")]
+    [InlineData("Gọi cho bạn ở child@example.com")]
+    public async Task Outline_edit_rejects_an_empty_or_unsafe_lesson(string lesson)
+    {
+        var store = Seed();
+        var service = Service(store);
+        await service.ProcessNextAsync();
+
+        await Assert.ThrowsAsync<BadRequestException>(() => service.EditAsync(1, 1, 1, LessonEdit(lesson)));
+
+        Assert.Single(store.Items<StoryVersion>());
+    }
+
+    private static EditOutlineRequestDto LessonEdit(string? lesson) => new()
+    {
+        Title = "Tiêu đề mới", Opening = "Mở đầu mới", Development = "Phát triển mới", Ending = "Kết thúc mới", Lesson = lesson
+    };
+
     // ---------- Mở lại dàn ý đã duyệt khi phần người dùng sửa làm nội dung bị chặn (mục 13.1) ----------
 
     private static EditOutlineRequestDto OutlineEdit(string opening = "Mở đầu mới") => new()
@@ -631,7 +678,7 @@ public sealed class OutlineServiceTests
         public Task<EvaluateStoryResponse> EvaluateStoryAsync(EvaluateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
     }
 
-    private sealed class FakeAIClient : IAIStoryGenerationClient
+    private sealed class FakeAIClient(string lesson = "") : IAIStoryGenerationClient
     {
         public Task<GenerateOutlineResponse> GenerateOutlineAsync(GenerateOutlineRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(new GenerateOutlineResponse
@@ -639,6 +686,7 @@ public sealed class OutlineServiceTests
                 RequestId = request.RequestId,
                 GenerationId = "generation-1",
                 Title = "Cáo nhỏ tốt bụng",
+                Lesson = lesson,
                 Outline = new StoryOutlineDto("Mở đầu", "Phát triển", "Kết thúc"),
                 Metadata = new GenerationMetadataDto { ModelProvider = "test", Model = "test" }
             });

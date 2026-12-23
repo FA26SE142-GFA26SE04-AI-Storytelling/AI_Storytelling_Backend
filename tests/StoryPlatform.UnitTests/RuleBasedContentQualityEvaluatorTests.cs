@@ -92,6 +92,22 @@ public sealed class RuleBasedContentQualityEvaluatorTests
         Assert.Equal("CONTENT_READABILITY_NOT_MET", result.Readability.ReasonCode);
     }
 
+    [Fact]
+    public void Lesson_message_is_safety_checked_but_cannot_prove_the_story_follows_the_outline()
+    {
+        var evaluator = new RuleBasedContentQualityEvaluator();
+        var story = Story("Mèo ngủ trên ghế.") with { Title = "Mèo ngủ", Lesson = "Ngủ đủ giấc" };
+        var outline = new StoryOutlineDto("Lan gặp Minh", "Hai bạn chia sẻ", "Hai bạn cùng đọc sách");
+        var before = evaluator.Evaluate(story, outline, Input(), Context());
+        var after = evaluator.Evaluate(story with { LessonMessage = "Lan gặp Minh, hai bạn chia sẻ và cùng đọc sách. Gọi 0912345678 nhé." }, outline, Input(), Context());
+
+        Assert.False(before.OutlineConsistency.Passed);
+        Assert.False(after.OutlineConsistency.Passed);
+        Assert.Equal(before.Length.Passed, after.Length.Passed);
+        Assert.True(before.Safety.Passed);
+        Assert.False(after.Safety.Passed);
+    }
+
     private static StoryContentDto Story(string content) => new()
     {
         Title = "Tình bạn", Lesson = "Biết chia sẻ",

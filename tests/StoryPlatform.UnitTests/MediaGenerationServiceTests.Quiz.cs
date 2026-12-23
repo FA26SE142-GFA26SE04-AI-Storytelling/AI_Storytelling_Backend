@@ -168,6 +168,83 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(5, assets.Length);
     }
 
+    // ---------- Giọng đọc lời nhắn cho bé ----------
+
+    private static StoryVersion SeedLesson(StoryReviewServiceTests.FakeUnitOfWork uow, string? message = " Thỏ đã chia cà rốt. ")
+    {
+        uow.Items<Story>().Single().Status = StoryStatus.Ready;
+        var version = uow.Items<StoryVersion>().Single(x => x.Id == 10);
+        version.LessonMessage = message;
+        return version;
+    }
+
+    private static MediaAsset[] LessonAudio(StoryReviewServiceTests.FakeUnitOfWork uow) =>
+        uow.Items<MediaAsset>().Where(x => x.Type == MediaType.LessonAudio).ToArray();
+
+    [Fact]
+    public async Task BackfillLessonAudio_ReadsTheApprovedMessageOnce_AndTheReaderFindsIt()
+    {
+        var uow = Seed();
+        var version = SeedLesson(uow);
+        var tts = new RecordingTtsProvider();
+        var service = Create(uow, tts: tts);
+
+        Assert.True(await service.BackfillLessonAudioAsync());
+        Assert.False(await service.BackfillLessonAudioAsync());
+
+        Assert.Equal(["Thỏ đã chia cà rốt."], tts.Inputs);
+        var asset = Assert.Single(LessonAudio(uow));
+        Assert.Equal((10, MediaStatus.Ready, ValidationStatus.Passed), (asset.StoryVersionId, asset.Status, asset.ValidationStatus));
+        Assert.True(asset.AudioPartKey!.Length <= 30);
+        Assert.Same(asset, await LessonAudioParts.FindAsync(uow, 10, version.LessonMessage!, default));
+        // Chữ khác thì không được dùng lại giọng đọc này.
+        Assert.Null(await LessonAudioParts.FindAsync(uow, 10, "Đoạn khác.", default));
+    }
+
+    [Theory]
+    [InlineData(null, StoryStatus.Ready, true)]
+    [InlineData("", StoryStatus.Ready, true)]
+    [InlineData("Thỏ đã chia cà rốt.", StoryStatus.ContentReview, true)] // chưa được duyệt
+    [InlineData("Thỏ đã chia cà rốt.", StoryStatus.Ready, false)]
+    public async Task BackfillLessonAudio_SkipsStoriesWithoutAnApprovedMessage(string? message, StoryStatus status, bool isCurrent)
+    {
+        var uow = Seed();
+        SeedLesson(uow, message).IsCurrent = isCurrent;
+        uow.Items<Story>().Single().Status = status;
+        var tts = new RecordingTtsProvider();
+
+        Assert.False(await Create(uow, tts: tts).BackfillLessonAudioAsync());
+        Assert.Empty(tts.Inputs);
+    }
+
+    [Fact]
+    public async Task BackfillLessonAudio_StopsAfterTheAssetLimit()
+    {
+        var uow = Seed();
+        SeedLesson(uow);
+        var service = Create(uow, tts: new FailingTextTtsProvider("Thỏ đã chia cà rốt."));
+
+        for (var attempt = 0; attempt < 3; attempt++) Assert.True(await service.BackfillLessonAudioAsync());
+        Assert.False(await service.BackfillLessonAudioAsync());
+
+        var asset = Assert.Single(LessonAudio(uow));
+        Assert.Equal((3, MediaStatus.Failed), (asset.AttemptCount, asset.Status));
+    }
+
+    [Fact]
+    public void BackfillLessonAudio_QueryTranslatesToPostgresSql()
+    {
+        using var db = new StoryPlatform.Infrastructure.Persistence.ApplicationDbContext(
+            new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<StoryPlatform.Infrastructure.Persistence.ApplicationDbContext>()
+                .UseNpgsql("Host=localhost;Database=metadata_only;Username=unused;Password=unused").Options);
+
+        var sql = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToQueryString(
+            MediaGenerationService.LessonAudioBackfillCandidates(db.Set<StoryVersion>(), db.Set<Story>(), db.Set<MediaAsset>(), 3, DateTime.UtcNow).Take(1));
+
+        Assert.Contains("EXISTS", sql);
+        Assert.Contains("LessonMessage", sql);
+    }
+
     [Fact]
     public void BackfillQuizAudio_QueryTranslatesToPostgresSql()
     {

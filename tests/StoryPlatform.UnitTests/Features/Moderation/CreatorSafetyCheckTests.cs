@@ -55,6 +55,18 @@ public sealed class CreatorSafetyCheckTests
     }
 
     [Fact]
+    public async Task ChangedLessonMessageNeedsANewCheck_ButStoriesWithoutOneKeepTheirs()
+    {
+        await Store();
+        Version.LessonMessage = "";
+        Assert.Equal("Current", (await Validity.GetAsync(Story, Version, default)).State);
+
+        Version.LessonMessage = "Rùa đã đi thật đều.";
+        Assert.NotEqual("Current", (await Validity.GetAsync(Story, Version, default)).State);
+        Assert.Contains((await Validity.BuildScanAsync(Story, Version, default)).Parts, x => x.Text == "Rùa đã đi thật đều.");
+    }
+
+    [Fact]
     public async Task MissingDisabledMalformedAndProviderFailureAreNotSafe()
     {
         Assert.Equal("NotChecked", (await Validity.GetAsync(Story, Version, default)).State);

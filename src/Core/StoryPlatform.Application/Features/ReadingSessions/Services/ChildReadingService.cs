@@ -536,12 +536,19 @@ public class ChildReadingService : IChildReadingService
         // Mọi câu người kể nói với bé phải nằm trong gói đã được người duyệt: truyện chưa có gói đã xác nhận thì không có hội thoại.
         if (approvedStorytelling is null) conversationOn = false;
 
+        // Gói gia đình chỉ gồm các phần phụ huynh đã chọn và xác nhận, không có lời nhắn.
+        var lessonMessage = parentPackage is null && !string.IsNullOrWhiteSpace(version.LessonMessage) ? version.LessonMessage : null;
+        var lessonAudio = lessonMessage is null ? null : await MediaGeneration.Services.LessonAudioParts.FindAsync(_unitOfWork, versionId, lessonMessage, ct);
+
         var content = new ReadingContentDto
         {
             SessionId = session.Id,
             StoryId = session.StoryId,
             Title = version.Title,
             Lesson = version.Lesson,
+            LessonMessage = lessonMessage,
+            LessonAudioUrl = lessonAudio?.Url,
+            LessonWordTimingsJson = lessonAudio?.WordTimings,
             ListenOnly = listenOnly,
             StorytellingConversationEnabled = conversationOn,
             StorytellingVoiceInputMode = storytellingSettings.VoiceInputMode.ToString(),

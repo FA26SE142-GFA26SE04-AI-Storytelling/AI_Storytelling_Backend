@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.StoryReview.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -34,6 +35,7 @@ public sealed partial class ParentStoryPackageService
             p.Status = "Confirmed";
             p.ConfirmedAt = DateTime.UtcNow; p.ConfirmedByUserId = actor; Rotate(p);
             uow.Repository<ParentStoryPackage>().Update(p);
+            await LearningArtifactDetails.ApproveHintsAsync(uow, p.StoryVersionId, p.Id, ct);
             await uow.SaveChangesAsync(ct);
             await _aiActivity.ReconcileStoryAiActivityAsync(actor, storyId, ct);
             return Dto(p);

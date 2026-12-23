@@ -517,6 +517,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 Title = source.Title,
                 Content = source.Content,
                 Lesson = source.Lesson,
+                LessonMessage = source.LessonMessage,
                 OutlineOpening = source.OutlineOpening,
                 OutlineDevelopment = source.OutlineDevelopment,
                 OutlineEnding = source.OutlineEnding,

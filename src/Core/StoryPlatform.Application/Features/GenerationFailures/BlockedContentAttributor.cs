@@ -106,6 +106,7 @@ public sealed class BlockedContentAttributor(
             AddEdited("opening", edited.OutlineOpening, written?.OutlineOpening);
             AddEdited("development", edited.OutlineDevelopment, written?.OutlineDevelopment);
             AddEdited("ending", edited.OutlineEnding, written?.OutlineEnding);
+            AddEdited("lesson", edited.Lesson, written?.Lesson);
         }
 
         if (parts.Count == 0) return GenerationFailureSource.Unknown;

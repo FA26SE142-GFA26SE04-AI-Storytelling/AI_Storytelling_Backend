@@ -268,7 +268,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
                 OutlineDevelopment = context.Version.OutlineDevelopment,
                 OutlineEnding = context.Version.OutlineEnding,
                 Content = context.Version.Content,
-                Lesson = context.Version.Lesson
+                Lesson = context.Version.Lesson,
+                LessonMessage = context.Version.LessonMessage
             },
             Scenes = content.Scenes.Select(scene => new PublicReviewSceneDto
             {

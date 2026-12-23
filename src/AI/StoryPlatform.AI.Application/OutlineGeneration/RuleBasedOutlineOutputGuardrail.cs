@@ -31,7 +31,7 @@ public sealed partial class RuleBasedOutlineOutputGuardrail : IOutlineOutputGuar
             return Block("OUTLINE_LENGTH_INVALID", "Outline vượt giới hạn cấu hình.");
         }
 
-        var combined = string.Join('\n', fields);
+        var combined = string.Join('\n', fields.Append(response.Lesson));
         if (EmailPattern().IsMatch(combined) || PhonePattern().IsMatch(combined))
         {
             return Block("OUTLINE_CONTAINS_PII", "Outline chứa dữ liệu cá nhân không cần thiết.");

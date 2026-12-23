@@ -19,5 +19,7 @@ public class QuizItem : BaseEntity
     public int? SourceEnd { get; set; }
     public string? Explanation { get; set; }
     public string? Hint { get; set; }
+    /// <summary>Người lớn đã thấy và duyệt đúng gợi ý này; chưa duyệt thì không bao giờ hiện cho bé.</summary>
+    public bool HintApproved { get; set; }
     public string? OptionFeedbackJson { get; set; }
 }

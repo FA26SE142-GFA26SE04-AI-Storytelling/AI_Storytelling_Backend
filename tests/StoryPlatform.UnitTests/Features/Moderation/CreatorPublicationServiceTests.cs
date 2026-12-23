@@ -127,6 +127,7 @@ public sealed class CreatorPublicationServiceTests
     public async Task RemovalRequest_DoesNotUnlockUntilClaimedModeratorApproves_ThenClonesVersion()
     {
         var old = h.Versions[0];
+        old.LessonMessage = "Message";
         h.Stories[0].UnpublishedAt = DateTime.UtcNow.AddDays(-2);
         h.Vocabulary.Add(new() { Id = 1, StoryVersionId = old.Id, Term = "rÃ¹a", Definition = "con váº­t" });
         var result = await Request();
@@ -152,6 +153,7 @@ public sealed class CreatorPublicationServiceTests
         Assert.Null(current.Moderation.ReviewSubmittedAt);
         Assert.Equal(old.Id, current.BaseVersionId);
         Assert.Equal(old.Content, current.Content);
+        Assert.Equal("Message", current.LessonMessage);
         Assert.Equal(2, h.Vocabulary.Count);
         Assert.DoesNotContain(h.Assets, x => x.StoryVersionId == current.Id);
         await CreatorPublicationGuard.EnsureWritableAsync(h.UnitOfWork.Object, StoryId, current.Id, default);

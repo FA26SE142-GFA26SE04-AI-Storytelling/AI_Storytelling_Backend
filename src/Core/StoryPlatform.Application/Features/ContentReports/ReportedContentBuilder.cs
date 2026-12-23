@@ -33,7 +33,8 @@ internal static class ReportedContentBuilder
         VersionNo = numbers.GetValueOrDefault(version.Id, version.VersionNo),
         Title = mask(version.Title) ?? string.Empty,
         Content = mask(version.Content),
-        Lesson = mask(version.Lesson)
+        Lesson = mask(version.Lesson),
+        LessonMessage = mask(version.LessonMessage)
     };
 
     public static List<ReportedSceneDto> BuildScenes(

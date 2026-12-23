@@ -117,8 +117,8 @@ public sealed class GeminiDirectClient : IAIStoryGenerationClient
         var prompt = BuildSafetyPrompt(request);
         var response = await GenerateContentAsync(prompt, cancellationToken);
         var result = ParseSafetyResponse(response, request.RequestId);
-        StoryPlatform.Contracts.AI.Models.ContentSafetyScoring.Validate(result, request.Story.Title + "\n" +
-            string.Join("\n", request.Story.StorySections.Select(x => x.Content)) + "\n" + request.Story.Lesson);
+        StoryPlatform.Contracts.AI.Models.ContentSafetyScoring.Validate(result,
+            StoryPlatform.Contracts.AI.Models.ContentSafetyScoring.SourceText(request.Story));
         return result;
     }
 
@@ -237,7 +237,8 @@ Trả lời JSON theo format:
     ""title"": ""Tiêu đề truyện"",
     ""opening"": ""Phần mở đầu câu chuyện"",
     ""development"": ""Phần phát triển câu chuyện (toàn bộ diễn biến các chương, viết dưới dạng chuỗi văn bản string liền mạch)"",
-    ""ending"": ""Phần kết thúc câu chuyện""
+    ""ending"": ""Phần kết thúc câu chuyện"",
+    ""lesson"": ""Bài học của truyện, 1-3 câu ngắn, tối đa 400 ký tự, bám theo bài học đã yêu cầu""
 }}
 
 LƯU Ý QUAN TRỌNG:
@@ -282,6 +283,8 @@ LƯU Ý QUAN TRỌNG:
 ";
     }
 
+    private const string LessonMessageHint = "Lời nhắn nói với bé sau khi nghe hết truyện: 3-4 câu ngắn, 40-70 từ, nhắc việc nhân vật đã làm và kết quả, gợi ý một việc nhỏ bé có thể thử";
+
     private static string BuildStoryPrompt(GenerateStoryRequest request)
     {
         var outline = request.Outline;
@@ -311,7 +314,8 @@ Trả lời JSON format:
         {{ ""order"": 1, ""heading"": ""Phần 1"", ""content"": ""Nội dung phần 1"" }},
         {{ ""order"": 2, ""heading"": ""Phần 2"", ""content"": ""Nội dung phần 2"" }}
     ],
-    ""lesson"": ""Bài học rút ra""
+    ""lesson"": ""Bài học rút ra"",
+    ""lessonMessage"": ""{LessonMessageHint}""
 }}
 
 Chỉ trả về JSON.";
@@ -395,7 +399,8 @@ Trả lời JSON:
     ""storySections"": [
         {{ ""order"": 1, ""heading"": ""Phần 1"", ""content"": ""Nội dung đã chỉnh sửa"" }}
     ],
-    ""lesson"": ""Bài học""
+    ""lesson"": ""Bài học"",
+    ""lessonMessage"": ""{LessonMessageHint}""
 }}
 
 Chỉ trả về JSON.";
@@ -494,6 +499,8 @@ Chỉ trả về JSON.";
 
 TRUYỆN: {story.Title}
 NỘI DUNG: {content}
+BÀI HỌC: {story.Lesson}
+LỜI NHẮN CHO BÉ: {story.LessonMessage}
 
 YÊU CẦU:
 - Độ tuổi: {request.AgeBand} tuổi
@@ -548,6 +555,7 @@ Chỉ trả về JSON.";
             {
                 RequestId = requestId,
                 Title = title,
+                Lesson = GetString(target, "lesson") is { Length: > 0 and <= 500 } lesson ? lesson : string.Empty,
                 Outline = new Contracts.AI.Models.StoryOutlineDto(
                     GetString(target, "opening"),
                     GetString(target, "development"),
@@ -653,7 +661,8 @@ Chỉ trả về JSON.";
                 {
                     Title = GetString(root, "title"),
                     StorySections = sections,
-                    Lesson = GetString(root, "lesson")
+                    Lesson = GetString(root, "lesson"),
+                    LessonMessage = GetString(root, "lessonMessage")
                 }
             };
         }

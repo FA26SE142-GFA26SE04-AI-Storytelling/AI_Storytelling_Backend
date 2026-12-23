@@ -10,7 +10,8 @@ public sealed partial class RuleBasedOutlineReviewGuardrail : IOutlineReviewGuar
         string development,
         string ending,
         IReadOnlyList<string> blockedTerms,
-        IReadOnlyList<string> restrictedTerms)
+        IReadOnlyList<string> restrictedTerms,
+        string? lesson = null)
     {
         var fields = new[] { title, opening, development, ending };
         if (fields.Any(string.IsNullOrWhiteSpace))
@@ -18,7 +19,7 @@ public sealed partial class RuleBasedOutlineReviewGuardrail : IOutlineReviewGuar
             return Block("OUTLINE_SCHEMA_INVALID", "Title và ba phần outline đều bắt buộc.");
         }
 
-        var combined = string.Join('\n', fields);
+        var combined = string.Join('\n', fields.Append(lesson));
         if (EmailPattern().IsMatch(combined) || PhonePattern().IsMatch(combined))
         {
             return Block("OUTLINE_CONTAINS_PII", "Không đưa email hoặc số điện thoại vào outline.");

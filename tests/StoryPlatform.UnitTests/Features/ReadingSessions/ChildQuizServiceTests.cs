@@ -726,4 +726,68 @@ public class ChildQuizServiceTests
 
         _h.UnitOfWork.Verify(u => u.RollbackTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    // ---- Gợi ý và thử lại ----
+
+    private static SubmitQuizAnswerRequestDto Retry(int item, string text) =>
+        new() { QuizItemId = item, Answer = text, IsRetry = true };
+
+    [Theory]
+    [InlineData(true, " Bé nhớ bạn nào nhảy nhanh nhé. ", "Bé nhớ bạn nào nhảy nhanh nhé.")]
+    [InlineData(false, "Bé nhớ bạn nào nhảy nhanh nhé.", null)]
+    [InlineData(true, " ", null)]
+    [InlineData(true, null, null)]
+    [InlineData(true, "Đó là chú thỏ đấy!", null)]
+    public async Task SubmitAnswerAsync_NotMatching_ShowsOnlyAnApprovedHintThatDoesNotRevealTheAnswer(bool approved, string? hint, string? shown)
+    {
+        TwoQuestions();
+        _h.Quizzes[0].Hint = hint;
+        _h.Quizzes[0].HintApproved = approved;
+        var session = Finished();
+
+        var wrong = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Rùa"));
+        var right = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Retry(1, "Chú Thỏ"));
+
+        Assert.Equal(shown, wrong.Hint);
+        Assert.Null(right.Hint);
+    }
+
+    [Fact]
+    public async Task SubmitAnswerAsync_RetryAfterHint_PraisesButKeepsTheFirstAnswerInThePercent()
+    {
+        TwoQuestions();
+        var session = Finished();
+        await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Rùa"));
+
+        var retry = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Retry(1, "Chú Thỏ"));
+        var last = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(2, "Đúng"));
+
+        Assert.True(retry.IsCorrect);
+        Assert.Equal(ChildQuizPolicy.CorrectFeedback, retry.Feedback);
+        Assert.Equal(0, retry.ExpGained);
+        Assert.Equal(0m, retry.CurrentPercent);
+        Assert.True(last.RunCompleted);
+        Assert.Equal(50m, last.CurrentPercent);
+        Assert.Equal(50m, last.BestPercent);
+        Assert.Equal(2, _h.Attempts.Count);
+        _rewards.Verify(r => r.OnQuizAnsweredAsync(
+            It.IsAny<ReadingSession>(), It.IsAny<bool>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task SubmitAnswerAsync_RetryOfAQuestionNotAnsweredInThisRun_CountsAsTheFirstAnswer()
+    {
+        TwoQuestions();
+        var session = Finished();
+        await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Rùa"));
+        await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(2, "Đúng"));
+        await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(2, "Sai")); // mở lần làm thứ hai
+
+        var result = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Retry(1, "Chú Rùa"));
+
+        Assert.False(result.IsCorrect);
+        Assert.Equal(4, _h.Attempts.Count);
+        Assert.Equal(0m, result.CurrentPercent);
+        Assert.Equal(50m, result.BestPercent);
+    }
 }

@@ -1,0 +1,147 @@
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Logging;
+using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
+
+namespace StoryPlatform.Application.Features.MediaGeneration.Services;
+
+/// <summary>Giọng đọc lời nhắn cho bé. Khoá gồm dấu vân tay của chữ để bé không nghe giọng đọc của đoạn chữ khác.</summary>
+public static class LessonAudioParts
+{
+    public static string KeyFor(string text) =>
+        "lesson:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Trim())))[..16];
+
+    public static async Task<MediaAsset?> FindAsync(IUnitOfWork unitOfWork, int versionId, string text, CancellationToken ct)
+    {
+        var key = KeyFor(text);
+        return (await unitOfWork.Repository<MediaAsset>().FindAsync(
+                asset => asset.StoryVersionId == versionId && asset.Type == MediaType.LessonAudio && asset.AudioPartKey == key
+                         && asset.ParentStoryPackageId == null && asset.IsCurrent && !asset.IsDeleted
+                         && asset.Status == MediaStatus.Ready && asset.ValidationStatus == ValidationStatus.Passed,
+                cancellationToken: ct))
+            .Where(asset => !string.IsNullOrWhiteSpace(asset.Url)).OrderByDescending(asset => asset.Id).FirstOrDefault();
+    }
+}
+
+// Giọng đọc lời nhắn cho bé sau truyện. Tạo ở nền, không chặn việc truyện sẵn sàng; thiếu giọng thì app tự đọc bằng giọng máy.
+public sealed partial class MediaGenerationService
+{
+    /// <summary>
+    /// Tạo bù giọng đọc lời nhắn của một truyện đã duyệt. Worker gọi lúc rảnh. Trả true nếu đã làm một truyện.
+    /// Chỉ đọc lại đúng chữ người lớn đã duyệt, không gọi AI viết thêm.
+    /// </summary>
+    public async Task<bool> BackfillLessonAudioAsync(CancellationToken ct = default)
+    {
+        var version = LessonAudioBackfillCandidates(
+                _unitOfWork.Repository<StoryVersion>().Query(), _unitOfWork.Repository<Story>().Query(),
+                _unitOfWork.Repository<MediaAsset>().Query(), _assetMaxAttempts,
+                _clock.GetUtcNow().UtcDateTime - InstructionBackfillStale)
+            .FirstOrDefault();
+        if (version is null) return false;
+
+        var claimed = await ClaimLessonAudioAsync(version.Id, version.StoryId, ct);
+        if (claimed is null) return false;
+        var (asset, text) = claimed.Value;
+        using var usage = BeginMediaUsage(version.StoryId, null);
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
+            var audio = await _ttsProvider.GenerateAsync(text, timeout.Token);
+            timeout.Token.ThrowIfCancellationRequested();
+            var gate = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(text));
+            if (!gate.IsPass) throw new InvalidOperationException(gate.Reason ?? "AUDIO_QUALITY_GATE_FAILED");
+
+            var path = $"{version.StoryId}/versions/{version.Id}/lesson-asset-{asset.Id}-{Guid.NewGuid():N}-a{asset.AttemptCount}{audio.SuggestedExtension}";
+            await using (var content = audio.OpenReadStream())
+                asset.Url = await _mediaStorage.UploadAsync(path, content, audio.MimeType, ct);
+            asset.MimeType = audio.MimeType;
+            asset.WordTimings = audio.GetMetadata("wordTimingsJson");
+            asset.Provider = audio.GetMetadata("provider") ?? "GoogleCloud";
+            asset.Model = audio.GetMetadata("model") ?? "unknown";
+            asset.Status = MediaStatus.Ready;
+            asset.ValidationStatus = ValidationStatus.Passed;
+            asset.LastValidationReason = null;
+            asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
+        }
+        catch (TransientMediaGenerationException exception) when (!ct.IsCancellationRequested)
+        {
+            // Nhà cung cấp tạm bận hoặc hết hạn mức: trả lượt thử, chờ vòng rảnh sau.
+            asset.AttemptCount = Math.Max(0, asset.AttemptCount - 1);
+            asset.Status = MediaStatus.Failed;
+            asset.LastValidationReason = exception.ErrorCode;
+            await SaveInstructionAssetAsync(asset, ct);
+            return false;
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            asset.Status = MediaStatus.Failed;
+            asset.ValidationStatus = ValidationStatus.Failed;
+            asset.LastValidationReason = exception.Message.Length > 200 ? exception.Message[..200] : exception.Message;
+            _logger.LogWarning(exception, "Lesson audio failed Story={StoryId} Version={VersionId} Asset={AssetId} Attempt={Attempt}",
+                version.StoryId, version.Id, asset.Id, asset.AttemptCount);
+        }
+        await SaveInstructionAssetAsync(asset, ct);
+        return true;
+    }
+
+    /// <summary>
+    /// Phiên bản đang dùng của truyện đã sẵn sàng, có lời nhắn mà giọng đọc chưa xong. Truyện đã sẵn sàng không sửa chữ tại chỗ
+    /// (sửa là ra phiên bản mới) nên mỗi phiên bản chỉ cần một audio. Public để test dịch được sang SQL.
+    /// </summary>
+    public static IQueryable<StoryVersion> LessonAudioBackfillCandidates(IQueryable<StoryVersion> versions,
+        IQueryable<Story> stories, IQueryable<MediaAsset> assets, int maxAttempts, DateTime staleBefore) =>
+        versions
+            .Where(version => version.IsCurrent && !version.IsDeleted && version.LessonMessage != null && version.LessonMessage != ""
+                && stories.Any(story => story.Id == version.StoryId && !story.IsDeleted && story.Status == StoryStatus.Ready)
+                && !assets.Any(a => a.StoryVersionId == version.Id && a.Type == MediaType.LessonAudio
+                    && a.ParentStoryPackageId == null && a.IsCurrent && !a.IsDeleted
+                    && (a.Status == MediaStatus.Ready || a.Status == MediaStatus.ManualReview || a.AttemptCount >= maxAttempts
+                        || (a.Status == MediaStatus.Processing && (a.UpdatedAt ?? a.CreatedAt) > staleBefore))))
+            .OrderBy(version => version.Id);
+
+    // Giữ khoá truyện khi nhận việc để hai worker không cùng tạo một giọng đọc.
+    private async Task<(MediaAsset Asset, string Text)?> ClaimLessonAudioAsync(int versionId, int storyId, CancellationToken ct)
+    {
+        await _unitOfWork.BeginTransactionAsync(ct);
+        try
+        {
+            await _unitOfWork.AcquireTransactionLockAsync(storyId, ct);
+            var now = _clock.GetUtcNow().UtcDateTime;
+            var version = await FreshAsync<StoryVersion>(versionId, ct);
+            var existing = (await _unitOfWork.Repository<MediaAsset>().FindAsync(x =>
+                    x.StoryVersionId == versionId && x.ParentStoryPackageId == null && x.Type == MediaType.LessonAudio &&
+                    x.IsCurrent && !x.IsDeleted, cancellationToken: ct))
+                .OrderByDescending(x => x.Id).FirstOrDefault();
+            var settled = existing is not null && (existing.Status is MediaStatus.Ready or MediaStatus.ManualReview ||
+                existing.AttemptCount >= _assetMaxAttempts ||
+                (existing.Status == MediaStatus.Processing && (existing.UpdatedAt ?? existing.CreatedAt) > now - InstructionBackfillStale));
+            if (settled || version is null || !version.IsCurrent || string.IsNullOrWhiteSpace(version.LessonMessage))
+            {
+                await _unitOfWork.CommitTransactionAsync(ct);
+                return null;
+            }
+
+            var asset = existing ?? new MediaAsset
+            {
+                StoryVersionId = versionId,
+                RequestedPackageRevision = version.MediaState.MediaPackageRevision,
+                Type = MediaType.LessonAudio
+            };
+            asset.AudioPartKey = LessonAudioParts.KeyFor(version.LessonMessage);
+            asset.Status = MediaStatus.Processing;
+            asset.ValidationStatus = ValidationStatus.Pending;
+            asset.AttemptCount++;
+            asset.UpdatedAt = now;
+            if (existing is null) await _unitOfWork.Repository<MediaAsset>().AddAsync(asset, ct);
+            else _unitOfWork.Repository<MediaAsset>().Update(asset);
+            await _unitOfWork.SaveChangesAsync(ct);
+            await _unitOfWork.CommitTransactionAsync(ct);
+            return (asset, version.LessonMessage.Trim());
+        }
+        catch { await RollbackMediaAsync(CancellationToken.None); throw; }
+    }
+}

@@ -50,7 +50,7 @@ public sealed partial class MediaGenerationService
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
-            var audio = await _ttsProvider.GenerateAsync(text, timeout.Token);
+            var audio = await GenerateAfterReadingSpeechAsync(text, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             var gate = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(text));
             if (!gate.IsPass) throw new InvalidOperationException(gate.Reason ?? "AUDIO_QUALITY_GATE_FAILED");

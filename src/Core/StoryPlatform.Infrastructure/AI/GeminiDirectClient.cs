@@ -283,7 +283,7 @@ LƯU Ý QUAN TRỌNG:
 ";
     }
 
-    private const string LessonMessageHint = "Lời nhắn nói với bé sau khi nghe hết truyện: 3-4 câu ngắn, 40-70 từ, nhắc việc nhân vật đã làm và kết quả, gợi ý một việc nhỏ bé có thể thử";
+    private const string LessonMessageHint = "Bài học nói với bé sau khi nghe hết truyện: 3-5 câu ngắn, 50-80 từ, nhắc việc nhân vật đã làm và kết quả, nói rõ và đủ ý bài học rút ra từ đó, gợi ý một việc nhỏ bé có thể thử";
 
     private static string BuildStoryPrompt(GenerateStoryRequest request)
     {
@@ -500,7 +500,7 @@ Chỉ trả về JSON.";
 TRUYỆN: {story.Title}
 NỘI DUNG: {content}
 BÀI HỌC: {story.Lesson}
-LỜI NHẮN CHO BÉ: {story.LessonMessage}
+BÀI HỌC CHO BÉ: {story.LessonMessage}
 
 YÊU CẦU:
 - Độ tuổi: {request.AgeBand} tuổi

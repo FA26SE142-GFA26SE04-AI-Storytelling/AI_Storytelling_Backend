@@ -239,6 +239,23 @@ public sealed class StoryReviewServiceTests
         Assert.NotEqual(1m, current.ReadabilityFre);
     }
 
+    [Fact]
+    public async Task Update_story_limits_the_title_to_200_characters()
+    {
+        var store = SeedContentReview();
+        UpdateStoryRequestDto Edit(int length) => new()
+        {
+            VersionId = 1, Title = $" {new string('a', length)} ", Content = "Cáo nhỏ chia bánh cho Thỏ.", Lesson = "Biết chia sẻ"
+        };
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => Service(store).UpdateStoryAsync(1, 1, Edit(201)));
+        Assert.Equal("Tiêu đề truyện tối đa 200 ký tự.", error.Message);
+        Assert.Single(store.Items<StoryVersion>());
+
+        await Service(store).UpdateStoryAsync(1, 1, Edit(200));
+        Assert.Equal(200, store.Items<StoryVersion>().Single(v => v.IsCurrent).Title.Length);
+    }
+
     // ---------- Lời nhắn cho bé ----------
 
     private static UpdateStoryRequestDto MessageEdit(string? message) => new()

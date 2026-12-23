@@ -58,6 +58,8 @@ public class QuizAnswerResultDto
     public string Feedback { get; set; } = string.Empty;
     /// <summary>Gợi ý của câu khi bé trả lời chưa khớp; null khi chưa được người lớn duyệt, để trống hoặc lộ đáp án.</summary>
     public string? Hint { get; set; }
+    /// <summary>Giọng đọc gợi ý; null khi không có gợi ý hoặc chưa tạo xong.</summary>
+    public string? HintAudioUrl { get; set; }
     /// <summary>Giọng đọc lời phản hồi; null khi chưa tạo xong.</summary>
     public string? FeedbackAudioUrl { get; set; }
     public string? FeedbackWordTimings { get; set; }

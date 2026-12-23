@@ -430,6 +430,7 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal(1, llm.CallCount);
         Assert.Equal(expected, response.Story.LessonMessage);
         Assert.Contains("lessonMessage: a short message spoken to the child", llm.LastPrompt);
+        Assert.Contains("say plainly the whole lesson", llm.LastPrompt);
     }
 
     [Fact]

@@ -84,14 +84,19 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.Configure<OpenAiOptions>(configuration.GetSection(OpenAiOptions.SectionName));
         services.Configure<StorytellingIntentOptions>(configuration.GetSection(StorytellingIntentOptions.SectionName));
+        services.AddSingleton<StorytellingVertexRoutes>();
+        services.AddTransient<StorytellingVertexRouteHandler>();
         services.AddHttpClient<IStorytellingIntentClassifier, GeminiStorytellingIntentClassifier>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         services.AddHttpClient<IStorytellingGroundedAnswerComposer, GeminiStorytellingGroundedAnswerComposer>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         services.AddHttpClient<IStorytellingClaimVerifier, GeminiStorytellingClaimVerifier>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         services.AddSingleton<IStorytellingAiDispatchLimiter, PostgresStorytellingAiDispatchLimiter>();
         services.AddSingleton<IClientAttemptLimiter, InMemoryClientAttemptLimiter>();

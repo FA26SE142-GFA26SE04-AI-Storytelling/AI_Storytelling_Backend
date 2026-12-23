@@ -30,4 +30,7 @@ public sealed class StorytellingIntentOptions
 
     /// <summary>Ngân sách thời gian (ms) cho một lượt hỏi đáp căn cứ dữ kiện (Gemini + kiểm tra + TTS).</summary>
     public int GroundedTurnTimeoutMs { get; set; } = 14000;
+
+    /// <summary>Các cổng Vertex dùng thay khi cổng chính chậm hoặc báo quá tải, theo thứ tự; để trống thì chỉ dùng cổng chính.</summary>
+    public string[] FallbackLocations { get; set; } = [];
 }

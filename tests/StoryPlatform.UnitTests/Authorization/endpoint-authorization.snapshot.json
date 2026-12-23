@@ -450,6 +450,9 @@
   "ChildReadingController.ReplayListening#POST sessions/{sessionId:int}/listening/{interactionId:int}/replay": [
     "child"
   ],
+  "ChildReadingController.RetellStory#POST sessions/{sessionId:int}/storytelling/retell": [
+    "child"
+  ],
   "ChildReadingController.SaveFreeAnswer#POST sessions/{sessionId:int}/free-answer/{interactionId:int}": [
     "child"
   ],
@@ -1267,6 +1270,10 @@
     "User"
   ],
   "MediaGenerationController.Retry#POST retry": [
+    "ContentCreator",
+    "User"
+  ],
+  "MediaGenerationController.SkipListeningInteraction#POST listening-interactions/{interactionId:int}/skip": [
     "ContentCreator",
     "User"
   ],

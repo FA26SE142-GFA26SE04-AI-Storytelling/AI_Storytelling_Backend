@@ -86,6 +86,8 @@ public sealed record ParentPackageDto(int PackageId, int StoryId, int StoryVersi
     public int VocabularyCount { get; init; }
     public int QuizCount { get; init; }
     public int ListeningCount { get; init; }
+    /// <summary>Dấu mờ, đổi khi danh sách hoặc trạng thái tranh và âm thanh của gói đổi; client chỉ so sánh bằng nhau. Rỗng khi chưa có.</summary>
+    public string MediaRevision { get; init; } = "";
 }
 public sealed record ParentPackagePreviewDto(ParentPackageDto Package, string Title, string Content,
     ParentPackageManifest Manifest, object Vocabulary, object Quiz, object Listening, ParentPackagePreviewMediaDto[] Media)

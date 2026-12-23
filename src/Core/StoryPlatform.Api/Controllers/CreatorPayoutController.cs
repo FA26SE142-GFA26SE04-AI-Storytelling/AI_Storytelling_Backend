@@ -76,15 +76,15 @@ public class CreatorPayoutController : BaseApiController
     }
 
     /// <summary>
-    /// Chốt kỳ ngay (dùng khi demo): chốt thu nhập từ ngày sau kỳ đã chốt gần nhất đến hết hôm nay và cộng vào số dư ngay,
-    /// không chờ ngày chốt hằng tháng. Lượt đọc còn lại của hôm nay tính vào lần chốt sau từ ngày mai.
+    /// Chốt kỳ ngay (dùng khi demo): chốt thu nhập từ ngày sau kỳ đã chốt gần nhất đến hết hôm qua và cộng vào số dư ngay,
+    /// không chờ ngày chốt hằng tháng. Lượt đọc của hôm nay sang kỳ sau, chốt được từ ngày mai.
     /// </summary>
     [HttpPost("/api/v1/admin/creator-payouts/periods/close-now")]
     [HasPermission(Permissions.Admin.CreatorPayoutManage)]
     public async Task<ActionResult<ApiResponse<CreatorEarningPeriodDto>>> CloseNow(CancellationToken cancellationToken)
     {
         var result = await _service.CloseNowAsync(GetCurrentUserId(), DateTime.UtcNow, cancellationToken);
-        return HandleResult(result, "Đã chốt kỳ thu nhập đến hết hôm nay.");
+        return HandleResult(result, "Đã chốt kỳ thu nhập đến hết hôm qua.");
     }
 
     /// <summary>Huỷ một lần chi (chuyển nhầm, ngân hàng trả lại) kèm lý do; số dư được cộng lại.</summary>

@@ -4,9 +4,11 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Npgsql;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Services;
 using StoryPlatform.Application.Features.BusinessReports.DTOs;
 using StoryPlatform.Application.Features.BusinessReports.Services;
+using StoryPlatform.Application.Features.CreatorPayouts.Services;
 using StoryPlatform.Application.Features.CreatorStatistics.Services;
 using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
@@ -577,12 +579,92 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         await using var uow = new UnitOfWork(context);
         var statistics = new CreatorStatisticsService(uow, new RevenueStatisticsService(uow));
 
-        var reading = await statistics.GetReadingAsync(creatorId, now.AddDays(-1), now, null);
-        var revenue = await statistics.GetRevenueAsync(creatorId, now.AddDays(-1), now, storyId);
+        // Kỳ là nhãn ngày Việt Nam, đúng như web gửi.
+        var today = VietnamTime.LocalDate(now);
+        var reading = await statistics.GetReadingAsync(creatorId, today.AddDays(-1), today, null);
+        var revenue = await statistics.GetRevenueAsync(creatorId, today.AddDays(-1), today, storyId);
 
         var row = Assert.Single(reading.Stories);
         Assert.Equal((1, 1, 1, 1, 1m), (row.Views, row.Favorites, row.CompletedReadings, row.ValidReads, row.CompletionRate));
         Assert.Equal((1, 10000L), (revenue.MyValidReads, revenue.EstimatedEarningsVnd));
+    }
+
+    /// <summary>Kỳ cũ (cột mốc null) rồi hai kỳ mới: lượt lúc rạng sáng được trả đúng một lần.</summary>
+    [PostgresFact]
+    public async Task CreatorPeriodClose_EarlyMorningReads_ArePaidExactlyOnce_AfterAnOldPeriod()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        static DateTime Day(int month, int day) => new(2026, month, day, 0, 0, 0, DateTimeKind.Utc);
+        static DateTime Vn(int month, int day, int hour) => Day(month, day).AddHours(hour - 7);
+        int creatorId;
+        await using (var seed = new ApplicationDbContext(database.Options))
+        {
+            var creator = NewParent("pg_close_creator");
+            creator.Role = UserRole.ContentCreator;
+            var child = new ChildProfile
+            {
+                OwnerUserId = database.ParentUserId, Nickname = "Mây", AgeBand = AgeBand.Age_6_8, Language = "vi",
+                Status = ChildProfileStatus.Active
+            };
+            var payment = new PaymentTransaction
+            {
+                PlanId = CreativePlanId, PayerUserId = database.ParentUserId, TransactionCode = "SEPAYPGCLOSE0001",
+                Amount = 300000, Status = PaymentStatus.Paid, PaidAt = Vn(11, 1, 8), ExpiresAt = Vn(11, 1, 9)
+            };
+            var handover = new RefreshToken
+            {
+                UserAccountId = database.ParentUserId, TokenHash = "pg-close-stats", SessionScope = SessionScope.Supervisor,
+                IssuedAt = Vn(11, 1, 8), ExpiresAt = Vn(12, 30, 8)
+            };
+            seed.AddRange(creator, child, payment, handover);
+            await seed.SaveChangesAsync();
+            creatorId = creator.Id;
+            var story = new Story
+            {
+                AuthorUserId = creator.Id, Title = "Chú ếch nhỏ", Scope = StoryScope.Creator, Source = StorySource.Manual,
+                Status = StoryStatus.Ready, IsPublished = true, PublishedAt = Vn(10, 1, 8), Language = "vi", AgeBand = "6-8"
+            };
+            seed.AddRange(story, new UserSubscription
+            {
+                UserId = database.ParentUserId, PlanId = CreativePlanId, Status = SubscriptionStatus.Active,
+                StartAt = Day(11, 1), EndAt = Day(12, 1), PaymentId = payment.Id
+            });
+            await seed.SaveChangesAsync();
+            var version = new StoryVersion { StoryId = story.Id, VersionNo = 1, Title = story.Title, IsCurrent = true };
+            seed.Add(version);
+            await seed.SaveChangesAsync();
+            seed.Add(new StoryScene { StoryVersionId = version.Id, SceneIndex = 0, SceneText = "Trang 1", TextRangeEnd = 7 });
+            // 03:00 ngày 11 kỳ cũ đã đếm (cắt lúc 07:00); 03:00 ngày 12, 22:00 ngày 12 và 03:00 ngày 13 là của hai kỳ mới.
+            foreach (var completedAt in new[] { Vn(11, 11, 3), Vn(11, 12, 3), Vn(11, 12, 22), Vn(11, 13, 3) })
+            {
+                seed.Add(new ReadingSession
+                {
+                    StoryId = story.Id, StoryVersionId = version.Id, ChildProfileId = child.Id, Status = SessionStatus.Completed,
+                    SupervisorSessionId = handover.Id, StartedAt = completedAt.AddMinutes(-10), CompletedAt = completedAt,
+                    TimeSpentSeconds = 600
+                });
+            }
+            seed.Add(new CreatorEarningPeriod
+            {
+                PeriodMonth = Day(11, 1), PeriodStart = Day(11, 1), PeriodEnd = Day(11, 10), ClosedAt = Vn(11, 11, 9)
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using var context = new ApplicationDbContext(database.Options);
+        await using var uow = new UnitOfWork(context);
+        var payouts = new CreatorPayoutService(uow, new CreatorStatisticsService(uow, new RevenueStatisticsService(uow)),
+            new AuditLogWriter(uow), new NoNotifications());
+
+        var first = await payouts.CloseNowAsync(database.AdministratorId, Vn(11, 13, 2));
+        var second = await payouts.CloseNowAsync(database.AdministratorId, Vn(11, 14, 2));
+
+        Assert.Equal((Day(11, 11), Day(11, 12), 2), (first.PeriodStart, first.PeriodEnd, first.TotalValidReads));
+        Assert.Equal((Day(11, 13), Day(11, 13), 1), (second.PeriodStart, second.PeriodEnd, second.TotalValidReads));
+        var periods = await context.CreatorEarningPeriods.AsNoTracking().OrderBy(period => period.PeriodStart).ToListAsync();
+        Assert.Equal([null, Vn(11, 13, 0), Vn(11, 14, 0)], periods.Select(period => period.ReadsCountedUntil));
+        Assert.Equal(3, await context.CreatorBalanceEntries.Where(entry => entry.CreatorUserId == creatorId)
+            .SumAsync(entry => entry.ValidReads));
     }
 
     [PostgresFact]

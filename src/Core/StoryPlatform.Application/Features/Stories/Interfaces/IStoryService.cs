@@ -9,6 +9,8 @@ public interface IStoryService
 {
     /// <summary>Truyện phụ huynh của chính <paramref name="currentUserId"/>; danh sách không trả nội dung (Content = null).</summary>
     Task<PagedResult<StoryDto>> GetStoriesAsync(int currentUserId, StoryFilterRequestDto filter, CancellationToken cancellationToken = default);
+    /// <summary>Đếm đúng tập truyện của <see cref="GetStoriesAsync"/> khi không lọc, gộp theo trạng thái, công khai và nguồn.</summary>
+    Task<StorySummaryDto> GetStorySummaryAsync(int currentUserId, CancellationToken cancellationToken = default);
     Task<PagedResult<CommunityStoryDto>> GetPublishedCreatorStoriesAsync(StoryFilterRequestDto filter, CancellationToken cancellationToken = default);
     Task<PagedResult<CommunityStoryDto>> GetMyPublishedCreatorStoriesAsync(int creatorUserId, StoryFilterRequestDto filter, CancellationToken cancellationToken = default);
     Task<ChildRecommendedStoriesDto> GetRecommendedForChildAsync(int parentUserId, int childProfileId, PageRequest page, CancellationToken cancellationToken = default);

@@ -3027,13 +3027,14 @@ Quyền `Moderation.EventOperate` và phải được phân công sự kiện (n
 | GET /api/v1/events/{eventId}/appeals/paged | `openOnly` (false): chỉ đơn Open, UnderReview, Escalated | EventAppealDto |
 
 <a id="controller-story"></a>
-### Story — 9 route
+### Story — 10 route
 
 GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`. `GET /Story/community/showcase` (trang giới thiệu, không cần đăng nhập) được cache 60 giây trong RAM của server khi gọi không kèm token, nên kết quả có thể chậm tối đa 60 giây (từ 2026-12-18).
 
 | Method + route | Mapping |
 |---|---|
 | [GET /api/v1/Story](#ep-story-getstories-get) | GỌI_API |
+| [GET /api/v1/Story/summary](#ep-story-getstorysummary-get) | GỌI_API |
 | [GET /api/v1/Story/community](#ep-story-getcommunitystories-get) | GỌI_API |
 | [GET /api/v1/Story/community/{id}/media](#ep-story-getcommunitystorymedia-get) | GỌI_API |
 | [PUT /api/v1/stories/{storyId}/cover](#ep-storycover-setcover-put) | GỌI_API |
@@ -3051,6 +3052,15 @@ GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ t
 - Request: **query** filter: [StoryFilterRequestDto](#dto-storyfilterrequestdto).
 - Response: ApiResponse.data: [PagedResult&lt;StoryDto&gt;](#dto-pagedresult). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStories](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L15); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx#L58); [readingService.ts](../../AI_Storytelling_Frontend/src/app/services/readingService.ts#L68)
+
+<a id="ep-story-getstorysummary-get"></a>
+#### GET /api/v1/Story/summary
+
+- Action/chức năng: **GetStorySummary** — Đếm truyện của phụ huynh đang đăng nhập, cùng tập truyện với `GET /Story` khi không lọc. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs).
+- Quyền: (User) `Parent.StoryAuthor`; chỉ đếm truyện của chính người gọi.
+- Request: không có tham số.
+- Response: ApiResponse.data: `{ groups: [{ status, isPublished, source, count }] }`; `status` và `source` cùng chuỗi với StoryDto; chưa có truyện thì `groups` rỗng. HTTP nhánh controller: 200.
+- Frontend: **GỌI_API** — [storyService.getStorySummary](../../AI_Storytelling_Frontend/src/app/services/storyService.ts); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx) (số truyện chờ duyệt trên menu, số liệu màn Báo cáo)
 
 <a id="ep-story-getcommunitystories-get"></a>
 #### GET /api/v1/Story/community

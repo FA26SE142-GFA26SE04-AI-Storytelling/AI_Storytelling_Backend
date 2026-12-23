@@ -212,6 +212,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
         {
             throw new BadRequestException("Bạn cần nhập đủ tiêu đề, nội dung và bài học.");
         }
+        if (input.Title.Trim().Length > StoryVersion.TitleMaxLength)
+            throw new BadRequestException($"Tiêu đề truyện tối đa {StoryVersion.TitleMaxLength} ký tự.");
 
         // Phase 4 hardening: KHÔNG ghi đè current version.
         // Mọi chỉnh sửa phải tạo StoryVersion mới (EditType = HumanEdited) để bảo toàn audit trail.
@@ -357,8 +359,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
     }
 
     private static string? LessonMessageIssue(string message) =>
-        string.IsNullOrWhiteSpace(message) ? "Lời nhắn cho bé đang trống. Hãy viết vài câu bé sẽ nghe sau khi đọc xong."
-        : message.Length > StoryVersion.LessonMessageMaxLength ? $"Lời nhắn cho bé tối đa {StoryVersion.LessonMessageMaxLength} ký tự."
+        string.IsNullOrWhiteSpace(message) ? "Bài học cho bé đang trống. Hãy viết vài câu bé sẽ nghe sau khi đọc xong."
+        : message.Length > StoryVersion.LessonMessageMaxLength ? $"Bài học cho bé tối đa {StoryVersion.LessonMessageMaxLength} ký tự."
         : null;
 
     public async Task<CreateProposalResponseDto> CreateProposalAsync(int userId, int storyId, PartialEditRequestDto input, CancellationToken cancellationToken = default)

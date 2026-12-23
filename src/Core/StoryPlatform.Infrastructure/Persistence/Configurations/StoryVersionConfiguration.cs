@@ -12,7 +12,7 @@ public class StoryVersionConfiguration : IEntityTypeConfiguration<StoryVersion>
         builder.ToTable("story_versions");
         builder.HasKey(x => x.Id);
         builder.Property(x => x.EditType).HasConversion<string>().HasMaxLength(30).IsRequired();
-        builder.Property(x => x.Title).IsRequired().HasMaxLength(200);
+        builder.Property(x => x.Title).IsRequired().HasMaxLength(StoryVersion.TitleMaxLength);
         builder.Property(x => x.OutlineOpening).HasColumnType("text");
         builder.Property(x => x.OutlineDevelopment).HasColumnType("text");
         builder.Property(x => x.OutlineEnding).HasColumnType("text");

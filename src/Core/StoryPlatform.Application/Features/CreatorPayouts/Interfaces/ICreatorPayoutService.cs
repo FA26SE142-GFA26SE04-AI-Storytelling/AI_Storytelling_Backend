@@ -36,8 +36,8 @@ public interface ICreatorPayoutService
 
     /// <summary>
     /// Admin bấm Chốt kỳ ngay (dùng khi demo): chốt từ ngày sau kỳ đã chốt gần nhất (hoặc ngày 1 tháng trước nếu tháng trước
-    /// chưa chốt) đến hết hôm nay (giờ Việt Nam) và cộng thu nhập vào số dư ngay. Lượt đọc còn lại của hôm nay không được tính;
-    /// lần chốt sau bắt đầu từ ngày mai. Ghi audit log.
+    /// chưa chốt) đến hết hôm qua (giờ Việt Nam) và cộng thu nhập vào số dư ngay. Lượt đọc của hôm nay sang kỳ sau, chốt được từ
+    /// ngày mai. Ghi audit log.
     /// </summary>
     Task<CreatorEarningPeriodDto> CloseNowAsync(int adminUserId, DateTime now, CancellationToken cancellationToken = default);
 }

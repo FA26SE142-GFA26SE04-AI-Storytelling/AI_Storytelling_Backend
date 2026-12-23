@@ -168,6 +168,11 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             || reviews.Any(r => r.StoryVersionId == version.Id);
         var isSelfRejected = story.Status == StoryStatus.Rejected && !isLocked;
         var canEditBase = !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && !versionImmutable;
+        var canResubmitWithdrawn = !isTrashed && !isLocked && open == null
+            && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null;
+        // Khớp với PublicStorySubmissionService: bản đã từng gửi chỉ gửi lại được khi mọi lần trước đều được rút lúc còn chờ.
+        var canSubmitVersion = canResubmitLabels
+            || (version.Moderation.ReviewStatus == VersionReviewStatus.None && (!versionImmutable || canResubmitWithdrawn));
         var allowedActions = new CreatorStoryAllowedActionsDto(
             CanCreateRevision: canCreateRevision,
             CanViewRemovalReason: isLocked || story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit || removalHistory.Count > 0,
@@ -176,7 +181,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             CanEditCover: !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && story.Status == StoryStatus.Ready,
             CanSubmitReview: !isTrashed && !isLocked && !story.IsPublished && open == null && story.Status == StoryStatus.Ready
                 && !string.IsNullOrWhiteSpace(story.CoverImageUrl)
-                && (version.Moderation.ReviewStatus == VersionReviewStatus.None || canResubmitLabels),
+                && canSubmitVersion,
             CanResumeAi: !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && story.Source == StorySource.Ai
                 && story.Status is StoryStatus.Draft or StoryStatus.OutlineReview or StoryStatus.ContentReview or StoryStatus.MediaProcessing or StoryStatus.MediaReview,
             CanReuseIdea: hasSavedInput && await StoryIdeaReusePolicy.IsIdeaReusePermittedAsync(uow, story, ct),
@@ -191,7 +196,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             FindingCount = latestRound.Count,
             AnsweredFindingCount = latestRound.Count(x => x.CreatorResponse != null),
             SafetyCheck = await new CreatorSafetyCheckService(uow, moderation).GetAsync(story, version, ct),
-            CanResubmitWithdrawn = !isTrashed && !isLocked && open == null && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null,
+            CanResubmitWithdrawn = canResubmitWithdrawn,
             CanResubmitLabels = canResubmitLabels,
             Labels = links.Join(categories, link => link.ContentCategoryId, category => category.Id,
                 (link, category) => new PublicReviewLabelDto { ContentCategoryId = category.Id, Code = category.Code,

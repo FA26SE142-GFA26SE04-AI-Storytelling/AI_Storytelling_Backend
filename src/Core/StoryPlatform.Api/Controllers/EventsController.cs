@@ -190,6 +190,15 @@ public class EventsController : BaseApiController
         return HandleResult(await _participation.ListSubmissionsAsync(eventId, ct));
     }
 
+    [HttpGet("{eventId:int}/submissions/paged")]
+    [HasPermission(Permissions.Moderation.EventOperate)]
+    public async Task<ActionResult<ApiResponse<PagedResult<EventSubmissionDto>>>> ListSubmissionsPaged(
+        int eventId, [FromQuery] bool pendingParentReview = false, [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+    {
+        await _management.EnsureStaffEventAccessAsync(eventId, GetCurrentUserId(), ct);
+        return HandleResult(await _participation.ListSubmissionsPagedAsync(eventId, pendingParentReview, pageIndex, pageSize, ct));
+    }
+
     [HttpGet("{eventId:int}/my-submission")]
     [HasPermission(Permissions.Shared.EventParticipate)]
     public async Task<ActionResult<ApiResponse<EventSubmissionDto?>>> MySubmission(int eventId, CancellationToken ct = default) =>
@@ -229,6 +238,15 @@ public class EventsController : BaseApiController
         return HandleResult(await _participation.ListVotesAsync(eventId, ct));
     }
 
+    [HttpGet("{eventId:int}/votes/paged")]
+    [HasPermission(Permissions.Moderation.EventOperate)]
+    public async Task<ActionResult<ApiResponse<PagedResult<EventVoteDto>>>> ListVotesPaged(
+        int eventId, [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+    {
+        await _management.EnsureStaffEventAccessAsync(eventId, GetCurrentUserId(), ct);
+        return HandleResult(await _participation.ListVotesPagedAsync(eventId, pageIndex, pageSize, ct));
+    }
+
     [HttpPost("votes/{voteId:int}/disqualify")]
     [HasPermission(Permissions.Moderation.EventOperate)]
     public async Task<ActionResult<ApiResponse<EventVoteDto>>> DisqualifyVote(int voteId, [FromBody] DisqualifyEventVoteRequestDto request, CancellationToken ct = default) =>
@@ -265,6 +283,15 @@ public class EventsController : BaseApiController
     {
         await _management.EnsureStaffEventAccessAsync(eventId, GetCurrentUserId(), ct);
         return HandleResult(await _participation.ListAppealsAsync(eventId, ct));
+    }
+
+    [HttpGet("{eventId:int}/appeals/paged")]
+    [HasPermission(Permissions.Moderation.EventOperate)]
+    public async Task<ActionResult<ApiResponse<PagedResult<EventAppealDto>>>> ListAppealsPaged(
+        int eventId, [FromQuery] bool openOnly = false, [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
+    {
+        await _management.EnsureStaffEventAccessAsync(eventId, GetCurrentUserId(), ct);
+        return HandleResult(await _participation.ListAppealsPagedAsync(eventId, openOnly, pageIndex, pageSize, ct));
     }
 
     [HttpPost("appeals/{appealId:int}/decide")]

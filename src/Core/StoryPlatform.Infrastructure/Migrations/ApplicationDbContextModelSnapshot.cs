@@ -1383,6 +1383,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime>("PeriodStart")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("ReadsCountedUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("TotalValidReads")
                         .HasColumnType("integer");
 

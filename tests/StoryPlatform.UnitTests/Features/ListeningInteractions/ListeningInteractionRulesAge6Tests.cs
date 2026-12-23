@@ -98,7 +98,6 @@ public sealed class ListeningInteractionRulesAge6Tests
     {
         var item = new ListeningInteractionDraft
         {
-            // Câu hỏi phải có từ bám truyện ("Thỏ") để qua NOT_GROUNDED.
             Type = T.PicturePrediction, AnchorBlockId = "P1", SourceQuote = S.Block("P1").Text.TrimEnd(), Prompt = "Trong r\u1eebng, theo bé, Thỏ sẽ gặp chuyện gì tiếp?",
             WaitFeedback = "Mình cùng nghe tiếp nhé!",
             Options =
@@ -108,6 +107,8 @@ public sealed class ListeningInteractionRulesAge6Tests
             ]
         };
         Assert.Empty(Codes(item, Ctx(T.PicturePrediction)));
+        Assert.Empty(Codes(item with { Prompt = "Con đoán xem chuyện gì xảy ra?" }, Ctx(T.PicturePrediction)));
+        Assert.Contains("QUOTE_NOT_FOUND", Codes(item with { SourceQuote = "Thỏ bay lên mặt trăng." }, Ctx(T.PicturePrediction)));
         Assert.Contains("MATCH_RULE_INVALID", Codes(item with { Options = [item.Options[0] with { IsMatch = true }, item.Options[1]] }, Ctx(T.PicturePrediction)));
         Assert.Contains("OPTION_COUNT_INVALID", Codes(item with { Options = [.. item.Options, item.Options[0] with { Text = "Thỏ chạy" }] }, Ctx(T.PicturePrediction)));
     }

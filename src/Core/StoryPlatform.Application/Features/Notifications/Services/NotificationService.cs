@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -73,6 +74,35 @@ public class NotificationService : INotificationService
         return ordered
             .Select(notification => MapNotification(notification, titlesByStoryId))
             .ToList();
+    }
+
+    public async Task<PagedResult<NotificationDto>> ListPagedAsync(
+        int currentUserId, string? group, bool unreadOnly, int pageIndex, int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        if (group != null && !NotificationGroups.IsValid(group))
+        {
+            throw new BadRequestException("Nhóm thông báo không hợp lệ.");
+        }
+
+        pageIndex = Math.Max(pageIndex, 1);
+        pageSize = Math.Clamp(pageSize, 1, 100);
+        var filterByGroup = group != null;
+        var types = group == null ? [] : NotificationGroups.TypesIn(group);
+        var (items, totalCount) = await _unitOfWork.Repository<Notification>().GetPagedAsync(
+            pageIndex,
+            pageSize,
+            notification => notification.RecipientUserId == currentUserId
+                            && (!filterByGroup || types.Contains(notification.Type))
+                            && (!unreadOnly || notification.Status != NotificationReadStatus.Read),
+            query => query.OrderByDescending(notification => notification.CreatedAt)
+                .ThenByDescending(notification => notification.Id),
+            cancellationToken: cancellationToken);
+
+        var titlesByStoryId = await LoadMissingStoryTitlesAsync(items, cancellationToken);
+        return new PagedResult<NotificationDto>(
+            items.Select(notification => MapNotification(notification, titlesByStoryId)).ToList(),
+            totalCount, pageIndex, pageSize);
     }
 
     public Task<int> GetUnreadCountAsync(

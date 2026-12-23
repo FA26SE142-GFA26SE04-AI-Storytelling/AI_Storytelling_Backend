@@ -3,7 +3,7 @@ using StoryPlatform.Application.Features.CreatorStatistics.DTOs;
 namespace StoryPlatform.Application.Features.CreatorStatistics.Interfaces;
 
 /// <summary>
-/// Thống kê của Content Creator trên truyện của chính họ (F-20, F-21). Kỳ tính trọn ngày theo UTC, gồm cả ngày cuối.
+/// Thống kê của Content Creator trên truyện của chính họ (F-20, F-21). Kỳ tính trọn ngày theo giờ Việt Nam, gồm cả ngày cuối.
 /// </summary>
 public interface ICreatorStatisticsService
 {

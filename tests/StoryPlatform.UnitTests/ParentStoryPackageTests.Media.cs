@@ -41,6 +41,185 @@ public sealed partial class ParentStoryPackageTests
         return (p, job);
     }
 
+    private static MediaAsset AddMedia(Fixture f, ParentStoryPackage p, MediaStatus status = MediaStatus.Queued, string? url = null)
+    {
+        var asset = new MediaAsset
+        {
+            Id = f.Store.Items<MediaAsset>().Select(x => x.Id).DefaultIfEmpty().Max() + 1, ParentStoryPackageId = p.Id,
+            StoryVersionId = p.StoryVersionId, Type = MediaType.Illustration, Status = status, Url = url,
+            ValidationStatus = status == MediaStatus.Ready ? ValidationStatus.Passed : ValidationStatus.Pending
+        };
+        f.Store.Items<MediaAsset>().Add(asset);
+        return asset;
+    }
+
+    private static ParentStoryPackage AddPackage(Fixture f, int id, ParentPackageComponents components, int actor = 1)
+    {
+        var p = new ParentStoryPackage
+        {
+            Id = id, StoryId = f.StoryId, StoryVersionId = f.Saved.Version.VersionId, ChildProfileId = 3, CreatedByUserId = actor,
+            Revision = id, Status = "Generating", ConcurrencyToken = "token-" + id,
+            ComponentsJson = JsonSerializer.Serialize(components, ParentPackageContext.Json)
+        };
+        f.Store.Items<ParentStoryPackage>().Add(p);
+        return p;
+    }
+
+    private static int PackageListReads(Fixture f)
+    {
+        int Reads<T>() where T : BaseEntity => Mock.Get(f.Store.Uow.Object.Repository<T>()).Invocations.Count;
+        return Reads<Story>() + Reads<UserAccount>() + Reads<ParentStoryPackage>() + PackageProgressReads(f);
+    }
+
+    private static int PackageProgressReads(Fixture f)
+    {
+        int Reads<T>() where T : BaseEntity => Mock.Get(f.Store.Uow.Object.Repository<T>()).Invocations.Count;
+        return Reads<StoryGenerationJob>() + Reads<StoryVocabulary>() + Reads<QuizItem>() + Reads<ListeningInteraction>() + Reads<MediaAsset>();
+    }
+
+    private static async Task<string> MediaRevision(Fixture f, ParentStoryPackage p) =>
+        (await f.Packages.GetAsync(1, f.StoryId, p.Id, default)).MediaRevision;
+
+    [Fact]
+    public async Task Media_revision_is_empty_without_assets()
+    {
+        var f = new Fixture(); await f.Initialize();
+        Assert.Equal("", await MediaRevision(f, AddPackage(f, 1, new(Images: true))));
+    }
+
+    [Fact]
+    public async Task Media_revision_changes_when_media_is_added_or_changes_state()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var p = AddPackage(f, 1, new(Images: true));
+        var seen = new List<string> { await MediaRevision(f, p) };
+        var asset = AddMedia(f, p); seen.Add(await MediaRevision(f, p));
+        asset.Status = MediaStatus.Processing; seen.Add(await MediaRevision(f, p));
+        asset.Status = MediaStatus.Ready; asset.ValidationStatus = ValidationStatus.Passed; seen.Add(await MediaRevision(f, p));
+        asset.Url = "stories/1.png"; seen.Add(await MediaRevision(f, p));
+        asset.Status = MediaStatus.Failed; seen.Add(await MediaRevision(f, p));
+        Assert.Equal(seen.Count, seen.Distinct().Count());
+        Assert.All(seen.Skip(1), revision => Assert.Equal(16, revision.Length));
+    }
+
+    [Fact]
+    public async Task Media_revision_ignores_attempts_timestamps_and_read_order()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var p = AddPackage(f, 1, new(Images: true));
+        var asset = AddMedia(f, p, MediaStatus.Ready, "stories/1.png"); AddMedia(f, p, MediaStatus.Processing);
+        var before = await MediaRevision(f, p);
+        asset.AttemptCount = 2; asset.UpdatedAt = DateTime.UtcNow; f.Store.Items<MediaAsset>().Reverse();
+        Assert.Equal(before, await MediaRevision(f, p));
+        Assert.NotEqual("", before);
+    }
+
+    [Fact]
+    public async Task Media_revision_ignores_deleted_replaced_and_other_package_media()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var p = AddPackage(f, 1, new(Images: true)); var other = AddPackage(f, 2, new(Images: true));
+        AddMedia(f, p, MediaStatus.Ready, "stories/1.png");
+        var before = await MediaRevision(f, p);
+        AddMedia(f, p).IsDeleted = true; AddMedia(f, p).IsCurrent = false; AddMedia(f, other);
+        Assert.Equal(before, await MediaRevision(f, p));
+    }
+
+    [Fact]
+    public async Task Preview_and_package_return_the_same_media_revision()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (p, _) = await QueueMedia(f, new(Images: true));
+        AddMedia(f, p, MediaStatus.Ready, "stories/1.png");
+        var preview = await f.Packages.PreviewAsync(1, f.StoryId, p.Id, default);
+        Assert.NotEqual("", preview.Package.MediaRevision);
+        Assert.Equal(await MediaRevision(f, p), preview.Package.MediaRevision);
+    }
+
+    [Fact]
+    public async Task Listing_packages_reads_the_same_number_of_times_for_one_and_five()
+    {
+        var f = new Fixture(); await f.Initialize();
+        AddMedia(f, AddPackage(f, 1, new(Images: true)));
+        var start = PackageListReads(f);
+        Assert.Single(await f.Packages.ListAsync(1, f.StoryId, default));
+        var one = PackageListReads(f) - start;
+        for (var id = 2; id <= 5; id++) AddMedia(f, AddPackage(f, id, new(Images: true)));
+        start = PackageListReads(f);
+        Assert.Equal(5, (await f.Packages.ListAsync(1, f.StoryId, default)).Length);
+        Assert.Equal(one, PackageListReads(f) - start);
+        Assert.Equal(8, one);
+    }
+
+    [Fact]
+    public async Task Listed_packages_match_single_reads()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var first = AddPackage(f, 1, new(Vocabulary: true, Quiz: true));
+        var second = AddPackage(f, 2, new(Vocabulary: true, Images: true));
+        var third = AddPackage(f, 3, new(Listening: true));
+        void Job(ParentStoryPackage p, GenerationJobOperation operation, GenerationJobStatus status) => f.Store.Items<StoryGenerationJob>().Add(new()
+        { Id = f.Store.Items<StoryGenerationJob>().Count + 100, StoryId = f.StoryId, ParentStoryPackageId = p.Id, Operation = operation, Status = status });
+        Job(first, GenerationJobOperation.BuildParentPackage, GenerationJobStatus.Processing);
+        Job(second, GenerationJobOperation.GenerateMediaPackage, GenerationJobStatus.Failed);
+        Job(third, GenerationJobOperation.BuildParentPackage, GenerationJobStatus.Completed);
+        for (var id = 1; id <= 2; id++) f.Store.Items<StoryVocabulary>().Add(new() { Id = id, ParentStoryPackageId = first.Id, Term = "Tom" });
+        f.Store.Items<QuizItem>().Add(new() { Id = 1, ParentStoryPackageId = second.Id, Question = "Who?" });
+        f.Store.Items<ListeningInteraction>().Add(new() { Id = 1, ParentStoryPackageId = third.Id });
+        AddMedia(f, second, MediaStatus.Processing);
+
+        var listed = await f.Packages.ListAsync(1, f.StoryId, default);
+
+        Assert.Equal([3, 2, 1], listed.Select(x => x.PackageId));
+        foreach (var item in listed)
+            Assert.Equal(JsonSerializer.Serialize(await f.Packages.GetAsync(1, f.StoryId, item.PackageId, default)), JsonSerializer.Serialize(item));
+        Assert.Equal([0, 0, 2], listed.Select(x => x.VocabularyCount));
+        Assert.Equal([0, 1, 0], listed.Select(x => x.QuizCount));
+        Assert.Equal([1, 0, 0], listed.Select(x => x.ListeningCount));
+        Assert.Equal(["NotRequested", "NotStarted", "Completed"], listed.Select(x => x.ComponentStatus["vocabulary"]));
+        Assert.Equal(["NotRequested", "NotRequested", "Processing"], listed.Select(x => x.ComponentStatus["quiz"]));
+        Assert.Equal(["Completed", "NotRequested", "NotRequested"], listed.Select(x => x.ComponentStatus["listening"]));
+        Assert.Equal(["NotStarted", "Failed", "NotRequested"], listed.Select(x => x.ComponentStatus["media"]));
+        Assert.Equal([true, false, true], listed.Select(x => x.MediaRevision == ""));
+    }
+
+    [Fact]
+    public async Task Listing_without_packages_skips_progress_reads()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var before = PackageProgressReads(f);
+        Assert.Empty(await f.Packages.ListAsync(1, f.StoryId, default));
+        Assert.Equal(before, PackageProgressReads(f));
+    }
+
+    [Fact]
+    public async Task Listing_loads_approved_conversation_once_per_story_version()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var talking = new ParentPackageComponents(Narration: true) { Conversation = true };
+        AddPackage(f, 1, new(Narration: true));
+        await f.Packages.ListAsync(1, f.StoryId, default);
+        f.Storytelling.Verify(x => x.LoadApprovedForVersionAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        AddPackage(f, 2, talking); AddPackage(f, 3, talking);
+        f.Storytelling.Setup(x => x.LoadApprovedForVersionAsync(f.StoryId, f.Saved.Version.VersionId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Approved(f.StoryId, f.Saved.Version.VersionId, 1));
+        var listed = await f.Packages.ListAsync(1, f.StoryId, default);
+        Assert.Equal(["Completed", "Completed", "NotRequested"], listed.Select(x => x.ComponentStatus["conversation"]));
+        f.Storytelling.Verify(x => x.LoadApprovedForVersionAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Listing_rejects_other_parents_and_foreign_packages()
+    {
+        var f = new Fixture(); await f.Initialize();
+        AddPackage(f, 1, new());
+        f.Store.Items<UserAccount>().Single(x => x.Id == 2).Role = UserRole.User;
+        await Assert.ThrowsAsync<NotFoundException>(() => f.Packages.ListAsync(2, f.StoryId, default));
+        await Assert.ThrowsAsync<ForbiddenException>(() => f.Packages.ListAsync(9, f.StoryId, default));
+        AddPackage(f, 2, new(), actor: 2);
+        await Assert.ThrowsAsync<NotFoundException>(() => f.Packages.ListAsync(1, f.StoryId, default));
+    }
+
     private static async Task<ListeningInteraction> AddPicture(Fixture f, ParentStoryPackage p)
     {
         var scene = f.Store.Items<StoryScene>().OrderBy(x => x.SceneIndex).First();

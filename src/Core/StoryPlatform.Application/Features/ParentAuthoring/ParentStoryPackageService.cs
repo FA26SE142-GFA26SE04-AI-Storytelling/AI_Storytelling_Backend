@@ -163,27 +163,73 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
     {
         await Owner(actor, storyId, ct);
         var rows = await uow.Repository<ParentStoryPackage>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
-        var result = new List<ParentPackageDto>();
-        foreach (var row in rows.OrderByDescending(x => x.Id)) result.Add(await GetAsync(actor, storyId, row.Id, ct));
-        return result.ToArray();
+        var foreign = rows.FirstOrDefault(x => x.CreatedByUserId != actor);
+        if (foreign is not null) throw new NotFoundException("ParentStoryPackage", foreign.Id);
+        return await DescribeAsync(rows.OrderByDescending(x => x.Id).ToList(), ct);
     }
-    public async Task<ParentPackageDto> GetAsync(int actor, int storyId, int packageId, CancellationToken ct)
+    public async Task<ParentPackageDto> GetAsync(int actor, int storyId, int packageId, CancellationToken ct) =>
+        (await DescribeAsync([await Package(actor, storyId, packageId, ct)], ct))[0];
+
+    /// <summary>
+    /// Dựng DTO kèm tiến độ cho nhiều gói; mỗi loại dữ liệu đọc một lần cho cả lô vì client hỏi danh sách liên tục khi gói đang tạo.
+    /// Chỉ chọn các cột cần dùng để không kéo các cột JSON lớn của job và media.
+    /// </summary>
+    private async Task<ParentPackageDto[]> DescribeAsync(IReadOnlyList<ParentStoryPackage> packages, CancellationToken ct)
     {
-        var p = await Package(actor, storyId, packageId, ct); var c = Components(p);
-        var jobs = await uow.Repository<StoryGenerationJob>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
-        var vocabulary = await uow.Repository<StoryVocabulary>().CountAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, ct);
-        var quiz = await uow.Repository<QuizItem>().CountAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, ct);
-        var listening = await uow.Repository<ListeningInteraction>().CountAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, ct);
-        string Progress(GenerationJobOperation op) => jobs.FirstOrDefault(x => x.Operation == op)?.Status.ToString() ?? "NotStarted";
-        var conversation = !c.Conversation ? "NotRequested"
-            : await ApprovedStorytellingRevisionAsync(p, ct) is null ? "Pending" : "Completed";
-        return Dto(p) with { VocabularyCount = vocabulary, QuizCount = quiz, ListeningCount = listening,
-            ComponentStatus = new Dictionary<string, string> { ["check"] = Progress(GenerationJobOperation.CheckParentPackage),
-                ["vocabulary"] = !c.Vocabulary ? "NotRequested" : vocabulary > 0 ? "Completed" : Progress(GenerationJobOperation.BuildParentPackage),
-                ["quiz"] = !c.Quiz ? "NotRequested" : quiz > 0 ? "Completed" : Progress(GenerationJobOperation.BuildParentPackage),
-                ["listening"] = !c.Listening ? "NotRequested" : Progress(GenerationJobOperation.BuildParentPackage),
-                ["media"] = c.Images || c.Narration || c.Listening ? Progress(GenerationJobOperation.GenerateMediaPackage) : "NotRequested",
-                ["conversation"] = conversation } };
+        if (packages.Count == 0) return [];
+        ct.ThrowIfCancellationRequested();
+        var ids = packages.Select(x => x.Id).ToList();
+        var jobs = uow.Repository<StoryGenerationJob>().Query()
+            .Where(x => x.ParentStoryPackageId != null && ids.Contains(x.ParentStoryPackageId.Value) && !x.IsDeleted)
+            .Select(x => new { PackageId = x.ParentStoryPackageId!.Value, x.Operation, x.Status }).ToList()
+            .ToLookup(x => (x.PackageId, x.Operation), x => x.Status);
+        var vocabularies = uow.Repository<StoryVocabulary>().Query()
+            .Where(x => x.ParentStoryPackageId != null && ids.Contains(x.ParentStoryPackageId.Value) && !x.IsDeleted)
+            .GroupBy(x => x.ParentStoryPackageId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionary(x => x.Key, x => x.Count);
+        var quizzes = uow.Repository<QuizItem>().Query()
+            .Where(x => x.ParentStoryPackageId != null && ids.Contains(x.ParentStoryPackageId.Value) && !x.IsDeleted)
+            .GroupBy(x => x.ParentStoryPackageId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionary(x => x.Key, x => x.Count);
+        var interactions = uow.Repository<ListeningInteraction>().Query()
+            .Where(x => x.ParentStoryPackageId != null && ids.Contains(x.ParentStoryPackageId.Value) && !x.IsDeleted)
+            .GroupBy(x => x.ParentStoryPackageId!.Value).Select(x => new { x.Key, Count = x.Count() }).ToDictionary(x => x.Key, x => x.Count);
+        var media = uow.Repository<MediaAsset>().Query()
+            .Where(x => x.ParentStoryPackageId != null && ids.Contains(x.ParentStoryPackageId.Value) && x.IsCurrent && !x.IsDeleted)
+            .Select(x => new { PackageId = x.ParentStoryPackageId!.Value, x.Id, x.Status, x.ValidationStatus, x.Url }).ToList()
+            .Select(x => new PackageMediaState(x.PackageId, x.Id, x.Status, IsUsableMedia(x.Status, x.ValidationStatus, x.Url)))
+            .ToLookup(x => x.PackageId);
+        // Bản hội thoại đã xác nhận thuộc về phiên bản truyện, không thuộc từng gói.
+        var approved = new Dictionary<int, bool>();
+        foreach (var p in packages.Where(x => Components(x).Conversation).DistinctBy(x => x.StoryVersionId))
+            approved[p.StoryVersionId] = await ApprovedStorytellingRevisionAsync(p, ct) is not null;
+
+        return packages.Select(p =>
+        {
+            var c = Components(p);
+            var vocabulary = vocabularies.GetValueOrDefault(p.Id);
+            var quiz = quizzes.GetValueOrDefault(p.Id);
+            string Progress(GenerationJobOperation op) => jobs[(p.Id, op)].Select(x => x.ToString()).FirstOrDefault() ?? "NotStarted";
+            return Dto(p) with { VocabularyCount = vocabulary, QuizCount = quiz, ListeningCount = interactions.GetValueOrDefault(p.Id),
+                MediaRevision = MediaRevisionOf(media[p.Id]),
+                ComponentStatus = new Dictionary<string, string> { ["check"] = Progress(GenerationJobOperation.CheckParentPackage),
+                    ["vocabulary"] = !c.Vocabulary ? "NotRequested" : vocabulary > 0 ? "Completed" : Progress(GenerationJobOperation.BuildParentPackage),
+                    ["quiz"] = !c.Quiz ? "NotRequested" : quiz > 0 ? "Completed" : Progress(GenerationJobOperation.BuildParentPackage),
+                    ["listening"] = !c.Listening ? "NotRequested" : Progress(GenerationJobOperation.BuildParentPackage),
+                    ["media"] = c.Images || c.Narration || c.Listening ? Progress(GenerationJobOperation.GenerateMediaPackage) : "NotRequested",
+                    ["conversation"] = !c.Conversation ? "NotRequested" : approved[p.StoryVersionId] ? "Completed" : "Pending" } };
+        }).ToArray();
+    }
+
+    private sealed record PackageMediaState(int PackageId, int Id, MediaStatus Status, bool Usable);
+
+    /// <summary>Tranh hoặc âm thanh đã đạt kiểm tra và có tệp để xem.</summary>
+    internal static bool IsUsableMedia(MediaStatus status, ValidationStatus validation, string? url) =>
+        status == MediaStatus.Ready && validation == ValidationStatus.Passed && !string.IsNullOrWhiteSpace(url);
+
+    private static string MediaRevisionOf(IEnumerable<PackageMediaState> assets)
+    {
+        var state = string.Concat(assets.OrderBy(x => x.Id).Select(x => $"{x.Id}:{(int)x.Status}:{(x.Usable ? 1 : 0)};"));
+        return state.Length == 0 ? "" : Convert.ToHexStringLower(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(state)))[..16];
     }
 
     /// <summary>Bản gói hội thoại phụ huynh đã xác nhận cho đúng phiên bản truyện của gói (null nếu chưa có).</summary>

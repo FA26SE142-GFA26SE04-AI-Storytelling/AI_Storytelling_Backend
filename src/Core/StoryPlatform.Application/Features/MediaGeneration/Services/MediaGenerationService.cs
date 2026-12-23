@@ -1042,7 +1042,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))
         {
             await RecordAssetFailureAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken,
-                providerDeferred: _parentMediaScope is not null && IsProviderDeferral(exception));
+                providerDeferred: (_parentMediaScope is not null || _creatorLearningImages) && IsProviderDeferral(exception));
             throw;
         }
 
@@ -1224,6 +1224,9 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             _logger.LogInformation(
                 "Audio ready Story={StoryId} Version={VersionId} Scene={SceneId} Segment={SegmentId} Asset={AssetId} Attempt={Attempt}",
                 storyId, versionId, scene.Id, segment.Id, asset.Id, asset.AttemptCount);
+            if (asset.WordTimingUnavailable)
+                _logger.LogWarning("Narration may skip words, needs listening Story={StoryId} Segment={SegmentId} Asset={AssetId} Coverage={Coverage}",
+                    storyId, segment.Id, asset.Id, audio.GetMetadata("wordTimingCoverage"));
             return;
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested && !IsStale(exception))

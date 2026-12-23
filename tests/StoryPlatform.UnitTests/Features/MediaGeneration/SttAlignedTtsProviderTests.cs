@@ -248,4 +248,166 @@ public sealed class SttAlignedTtsProviderTests
         Assert.Equal("fp+stt1", Create(new FakeInner(), new FakeAligner(() => Heard())).ConfigurationFingerprint);
         Assert.Null(Create(new FakeInner(fingerprint: null), new FakeAligner(() => Heard())).ConfigurationFingerprint);
     }
+
+    // ---- Tạo lại khi lời kể bị đọc sót ----
+
+    private const string LongText =
+        "Trên lưng chú là một đôi cánh rực rỡ. Chú khẽ vỗ cánh rồi bay vút lên trời xanh. Chú vui vẻ lượn quanh khóm hoa thơm.";
+
+    private static string[] LongWords => SsmlTokenizer.Tokenize(LongText).Where(t => t.IsWord).Select(t => t.Text).ToArray();
+
+    /// <summary>Mỗi lần gọi trả một audio khác nhau (byte cuối = số lần gọi).</summary>
+    private sealed class SequenceInner(Func<int, CancellationToken, Task>? onCall = null) : ITtsProvider
+    {
+        public int Calls;
+        public List<string?> Directions { get; } = [];
+        public bool SupportsNarrationDirection => true;
+        public Task<GeneratedMedia> GenerateAsync(string text, CancellationToken ct = default) => GenerateAsync(text, null, ct);
+        public async Task<GeneratedMedia> GenerateAsync(string text, string? direction, CancellationToken ct = default)
+        {
+            var call = ++Calls;
+            Directions.Add(direction);
+            if (onCall is not null) await onCall(call, ct);
+            return new GeneratedMedia([.. Wav, (byte)call], "audio/wav",
+                new Dictionary<string, string> { ["provider"] = "GeminiTTS", ["hasWordTimings"] = "false" });
+        }
+    }
+
+    private static FakeAligner HeardInOrder(params Func<IReadOnlyList<TimedWord>>[] answers)
+    {
+        var call = 0;
+        return new FakeAligner(() => answers[call++]());
+    }
+
+    private static Func<IReadOnlyList<TimedWord>> HeardPart(double share) =>
+        () => Heard(LongWords.Take((int)(LongWords.Length * share)).ToArray());
+
+    private static int KeptCall(GeneratedMedia audio) => audio.Content[^1];
+
+    [Fact]
+    public async Task SkippedWords_AreReadAgain_AndTheGoodAudioIsUsed()
+    {
+        var inner = new SequenceInner();
+        var audio = await Create(inner, HeardInOrder(HeardPart(0.65), HeardPart(1))).GenerateAsync(LongText);
+
+        Assert.Equal(2, inner.Calls);
+        Assert.Equal(2, KeptCall(audio));
+        Assert.Equal("true", audio.GetMetadata("hasWordTimings"));
+        Assert.Null(audio.GetMetadata("wordTimingRejected"));
+        Assert.True(new BinaryAudioQualityGate().Validate(audio, SsmlTokenizer.Tokenize(LongText)).IsPass);
+    }
+
+    [Theory]
+    [InlineData(0.4, 0.7, 2)]
+    [InlineData(0.7, 0.4, 1)]
+    [InlineData(0.6, 0.6, 1)]
+    public async Task BothReadingsSkipWords_KeepsTheBetterOne_StillMarkedRejected(double first, double second, int kept)
+    {
+        var inner = new SequenceInner();
+        var audio = await Create(inner, HeardInOrder(HeardPart(first), HeardPart(second))).GenerateAsync(LongText);
+
+        Assert.Equal(2, inner.Calls);
+        Assert.Equal(kept, KeptCall(audio));
+        Assert.Equal("true", audio.GetMetadata("wordTimingRejected"));
+        Assert.Null(audio.GetMetadata("wordTimingsJson"));
+        Assert.InRange(double.Parse(audio.GetMetadata("wordTimingCoverage")!, System.Globalization.CultureInfo.InvariantCulture),
+            Math.Max(first, second) - 0.05, Math.Max(first, second));
+    }
+
+    [Fact]
+    public async Task ShortText_IsNotReadAgain()
+    {
+        var inner = new SequenceInner();
+        var audio = await Create(inner, new FakeAligner(() => Heard("lam"))).GenerateAsync("Nam");
+
+        Assert.Equal(1, inner.Calls);
+        Assert.Equal("true", audio.GetMetadata("wordTimingRejected"));
+    }
+
+    [Fact]
+    public async Task SecondReadingFails_KeepsTheFirstAudio()
+    {
+        var inner = new SequenceInner((call, _) => call == 2 ? throw new InvalidOperationException("tts 429") : Task.CompletedTask);
+        var audio = await Create(inner, HeardInOrder(HeardPart(0.6))).GenerateAsync(LongText);
+
+        Assert.Equal(2, inner.Calls);
+        Assert.Equal(1, KeptCall(audio));
+        Assert.Equal("true", audio.GetMetadata("wordTimingRejected"));
+    }
+
+    [Fact]
+    public async Task SecondReadingCannotBeChecked_KeepsTheFirstAudio()
+    {
+        var inner = new SequenceInner();
+        var audio = await Create(inner, HeardInOrder(HeardPart(0.6), () => throw new InvalidOperationException("stt down")))
+            .GenerateAsync(LongText);
+
+        Assert.Equal(1, KeptCall(audio));
+        Assert.Equal("true", audio.GetMetadata("wordTimingRejected"));
+    }
+
+    [Fact]
+    public async Task SecondReadingTooSlow_KeepsTheFirstAudio()
+    {
+        var inner = new SequenceInner((call, ct) => call == 2 ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask);
+        var options = new TtsServiceOptions { AlignWordTimingsWithStt = true, RegenerateBudgetSeconds = 1 };
+        var audio = await Create(inner, HeardInOrder(HeardPart(0.6)), options).GenerateAsync(LongText);
+
+        Assert.Equal(2, inner.Calls);
+        Assert.Equal(1, KeptCall(audio));
+    }
+
+    [Fact]
+    public async Task FirstReadingUsedTheBudget_IsNotReadAgain()
+    {
+        var inner = new SequenceInner((_, ct) => Task.Delay(1200, ct));
+        var options = new TtsServiceOptions { AlignWordTimingsWithStt = true, RegenerateBudgetSeconds = 1 };
+        await Create(inner, new FakeAligner(HeardPart(0.6)), options).GenerateAsync(LongText);
+
+        Assert.Equal(1, inner.Calls);
+    }
+
+    [Fact]
+    public async Task ZeroBudget_TurnsReadingAgainOff()
+    {
+        var inner = new SequenceInner();
+        var options = new TtsServiceOptions { AlignWordTimingsWithStt = true, RegenerateBudgetSeconds = 0 };
+        await Create(inner, new FakeAligner(HeardPart(0.6)), options).GenerateAsync(LongText);
+
+        Assert.Equal(1, inner.Calls);
+    }
+
+    [Fact]
+    public async Task ReadingAgain_KeepsTheNarrationDirection()
+    {
+        var inner = new SequenceInner();
+        await Create(inner, HeardInOrder(HeardPart(0.6), HeardPart(1))).GenerateAsync(LongText, "Đọc ấm áp");
+
+        Assert.Equal(["Đọc ấm áp", "Đọc ấm áp"], inner.Directions);
+    }
+
+    [Fact]
+    public async Task FirstSttFailure_IsNotReadAgain()
+    {
+        var inner = new SequenceInner();
+        var audio = await Create(inner, new FakeAligner(() => throw new InvalidOperationException("stt down"))).GenerateAsync(LongText);
+
+        Assert.Equal(1, inner.Calls);
+        Assert.Null(audio.GetMetadata("wordTimingRejected"));
+    }
+
+    [Fact]
+    public async Task CancellationDuringTheSecondReading_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        var inner = new SequenceInner((call, ct) =>
+        {
+            if (call == 2) cts.Cancel();
+            ct.ThrowIfCancellationRequested();
+            return Task.CompletedTask;
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Create(inner, HeardInOrder(HeardPart(0.6))).GenerateAsync(LongText, cts.Token));
+    }
 }

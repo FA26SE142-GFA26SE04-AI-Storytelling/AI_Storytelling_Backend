@@ -50,7 +50,7 @@ public class CreatorStatisticsServiceTests
     private const int SecondStoryId = 101;
     private const int OtherCreatorStoryId = 200;
 
-    // Kỳ tính trọn ngày theo UTC, gồm cả ngày kết thúc.
+    // Nhãn ngày Việt Nam của kỳ, gồm cả ngày kết thúc.
     private static readonly DateTime PeriodStart = new(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime PeriodEnd = new(2026, 11, 30, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime BeforePeriod = PeriodStart.AddDays(-40);
@@ -376,7 +376,7 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
-    public async Task ValidRead_FamilyCap_UtcWindowAndVietnamMonthBoundary()
+    public async Task ValidRead_FamilyCap_EarlyMorningOfDay1_BelongsToTheNewVietnamMonth()
     {
         var sut = WithValidReadLimits(perFamily: 60);
         SeedDailyReads(PeriodStart.AddHours(2), 15, 4, PaidChildId, CreatorId);
@@ -384,12 +384,12 @@ public class CreatorStatisticsServiceTests
         var decemberStart = PeriodStart.AddMonths(1);
         var decemberEnd = decemberStart.AddDays(30);
 
-        Assert.Equal(61, (await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
-        Assert.Equal(0, (await sut.GetPeriodEarningsAsync(decemberStart, decemberEnd)).TotalValidReads);
+        Assert.Equal(60, (await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+        Assert.Equal(1, (await sut.GetPeriodEarningsAsync(decemberStart, decemberEnd)).TotalValidReads);
 
         SeedDailyReads(decemberStart.AddHours(2), 15, 4, PaidChildId, CreatorId);
 
-        Assert.Equal(59, (await sut.GetPeriodEarningsAsync(decemberStart, decemberEnd)).TotalValidReads);
+        Assert.Equal(60, (await sut.GetPeriodEarningsAsync(decemberStart, decemberEnd)).TotalValidReads);
     }
 
     [Fact]
@@ -444,7 +444,7 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
-    public async Task ValidRead_PerChildDailyLimit_UtcWindowAndVietnamDayBoundary()
+    public async Task ValidRead_PerChildDailyLimit_EarlyMorningCountsInTheSameVietnamDay()
     {
         var decemberStart = PeriodStart.AddMonths(1);
         SeedDailyReads(PeriodEnd.AddHours(18), 1, 3, PaidChildId, CreatorId);
@@ -455,8 +455,8 @@ public class CreatorStatisticsServiceTests
             Completed(storyId, PaidChildId, decemberStart.AddHours(2).AddMinutes(index));
         }
 
-        Assert.Equal(3, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
-        Assert.Equal(7, (await _sut.GetPeriodEarningsAsync(decemberStart, decemberStart.AddDays(30))).TotalValidReads);
+        Assert.Equal(0, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+        Assert.Equal(10, (await _sut.GetPeriodEarningsAsync(decemberStart, decemberStart.AddDays(30))).TotalValidReads);
     }
 
     [Fact]
@@ -498,6 +498,132 @@ public class CreatorStatisticsServiceTests
         Completed(StoryId, PaidChildId, Morning, seconds: 120).StartedAt = Morning.AddMinutes(-10);
 
         Assert.Equal(1, await ValidReadsAsync());
+    }
+
+    // ---------- Ngày Việt Nam và điểm nối kỳ (spec 2026-12-23-creator-statistics-vietnam-day-design.md) ----------
+
+    private static DateTime Label(int month, int day) => new(2026, month, day, 0, 0, 0, DateTimeKind.Utc);
+
+    /// <summary>Thời điểm UTC của một giờ Việt Nam.</summary>
+    private static DateTime Vn(int month, int day, int hour, int minute = 0) =>
+        Label(month, day).AddHours(hour - 7).AddMinutes(minute);
+
+    private CreatorStatisticsService At(DateTime utcNow) =>
+        new(_store, new RevenueStatisticsService(_store), clock: new FixedClock(utcNow));
+
+    private void SeedClosed(DateTime start, DateTime end, DateTime closedAt, DateTime? countedUntil = null) =>
+        _store.Seed(new CreatorEarningPeriod
+        {
+            Id = 900 + _store.Items<CreatorEarningPeriod>().Count(), PeriodMonth = start, PeriodStart = start, PeriodEnd = end,
+            FundBasis = CreatorFundBasis.CycleDays, ClosedAt = closedAt, ReadsCountedUntil = countedUntil
+        });
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(6, 30)]
+    [InlineData(6, 59)]
+    [InlineData(7, 0)]
+    [InlineData(23, 59)]
+    public async Task ValidRead_BelongsToOneVietnamDay_InReadingIncomeAndPayout(int hour, int minute)
+    {
+        Completed(StoryId, PaidChildId, Vn(11, 15, hour, minute));
+        var sut = At(Vn(11, 20, 12));
+
+        foreach (var (day, expected) in new[] { (14, 0), (15, 1), (16, 0) })
+        {
+            var label = Label(11, day);
+            var reading = await sut.GetReadingAsync(CreatorId, label, label, null);
+            Assert.Equal(expected, reading.ValidReads);
+            Assert.Equal((label, label), (reading.PeriodStart, reading.PeriodEnd));
+            Assert.Equal(expected, (await sut.GetRevenueAsync(CreatorId, label, label, null)).MyValidReads);
+            var payout = await sut.GetPeriodEarningsAsync(label, label);
+            Assert.Equal(expected, payout.TotalValidReads);
+            Assert.Equal((label, label), (payout.PeriodStart, payout.PeriodEnd));
+        }
+    }
+
+    [Fact]
+    public async Task ReadingViews_UseTheSameVietnamDayAsValidReads()
+    {
+        Completed(StoryId, PaidChildId, Vn(11, 15, 3));
+
+        var reading = await _sut.GetReadingAsync(CreatorId, Label(11, 15), Label(11, 15), null);
+
+        Assert.Equal((1, 1, 1), (reading.Views, reading.CompletedReadings, reading.ValidReads));
+    }
+
+    [Fact]
+    public async Task ValidRead_ConsecutivePeriods_AddUpToTheCombinedPeriod()
+    {
+        foreach (var hour in new[] { 0, 3, 6, 7, 12, 23 })
+        {
+            Completed(hour % 2 == 0 ? StoryId : SecondStoryId, hour < 7 ? PaidChildId : SecondPaidChildId, Vn(11, 16, hour));
+        }
+
+        var first = await _sut.GetPeriodEarningsAsync(PeriodStart, Label(11, 15));
+        var second = await _sut.GetPeriodEarningsAsync(Label(11, 16), PeriodEnd);
+
+        Assert.Equal((0, 6), (first.TotalValidReads, second.TotalValidReads));
+        Assert.Equal(6, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+    }
+
+    [Theory]
+    [InlineData(3, 0)]   // đã trả ở kỳ cũ cắt lúc 07:00
+    [InlineData(8, 1)]
+    public async Task Seam_OldMonthlyPeriod_ReadAlreadyPaidIsNotPaidAgain(int hour, int expected)
+    {
+        PaidRevenue(3, 100_000, Vn(11, 20, 12), addCycleInReportPeriod: false);
+        SeedClosed(PeriodStart, PeriodEnd, Vn(12, 8, 1));
+        Completed(StoryId, PaidChildId, Vn(12, 1, hour));
+
+        Assert.Equal(expected, (await _sut.GetPeriodEarningsAsync(Label(12, 1), Label(12, 31))).TotalValidReads);
+        // Chỉ xem tháng 12: kỳ tháng 11 nằm ngoài khoảng xem nhưng vẫn phải lấy mốc của nó.
+        var income = await At(Vn(12, 10, 12)).GetRevenueAsync(CreatorId, Label(12, 1), Label(12, 31), null);
+        Assert.Equal(expected == 1, income.UnclosedEstimatedEarningsVnd > 0);
+        Assert.Equal(expected == 1, income.Stories.Sum(story => story.EstimatedEarningsVnd) > 0);
+        Assert.Null(income.ClosedThrough);
+    }
+
+    [Theory]
+    [InlineData(23, 3, 1)]    // chưa trả vì kỳ chốt lúc 20:00
+    [InlineData(22, 22, 0)]   // ngày đã chốt theo quy tắc cũ
+    public async Task Seam_OldPeriodClosedDuringTheDay(int day, int hour, int expected)
+    {
+        SeedClosed(PeriodStart, Label(11, 22), Vn(11, 22, 20));
+        Completed(StoryId, PaidChildId, Vn(11, day, hour));
+
+        Assert.Equal(expected, (await _sut.GetPeriodEarningsAsync(Label(11, 23), PeriodEnd)).TotalValidReads);
+    }
+
+    [Fact]
+    public async Task Seam_NewPeriod_CountsFromVietnamMidnight()
+    {
+        SeedClosed(PeriodStart, Label(11, 22), Vn(11, 23, 9), Vn(11, 23, 0));
+        Completed(StoryId, PaidChildId, Vn(11, 23, 0));
+
+        Assert.Equal(1, (await _sut.GetPeriodEarningsAsync(Label(11, 23), PeriodEnd)).TotalValidReads);
+    }
+
+    [Fact]
+    public async Task Seam_ReadPaidInTheOldPeriod_StillUsesTheDailyLimit()
+    {
+        var sut = WithValidReadLimits(perStory: 1);
+        SeedClosed(PeriodStart, PeriodEnd, Vn(12, 8, 1));
+        Completed(StoryId, PaidChildId, Vn(12, 1, 3));
+        Completed(StoryId, PaidChildId, Vn(12, 1, 9));
+
+        Assert.Equal(0, (await sut.GetPeriodEarningsAsync(Label(12, 1), Label(12, 31))).TotalValidReads);
+    }
+
+    [Fact]
+    public async Task AdminActivity_ValidReadEventsMatchTheTotal_ForEarlyMorningReads()
+    {
+        Completed(StoryId, PaidChildId, Vn(11, 15, 3));
+
+        var activity = await At(Vn(11, 20, 12)).GetAdminActivityAsync(Label(11, 15), Label(11, 15));
+
+        Assert.Equal(1, activity.Overview.ValidReads);
+        Assert.Equal(Label(11, 15), Assert.Single(activity.Events, item => item.Kind == CreatorActivityKind.ValidRead).At.Date);
     }
 
     private void SeedDailyReads(DateTime firstRead, int days, int storiesPerDay, int childId, int authorId)
@@ -948,7 +1074,8 @@ public class CreatorStatisticsServiceTests
         story.IsPublished = false;
         story.ArchivedAt = Morning;
         story.ArchivedReason = ArchivedReason.SupervisorPreference;
-        Completed(StoryId, PaidChildId, PeriodStart.AddMinutes(1));
+        // Mở trước 00:00 giờ Việt Nam ngày đầu kỳ, đọc xong sau đó.
+        Completed(StoryId, PaidChildId, Vn(11, 1, 0, 1));
 
         var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, PeriodEnd, null);
 

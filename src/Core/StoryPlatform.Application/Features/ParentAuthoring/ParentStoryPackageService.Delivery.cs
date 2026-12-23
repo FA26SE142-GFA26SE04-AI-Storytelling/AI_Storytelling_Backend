@@ -122,8 +122,7 @@ public sealed partial class ParentStoryPackageService
         var selectedAssets = selectedIds.Length == 0 ? [] : await uow.Repository<MediaAsset>().FindAsync(x => selectedIds.Contains(x.Id) && !x.IsDeleted,
             cancellationToken: ct);
         var assets = completedManifest is null ? ownAssets : selectedAssets;
-        var ready = assets.Where(x => x.Status == MediaStatus.Ready && x.ValidationStatus == ValidationStatus.Passed &&
-            !string.IsNullOrWhiteSpace(x.Url)).ToArray();
+        var ready = assets.Where(x => IsUsableMedia(x.Status, x.ValidationStatus, x.Url)).ToArray();
         var manifest = completedManifest ?? ParentPackageManifest.Empty with { MediaAssetIds = ready.Select(x => x.Id).ToArray() };
         var words = await uow.Repository<StoryVocabulary>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
         var quiz = await uow.Repository<QuizItem>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);

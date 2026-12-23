@@ -8,6 +8,7 @@ using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.TokenQuota;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Notifications;
@@ -142,6 +143,59 @@ public class NotificationServiceTests
     {
         await Assert.ThrowsAsync<BadRequestException>(() =>
             _sut.ListAsync(2, "nonsense", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ListPagedAsync_ReturnsStablePagesOfOwnNotifications()
+    {
+        var uow = new InMemoryUnitOfWork();
+        var at = DateTime.UtcNow;
+        for (var id = 1; id <= 5; id++)
+            uow.Seed(new Notification { Id = id, RecipientUserId = 7, CreatedAt = at });
+        uow.Seed(new Notification { Id = 6, RecipientUserId = 7, CreatedAt = at.AddDays(-1) });
+        uow.Seed(new Notification { Id = 7, RecipientUserId = 8, CreatedAt = at });
+        var sut = new NotificationService(uow, _publisher.Object);
+
+        var first = await sut.ListPagedAsync(7, null, false, 1, 4);
+        var second = await sut.ListPagedAsync(7, null, false, 2, 4);
+        var beyond = await sut.ListPagedAsync(7, null, false, 9, 4);
+
+        Assert.Equal(new[] { 5, 4, 3, 2 }, first.Items.Select(n => n.Id));
+        Assert.Equal(new[] { 1, 6 }, second.Items.Select(n => n.Id));
+        Assert.Equal(6, first.TotalCount);
+        Assert.True(first.HasNextPage);
+        Assert.False(second.HasNextPage);
+        Assert.Empty(beyond.Items);
+        Assert.Equal(6, beyond.TotalCount);
+    }
+
+    [Fact]
+    public async Task ListPagedAsync_CombinesGroupAndUnreadFilters()
+    {
+        var uow = new InMemoryUnitOfWork();
+        uow.Seed(new Notification { Id = 1, RecipientUserId = 7, Type = NotificationType.SupervisionInvite });
+        uow.Seed(new Notification { Id = 2, RecipientUserId = 7, Type = NotificationType.SupervisionInvite,
+            Status = NotificationReadStatus.Read });
+        uow.Seed(new Notification { Id = 3, RecipientUserId = 7, Type = NotificationType.AccountSecurityChanged });
+        var sut = new NotificationService(uow, _publisher.Object);
+
+        Assert.Equal(1, Assert.Single((await sut.ListPagedAsync(7, "supervisors", true, 1, 20)).Items).Id);
+        Assert.Equal(2, (await sut.ListPagedAsync(7, "supervisors", false, 1, 20)).TotalCount);
+        Assert.Equal(2, (await sut.ListPagedAsync(7, null, true, 1, 20)).TotalCount);
+        await Assert.ThrowsAsync<BadRequestException>(() => sut.ListPagedAsync(7, "nonsense", false, 1, 20));
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1, 1)]
+    [InlineData(-3, 500, 1, 100)]
+    public async Task ListPagedAsync_ClampsPaging(int pageIndex, int pageSize, int expectedIndex, int expectedSize)
+    {
+        var sut = new NotificationService(new InMemoryUnitOfWork(), _publisher.Object);
+
+        var result = await sut.ListPagedAsync(7, null, false, pageIndex, pageSize);
+
+        Assert.Equal(expectedIndex, result.PageIndex);
+        Assert.Equal(expectedSize, result.PageSize);
     }
 
     [Fact]

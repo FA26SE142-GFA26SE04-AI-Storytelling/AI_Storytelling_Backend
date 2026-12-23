@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.ReadingSlots;
@@ -720,12 +721,33 @@ public partial class EventParticipationService : IEventParticipationService
     public async Task<IReadOnlyList<EventAppealDto>> ListAppealsAsync(int eventId, CancellationToken ct = default)
     {
         var list = await _uow.Repository<EventAppeal>().FindAsync(a => a.EventId == eventId, cancellationToken: ct);
+        return await MapAppealsAsync(list.OrderByDescending(a => a.CreatedAt).ToList(), ct);
+    }
+
+    public async Task<PagedResult<EventAppealDto>> ListAppealsPagedAsync(
+        int eventId, bool openOnly, int pageIndex, int pageSize, CancellationToken ct = default)
+    {
+        (pageIndex, pageSize) = ClampPaging(pageIndex, pageSize);
+        var (items, totalCount) = await _uow.Repository<EventAppeal>().GetPagedAsync(
+            pageIndex, pageSize,
+            a => a.EventId == eventId && (!openOnly || a.Status == EventAppealStatus.Open ||
+                a.Status == EventAppealStatus.UnderReview || a.Status == EventAppealStatus.Escalated),
+            q => q.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id),
+            cancellationToken: ct);
+        return new PagedResult<EventAppealDto>(await MapAppealsAsync(items, ct), totalCount, pageIndex, pageSize);
+    }
+
+    private static (int PageIndex, int PageSize) ClampPaging(int pageIndex, int pageSize) =>
+        (Math.Max(pageIndex, 1), Math.Clamp(pageSize, 1, 100));
+
+    private async Task<IReadOnlyList<EventAppealDto>> MapAppealsAsync(IReadOnlyList<EventAppeal> list, CancellationToken ct)
+    {
         var awardIds = list.Where(a => a.TargetAwardId.HasValue).Select(a => a.TargetAwardId!.Value).Distinct().ToList();
         var awards = awardIds.Count == 0
             ? new Dictionary<int, EventAward>()
             : (await _uow.Repository<EventAward>().FindAsync(a => awardIds.Contains(a.Id), cancellationToken: ct))
                 .ToDictionary(a => a.Id);
-        return list.OrderByDescending(a => a.CreatedAt)
+        return list
             .Select(a => MapAppeal(a, a.TargetAwardId.HasValue ? awards.GetValueOrDefault(a.TargetAwardId.Value) : null))
             .ToList();
     }
@@ -956,18 +978,45 @@ public partial class EventParticipationService : IEventParticipationService
     public async Task<IReadOnlyList<EventSubmissionDto>> ListSubmissionsAsync(int eventId, CancellationToken ct = default)
     {
         var items = await _uow.Repository<EventSubmission>().FindAsync(s => s.EventId == eventId, cancellationToken: ct);
-        var votes = await _uow.Repository<EventVote>().FindAsync(v => v.EventId == eventId && !v.IsDisqualified && !v.IsDeleted, cancellationToken: ct);
-        var result = new List<EventSubmissionDto>(items.Count);
-        foreach (var s in items.OrderByDescending(x => x.Id))
+        return await MapSubmissionsAsync(eventId, items.OrderByDescending(x => x.Id).ToList(), includeText: true, ct);
+    }
+
+    public async Task<PagedResult<EventSubmissionDto>> ListSubmissionsPagedAsync(
+        int eventId, bool pendingParentReview, int pageIndex, int pageSize, CancellationToken ct = default)
+    {
+        (pageIndex, pageSize) = ClampPaging(pageIndex, pageSize);
+        var (items, totalCount) = await _uow.Repository<EventSubmission>().GetPagedAsync(
+            pageIndex, pageSize,
+            s => s.EventId == eventId && (!pendingParentReview || (s.Status == EventSubmissionStatus.PendingReview &&
+                s.ParentSubmissionText != null && s.ParentSubmissionText != "")),
+            q => q.OrderByDescending(s => s.Id),
+            cancellationToken: ct);
+        // Toàn văn chỉ cần cho màn duyệt bài của Parent; danh sách chấm điểm không dùng.
+        var dtos = await MapSubmissionsAsync(eventId, items, includeText: pendingParentReview, ct);
+        return new PagedResult<EventSubmissionDto>(dtos, totalCount, pageIndex, pageSize);
+    }
+
+    private async Task<IReadOnlyList<EventSubmissionDto>> MapSubmissionsAsync(
+        int eventId, IReadOnlyList<EventSubmission> items, bool includeText, CancellationToken ct)
+    {
+        if (items.Count == 0) return Array.Empty<EventSubmissionDto>();
+
+        var ids = items.Select(s => s.Id).ToList();
+        var votes = (await _uow.Repository<EventVote>().FindAsync(
+                v => v.EventId == eventId && v.EventSubmissionId.HasValue && ids.Contains(v.EventSubmissionId.Value) &&
+                     !v.IsDisqualified && !v.IsDeleted, cancellationToken: ct))
+            .ToLookup(v => v.EventSubmissionId!.Value);
+        var evals = (await _uow.Repository<EventEvaluation>().FindAsync(
+                e => ids.Contains(e.EventSubmissionId), cancellationToken: ct))
+            .ToLookup(e => e.EventSubmissionId);
+
+        return items.Select(s =>
         {
-            var evals = await _uow.Repository<EventEvaluation>().FindAsync(e => e.EventSubmissionId == s.Id, cancellationToken: ct);
-            var subVotes = votes.Where(v => v.EventSubmissionId == s.Id && v.StoryVersionId == s.LockedStoryVersionId).ToList();
-            var dto = MapSubmission(s, evals, subVotes);
-            dto.SubmittedTitle = s.ParentSubmissionTitle;
-            dto.SubmittedText = s.ParentSubmissionText;
-            result.Add(dto);
-        }
-        return result;
+            var dto = MapSubmission(s, evals[s.Id].ToList(),
+                votes[s.Id].Where(v => v.StoryVersionId == s.LockedStoryVersionId).ToList());
+            dto.SubmittedText = includeText ? s.ParentSubmissionText : null;
+            return dto;
+        }).ToList();
     }
 
     public async Task<EventSubmissionDto?> GetMySubmissionAsync(int creatorUserId, int eventId, CancellationToken ct = default)
@@ -1190,6 +1239,23 @@ public partial class EventParticipationService : IEventParticipationService
     public async Task<IReadOnlyList<EventVoteDto>> ListVotesAsync(int eventId, CancellationToken ct = default)
     {
         var votes = await _uow.Repository<EventVote>().FindAsync(v => v.EventId == eventId && !v.IsDeleted, cancellationToken: ct);
+        return await MapVotesAsync(votes.OrderByDescending(v => v.CreatedAt).ToList(), ct);
+    }
+
+    public async Task<PagedResult<EventVoteDto>> ListVotesPagedAsync(
+        int eventId, int pageIndex, int pageSize, CancellationToken ct = default)
+    {
+        (pageIndex, pageSize) = ClampPaging(pageIndex, pageSize);
+        var (items, totalCount) = await _uow.Repository<EventVote>().GetPagedAsync(
+            pageIndex, pageSize,
+            v => v.EventId == eventId && !v.IsDeleted,
+            q => q.OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Id),
+            cancellationToken: ct);
+        return new PagedResult<EventVoteDto>(await MapVotesAsync(items, ct), totalCount, pageIndex, pageSize);
+    }
+
+    private async Task<IReadOnlyList<EventVoteDto>> MapVotesAsync(IReadOnlyList<EventVote> votes, CancellationToken ct)
+    {
         if (votes.Count == 0) return Array.Empty<EventVoteDto>();
 
         var storyIds = votes.Select(v => v.StoryId).Distinct().ToList();
@@ -1204,7 +1270,7 @@ public partial class EventParticipationService : IEventParticipationService
             : (await _uow.Repository<ReadingSession>().FindAsync(r => sessionIds.Contains(r.Id), cancellationToken: ct))
                 .ToDictionary(r => r.Id, r => r.CompletedAt);
 
-        return votes.OrderByDescending(v => v.CreatedAt).Select(v =>
+        return votes.Select(v =>
         {
             var dto = MapVote(v);
             dto.StoryTitle = titles.GetValueOrDefault(v.StoryId);

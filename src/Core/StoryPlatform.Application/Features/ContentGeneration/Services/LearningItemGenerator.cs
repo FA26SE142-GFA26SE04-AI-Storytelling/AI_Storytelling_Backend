@@ -181,8 +181,11 @@ public sealed class LearningItemGenerator(IAIStoryGenerationClient ai, LearningB
             }
             catch (Exception ex) when (!budget.Caller.IsCancellationRequested)
             {
-                logger?.LogWarning("Learning item generation failed Kind={Kind} Attempt={Attempt} ErrorType={ErrorType}",
-                    kind, attempt, ex.GetType().Name);
+                var failed = ex as AIServiceRequestException;
+                // Chỉ log mã cố định, không log nội dung truyện hay câu hỏi.
+                logger?.LogWarning("Learning item generation failed Kind={Kind} Attempt={Attempt} ErrorType={ErrorType} StatusCode={StatusCode} ErrorCode={ErrorCode} ValidationCode={ValidationCode}",
+                    kind, attempt, ex.GetType().Name, failed?.StatusCode, failed?.ErrorCode,
+                    failed is null ? LearningValidationFeedback.Normalize((ex as JsonException)?.Message) : failed.ValidationCode);
                 var delay = RetryDelay(ex);
                 if (ex is AIServiceRequestException { StatusCode: 429 }) gate?.Defer(delay);
                 if (attempt >= MaxAttempts || !Retryable(ex) || budget.Token.IsCancellationRequested || delay >= budget.Remaining) return ([], ex);

@@ -683,7 +683,7 @@ public sealed class CreatorPayoutServiceTests
         _statistics.Verify(s => s.GetPeriodEarningsAsync(start, end, It.IsAny<CancellationToken>()), Times.Once);
 
     [Fact]
-    public async Task CloseNow_AfterPreviousMonthClosed_ClosesFromDay1ToToday_CreditsAtOnce_AndLogsAudit()
+    public async Task CloseNow_AfterPreviousMonthClosed_ClosesFromDay1ToYesterday_CreditsAtOnce_AndLogsAudit()
     {
         SeedPeriod(1, Day(10, 1), Day(10, 31));
         SetMinimumPayout(0);
@@ -694,9 +694,12 @@ public sealed class CreatorPayoutServiceTests
 
         var closed = await _sut.CloseNowAsync(AdminId, now);
 
-        VerifyEarningsFor(Day(11, 1), Day(11, 26));
+        VerifyEarningsFor(Day(11, 1), Day(11, 25));
         Assert.Equal(Day(11, 1), closed.PeriodStart);
-        Assert.Equal(Day(11, 26), closed.PeriodEnd);
+        Assert.Equal(Day(11, 25), closed.PeriodEnd);
+        // 00:00 ngày 26/11 giờ Việt Nam.
+        Assert.Equal(new DateTime(2026, 11, 25, 17, 0, 0, DateTimeKind.Utc),
+            _store.Items<CreatorEarningPeriod>().Single(period => period.Id == closed.Id).ReadsCountedUntil);
         Assert.Equal(69_000, closed.DistributedVnd);
         Assert.Equal(1, closed.CreditedCreators);
         Assert.Equal(69_000, BalanceOf(CreatorA));
@@ -707,7 +710,7 @@ public sealed class CreatorPayoutServiceTests
 
         var earning = Assert.Single((await _sut.GetOverviewAsync(CreatorA)).Earnings);
         Assert.Equal(Day(11, 1), earning.PeriodStart);
-        Assert.Equal(Day(11, 26), earning.PeriodEnd);
+        Assert.Equal(Day(11, 25), earning.PeriodEnd);
     }
 
     [Fact]
@@ -725,6 +728,34 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal(2, _store.Items<CreatorEarningPeriod>().Count());
     }
 
+    [Theory]
+    [InlineData(20)]
+    [InlineData(3)]   // 03:00 giờ Việt Nam vẫn là ngày hôm trước theo UTC
+    public async Task CloseNow_EndsYesterday_AndTheNextDayStartsFromToday(int vietnamHour)
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetupEarnings();
+        var now = Day(11, 23).AddHours(vietnamHour - 7);
+
+        Assert.Equal(Day(11, 22), (await _sut.CloseNowAsync(AdminId, now)).PeriodEnd);
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.CloseNowAsync(AdminId, now.AddHours(1)));
+        Assert.Contains("đến hết hôm qua", error.Message);
+        await _sut.CloseNowAsync(AdminId, now.AddDays(1));
+
+        VerifyEarningsFor(Day(11, 23), Day(11, 23));
+    }
+
+    [Fact]
+    public async Task CloseNow_OnDay1_ClosesThroughTheEndOfLastMonth()
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetupEarnings();
+
+        await _sut.CloseNowAsync(AdminId, new DateTime(2026, 12, 1, 3, 0, 0, DateTimeKind.Utc));
+
+        VerifyEarningsFor(Day(11, 1), Day(11, 30));
+    }
+
     [Fact]
     public async Task CloseNow_NothingClosedYet_StartsFromDay1OfPreviousMonth()
     {
@@ -732,7 +763,7 @@ public sealed class CreatorPayoutServiceTests
 
         await _sut.CloseNowAsync(AdminId, new DateTime(2026, 11, 26, 3, 0, 0, DateTimeKind.Utc));
 
-        VerifyEarningsFor(Day(10, 1), Day(11, 26));
+        VerifyEarningsFor(Day(10, 1), Day(11, 25));
     }
 
     [Fact]
@@ -773,7 +804,7 @@ public sealed class CreatorPayoutServiceTests
         await _sut.CloseNowAsync(AdminId, new DateTime(2026, 12, 3, 3, 0, 0, DateTimeKind.Utc));
         Assert.False(await _sut.CloseDuePeriodAsync(new DateTime(2026, 12, 8, 3, 0, 0, DateTimeKind.Utc)));
 
-        VerifyEarningsFor(Day(11, 27), Day(12, 3));
+        VerifyEarningsFor(Day(11, 27), Day(12, 2));
         _statistics.Verify(s => s.GetPeriodEarningsAsync(It.IsAny<DateTime>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -784,7 +815,7 @@ public sealed class CreatorPayoutServiceTests
     private readonly Mock<IRealtimeActivityPublisher> _activity = new();
     private readonly List<(int Recipient, NotificationType Type, JsonElement Payload)> _stored = [];
 
-    /// <summary>26/11/2026 23:00 giờ Việt Nam; tháng 10 đã chốt nên kỳ là 01/11–26/11.</summary>
+    /// <summary>26/11/2026 23:00 giờ Việt Nam; tháng 10 đã chốt nên kỳ là 01/11–25/11.</summary>
     private static readonly DateTime CloseAt = new(2026, 11, 26, 16, 0, 0, DateTimeKind.Utc);
 
     private CreatorPayoutService WithPublishers(IAccessPolicy? accessPolicy = null)
@@ -825,7 +856,7 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal(69_000, payload.GetProperty("amountVnd").GetInt64());
         Assert.Equal(69_000, payload.GetProperty("balanceVnd").GetInt64());
         Assert.Equal("2026-11-01", payload.GetProperty("periodStart").GetString());
-        Assert.Equal("2026-11-26", payload.GetProperty("periodEnd").GetString());
+        Assert.Equal("2026-11-25", payload.GetProperty("periodEnd").GetString());
         Assert.True(payload.GetProperty("periodId").GetInt32() > 0);
     }
 
@@ -883,7 +914,7 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal(1, payload.GetProperty("creditedCreators").GetInt32());
         Assert.Equal(69_000, payload.GetProperty("distributedVnd").GetInt64());
         Assert.Equal("2026-11-01", payload.GetProperty("periodStart").GetString());
-        Assert.Equal("2026-11-26", payload.GetProperty("periodEnd").GetString());
+        Assert.Equal("2026-11-25", payload.GetProperty("periodEnd").GetString());
     }
 
     [Fact]
@@ -968,7 +999,7 @@ public sealed class CreatorPayoutServiceTests
         var payload = StoredFor(CreatorA, NotificationType.CreatorPayoutAccountRequired);
         Assert.True(payload.GetProperty("periodId").GetInt32() > 0);
         Assert.Equal("2026-11-01", payload.GetProperty("periodStart").GetString());
-        Assert.Equal("2026-11-26", payload.GetProperty("periodEnd").GetString());
+        Assert.Equal("2026-11-25", payload.GetProperty("periodEnd").GetString());
         Assert.Equal(69_000, payload.GetProperty("balanceVnd").GetInt64());
         Assert.Equal(0, payload.GetProperty("minimumPayoutVnd").GetInt64());
         Assert.Equal("MissingPayoutAccount",

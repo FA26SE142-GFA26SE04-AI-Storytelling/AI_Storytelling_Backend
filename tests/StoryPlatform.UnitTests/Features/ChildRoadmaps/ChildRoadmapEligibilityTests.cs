@@ -1,4 +1,6 @@
+using Moq;
 using StoryPlatform.Application.Features.ChildRoadmaps.Services;
+using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
 
@@ -217,5 +219,97 @@ public class ChildRoadmapEligibilityTests
         story.Status = StoryStatus.Draft;
 
         Assert.Equal(ChildRoadmapSkipReason.StoryUnavailable, await _sut.EvaluateForParentSelectionAsync(Child, story));
+    }
+
+    private Story AddLibraryStory(int id, string ageBand = "6-8")
+    {
+        var story = _h.AddStory(id);
+        story.Scope = StoryScope.Creator;
+        story.ChildProfileId = null;
+        story.AgeBand = ageBand;
+        return story;
+    }
+
+    private int QueryCount<T>() where T : BaseEntity => Mock.Get(_h.UnitOfWork.Object.Repository<T>()).Invocations
+        .Count(call => call.Method.Name is "FindAsync" or "FirstOrDefaultAsync" or "ExistsAsync");
+
+    private int[] QueryCounts() =>
+        [QueryCount<SafetyPolicy>(), QueryCount<SafetyPolicyCategory>(), QueryCount<StoryCategory>(), QueryCount<ChildRoadmapItem>()];
+
+    private void ClearQueries()
+    {
+        Mock.Get(_h.UnitOfWork.Object.Repository<SafetyPolicy>()).Invocations.Clear();
+        Mock.Get(_h.UnitOfWork.Object.Repository<SafetyPolicyCategory>()).Invocations.Clear();
+        Mock.Get(_h.UnitOfWork.Object.Repository<StoryCategory>()).Invocations.Clear();
+        Mock.Get(_h.UnitOfWork.Object.Repository<ChildRoadmapItem>()).Invocations.Clear();
+    }
+
+    [Fact]
+    public async Task FindEligibleIds_MatchesEvaluatingEachStory()
+    {
+        _h.AddPolicy(Child.Id, 100);
+        _h.Block(Child.Id, 5);
+        AddLibraryStory(20);
+        AddLibraryStory(21).IsDeleted = true;
+        AddLibraryStory(22).Status = StoryStatus.Draft;
+        _h.AddEditorStory(23);
+        AddLibraryStory(24, "9-10");
+        AddLibraryStory(25, "9-10");
+        _h.AddItem(1, Child.Id, 25, ChildRoadmapItemStatus.Waiting);
+        AddLibraryStory(26, "9-10");
+        _h.AddItem(2, ChildRoadmapHarness.OtherChild, 26, ChildRoadmapItemStatus.Waiting);
+        AddLibraryStory(27, "9-10");
+        _h.AddItem(3, Child.Id, 27, ChildRoadmapItemStatus.Removed);
+        AddLibraryStory(28);
+        _h.Tag(28, 5);
+        AddLibraryStory(29).Content = string.Join(' ', Enumerable.Repeat("thỏ", 101));
+        var stories = _h.Stories.Where(story => story.Id is 10 or >= 20).ToList();
+        var oneByOne = new List<int>();
+        foreach (var story in stories)
+        {
+            if (await _sut.EvaluateAsync(Child, story) == null) oneByOne.Add(story.Id);
+        }
+
+        var eligible = await _sut.FindEligibleIdsAsync(Child, stories);
+
+        Assert.Equal(new[] { 10, 20, 25 }, eligible.Order());
+        Assert.Equal(oneByOne.Order(), eligible.Order());
+    }
+
+    [Fact]
+    public async Task FindEligibleIds_UsesTheSameQueriesForOneAndTwentyStories()
+    {
+        _h.AddPolicy(Child.Id, 100);
+        _h.Block(Child.Id, 5);
+        var stories = Enumerable.Range(20, 20).Select(id => AddLibraryStory(id, "9-10")).ToList();
+        foreach (var story in stories) _h.AddItem(story.Id, Child.Id, story.Id, ChildRoadmapItemStatus.Waiting);
+
+        ClearQueries();
+        Assert.Single(await _sut.FindEligibleIdsAsync(Child, stories.Take(1).ToList()));
+        var one = QueryCounts();
+        ClearQueries();
+        Assert.Equal(20, (await _sut.FindEligibleIdsAsync(Child, stories)).Count);
+
+        Assert.Equal(new[] { 1, 1, 1, 1 }, one);
+        Assert.Equal(one, QueryCounts());
+    }
+
+    [Fact]
+    public async Task FindEligibleIds_EmptyList_DoesNotQuery()
+    {
+        _h.AddPolicy(Child.Id, 100);
+        ClearQueries();
+
+        Assert.Empty(await _sut.FindEligibleIdsAsync(Child, []));
+        Assert.Equal(new[] { 0, 0, 0, 0 }, QueryCounts());
+    }
+
+    [Fact]
+    public async Task FindEligibleIds_NoPolicy_SkipsTopicAndLength()
+    {
+        Story.Content = new string('a', 50_000);
+        _h.Tag(Story.Id, 5);
+
+        Assert.Equal(new[] { Story.Id }, await _sut.FindEligibleIdsAsync(Child, [Story]));
     }
 }

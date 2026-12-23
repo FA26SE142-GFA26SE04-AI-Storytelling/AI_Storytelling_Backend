@@ -420,8 +420,12 @@ public class ChildNotebookService : IChildNotebookService
         var scenes = await _unitOfWork.Repository<StoryScene>().FindAsync(
             scene => versionIds.Contains(scene.StoryVersionId) && !scene.IsDeleted, cancellationToken: ct);
 
+        // Mọi nơi gọi chỉ truyền mục của một bé; quyền luôn xét theo đúng bé đó.
+        var childId = entries[0].ChildProfileId;
+        var packageWords = await PackageWordsAccessAsync(words.Values, childId, ct);
+
         var result = new List<NotebookEntryDto>();
-        foreach (var entry in entries)
+        foreach (var entry in entries.Where(entry => entry.ChildProfileId == childId))
         {
             if (!words.TryGetValue(entry.StoryVocabularyId, out var word)
                 || !versions.TryGetValue(word.StoryVersionId, out var version))
@@ -432,8 +436,7 @@ public class ChildNotebookService : IChildNotebookService
             string? packageAudio = null;
             if (word.ParentStoryPackageId is not null)
             {
-                var access = await PackageWordAccessAsync(word, entry.ChildProfileId, ct);
-                if (!access.Allowed) continue;
+                if (!packageWords.TryGetValue(word.Id, out var access) || !access.Allowed) continue;
                 packageAudio = access.AudioUrl;
             }
 
@@ -459,25 +462,40 @@ public class ChildNotebookService : IChildNotebookService
         return result;
     }
 
-    private async Task<(bool Allowed, string? AudioUrl)> PackageWordAccessAsync(StoryVocabulary word, int childId, CancellationToken ct)
+    private async Task<(bool Allowed, string? AudioUrl)> PackageWordAccessAsync(StoryVocabulary word, int childId, CancellationToken ct) =>
+        (await PackageWordsAccessAsync([word], childId, ct)).GetValueOrDefault(word.Id);
+
+    /// <summary>
+    /// Quyền xem và audio của các từ thuộc gói gia đình, khóa là id của từ. Mỗi gói chỉ kiểm tra một lần cho mọi từ;
+    /// từ không có trong kết quả là không được xem.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<int, (bool Allowed, string? AudioUrl)>> PackageWordsAccessAsync(
+        IReadOnlyCollection<StoryVocabulary> words, int childId, CancellationToken ct)
     {
-        var grant = await _unitOfWork.Repository<ParentStoryOperation>().FirstOrDefaultAsync(x =>
-            x.ParentStoryPackageId == word.ParentStoryPackageId && x.ChildProfileId == childId &&
-            x.Kind == "FamilyConfirmation" && x.RevokedAt == null && !x.IsDeleted, cancellationToken: ct);
-        if (grant is null) return (false, null);
-        try
+        var result = new Dictionary<int, (bool Allowed, string? AudioUrl)>();
+        var packageIds = words.Where(word => word.ParentStoryPackageId.HasValue)
+            .Select(word => word.ParentStoryPackageId!.Value).Distinct().ToList();
+        if (packageIds.Count == 0) return result;
+
+        var grants = (await _unitOfWork.Repository<ParentStoryOperation>().FindAsync(x =>
+                x.ParentStoryPackageId != null && packageIds.Contains(x.ParentStoryPackageId.Value) && x.ChildProfileId == childId &&
+                x.Kind == "FamilyConfirmation" && x.RevokedAt == null && !x.IsDeleted, cancellationToken: ct))
+            .GroupBy(x => x.ParentStoryPackageId!.Value).ToDictionary(group => group.Key, group => group.Max(x => x.Id));
+        var reader = new ParentStoryPackageReader(_unitOfWork,
+            new StoryPlatform.Application.Features.ChildProfiles.Profiles.Services.ChildProfileAccessGuard(_unitOfWork));
+        var access = await reader.AuthorizeManyAsync(childId, grants.Values, ct);
+        foreach (var group in words.Where(word => word.ParentStoryPackageId.HasValue).GroupBy(word => word.ParentStoryPackageId!.Value))
         {
-            var reader = new ParentStoryPackageReader(_unitOfWork,
-                new StoryPlatform.Application.Features.ChildProfiles.Profiles.Services.ChildProfileAccessGuard(_unitOfWork));
-            var (package, _, _, _) = await reader.AuthorizeAsync(childId, grant.Id, ct);
-            var manifest = JsonSerializer.Deserialize<ParentPackageManifest>(package.ManifestJson, ParentPackageContext.Json)!;
-            if (!manifest.VocabularyIds.Contains(word.Id)) return (false, null);
-            var ids = manifest.MediaAssetIds.ToList();
-            var asset = await _unitOfWork.Repository<MediaAsset>().FirstOrDefaultAsync(x => ids.Contains(x.Id) &&
-                x.StoryVocabularyId == word.Id && x.Type == MediaType.VocabularyAudio && !x.IsDeleted, cancellationToken: ct);
-            return (true, asset is null ? null : ParentStoryPackageReader.ProxyAsset(asset, grant.Id).Url);
+            if (!grants.TryGetValue(group.Key, out var grantId) || !access.TryGetValue(grantId, out var package) || !package.Allowed) continue;
+            var pinned = JsonSerializer.Deserialize<ParentPackageManifest>(package.Package!.ManifestJson, ParentPackageContext.Json)!.VocabularyIds.ToHashSet();
+            foreach (var word in group.Where(word => pinned.Contains(word.Id)))
+            {
+                var asset = package.Media.Where(x => x.StoryVocabularyId == word.Id && x.Type == MediaType.VocabularyAudio).MinBy(x => x.Id);
+                result[word.Id] = (true, asset is null ? null : ParentStoryPackageReader.ProxyAsset(asset, grantId).Url);
+            }
         }
-        catch (AppException) { return (false, null); }
+
+        return result;
     }
 
     private static TelemetryLog NewLog(int sessionId, TelemetryEventType type, int vocabularyId) => new()

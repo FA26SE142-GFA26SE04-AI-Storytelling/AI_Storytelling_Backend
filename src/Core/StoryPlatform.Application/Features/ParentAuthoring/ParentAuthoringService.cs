@@ -363,19 +363,33 @@ public sealed class ParentAuthoringService : ManualAuthoringService, IParentManu
     public async Task<IReadOnlyList<ParentFamilyConfirmationDto>> ChildLibraryAsync(int childId, CancellationToken ct)
     {
         var grants = await _uow.Repository<ParentStoryOperation>().FindAsync(x => x.ChildProfileId == childId && x.Kind == "FamilyConfirmation" && !x.IsDeleted && x.RevokedAt == null, cancellationToken: ct);
+        var packages = await new ParentStoryPackageReader(_uow, _guard).AuthorizeManyAsync(
+            childId, grants.Where(x => x.ParentStoryPackageId.HasValue).Select(x => x.Id).ToList(), ct);
         var result = new List<ParentFamilyConfirmationDto>();
         foreach (var row in grants.OrderByDescending(x => x.Id))
         {
-            var grant = JsonSerializer.Deserialize<ParentFamilyConfirmationDto>(row.ResultJson, Json)!;
-            if (grant.ChildProfileId != childId || result.Any(x => x.StoryId == grant.StoryId)) continue;
-            try { var prep = await ReadChildPackageAsync(childId, grant.ConfirmationId, ct, includeMedia: false); result.Add(grant with { Title = prep.Title }); }
+            if (result.Any(x => x.StoryId == row.StoryId)) continue;
+            try
+            {
+                var grant = JsonSerializer.Deserialize<ParentFamilyConfirmationDto>(row.ResultJson, Json)!;
+                if (grant.ChildProfileId != childId || result.Any(x => x.StoryId == grant.StoryId)) continue;
+                string? title;
+                if (row.ParentStoryPackageId.HasValue)
+                {
+                    var access = packages[row.Id];
+                    if (access.Failure is not null) throw access.Failure;
+                    title = access.Version!.Title;
+                }
+                else title = (await ReadChildPackageAsync(childId, grant.ConfirmationId, ct, includeMedia: false)).Title;
+                result.Add(grant with { Title = title });
+            }
             // Truyện không còn hợp lệ với bé (quyền đã đổi, media chưa xong, bối cảnh của bé đã đổi sau khi giao...): ẩn riêng truyện này,
             // không làm lỗi cả thư viện của bé. Ghi lại lý do để phụ huynh/nhà phát triển biết vì sao truyện không hiện.
-            catch (Exception ex) when (ex is ForbiddenException or ConflictException or NotFoundException
+            catch (Exception ex) when (ex is ForbiddenException or ConflictException or NotFoundException or JsonException
                 or StoryPlatform.Application.Features.CreatorAssistance.AssistanceException)
             {
                 if (_logger is not null) Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(_logger, "Child library skipped Story={StoryId} Confirmation={ConfirmationId} Child={ChildId}: {Reason}",
-                    grant.StoryId, grant.ConfirmationId, childId, ex.Message);
+                    row.StoryId, row.Id, childId, ex.Message);
             }
         }
         return result;

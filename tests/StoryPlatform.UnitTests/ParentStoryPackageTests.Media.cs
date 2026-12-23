@@ -65,7 +65,7 @@ public sealed partial class ParentStoryPackageTests
         return p;
     }
 
-    private static int PackageReads(Fixture f)
+    private static int PackageListReads(Fixture f)
     {
         int Reads<T>() where T : BaseEntity => Mock.Get(f.Store.Uow.Object.Repository<T>()).Invocations.Count;
         return Reads<Story>() + Reads<UserAccount>() + Reads<ParentStoryPackage>() + PackageProgressReads(f);
@@ -141,13 +141,13 @@ public sealed partial class ParentStoryPackageTests
     {
         var f = new Fixture(); await f.Initialize();
         AddMedia(f, AddPackage(f, 1, new(Images: true)));
-        var start = PackageReads(f);
+        var start = PackageListReads(f);
         Assert.Single(await f.Packages.ListAsync(1, f.StoryId, default));
-        var one = PackageReads(f) - start;
+        var one = PackageListReads(f) - start;
         for (var id = 2; id <= 5; id++) AddMedia(f, AddPackage(f, id, new(Images: true)));
-        start = PackageReads(f);
+        start = PackageListReads(f);
         Assert.Equal(5, (await f.Packages.ListAsync(1, f.StoryId, default)).Length);
-        Assert.Equal(one, PackageReads(f) - start);
+        Assert.Equal(one, PackageListReads(f) - start);
         Assert.Equal(8, one);
     }
 

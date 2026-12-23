@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
 using StoryPlatform.Application.Features.MediaGeneration;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
 using Xunit;
@@ -57,5 +59,19 @@ public sealed class MediaOutboundPrivacyGuardTests
             _guard.EnsureSafeForProvider("TtsGeneration", oversized));
 
         Assert.Equal(MediaProviderPrivacyReason.InputExceedsScanBudget, ex.Reason);
+    }
+
+    // Giới hạn tính theo đồng hồ thật: máy bận có thể tạm dừng tiến trình hơn 100 ms và nội dung bình thường bị chặn nhầm.
+    [Fact]
+    public void ScanPatterns_LeaveRoomForABusyMachine()
+    {
+        var patterns = typeof(DeterministicMediaOutboundPrivacyGuard)
+            .GetMethods(BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(method => method.ReturnType == typeof(Regex) && method.GetParameters().Length == 0)
+            .Select(method => (Regex)method.Invoke(null, null)!)
+            .ToList();
+
+        Assert.NotEmpty(patterns);
+        Assert.All(patterns, pattern => Assert.Equal(TimeSpan.FromSeconds(2), pattern.MatchTimeout));
     }
 }

@@ -14,6 +14,7 @@ public class AiErrorCategoryTests
     [InlineData("GEMINI_IMAGE_HTTP_429", "providerBusy")]
     [InlineData("LISTENING_PROVIDER_RATE_LIMITED", "providerBusy")]
     [InlineData("MEDIA_CIRCUIT_OPEN", "providerBusy")]
+    [InlineData("MEDIA_PROVIDER_WAIT_EXCEEDED", "providerBusy")]
     [InlineData("AI_TIMEOUT", "timeout")]
     [InlineData("INPUT_CHECK_TIMEOUT", "timeout")]
     [InlineData("GEMINI_TTS_HTTP_499", "timeout")]

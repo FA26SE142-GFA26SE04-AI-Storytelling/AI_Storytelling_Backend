@@ -74,7 +74,8 @@ public sealed class MediaReadinessService : IMediaReadinessService
         var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
             x => x.ParentStoryPackageId == null && x.StoryVersionId == storyVersionId && x.TargetAge != null && !x.IsDeleted, cancellationToken: ct);
         interactions = interactions.Where(x => x.TargetAge.HasValue && ages.Contains(x.TargetAge.Value)).ToList();
-        var missing = ListeningAgeSets.MissingAges(story, version?.Content, interactions)
+        var missing = ListeningAgeSets.MissingAges(story, version?.Content, interactions,
+                await ListeningSkips.LoadAsync(_unitOfWork, storyVersionId, ct))
             .Select(age => $"age:{age}:listening-set").ToList();
         if (interactions.Count == 0) return missing;
         var ids = interactions.Select(x => x.Id).ToList();

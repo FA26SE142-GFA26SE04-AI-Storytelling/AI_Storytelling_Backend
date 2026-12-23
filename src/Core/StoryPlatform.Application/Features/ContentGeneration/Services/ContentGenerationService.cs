@@ -137,7 +137,8 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             (StoryStatus.ContentReview or StoryStatus.Approved or StoryStatus.MediaProcessing or StoryStatus.MediaReview or StoryStatus.Ready);
         var savedListening = stable is null || readingMediaOnly ? Array.Empty<ListeningInteraction>() :
             await _unitOfWork.Repository<ListeningInteraction>().FindAsync(x => x.ParentStoryPackageId == null && x.StoryVersionId == stable.Id && !x.IsDeleted, cancellationToken: cancellationToken);
-        var missingListeningAges = stable is null ? [] : ListeningAgeSets.MissingAges(story, stable.Content, savedListening);
+        var missingListeningAges = stable is null ? [] : ListeningAgeSets.MissingAges(story, stable.Content, savedListening,
+            await ListeningSkips.LoadAsync(_unitOfWork, stable.Id, cancellationToken));
         var listeningDone = missingListeningAges.Count == 0;
         var listeningIncomplete = active is null && !waiting && contentComplete && quizDone && !listeningDone;
         var listeningJobState = ListeningJobsState(listeningJobs);

@@ -57,6 +57,8 @@ Chỉ cho một yêu cầu regenerate hoạt động trên mỗi gói. Không re
 Giữ ảnh/audio cũ. Người dùng có hai lựa chọn:
 
 1. `POST /api/v1/stories/{storyId}/media/retry`: queue lại phần lỗi/chưa hoàn tất, không tăng revision, không tạo lại media đã đạt.
+   - `POST /api/v1/stories/{storyId}/media/listening-interactions/{interactionId}/skip`: bỏ hẳn một tương tác lúc nghe có tranh / âm thanh đã dừng vì lỗi (`listeningIssues[].canSkip = true`), phần còn lại của gói chạy tiếp. 409 `LISTENING_INTERACTION_REQUIRED` khi đó là tương tác cuối của độ tuổi, `LISTENING_INTERACTION_NOT_STUCK` khi tương tác không lỗi.
+   - `media/progress` có thêm `listening` (số ảnh / âm thanh tương tác đã xong) và `images.waitingCount`, `waitingSince`, `stopsWaitingAt` khi dịch vụ vẽ quá tải. Quá tải liên tục quá `AI:MediaGeneration:Images:MaxProviderWaitMinutes` (mặc định 30) thì ảnh dừng với mã `MEDIA_PROVIDER_WAIT_EXCEEDED`; bấm retry để thử lại.
 2. `POST /api/v1/stories/{storyId}/media/replacements/{candidateAssetId}/keep-current`:
 
 ```json

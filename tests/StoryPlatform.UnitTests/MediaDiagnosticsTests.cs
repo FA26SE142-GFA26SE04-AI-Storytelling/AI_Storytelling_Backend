@@ -41,6 +41,43 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task Progress_names_the_listening_picture_that_stopped_but_not_one_still_retrying()
+    {
+        var store = Seed();
+        var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var scene = store.Items<StoryScene>().First();
+        store.Seed(new ListeningInteraction { Id = 72, StoryVersionId = 10, StorySceneId = scene.Id, Type = ListeningInteractionType.RelationshipMap, TargetAge = 9 });
+        store.Seed(new ListeningInteractionOption { Id = 590, ListeningInteractionId = 72, Text = "Chó Đốm", ImageDescription = "Chú chó đốm", Role = ListeningOptionRole.Node });
+        store.Seed(new MediaAsset { Id = 900, StoryVersionId = 10, ListeningInteractionId = 72, ListeningInteractionOptionId = 590,
+            Type = MediaType.ListeningImage, Status = MediaStatus.Failed, IsCurrent = true });
+        var done = store.Items<MediaAssetGenerationTask>().First();
+        var task = new MediaAssetGenerationTask { Id = 9000, StoryId = done.StoryId, StoryVersionId = 10, BranchJobId = done.BranchJobId, MediaAssetId = 900,
+            PackageRevision = done.PackageRevision, Kind = MediaTaskKind.GenerateImage, Status = GenerationJobStatus.Pending, ErrorCode = "GEMINI_IMAGE_HTTP_429" };
+        store.Seed(task);
+
+        var waiting = await service.GetProgressAsync(1, 1);
+        Assert.Empty(waiting.ListeningIssues);
+        Assert.Equal((1, 0), (waiting.Listening.RequiredImages, waiting.Listening.ReadyImages));
+
+        task.Status = GenerationJobStatus.Failed;
+        task.ErrorCode = "GEMINI_IMAGE_LIKENESS_REFUSED";
+        var progress = await service.GetProgressAsync(1, 1);
+        var issue = Assert.Single(progress.ListeningIssues);
+        Assert.Equal((900, 590, "GEMINI_IMAGE_LIKENESS_REFUSED"), (issue.AssetId, issue.OptionId, issue.ErrorCode));
+        Assert.Equal($"Chưa vẽ được tranh “Chó Đốm” cho tương tác “Sơ đồ quan hệ nhân vật” ở cảnh {scene.SceneIndex + 1}.", issue.Message);
+        Assert.Equal(issue.Message, progress.FailureMessage);
+
+        var asset = store.Items<MediaAsset>().Single(x => x.Id == 900);
+        asset.Status = MediaStatus.Ready;
+        asset.ValidationStatus = ValidationStatus.Passed;
+        asset.Url = "listening/dog.png";
+        store.Seed(new ListeningInteractionOption { Id = 591, ListeningInteractionId = 72, Text = "giúp đỡ", Role = ListeningOptionRole.Card });
+        var listening = (await service.GetProgressAsync(1, 1)).Listening;
+        Assert.Equal((1, 1), (listening.RequiredImages, listening.ReadyImages)); // Thẻ chữ không cần tranh nên không tính.
+    }
+
+    [Fact]
     public async Task Progress_identifies_failed_image_and_audio_by_scene_and_item_number()
     {
         var store = Seed();

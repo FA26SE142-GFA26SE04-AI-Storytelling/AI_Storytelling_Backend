@@ -246,6 +246,8 @@ public static partial class UserFacingMessages
         ["LISTENING_PACKAGE_INCOMPLETE"] = "Truyện còn thiếu bộ tương tác nghe theo độ tuổi. Hãy thử lại để bổ sung.",
         ["LISTENING_OPTION_NOT_FOUND"] = "Không tìm thấy lựa chọn luyện nghe.",
         ["LISTENING_PROPOSAL_INVALID"] = "Đề xuất luyện nghe chưa hợp lệ.",
+        ["LISTENING_INTERACTION_REQUIRED"] = "Không bỏ được tương tác này vì bé cần ít nhất một tương tác cho độ tuổi của mình.",
+        ["LISTENING_INTERACTION_NOT_STUCK"] = "Tương tác này không bị lỗi nên không cần bỏ.",
         ["LISTENING_PACKAGE_INVALID"] = "Gói luyện nghe chưa hợp lệ.",
         ["LISTENING_PLAN_INFEASIBLE"] = "Truyện chưa đủ nội dung để tạo bài luyện nghe.",
         ["LISTENING_TYPE_NOT_IN_PLAN"] = "Dạng bài luyện nghe này không có trong kế hoạch của truyện.",

@@ -84,7 +84,7 @@ public sealed partial class MediaGenerationService
             .OrderByDescending(x => x.Id).FirstOrDefault();
         if (branch is null || branch.Status != GenerationJobStatus.Failed || branch.MediaContextId != parent.MediaContextId) return null;
         var hasFailedTask = await _unitOfWork.Repository<MediaAssetGenerationTask>().ExistsAsync(x =>
-            x.BranchJobId == branch.Id && x.PackageRevision == branch.MediaPackageRevision && x.Status == GenerationJobStatus.Failed, ct);
+            x.BranchJobId == branch.Id && x.PackageRevision == branch.MediaPackageRevision && !x.IsDeleted && x.Status == GenerationJobStatus.Failed, ct);
         return hasFailedTask ? branch : null;
     }
 
@@ -94,7 +94,7 @@ public sealed partial class MediaGenerationService
     {
         var versionId = branch.StoryVersionId ?? throw new ConflictException("INVALID_MEDIA_HANDOFF");
         var failed = (await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x =>
-            x.BranchJobId == branch.Id && x.PackageRevision == branch.MediaPackageRevision &&
+            x.BranchJobId == branch.Id && x.PackageRevision == branch.MediaPackageRevision && !x.IsDeleted &&
             x.Status == GenerationJobStatus.Failed, cancellationToken: ct)).ToList();
         foreach (var task in failed)
         {
@@ -193,7 +193,7 @@ public sealed partial class MediaGenerationService
     private async Task AggregateImageBranchAsync(StoryGenerationJob branch, CancellationToken ct)
     {
         var tasks = await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x => x.BranchJobId == branch.Id &&
-            x.PackageRevision == branch.MediaPackageRevision, cancellationToken: ct);
+            x.PackageRevision == branch.MediaPackageRevision && !x.IsDeleted, cancellationToken: ct);
         if (tasks.Any(x => x.Status is GenerationJobStatus.Pending or GenerationJobStatus.Processing)) return;
         branch.Status = tasks.All(x => x.Status == GenerationJobStatus.Completed) ? GenerationJobStatus.Completed : GenerationJobStatus.Failed;
         branch.ErrorCode = tasks.FirstOrDefault(x => x.Status != GenerationJobStatus.Completed)?.ErrorCode;
@@ -353,9 +353,10 @@ public sealed partial class MediaGenerationService
                 if (deferred && asset.AttemptCount > 0)
                 { asset.AttemptCount--; _unitOfWork.Repository<MediaAsset>().Update(asset); }
                 if (deferred && task.AttemptNo > 0) task.AttemptNo--;
-                var retry = ShouldRetryGeneratedImage(error, asset.AttemptCount, deferred);
+                var gaveUp = deferred && WaitedTooLong(task);
+                var retry = !gaveUp && ShouldRetryGeneratedImage(error, asset.AttemptCount, deferred);
                 task.Status = retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed;
-                task.ErrorCode = PublicErrorCode(error);
+                task.ErrorCode = gaveUp ? ProviderWaitExceeded : PublicErrorCode(error);
                 var delay = deferred ? (error as TransientMediaGenerationException)?.RetryAfter ?? TimeSpan.FromSeconds(Math.Clamp(_options.Images.CircuitBreaker.DurationOfBreakSeconds, 10, 1800))
                     : TimeSpan.FromSeconds(Math.Pow(2, Math.Clamp(asset.AttemptCount, 1, 6)) + Random.Shared.NextDouble());
                 if (error is TransientMediaGenerationException { RetryAfter: { } after } && after > delay) delay = after;
@@ -363,7 +364,7 @@ public sealed partial class MediaGenerationService
                 // Spread tasks sharing a provider resume deadline instead of waking them in a burst.
                 if (deferred) delay += TimeSpan.FromMilliseconds(Random.Shared.Next(0, 1000));
                 task.NextAttemptAt = retry ? _clock.GetUtcNow().UtcDateTime.Add(delay) : null;
-                task.QueuedAt = _clock.GetUtcNow().UtcDateTime;
+                if (!deferred) task.QueuedAt = _clock.GetUtcNow().UtcDateTime;
                 task.CompletedAt = retry ? null : _clock.GetUtcNow().UtcDateTime;
                 _logger.LogInformation("Image retry scheduled Task={TaskId} Story={StoryId} Asset={AssetId} Code={Code} Retry={Retry} Deferred={Deferred} Attempt={Attempt} RetryDelayMs={RetryDelayMs} NextAttemptAt={NextAttemptAt}",
                     task.Id, task.StoryId, task.MediaAssetId, task.ErrorCode, retry, deferred, asset.AttemptCount, delay.TotalMilliseconds, task.NextAttemptAt);
@@ -412,8 +413,8 @@ public sealed partial class MediaGenerationService
     // a real consumed generation attempt, not a request rejected before generation.
     // A provider quota 429 before any image exists produced nothing either: wait out the
     // provider cooldown without spending the asset's generation budget.
-    private bool IsProviderDeferral(Exception error) => !_imageGenerationCompleted && error is TransientMediaGenerationException
-        { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" or "GEMINI_IMAGE_HTTP_429" };
+    private bool IsProviderDeferral(Exception error) => !_imageGenerationCompleted &&
+        error is TransientMediaGenerationException transient && IsDeferralCode(transient.ErrorCode);
 
     private bool ShouldRetryGeneratedImage(Exception error, int attempts, bool deferred) =>
         !IsStale(error) && error is not (ForbiddenException or ConflictException or NotFoundException) &&

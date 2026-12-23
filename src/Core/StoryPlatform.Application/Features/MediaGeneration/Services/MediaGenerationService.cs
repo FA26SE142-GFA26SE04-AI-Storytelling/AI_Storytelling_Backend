@@ -173,6 +173,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             ConfirmedAt = version.MediaState.MediaConfirmedAt,
             Issues = readiness.IsReady ? [] : await GetMediaIssuesAsync(job, version.MediaState.MediaPackageRevision, cancellationToken),
             ListeningIssues = listeningIssues,
+            Listening = await GetListeningProgressAsync(versionId, cancellationToken),
             MissingListeningAges = missingListeningAges,
             FailureMessage = listeningIssues.FirstOrDefault()?.Message,
             Images = await BranchProgressAsync(job, MediaType.Illustration, readiness.RequiredIllustrations, readiness.ReadyIllustrations, cancellationToken),

@@ -27,7 +27,7 @@ internal static class ListeningMediaRecovery
             return true;
 
         var saved = await LoadInteractionsAsync(uow, version.Id, ct);
-        if (NextMissing(story, version, saved) is null)
+        if (NextMissing(story, version, saved, await ListeningSkips.LoadAsync(uow, version.Id, ct)) is null)
             return false;
 
         // Use the accepted request that originally generated the artifact package.
@@ -110,14 +110,14 @@ internal static class ListeningMediaRecovery
 
     internal static async Task<(int Age, ListeningInteractionType Type)?> NextMissingAsync(IUnitOfWork uow, Story story,
         StoryVersion version, CancellationToken ct) =>
-        NextMissing(story, version, await LoadInteractionsAsync(uow, version.Id, ct));
+        NextMissing(story, version, await LoadInteractionsAsync(uow, version.Id, ct), await ListeningSkips.LoadAsync(uow, version.Id, ct));
 
     private static (int Age, ListeningInteractionType Type)? NextMissing(Story story, StoryVersion version,
-        IReadOnlyList<ListeningInteraction> saved)
+        IReadOnlyList<ListeningInteraction> saved, IReadOnlySet<(int Age, ListeningInteractionType Type)> skipped)
     {
         foreach (var plan in ListeningAgeSets.RequiredPlans(story, version.Content))
         foreach (var item in plan.Items)
-            if (!ListeningAgeSets.HasType(saved, plan.TargetAge, item.Type))
+            if (!ListeningAgeSets.HasType(saved, plan.TargetAge, item.Type) && !skipped.Contains((plan.TargetAge, item.Type)))
                 return (plan.TargetAge, item.Type);
         return null;
     }
@@ -125,7 +125,7 @@ internal static class ListeningMediaRecovery
     private static async Task<bool> QueueNextAsync(IUnitOfWork uow, Story story, StoryVersion version,
         IReadOnlyList<ListeningInteraction> saved, int requestId, int? catalogId, int userId, DateTime now, CancellationToken ct)
     {
-        if (NextMissing(story, version, saved) is not { } missing)
+        if (NextMissing(story, version, saved, await ListeningSkips.LoadAsync(uow, version.Id, ct)) is not { } missing)
             return false;
 
         var key = $"{Prefix}{story.Id}:{version.Id}:a{missing.Age}:{missing.Type}";

@@ -102,6 +102,8 @@ public sealed record MediaGenerationProgress(
     public DateTime? ConfirmedAt { get; init; }
     public IReadOnlyList<MediaGenerationIssue> Issues { get; init; } = [];
     public IReadOnlyList<ListeningMediaIssue> ListeningIssues { get; init; } = [];
+    /// <summary>Ảnh và âm thanh của tương tác lúc nghe; không nằm trong số tranh / giọng đọc của truyện nhưng gói vẫn phải chờ.</summary>
+    public ListeningMediaProgress Listening { get; init; } = new(0, 0, 0, 0);
     /// <summary>Tuổi còn thiếu bộ tương tác nghe riêng; gói media không thể hoàn tất cho tới khi có đủ.</summary>
     public IReadOnlyList<int> MissingListeningAges { get; init; } = [];
     public string? FailureMessage { get; init; }
@@ -119,7 +121,13 @@ public sealed record MediaGenerationIssue(int SceneId, int SceneIndex, int Asset
     int TargetId, int ItemNumber, string Status, string ErrorCode, int AttemptCount, DateTime? NextRetryAt);
 
 public sealed record ListeningMediaIssue(int InteractionId, string InteractionType, int? SceneIndex,
-    int AssetId, int? OptionId, string? AudioPartKey, string Status, string ErrorCode, string Message);
+    int AssetId, int? OptionId, string? AudioPartKey, string Status, string ErrorCode, string Message)
+{
+    /// <summary>Người tạo bỏ được tương tác này để hoàn tất gói (mỗi tuổi phải còn ít nhất một tương tác).</summary>
+    public bool CanSkip { get; init; }
+}
+
+public sealed record ListeningMediaProgress(int RequiredImages, int ReadyImages, int RequiredAudio, int ReadyAudio);
 
 public sealed record MediaReadinessResult(
     bool IsReady,
@@ -222,5 +230,9 @@ public sealed record MediaBranchProgress(string Status, int RequiredCount, int R
     public int QueuedCount { get; init; }
     public int RunningCount { get; init; }
     public int FailedCount { get; init; }
+    /// <summary>Số ảnh đang chờ vì nhà cung cấp quá tải, chờ từ lúc nào và lúc nào thì thôi tự thử.</summary>
+    public int WaitingCount { get; init; }
+    public DateTime? WaitingSince { get; init; }
+    public DateTime? StopsWaitingAt { get; init; }
 }
 public sealed record MediaReplacementItem(int CandidateAssetId, int PreviousAssetId, string Type, int TargetId, string Status);

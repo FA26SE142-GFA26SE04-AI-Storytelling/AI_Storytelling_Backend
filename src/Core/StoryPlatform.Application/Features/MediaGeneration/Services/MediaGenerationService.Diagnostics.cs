@@ -15,7 +15,7 @@ public sealed partial class MediaGenerationService
         var assets = await _unitOfWork.Repository<MediaAsset>().FindAsync(x =>
             x.ParentStoryPackageId == null && x.StoryVersionId == parent.StoryVersionId &&
             x.ListeningInteractionId != null && interactionIds.Contains(x.ListeningInteractionId.Value) &&
-            x.Type == MediaType.ListeningAudio && x.IsCurrent && !x.IsDeleted &&
+            (x.Type == MediaType.ListeningAudio || x.Type == MediaType.ListeningImage) && x.IsCurrent && !x.IsDeleted &&
             (x.RequestedPackageRevision == null || x.RequestedPackageRevision == revision) &&
             (x.Status == MediaStatus.Failed || x.Status == MediaStatus.ManualReview), cancellationToken: ct);
         if (assets.Count == 0) return [];
@@ -25,23 +25,47 @@ public sealed partial class MediaGenerationService
             x.ParentJobId == parent.Id && x.Operation == GenerationJobOperation.GenerateTts &&
             x.MediaPackageRevision == revision && !x.IsDeleted, cancellationToken: ct);
         var branch = branches.OrderByDescending(x => x.Id).FirstOrDefault();
+        var imageIds = assets.Where(x => x.Type == MediaType.ListeningImage).Select(x => x.Id).ToList();
+        var imageTasks = imageIds.Count == 0 ? [] : await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x =>
+            imageIds.Contains(x.MediaAssetId) && x.PackageRevision == revision && !x.IsDeleted, cancellationToken: ct);
+        var optionIds = assets.Where(x => x.Type == MediaType.ListeningImage && x.ListeningInteractionOptionId != null)
+            .Select(x => x.ListeningInteractionOptionId!.Value).ToList();
+        var options = optionIds.Count == 0 ? [] : await _unitOfWork.Repository<ListeningInteractionOption>().FindAsync(x =>
+            optionIds.Contains(x.Id) && !x.IsDeleted, cancellationToken: ct);
         var issues = new List<ListeningMediaIssue>();
+        var story = await FreshAsync<Story>(parent.StoryId, ct);
         foreach (var asset in assets)
         {
             var interaction = interactions.First(x => x.Id == asset.ListeningInteractionId);
+            var canSkip = CanSkipInteraction(story, interaction, interactions);
             var label = ListeningInteractionLabel(interaction.Type);
             var sceneIndex = scenes.FirstOrDefault(x => x.Id == interaction.StorySceneId)?.SceneIndex;
-            var code = asset.LastValidationReason ?? branch?.ErrorCode ?? "LISTENING_AUDIO_FAILED";
-            if (code.Length > 100 || code.Any(c => !(c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')))
-                code = "LISTENING_AUDIO_FAILED";
+            if (asset.Type == MediaType.ListeningImage)
+            {
+                // Còn chờ tự thử lại thì chưa phải lỗi cần người dùng xử lý.
+                var task = imageTasks.OrderByDescending(x => x.Id).FirstOrDefault(x => x.MediaAssetId == asset.Id);
+                if (task?.Status != GenerationJobStatus.Failed) continue;
+                var name = options.FirstOrDefault(x => x.Id == asset.ListeningInteractionOptionId)?.Text;
+                var picture = string.IsNullOrWhiteSpace(name) ? "một tranh" : $"tranh “{name}”";
+                var place = sceneIndex is int at ? $" ở cảnh {at + 1}" : string.Empty;
+                issues.Add(new(interaction.Id, interaction.Type.ToString(), sceneIndex, asset.Id, asset.ListeningInteractionOptionId, null,
+                    asset.Status.ToString(), SafeIssueCode(task.ErrorCode, "IMAGE_GENERATION_FAILED"),
+                    $"Chưa vẽ được {picture} cho tương tác “{label}”{place}.") { CanSkip = canSkip });
+                continue;
+            }
+            var code = SafeIssueCode(asset.LastValidationReason ?? branch?.ErrorCode, "LISTENING_AUDIO_FAILED");
             var location = sceneIndex is int index ? $" ở cảnh {index}" : string.Empty;
             var partLabel = ListeningAudioPartLabel(asset.AudioPartKey);
             var message = $"Không thể tạo âm thanh cho tương tác “{label}”{location} (ID {interaction.Id}, phần {partLabel}). Vui lòng thử lại.";
             issues.Add(new(interaction.Id, interaction.Type.ToString(), sceneIndex, asset.Id,
-                asset.ListeningInteractionOptionId, asset.AudioPartKey, asset.Status.ToString(), code, message));
+                asset.ListeningInteractionOptionId, asset.AudioPartKey, asset.Status.ToString(), code, message) { CanSkip = canSkip });
         }
         return issues.OrderBy(x => x.SceneIndex).ThenBy(x => x.InteractionId).ThenBy(x => x.AudioPartKey).ToArray();
     }
+
+    // Mã khác dạng này có thể là lời của nhà cung cấp hoặc nội dung truyện nên không được lộ ra.
+    private static string SafeIssueCode(string? code, string fallback) =>
+        code is null || code.Length > 100 || code.Any(c => !(c is >= 'A' and <= 'Z' or >= '0' and <= '9' or '_')) ? fallback : code;
 
     private static string ListeningAudioPartLabel(string? key)
     {

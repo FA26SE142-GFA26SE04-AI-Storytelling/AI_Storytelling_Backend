@@ -337,30 +337,30 @@ public sealed partial class MediaGenerationService
             var status = chosen.Any(x => x.Status == GenerationJobStatus.Processing) ? "Processing" :
                 chosen.Any(x => x.Status == GenerationJobStatus.Pending) ? "Pending" : chosen.Any(x => x.Status == GenerationJobStatus.Failed)
                     ? "Failed" : unselected ? "AwaitingSelection" : ready == required ? "Completed" : "Preparing";
-            return new(status, required, ready, chosen.FirstOrDefault(x => x.ErrorCode != null)?.ErrorCode,
+            return WithProviderWait(new(status, required, ready, chosen.FirstOrDefault(x => x.ErrorCode != null)?.ErrorCode,
                 chosen.Where(x => x.Status == GenerationJobStatus.Pending).Select(x => x.NextAttemptAt).OrderBy(x => x).FirstOrDefault())
             {
                 RunningCount = chosen.Count(x => x.Status == GenerationJobStatus.Processing),
                 QueuedCount = chosen.Count(x => x.Status == GenerationJobStatus.Pending), FailedCount = chosen.Count(x => x.Status == GenerationJobStatus.Failed)
-            };
+            }, chosen);
         }
         var branch = await _unitOfWork.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.ParentJobId == parent.Id &&
             x.Operation == BranchOperation(type) && x.MediaPackageRevision == parent.MediaPackageRevision, cancellationToken: ct);
         if (type == MediaType.Illustration && branch is not null)
         {
             var tasks = await _unitOfWork.Repository<MediaAssetGenerationTask>().FindAsync(x => x.BranchJobId == branch.Id &&
-                x.PackageRevision == parent.MediaPackageRevision, cancellationToken: ct);
+                x.PackageRevision == parent.MediaPackageRevision && !x.IsDeleted, cancellationToken: ct);
             var retryAt = tasks.Where(x => x.Status == GenerationJobStatus.Pending && x.NextAttemptAt.HasValue)
                 .Select(x => x.NextAttemptAt).OrderBy(x => x).FirstOrDefault();
             var status = branch.Status == GenerationJobStatus.Processing && tasks.Count > 0 &&
                 tasks.All(x => x.Status != GenerationJobStatus.Processing) && tasks.Any(x => x.Status == GenerationJobStatus.Pending)
                 ? "Pending" : branch.Status.ToString();
-            return new(status, required, ready, tasks.FirstOrDefault(x => x.ErrorCode != null)?.ErrorCode ?? branch.ErrorCode, retryAt)
+            return WithProviderWait(new(status, required, ready, tasks.FirstOrDefault(x => x.ErrorCode != null)?.ErrorCode ?? branch.ErrorCode, retryAt)
             {
                 RunningCount = tasks.Count(x => x.Status == GenerationJobStatus.Processing),
                 QueuedCount = tasks.Count(x => x.Status == GenerationJobStatus.Pending),
                 FailedCount = tasks.Count(x => x.Status == GenerationJobStatus.Failed)
-            };
+            }, tasks);
         }
         return new(branch?.Status.ToString() ?? (parent.Status == GenerationJobStatus.Completed ? "Completed" : "Preparing"),
             required, ready, branch?.ErrorCode, branch?.NextAttemptAt);

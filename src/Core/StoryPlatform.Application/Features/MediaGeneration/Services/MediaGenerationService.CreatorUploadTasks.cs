@@ -148,11 +148,12 @@ public sealed partial class MediaGenerationService
                     if (fresh.AttemptNo > 0) fresh.AttemptNo--;
                     if (asset is { AttemptCount: > 0 }) { asset.AttemptCount--; _unitOfWork.Repository<MediaAsset>().Update(asset); }
                 }
-                var retry = failure is not null && (generatedImage
+                var gaveUp = deferred && WaitedTooLong(fresh);
+                var retry = !gaveUp && failure is not null && (generatedImage
                     ? ShouldRetryGeneratedImage(failure, asset?.AttemptCount ?? fresh.AttemptNo, deferred)
                     : failure is TransientMediaGenerationException or TimeoutException or OperationCanceledException && fresh.AttemptNo < _assetMaxAttempts);
                 fresh.Status = failure is null ? GenerationJobStatus.Completed : retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed;
-                fresh.ErrorCode = failure is null ? null : PublicErrorCode(failure); fresh.LeaseExpiresAt = null;
+                fresh.ErrorCode = failure is null ? null : gaveUp ? ProviderWaitExceeded : PublicErrorCode(failure); fresh.LeaseExpiresAt = null;
                 fresh.NextAttemptAt = retry ? _clock.GetUtcNow().UtcDateTime.Add((failure as TransientMediaGenerationException)?.RetryAfter ?? TimeSpan.FromSeconds(60)) : null;
                 fresh.CompletedAt = retry ? null : _clock.GetUtcNow().UtcDateTime;
                 _unitOfWork.Repository<MediaAssetGenerationTask>().Update(fresh);

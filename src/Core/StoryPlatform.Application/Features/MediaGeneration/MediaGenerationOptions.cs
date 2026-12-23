@@ -59,6 +59,8 @@ public sealed class MediaBranchOptions
     public int ProviderTimeoutSeconds { get; set; } = 120;
     public int QuotaRetryBaseDelaySeconds { get; set; } = 15;
     public int QuotaRetryMaxDelaySeconds { get; set; } = 120;
+    /// <summary>Chỉ áp dụng cho ảnh: quá tải liên tục quá số phút này thì dừng tự thử lại (giới hạn 5..1440).</summary>
+    public int MaxProviderWaitMinutes { get; set; } = 30;
     public CircuitBreakerConfig CircuitBreaker { get; set; } = new();
     public RateLimitConfig RateLimit { get; set; } = new();
 }

@@ -29,6 +29,10 @@ public static class StorytellingWakeWord
     private static readonly HashSet<string> Particles = ["ơi", "ôi", "oi", "à", "ạ", "này", "nè", "ê"];
     private static readonly HashSet<string> Calls = ["ơi", "ôi", "oi"];
 
+    /// <summary>"Kể chuyện ơi" hay bị ghi thành "kể chuyện đời". Đi với các chữ sau thì là lời thật: "kể chuyện đời xưa", "kể chuyện trời mưa".</summary>
+    private static readonly HashSet<string> MisheardCalls = ["đời", "trời", "ời", "ới", "hỡi"];
+    private static readonly HashSet<string> NotAfterACall = ["xưa", "thường", "sống", "mưa", "nắng", "tối", "sáng", "đất", "bão", "của"];
+
     /// <summary>
     /// Một chữ hay được ghi thay cho "Tale". "Tèo", "Tài" cũng là tên người: gọi trống "Tèo ơi" thì Tale đáp nhầm một lần rồi
     /// kể tiếp, đổi lại bé gọi Tale mới có lời đáp.
@@ -56,6 +60,8 @@ public static class StorytellingWakeWord
         }
 
         if (IsMisheardNameOnly(words)) return new StorytellingWakeMatch(true, false);
+        if (MisheardPlainCallEnd(words) is > 0 and var said
+            && StorytellingIntentResolver.IsStorytellerRequest(string.Join(' ', words.Skip(said)))) return new StorytellingWakeMatch(true, true);
         return IsMisheardCallWithRequest(words) ? new StorytellingWakeMatch(true, true) : new StorytellingWakeMatch(false, false);
     }
 
@@ -146,8 +152,17 @@ public static class StorytellingWakeWord
         for (var index = 1; index < words.Count && index <= MaxMisheardNameWords; index++)
             if (Calls.Contains(StorytellingIntentResolver.NormalizeText(words[index].Text)))
                 return words.Skip(index + 1).ToArray();
-        return words;
+        return words.Skip(MisheardPlainCallEnd(words.Select(word => StorytellingIntentResolver.NormalizeText(word.Text)).ToArray())).ToArray();
     }
+
+    /// <summary>Lượt đã xác nhận là gọi Tale mà cả câu chỉ có tiếng gọi, kể cả khi tên bị nghe sai ("trời ơi"). "Mẹ ơi" là gọi người khác.</summary>
+    public static bool IsOnlyACall(IReadOnlyList<RecognizedWord> words) =>
+        words.Count > 1 && StripCall(words).Count == 0
+        && !OtherPeople.Contains(StorytellingIntentResolver.NormalizeText(words[^2].Text));
+
+    /// <summary>Có gọi tên và phần còn lại quá ngắn để là một yêu cầu ("Tale ơi bé").</summary>
+    public static bool IsCallWithoutRequest(IReadOnlyList<string> hearings) =>
+        Match(hearings).Addressed && Words(StripCall(hearings.FirstOrDefault())).Length <= 2;
 
     /// <summary>Bỏ phần gọi tên (và mọi tiếng lẫn phía trước) khỏi chữ của bộ nghe tên gọi, chỉ để lại câu bé nói.</summary>
     public static string StripCall(string? transcript)
@@ -156,7 +171,17 @@ public static class StorytellingWakeWord
         for (var start = 0; start < words.Length; start++)
             if (NameLengthAt(words, start) is > 0 and var length)
                 return string.Join(' ', words.Skip(start + length).SkipWhile(Particles.Contains));
-        return string.Join(' ', words);
+        return string.Join(' ', words.Skip(MisheardPlainCallEnd(words)));
+    }
+
+    /// <summary>Số chữ của tiếng gọi "Kể chuyện ơi" bị ghi sai ở đầu câu; 0 khi không phải.</summary>
+    private static int MisheardPlainCallEnd(string[] words)
+    {
+        for (var start = 0; start <= MaxLeadWords && start + 2 < words.Length; start++)
+            if (words[start] == "kể" && words[start + 1] is "chuyện" or "truyện")
+                return MisheardCalls.Contains(words[start + 2])
+                       && !(start + 3 < words.Length && NotAfterACall.Contains(words[start + 3])) ? start + 3 : 0;
+        return 0;
     }
 
     /// <summary>Tiếng gọi "ơi". "Kể chuyện ơi, con…" hay bị ghi thành "kể chuyện ngôi con…" nên cũng nhận đúng cụm đó.</summary>

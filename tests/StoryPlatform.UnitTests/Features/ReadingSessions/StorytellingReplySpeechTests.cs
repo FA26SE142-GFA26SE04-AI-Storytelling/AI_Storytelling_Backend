@@ -28,7 +28,8 @@ public sealed class StorytellingReplySpeechTests
     [InlineData("Bạn ấy reo lên: \"Đuôi cháu sáng rồi!\" Cú Mèo Đêm mỉm cười.", 2)]
     [InlineData("Thỏ Trắng cao 1.5 gang tay, rất nhỏ nhắn.", 1)]
     [InlineData("Vâng. Thỏ Trắng gõ cửa nhà bạn.", 1)]
-    [InlineData("Câu thứ nhất khá là dài. Câu thứ hai khá là dài. Câu thứ ba khá là dài. Câu thứ tư khá là dài.", 3)]
+    [InlineData("Câu thứ nhất khá là dài. Câu thứ hai khá là dài. Câu thứ ba khá là dài. Câu thứ tư khá là dài.", 4)]
+    [InlineData("Câu thứ nhất khá là dài. Câu thứ hai khá là dài. Câu thứ ba khá là dài. Câu thứ tư khá là dài. Câu thứ năm khá là dài.", 4)]
     public void Sentences_KeepEveryWord(string text, int count)
     {
         var parts = StorytellingReplySpeech.Sentences(text);

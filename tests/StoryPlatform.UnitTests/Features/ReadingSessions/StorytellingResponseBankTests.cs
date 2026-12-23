@@ -58,6 +58,16 @@ public class StorytellingResponseBankTests
         Assert.Null(Ask("ai gặp bác Thỏ với Nhím Nâu"));
     }
 
+    [Theory]
+    [InlineData("mẹ sao nhỏ tên là gì", true)]
+    [InlineData("bố sao nhỏ tên là gì", false)]
+    [InlineData("ông sao nhỏ tên là gì", false)]
+    public void Match_NeverAnswersAboutAnotherFamilyMember(string question, bool found)
+    {
+        var item = BankItem("st:qa1", 0, "Mẹ Sao Lớn đang đứng đợi.", ["Mẹ của Sao Nhỏ tên là gì thế?"]);
+        Assert.Equal(found, StorytellingResponseBankMatcher.Match([item], question, StorytellingIntents.Unknown, Ctx(0, 0)) is not null);
+    }
+
     [Fact]
     public void Sanitize_KeepsEnoughQuestionsForOneScene_AndDropsPhrasingsThatCanNeverMatch()
     {

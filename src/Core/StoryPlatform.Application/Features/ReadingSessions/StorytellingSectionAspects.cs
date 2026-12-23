@@ -78,6 +78,41 @@ public static class StorytellingSectionAspects
         return null;
     }
 
+    /// <summary>
+    /// Câu của chính truyện nói việc làm hoặc cảm xúc được hỏi, theo thứ tự truyện. Có nêu nhân vật thì câu phải nhắc nhân vật đó;
+    /// không câu nào hợp thì rỗng, không lấy câu khác thay vào.
+    /// </summary>
+    public static IReadOnlyList<string> OwnSentences(string part, IReadOnlyList<string> sentences, int most)
+    {
+        if (QuestionAspects.FirstOrDefault(aspect => ContainsAny(part, aspect.Asked)) is not { Asked: { } askedWords } asked) return [];
+        var who = NamesIn(part, askedWords);
+        var asksDeed = askedWords == QuestionAspects[0].Asked;
+        var characters = sentences.SelectMany(StorytellingGroundedAnswerVerifier.NamesInside).ToHashSet(StringComparer.Ordinal);
+        // Lời thoại bị cắt giữa ngoặc kép thì đọc lên cụt.
+        var whole = sentences.Where(text => text.Count(letter => letter == '“') == text.Count(letter => letter == '”'))
+            .Select((text, at) => (Text: text.Trim(), Plain: StorytellingIntentResolver.NormalizeText(text), At: at)).ToList();
+        var about = whole.Where(sentence => who.All(name => StorytellingIntentResolver.ContainsPhrase(sentence.Plain, name))).ToList();
+        // "Chú cún nhỏ" là Cún Bông Vàng khi trong đoạn không có ai khác cũng tên Cún.
+        if (about.Count == 0 && who.Count > 0 && !characters.Any(name => name.Equals(who[0], StringComparison.OrdinalIgnoreCase)))
+            about = whole.Where(sentence => ShortTitles.Any(title => StorytellingIntentResolver.ContainsPhrase(sentence.Plain, $"{title} {who[0]}"))).ToList();
+        return [.. about
+            // Nhân vật được hỏi phải là người làm, tức đứng gần đầu câu: "Thỏ Trắng cười với Nhím Nâu" không nói về Nhím Nâu.
+            .Where(sentence => who.Count == 0
+                || sentence.Plain[..Math.Max(0, sentence.Plain.IndexOf(who[0], StringComparison.Ordinal))].Count(letter => letter == ' ') <= MaxWordsBeforeTheDoer)
+            .Where(sentence => asksDeed ? who.Count > 0 || sentence.Text.Split(' ', ',', '.').Any(characters.Contains)
+                : ContainsAny(sentence.Plain, [.. BadFeelingAnswers, .. GoodFeelingAnswers]) && TellsThatFeeling(part, sentence.Text))
+            .OrderBy(sentence => StartsWithAHeading(sentence.Text)).Take(most).OrderBy(sentence => sentence.At)
+            .Select(sentence => sentence.Text)];
+    }
+
+    private static readonly string[] ShortTitles = ["chú", "bạn", "cô", "bác", "bé", "cậu", "chị", "anh", "em"];
+    private const int HeadingWords = 5;
+    private const int MaxWordsBeforeTheDoer = 4;
+
+    /// <summary>Tên cảnh viết liền vào câu đầu ("Gặp Bạn Thỏ Trắng Nhím Nâu gặp…"): chỉ dùng khi không còn câu nào khác.</summary>
+    private static bool StartsWithAHeading(string sentence) =>
+        sentence.Split(' ').TakeWhile(word => word.Length > 0 && char.IsUpper(word[0])).Count() >= HeadingWords;
+
     /// <summary>"Có buồn không" chỉ được trả lời bằng câu nói tới nỗi buồn, lo, sợ; câu "vững vàng hơn" không trả lời điều bé hỏi.</summary>
     private static bool TellsThatFeeling(string asked, string answer)
     {

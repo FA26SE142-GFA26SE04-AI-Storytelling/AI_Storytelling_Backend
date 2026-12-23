@@ -26,21 +26,21 @@ public class StorytellingSessionMemoryTests
     }
 
     [Fact]
-    public void RecordTurn_KeepsAtMostTwoMostRecentTurns_InChronologicalOrder()
+    public void RecordTurn_KeepsOnlyTheSixMostRecentTurns_InChronologicalOrder()
     {
         var memory = new StorytellingSessionMemory();
 
-        memory.RecordTurn(10, 1, 100, 3, "Bút Chì Nhỏ màu gì?", "Bút Chì Nhỏ có vỏ màu xanh.");
+        for (var turn = 1; turn <= 5; turn++) memory.RecordTurn(10, 1, 100, 3, $"Câu {turn}", $"Đáp {turn}");
         memory.RecordTurn(10, 1, 100, 3, "Tẩy Trắng làm gì?", "Tẩy Trắng giúp xóa vết lem.");
         memory.RecordTurn(10, 1, 100, 3, "Thước Kẻ Vàng khuyên gì?", "Thước Kẻ Vàng khuyên mọi người đoàn kết.");
 
         var turns = memory.GetRecentTurns(10, 1, 100, 3);
 
-        Assert.Equal(2, turns.Count);
-        Assert.Equal("Tẩy Trắng làm gì?", turns[0].ChildUtterance);
-        Assert.Equal("Tẩy Trắng giúp xóa vết lem.", turns[0].NarratorReply);
-        Assert.Equal("Thước Kẻ Vàng khuyên gì?", turns[1].ChildUtterance);
-        Assert.Equal("Thước Kẻ Vàng khuyên mọi người đoàn kết.", turns[1].NarratorReply);
+        Assert.Equal(6, turns.Count);
+        Assert.Equal("Câu 2", turns[0].ChildUtterance);
+        Assert.Equal("Tẩy Trắng giúp xóa vết lem.", turns[4].NarratorReply);
+        Assert.Equal("Thước Kẻ Vàng khuyên gì?", turns[5].ChildUtterance);
+        Assert.Equal("Thước Kẻ Vàng khuyên mọi người đoàn kết.", turns[5].NarratorReply);
     }
 
     [Fact]

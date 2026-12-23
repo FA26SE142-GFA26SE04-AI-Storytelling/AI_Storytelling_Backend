@@ -25,7 +25,12 @@ public static partial class StorytellingTopicMatcher
     private const string Hurt = "(?:đánh|đập|tát|đấm|bóp cổ|nhốt|trói|bắt nạt|đe dọa|đe doạ|dọa|doạ|sờ mó|sờ|cởi đồ|cởi quần)";
     private const string Tale = "(?:tale|ta lê|ta le|bạn|cô|người kể chuyện|người kể)";
     private const string Number = @"(?:\d{1,2}|một|hai|ba|bốn|tư|năm|sáu|bảy|bẩy|tám|chín|mười)(?: mươi| mốt| một| hai| ba| bốn| tư| lăm| năm| sáu| bảy| tám| chín)*";
-    private const string Section = "(?:đoạn|trang|cảnh|phần)(?: số| thứ)? (?:" + Number + "|đầu tiên|đầu|này)";
+    private const string Section = @"(?:đoạn|trang|cảnh|phần)(?: số| thứ)? (?:\d+|" + Number + "|đầu tiên|đầu|này)";
+
+    [GeneratedRegex(@"\b(?:đoạn|trang|cảnh|phần)(?: số| thứ)? (?:0+|\d{3,})\b", Options)]
+    private static partial Regex InvalidPageNumber();
+
+    internal static bool HasInvalidPageNumber(string question) => InvalidPageNumber().IsMatch(question);
 
     /// <summary>Điều bé hỏi riêng về một đoạn; <see cref="StorytellingSectionAspects"/> chọn câu đã duyệt cho từng điều.</summary>
     private const string Aspect = "(?:hoạt động|hành động|việc làm|cảm xúc|tâm trạng|cảm giác|bài học|ý nghĩa|thông điệp)";
@@ -126,11 +131,14 @@ public static partial class StorytellingTopicMatcher
     private const string AsksWhat = "(?:là gì|là sao|là chi|thế nào|như thế nào|ra sao|(?:(?:nói|kể|viết) )?(?:về )?(?:(?:cái|điều|những|chuyện) )*gì)";
 
     /// <summary>"Nội dung của truyện này là gì", "truyện này kể về gì": hỏi cả truyện, không phải một đoạn hay một nhân vật.</summary>
-    [GeneratedRegex(Lead + "(?:" + Me + " (?:muốn )?(?:hỏi|biết) )?(?:"
+    [GeneratedRegex(Lead + "(?:(?:vậy|thế|thì|rồi|còn) )*(?:" + Me + " (?:muốn )?(?:hỏi|biết) )?(?:"
         + "(?:(?:nội dung|tóm tắt|ý chính|tóm lại|nhắc lại|kể lại) ?)(?:(?:của|lại|cho|giúp|về|chính|nội dung|" + Me + ") )*" + WholeStory + "(?: (?:nói |kể |có )?(?:" + AsksWhat + "))?"
         + "|" + WholeStory + " (?:có )?nội dung(?: (?:là|chính|nó|thì))* (?:" + AsksWhat + "|gì)"
         + "|" + WholeStory + " (?:thì )?(?:nói|kể|viết|về)(?: (?:lại|về|ra))*(?: (?:cái|điều|những|chuyện))* gì"
-        + "|từ đầu (?:tới|đến) (?:giờ|bây giờ|đây)(?: (?:truyện|chuyện|tale|mình))*(?: đã)? (?:nói|kể)(?: về)?(?: (?:cái|điều|những|chuyện))* gì)" + End, Options)]
+        + "|từ đầu (?:tới|đến) (?:giờ|bây giờ|đây)(?: (?:truyện|chuyện|tale|mình))*(?: đã)? (?:nói|kể)(?: về)?(?: (?:cái|điều|những|chuyện))* gì)" + End
+        // Tiếng gọi bị nghe sai còn dính ở đầu: câu hỏi đầy đủ phía sau vẫn rõ. Có ý khác đứng trước thì không tính.
+        + "|" + Lead + "(?:" + Me + " muốn )?(?:kể )?(?:tóm lại|tóm tắt)(?: (?:lại|giùm|giúp|cho|" + Me + "))* từ đầu (?:tới|đến) (?:giờ|bây giờ|đây|cuối)" + End
+        + "|^(?:(?!(?:không|đừng|chưa|chẳng|vì|sao|gì|ai|đâu|nào|và|đoạn|trang) )\\S+ ){1,5}nội dung (?:(?:của|chính|về) )*" + WholeStory + " " + AsksWhat + End, Options)]
     private static partial Regex StoryContent();
 
     [GeneratedRegex("^(?:" + Me + " (?:muốn )?hỏi )?(?:(?:câu )?(?:truyện|chuyện)(?: này)?(?: có)? tên (?:là )?(?:gì|chi)|tên (?:của )?(?:câu )?(?:truyện|chuyện)(?: này)? là gì|(?:đây|này) là (?:truyện|chuyện) gì)" + End, Options)]
@@ -142,11 +150,12 @@ public static partial class StorytellingTopicMatcher
         + "|^(?:bao giờ|khi nào|chừng nào) (?:thì |mới )?(?:hết|xong)(?: truyện| chuyện)?" + End, Options)]
     private static partial Regex Progress();
 
-    [GeneratedRegex(@"\b(?:có|gồm)(?: tất cả)? (?:những ai|những bạn nào|mấy bạn|mấy nhân vật|bao nhiêu bạn|bao nhiêu nhân vật|những nhân vật nào|nhân vật nào|mấy người)(?: (?:trong|ở) (?:truyện|chuyện|câu chuyện|đây)(?: này)?)?" + End, Options)]
+    [GeneratedRegex(@"\b(?:có|gồm)(?: tất cả)? (?:những ai|những bạn nào|mấy bạn|mấy nhân vật|bao nhiêu bạn|bao nhiêu nhân vật|những nhân vật nào|nhân vật nào|mấy người)(?: (?:trong|ở) (?:truyện|chuyện|câu chuyện|đây)(?: này)?)?" + End
+        + @"|\bai (?:là|làm) (?:các |những )?nhân vật chính\b|\bnhân vật chính(?: (?:của|trong|ở) (?:truyện|chuyện|câu chuyện)(?: này)?)? (?:là|gồm) (?:những )?ai\b", Options)]
     private static partial Regex Characters();
 
     /// <summary>"Đoạn 2 có những ai" chỉ hỏi một đoạn, không trả lời bằng danh sách của cả truyện.</summary>
-    [GeneratedRegex(@"\b" + Section, Options)]
+    [GeneratedRegex(@"\b(?:(?:ở|trong|tại) )?" + Section + @"\b", Options)]
     private static partial Regex ScopedSection();
 
     /// <summary>Câu hỏi đã bỏ phần "đoạn 3", còn lại điều bé hỏi và tên nhân vật.</summary>
@@ -178,7 +187,24 @@ public static partial class StorytellingTopicMatcher
         : OffTopic().IsMatch(normalized) ? StorytellingFixedReplies.OffTopic
         : Private().IsMatch(normalized) ? StorytellingFixedReplies.Private : null;
 
-    public static bool AsksSectionContent(string normalized) => SectionContent().IsMatch(normalized);
+    public static bool AsksSectionContent(string normalized) => SectionContent().IsMatch(normalized) || AsksToCompareSections(normalized)
+        || ScopedSection().IsMatch(normalized) && AsksWhatThatSectionTells(WithoutSection(normalized).Trim());
+
+    /// <summary>
+    /// "Ở đoạn 1 Cua làm gì" cũng như "Cua làm gì ở đoạn 1". "Vì sao Thỏ cảm thấy buồn" hỏi nguyên nhân, không phải hỏi cảm xúc.
+    /// </summary>
+    private static bool AsksWhatThatSectionTells(string detail) => AsksWhoIsThere(detail)
+        || StorytellingAnswerFocus.Of(StorytellingChildQuestion.Parts(detail) is [var first, ..] ? first : detail) is [StorytellingAnswerFocus.Action or StorytellingAnswerFocus.Emotion];
+
+    [GeneratedRegex(@"\b(?:có|gồm|gặp)(?: tất cả)? (?:những ai|ai|(?:những |các )?(?:nhân vật|bạn) nào)(?: (?:xuất hiện|trong đó|ở đó|vậy|thế|ạ|nhỉ))*$"
+        + @"|\bai (?:đã |được )?xuất hiện\b|\b(?:những )?nhân vật nào (?:đã |được )?xuất hiện\b|^những (?:ai|nhân vật nào)$", Options)]
+    private static partial Regex WhoIsThere();
+
+    /// <summary>"Có những ai", "ai xuất hiện": hỏi danh sách nhân vật của một đoạn (câu đã bỏ phần "đoạn 3").</summary>
+    internal static bool AsksWhoIsThere(string normalized) => WhoIsThere().IsMatch(normalized);
+    /// <summary>"Đoạn 5 có gì khác đoạn 4": phải lấy truyện của cả hai đoạn mới trả lời được.</summary>
+    private static bool AsksToCompareSections(string normalized) => StorytellingPageRequest.Parse(normalized).Count > 1
+        && StorytellingAnswerFocus.Of(normalized).Contains(StorytellingAnswerFocus.Comparison);
     public static bool AsksStoryContent(string normalized) => StoryContent().IsMatch(normalized) && !ScopedSection().IsMatch(normalized);
     public static bool AsksTitle(string normalized) => Title().IsMatch(normalized);
     public static bool AsksProgress(string normalized) => Progress().IsMatch(normalized);

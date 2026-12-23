@@ -233,6 +233,35 @@ public sealed class MediaGenerationDependencyInjectionTests
         Assert.False(options.ZeroDataRetentionConfirmed);
     }
 
+    [Theory]
+    [InlineData("true", "true", "true", true)]
+    [InlineData("false", "true", "true", false)]
+    [InlineData("true", "false", "true", false)]
+    [InlineData("true", "true", "false", false)]
+    public void AiFirst_FollowsTheLiveAiSafetySwitches_AndCannotBeSetDirectly(string live, string zeroRetention, string fallback, bool expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AI:Vertex:UseVertex"] = "false",
+                ["AI:MediaGeneration:WorkerEnabled"] = "false",
+                ["AI:MediaGeneration:EnableAiIntentFallback"] = fallback,
+                ["AI:StorytellingIntent:LiveGenerativeAiEnabled"] = live,
+                ["AI:StorytellingIntent:ZeroDataRetentionConfirmed"] = zeroRetention,
+                ["AI:StorytellingConversation:AiFirst"] = "true",
+                ["StorytellingConversation:AiFirst"] = "true"
+            })
+            .Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddApplication();
+        services.AddInfrastructure(configuration);
+
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(expected, provider.GetRequiredService<StoryPlatform.Application.Features.ReadingSessions.StorytellingConversationOptions>().AiFirst);
+    }
+
     [Fact]
     public void Registrations_resolve_grounded_storytelling_services_and_direct_tts_synthesizer()
     {
@@ -258,6 +287,7 @@ public sealed class MediaGenerationDependencyInjectionTests
         Assert.IsType<GeminiStorytellingFactAuthor>(provider.GetRequiredService<IStorytellingFactAuthor>());
         Assert.IsType<GeminiStorytellingGroundedAnswerComposer>(scope.ServiceProvider.GetRequiredService<IStorytellingGroundedAnswerComposer>());
         Assert.IsType<GeminiStorytellingClaimVerifier>(scope.ServiceProvider.GetRequiredService<IStorytellingClaimVerifier>());
+        Assert.IsType<GeminiStorytellingRetellAssessor>(scope.ServiceProvider.GetRequiredService<IStorytellingRetellAssessor>());
         Assert.NotNull(provider.GetRequiredService<IStorytellingSpeechSynthesizer>());
         Assert.Same(
             provider.GetRequiredService<StoryPlatform.Application.Features.ReadingSessions.Services.StorytellingSessionMemory>(),

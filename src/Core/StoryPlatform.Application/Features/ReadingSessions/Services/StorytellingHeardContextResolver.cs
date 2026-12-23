@@ -22,6 +22,23 @@ public sealed class StorytellingHeardContext
         _heardSegmentKeys = heardSegmentKeys;
     }
 
+    /// <summary>Truyện đã đọc xong: không còn phần nào phải giữ kín.</summary>
+    public static StorytellingHeardContext WholeStory(IReadOnlyList<StoryScene> scenes, IReadOnlyList<StorySegment> segments)
+    {
+        var indexById = scenes.ToDictionary(scene => scene.Id, scene => scene.SceneIndex);
+        return new StorytellingHeardContext([.. indexById.Values],
+            [.. segments.Where(segment => indexById.ContainsKey(segment.StorySceneId))
+                .Select(segment => (indexById[segment.StorySceneId], segment.SegmentOrder))]);
+    }
+
+    /// <summary>Đã mở mọi cảnh và nghe trọn cảnh cuối: truyện đã nghe hết dù bé chưa bấm "Bé đã đọc xong".</summary>
+    public bool HasReachedTheEnd(IReadOnlyList<StoryScene> scenes, IReadOnlyList<StorySegment> segments)
+    {
+        if (scenes.MaxBy(scene => scene.SceneIndex) is not { } last || !scenes.All(scene => IsSceneAccessible(scene.SceneIndex))) return false;
+        var ending = segments.Where(segment => segment.StorySceneId == last.Id).ToList();
+        return ending.Count > 0 && ending.All(segment => _heardSegmentKeys.Contains((last.SceneIndex, segment.SegmentOrder)));
+    }
+
     public bool IsSceneAccessible(int sceneIndex) =>
         sceneIndex == 0
         || _visitedSceneIndexes.Contains(sceneIndex)

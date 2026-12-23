@@ -20,10 +20,29 @@ public sealed partial class ChildStorytellingService
         public string? VerificationOutcome { get; set; }
         public IReadOnlyList<string>? SelectedFactIds { get; set; }
         public IReadOnlyList<string>? CitedFactIds { get; set; }
+        /// <summary>Câu truyện mà AI dẫn trong bản soạn, kể cả khi bản đó không được dùng.</summary>
+        public IReadOnlyList<string>? DraftedFromIds { get; set; }
         public bool AiReserved { get; set; }
         /// <summary>Loại câu hỏi chưa có lời đáp; chỉ là nhãn, không có lời bé.</summary>
         public string? UnansweredKind { get; set; }
         public string? SanitizedUtteranceForMemory { get; set; }
+        /// <summary>Phần truyện bé đã nghe tới lượt này, đã chuẩn hoá.</summary>
+        public string NormalizedHeard { get; set; } = string.Empty;
+        /// <summary>Bé đã nghe hết truyện, tính cả những lần đọc trước: truyện không còn phần nào chưa kể.</summary>
+        public bool HeardItAll { get; set; }
+        /// <summary>Lần đọc này vừa nghe xong đoạn cuối.</summary>
+        public bool FinishedNow { get; set; }
+        /// <summary>Lời nói của lượt này; null khi bấm nút.</summary>
+        public HeardTurn? Heard { get; set; }
+        /// <summary>Lệnh phát nói kèm câu hỏi: trả lời xong thì làm.</summary>
+        public StorytellingInteractResponseDto? AlsoDo { get; set; }
+        /// <summary>Có đoạn bé hỏi mà chưa kể tới, lời đáp phải nói rõ là còn thiếu.</summary>
+        public bool LeftOutSection { get; set; }
+        /// <summary>AI hiểu là bé xin tới trang này, không phải hỏi.</summary>
+        public int? GoToPage { get; set; }
+        /// <summary>Số ý AI ghi nhận trong câu hỏi và số ý trả lời được; chỉ là số đếm.</summary>
+        public int? AskedParts { get; set; }
+        public int? AnsweredParts { get; set; }
     }
 
     private async Task<StorytellingInteractResponseDto> TryResolveAiIntentAsync(
@@ -90,8 +109,7 @@ public sealed partial class ChildStorytellingService
             trace.Source = "ai_none";
             var pick = StorytellingIntentCandidates.Resolve(classification, candidates);
             if (pick is null) return fallback;
-            var currentPackage = await _storytellingPackages!.LoadApprovedForVersionAsync(
-                session.StoryId, package.StoryVersionId, budget);
+            var currentPackage = await LoadConversationPackageAsync(session, package.StoryVersionId, budget);
             if (currentPackage?.PackageRevision != package.PackageRevision) return fallback;
 
             StorytellingInteractResponseDto selected;

@@ -39,8 +39,16 @@ public static class StorytellingFixedReplies
     public const string ImagineText = "Truyện không kể chuyện đó. Em thử tưởng tượng rồi kể cho ba mẹ nghe nhé.";
     /// <summary>Luôn đứng trước lời AI tưởng tượng để bé biết đó không phải chuyện trong truyện.</summary>
     public const string ImaginePrefix = "Truyện không kể chuyện đó, mình cùng tưởng tượng nhé.";
+    /// <summary>Đứng sau việc thật mà Tale vừa kể khi bé hỏi "nếu… thì sao": tách rõ chuyện trong truyện với điều giả định.</summary>
+    public const string OnlySupposedText =
+        "Đó là chuyện trong truyện, còn nếu khác đi thì truyện không kể. Em thử tưởng tượng rồi kể cho ba mẹ nghe nhé.";
     /// <summary>Câu hỏi trống không ("cái đó là gì"). Hai câu này chưa có bản thu nên đọc bằng giọng tạo tại chỗ.</summary>
     public const string UnclearText = "Mình chưa rõ em hỏi điều gì. Em nói tên bạn trong truyện giúp mình nhé.";
+
+    /// <summary>Không nghe được chữ nào dù đã nghe bằng hai bộ: nói thật rồi kể tiếp, không bắt em nói lại.</summary>
+    public const string MissedText = "Mình chưa nghe được câu vừa rồi. Mình kể tiếp nhé, em cứ gọi mình bất cứ lúc nào.";
+    /// <summary>Nói thêm sau lời đáp khi câu hỏi nhiều ý còn ý chưa trả lời được, để không ý nào bị bỏ qua trong im lặng.</summary>
+    public const string LeftOutText = "Còn một điều em hỏi thì mình chưa trả lời được.";
 
     /// <summary>Bé gọi tên lần nữa trong lúc người kể đang chờ câu hỏi. Màn đọc dùng bản thu "Tale nghe đây" sẵn có.</summary>
     public static readonly StorytellingFixedReply Listening = new(ListeningKey, StorytellingAudioCatalog.WakeText);

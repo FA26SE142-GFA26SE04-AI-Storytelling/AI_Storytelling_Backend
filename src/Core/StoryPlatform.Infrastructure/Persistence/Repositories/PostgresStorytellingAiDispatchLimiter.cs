@@ -10,10 +10,13 @@ using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Infrastructure.Persistence.Repositories;
 
-public sealed class PostgresStorytellingAiDispatchLimiter(IServiceScopeFactory scopes, TimeProvider clock)
+public sealed class PostgresStorytellingAiDispatchLimiter(
+    IServiceScopeFactory scopes, TimeProvider clock, int maxRequestsPerSession = PostgresStorytellingAiDispatchLimiter.DefaultMaxRequests)
     : IStorytellingAiDispatchLimiter
 {
-    private const int MaxRequestsPerSession = 20;
+    public const int DefaultMaxRequests = 20;
+    /// <summary>AI là chính thì mọi câu hỏi đều dùng một lượt, không chỉ câu chưa có lời đáp.</summary>
+    public const int AiFirstMaxRequests = 60;
     private const long LockNamespace = 0x5354414900000000L;
 
     public async Task ReleaseAsync(int readingSessionId, string normalizedTurnId, CancellationToken ct)
@@ -54,10 +57,10 @@ public sealed class PostgresStorytellingAiDispatchLimiter(IServiceScopeFactory s
             var reservations = await db.TelemetryLogs.IgnoreQueryFilters().AsNoTracking()
                 .Where(row => row.ReadingSessionId == readingSessionId
                               && row.EventType == TelemetryEventType.StorytellingAiDispatchReserved)
-                .Select(row => row.EventPayload).Take(MaxRequestsPerSession).ToListAsync(ct);
+                .Select(row => row.EventPayload).Take(maxRequestsPerSession).ToListAsync(ct);
 
             if (reservations.Contains(turnHash, StringComparer.Ordinal)) return StorytellingAiReservation.Duplicate;
-            if (reservations.Count >= MaxRequestsPerSession) return StorytellingAiReservation.Capped;
+            if (reservations.Count >= maxRequestsPerSession) return StorytellingAiReservation.Capped;
 
             db.TelemetryLogs.Add(new TelemetryLog
             {

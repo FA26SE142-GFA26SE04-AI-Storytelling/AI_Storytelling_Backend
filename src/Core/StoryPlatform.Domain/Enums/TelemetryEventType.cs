@@ -26,5 +26,7 @@ public enum TelemetryEventType
     /// Một lần nghe xem bé có gọi "Tale ơi" không (rảnh tay). Chỉ có kết quả, độ dài đoạn ghi và thời gian chờ: không chữ nào
     /// nghe được, vì đoạn ghi có thể là tiếng người khác trong phòng.
     /// </summary>
-    StorytellingWakeCheck = 20
+    StorytellingWakeCheck = 20,
+    /// <summary>Bé kể lại truyện cho người kể nghe. Chỉ có mức, số đoạn và thời gian chờ, không có lời bé kể.</summary>
+    StorytellingRetell = 21
 }

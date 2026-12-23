@@ -98,7 +98,14 @@ public static class DependencyInjection
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
-        services.AddSingleton<IStorytellingAiDispatchLimiter, PostgresStorytellingAiDispatchLimiter>();
+        services.AddHttpClient<IStorytellingRetellAssessor, GeminiStorytellingRetellAssessor>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
+            .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
+        services.AddSingleton<IStorytellingAiDispatchLimiter>(sp => new PostgresStorytellingAiDispatchLimiter(
+            sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<StoryPlatform.Application.Features.ReadingSessions.StorytellingConversationOptions>().AiFirst
+                ? PostgresStorytellingAiDispatchLimiter.AiFirstMaxRequests : PostgresStorytellingAiDispatchLimiter.DefaultMaxRequests));
         services.AddSingleton<IClientAttemptLimiter, InMemoryClientAttemptLimiter>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.Configure<ResendOptions>(configuration.GetSection(ResendOptions.SectionName));
@@ -187,6 +194,9 @@ public static class DependencyInjection
         // Không có bộ nghe nhận gợi ý từ (chirp) thì "Tale" gần như không bao giờ được nghe đúng: chỉ bé gọi bằng chữ Việt thường gặp.
         var liveGenerativeAiEnabled = configuration.GetValue<bool>(
             $"{StorytellingIntentOptions.SectionName}:{nameof(StorytellingIntentOptions.LiveGenerativeAiEnabled)}");
+        // Luôn suy ra từ các công tắc an toàn, không nhận giá trị ghi thẳng trong cấu hình.
+        storytellingConversationOptions.AiFirst = liveGenerativeAiEnabled && mediaOptions.EnableAiIntentFallback
+            && configuration.GetValue<bool>($"{StorytellingIntentOptions.SectionName}:{nameof(StorytellingIntentOptions.ZeroDataRetentionConfirmed)}");
         var wakeModel = configuration.GetSection(SpeechToTextOptions.SectionName).Get<SpeechToTextOptions>()?.WakeModel
                         ?? new SpeechToTextOptions().WakeModel;
         if (!liveGenerativeAiEnabled || !wakeModel.StartsWith("chirp", StringComparison.OrdinalIgnoreCase))

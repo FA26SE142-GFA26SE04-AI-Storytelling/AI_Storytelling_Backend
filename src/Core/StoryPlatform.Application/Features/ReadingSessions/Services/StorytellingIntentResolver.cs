@@ -171,12 +171,19 @@ public static partial class StorytellingIntentResolver
         }
 
         var text = string.Join(' ', words.Select(word => word.Text));
-        var normalized = NormalizeText(text);
-        if (normalized.Length == 0)
+        if (NormalizeText(text).Length == 0)
         {
             return (StorytellingIntents.Unknown, null);
         }
         transcript = text;
+        return ResolveText(text, heardVocabTerms);
+    }
+
+    /// <summary>Như trên khi đã có chữ, không xét độ tin cậy từng chữ.</summary>
+    internal static (string Intent, string? TargetText) ResolveText(string text, IReadOnlyList<string> heardVocabTerms)
+    {
+        var normalized = NormalizeText(text);
+        if (normalized.Length == 0) return (StorytellingIntents.Unknown, null);
 
         if (StorytellingTopicMatcher.MatchSafety(normalized) is { } safety)
             return (StorytellingIntents.FixedReply, safety.Key);
@@ -236,6 +243,20 @@ public static partial class StorytellingIntentResolver
         StorytellingIntents.Pause, StorytellingIntents.Resume, StorytellingIntents.Stop
     };
 
+    private static readonly IReadOnlySet<string> GoingWords = new HashSet<string>(StringComparer.Ordinal) { "quay", "trở", "lùi", "tua" };
+
+    /// <summary>
+    /// Vế câu mở đầu bằng lệnh phát ("kể chậm lại nhé", "quay về đoạn 1"). "Cáo dừng nghe" có chữ của lệnh nhưng kể về nhân vật.
+    /// </summary>
+    internal static bool IsLeadingPlaybackCommand(string normalized)
+    {
+        var body = string.Join(' ', normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .SkipWhile(word => CommandLeadWords.Contains(word) || GoingWords.Contains(word)));
+        return (PlaybackCommands.Concat(PageCommandPhrases).Any(phrase => $"{body} ".StartsWith($"{phrase} ", StringComparison.Ordinal))
+                || StorytellingPageRequest.IsMove(normalized, needsVerb: true))
+               && ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent);
+    }
+
     /// <summary>
     /// Chỉ nhận lệnh phát (nghe lại, chậm, nhanh, dừng, kể tiếp) và câu có lời đáp định sẵn từ chữ không có độ tin cậy: nghe nhầm
     /// thì vô hại. Câu hỏi về truyện phải được nghe chắc, nên trả null.
@@ -266,12 +287,22 @@ public static partial class StorytellingIntentResolver
     }
 
     /// <summary>Câu chỉ có nghĩa khi nói với người kể: lệnh phát, hỏi đoạn, tên truyện, số trang, nhân vật.</summary>
-    internal static bool IsStorytellerRequest(string normalized) =>
-        normalized.Length > 0
-        && (ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent)
-            || StorytellingTopicMatcher.AsksSectionContent(normalized) || StorytellingTopicMatcher.AsksTitle(normalized)
-            || StorytellingTopicMatcher.AsksStoryContent(normalized)
-            || StorytellingTopicMatcher.AsksProgress(normalized) || StorytellingTopicMatcher.AsksCharacters(normalized));
+    internal static bool IsStorytellerRequest(string said)
+    {
+        // Ở đây chỉ cần biết bé đang hỏi về một đoạn đã qua, chưa cần biết là đoạn mấy.
+        var normalized = StorytellingPageRequest.NamePages(said, new StorytellingPagePosition(2, 1, Last: 3, Next: 3, LeftOff: 3, Asked: 1));
+        return normalized.Length > 0
+            && (ResolveCommand(normalized) is { } command && PlaybackIntents.Contains(command.Intent)
+                || StorytellingTopicMatcher.AsksSectionContent(normalized) || StorytellingTopicMatcher.AsksTitle(normalized)
+                || StorytellingTopicMatcher.AsksStoryContent(normalized)
+                || StorytellingTopicMatcher.AsksProgress(normalized) || StorytellingTopicMatcher.AsksCharacters(normalized));
+    }
+
+    /// <summary>"Em muốn nghe", "con muốn hỏi": bé ngừng giữa câu, chưa nói muốn gì.</summary>
+    [GeneratedRegex(@"^(?:(?:dạ|vâng|ơi|à|ờ|tale) )*(?:con|em|mình|tớ) (?:muốn|xin|cần)(?: (?:hỏi|nghe|biết|xem|nói|tale|là|ạ))*$", RegexOptions.CultureInvariant)]
+    private static partial Regex UnfinishedWantRegex();
+
+    internal static bool IsUnfinishedRequest(string? text) => UnfinishedWantRegex().IsMatch(NormalizeText(text));
 
     private static (string Intent, string? TargetText)? ResolveTopic(string normalized)
     {
@@ -325,8 +356,8 @@ public static partial class StorytellingIntentResolver
         if (ContainsAffirmedPhrase(normalized, SpeedUpPatterns))
             return (StorytellingIntents.SpeedUp, null);
 
-        // "Cho con nghe đoạn 2", "quay về trang 1": xin nghe đúng đoạn đó dù không có chữ "lại".
-        if (pageTarget is not null && ContainsAffirmedPhrase(normalized, PageCommandPhrases))
+        // "Cho con nghe đoạn 2", "chuyển tới trang 1": xin nghe đúng đoạn đó dù không có chữ "lại".
+        if (pageTarget is not null && (ContainsAffirmedPhrase(normalized, PageCommandPhrases) || StorytellingPageRequest.IsMove(normalized)))
             return (StorytellingIntents.Repeat, pageTarget);
 
         if (ContainsAffirmedPhrase(normalized, PausePatterns) || PlainStopRegex().IsMatch(normalized))
@@ -353,7 +384,7 @@ public static partial class StorytellingIntentResolver
         return null;
     }
 
-    private static (string Intent, string? TargetText) ResolveContentQuestion(
+    internal static (string Intent, string? TargetText) ResolveContentQuestion(
         string normalized, IReadOnlyList<string> heardVocabTerms)
     {
         if (ContainsAnyPhrase(normalized, WordMeaningMarkers))

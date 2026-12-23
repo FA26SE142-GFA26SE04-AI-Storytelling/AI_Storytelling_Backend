@@ -13,6 +13,10 @@ public interface IChildStorytellingService
     Task<StorytellingWakeCheckDto> CheckWakeWordAsync(
         int childProfileId, int sessionId, byte[] audio, bool afterReplay = false, CancellationToken ct = default);
 
+    /// <summary>Bé kể lại truyện vừa đọc xong: trả mức nhớ truyện, lời khen và gợi ý đoạn còn thiếu. Không lưu âm thanh hay lời kể.</summary>
+    Task<StorytellingRetellDto> HearRetellAsync(
+        int childProfileId, int sessionId, StorytellingRetellRequest request, CancellationToken ct = default);
+
     Task<StorytellingPreferencesDto> UpdatePreferencesAsync(
         int childProfileId, int sessionId, UpdateStorytellingPreferencesRequestDto request, CancellationToken ct = default);
 }

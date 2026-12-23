@@ -66,6 +66,38 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(["question", "correct", "notMatched"], parts.Select(x => x.Key));
     }
 
+    [Theory]
+    [InlineData(true, "Bé nhớ nơi trồng cà rốt nhé.", true)]
+    [InlineData(false, "Bé nhớ nơi trồng cà rốt nhé.", false)]
+    [InlineData(true, "Thỏ ra vườn.", false)]
+    [InlineData(true, " ", false)]
+    public void QuizAudioParts_ReadsOnlyAnApprovedHintThatDoesNotRevealTheAnswer(bool approved, string hint, bool read)
+    {
+        var parts = QuizAudioParts.For(new QuizItem { Type = QuizType.ShortAnswer, Question = QuizQuestion, CorrectAnswer = "Vườn",
+            Hint = hint, HintApproved = approved });
+
+        Assert.Equal(read ? ["question", "hint", "correct", "notMatched"] : ["question", "correct", "notMatched"], parts.Select(x => x.Key));
+        if (read) Assert.Equal("Gợi ý: " + hint, parts[1].Text);
+    }
+
+    [Fact]
+    public async Task BackfillQuizAudio_AfterTheHintIsApproved_AddsItsAudio()
+    {
+        var uow = Seed();
+        var item = SeedQuiz(uow, type: QuizType.ShortAnswer, choices: null);
+        item.Hint = "Bé nhớ nơi trồng cà rốt nhé.";
+        var service = Create(uow);
+        await DrainQuizAudioAsync(service);
+        Assert.DoesNotContain(QuizAudio(uow), x => x.AudioPartKey == QuizAudioParts.Hint);
+
+        foreach (var old in QuizAudio(uow)) old.CreatedAt = DateTime.UtcNow.AddHours(-2);
+        item.HintApproved = true;
+        item.UpdatedAt = DateTime.UtcNow.AddHours(-1);
+        await DrainQuizAudioAsync(service);
+
+        Assert.Contains(QuizAudio(uow), x => x.AudioPartKey == QuizAudioParts.Hint && x.IsCurrent);
+    }
+
     [Fact]
     public async Task BackfillQuizAudio_CreatesEveryPartInOrder_ThenHasNothingLeft()
     {
@@ -80,6 +112,8 @@ public sealed partial class MediaGenerationServiceTests
         var assets = QuizAudio(uow);
         Assert.Equal(["question", "choice:0", "choice:1", "correct", "notMatched"], assets.Select(x => x.AudioPartKey));
         Assert.Equal([QuizQuestion, "Vườn", "Sông", ChildQuizPolicy.CorrectFeedback, ChildQuizPolicy.NotMatchedFeedback], tts.Inputs);
+        // Mọi phần cùng một cách kể để giọng đọc không làm lộ đáp án nào khác biệt.
+        Assert.Equal(Enumerable.Repeat(NarrationDirection.Base, 5), tts.Directions);
         Assert.All(assets, asset =>
         {
             Assert.Equal(60, asset.QuizItemId);
@@ -166,6 +200,84 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(MediaStatus.Failed, question.Status);
         Assert.All(assets.Where(x => x.AudioPartKey != "question"), asset => Assert.Equal(MediaStatus.Ready, asset.Status));
         Assert.Equal(5, assets.Length);
+    }
+
+    // ---------- Giọng đọc lời nhắn cho bé ----------
+
+    private static StoryVersion SeedLesson(StoryReviewServiceTests.FakeUnitOfWork uow, string? message = " Thỏ đã chia cà rốt. ")
+    {
+        uow.Items<Story>().Single().Status = StoryStatus.Ready;
+        var version = uow.Items<StoryVersion>().Single(x => x.Id == 10);
+        version.LessonMessage = message;
+        return version;
+    }
+
+    private static MediaAsset[] LessonAudio(StoryReviewServiceTests.FakeUnitOfWork uow) =>
+        uow.Items<MediaAsset>().Where(x => x.Type == MediaType.LessonAudio).ToArray();
+
+    [Fact]
+    public async Task BackfillLessonAudio_ReadsTheApprovedMessageOnce_AndTheReaderFindsIt()
+    {
+        var uow = Seed();
+        var version = SeedLesson(uow);
+        var tts = new RecordingTtsProvider();
+        var service = Create(uow, tts: tts);
+
+        Assert.True(await service.BackfillLessonAudioAsync());
+        Assert.False(await service.BackfillLessonAudioAsync());
+
+        Assert.Equal(["Thỏ đã chia cà rốt."], tts.Inputs);
+        Assert.Equal([NarrationDirection.Base], tts.Directions);
+        var asset = Assert.Single(LessonAudio(uow));
+        Assert.Equal((10, MediaStatus.Ready, ValidationStatus.Passed), (asset.StoryVersionId, asset.Status, asset.ValidationStatus));
+        Assert.True(asset.AudioPartKey!.Length <= 30);
+        Assert.Same(asset, await LessonAudioParts.FindAsync(uow, 10, version.LessonMessage!, default));
+        // Chữ khác thì không được dùng lại giọng đọc này.
+        Assert.Null(await LessonAudioParts.FindAsync(uow, 10, "Đoạn khác.", default));
+    }
+
+    [Theory]
+    [InlineData(null, StoryStatus.Ready, true)]
+    [InlineData("", StoryStatus.Ready, true)]
+    [InlineData("Thỏ đã chia cà rốt.", StoryStatus.ContentReview, true)] // chưa được duyệt
+    [InlineData("Thỏ đã chia cà rốt.", StoryStatus.Ready, false)]
+    public async Task BackfillLessonAudio_SkipsStoriesWithoutAnApprovedMessage(string? message, StoryStatus status, bool isCurrent)
+    {
+        var uow = Seed();
+        SeedLesson(uow, message).IsCurrent = isCurrent;
+        uow.Items<Story>().Single().Status = status;
+        var tts = new RecordingTtsProvider();
+
+        Assert.False(await Create(uow, tts: tts).BackfillLessonAudioAsync());
+        Assert.Empty(tts.Inputs);
+    }
+
+    [Fact]
+    public async Task BackfillLessonAudio_StopsAfterTheAssetLimit()
+    {
+        var uow = Seed();
+        SeedLesson(uow);
+        var service = Create(uow, tts: new FailingTextTtsProvider("Thỏ đã chia cà rốt."));
+
+        for (var attempt = 0; attempt < 3; attempt++) Assert.True(await service.BackfillLessonAudioAsync());
+        Assert.False(await service.BackfillLessonAudioAsync());
+
+        var asset = Assert.Single(LessonAudio(uow));
+        Assert.Equal((3, MediaStatus.Failed), (asset.AttemptCount, asset.Status));
+    }
+
+    [Fact]
+    public void BackfillLessonAudio_QueryTranslatesToPostgresSql()
+    {
+        using var db = new StoryPlatform.Infrastructure.Persistence.ApplicationDbContext(
+            new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<StoryPlatform.Infrastructure.Persistence.ApplicationDbContext>()
+                .UseNpgsql("Host=localhost;Database=metadata_only;Username=unused;Password=unused").Options);
+
+        var sql = Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.ToQueryString(
+            MediaGenerationService.LessonAudioBackfillCandidates(db.Set<StoryVersion>(), db.Set<Story>(), db.Set<MediaAsset>(), 3, DateTime.UtcNow).Take(1));
+
+        Assert.Contains("EXISTS", sql);
+        Assert.Contains("LessonMessage", sql);
     }
 
     [Fact]

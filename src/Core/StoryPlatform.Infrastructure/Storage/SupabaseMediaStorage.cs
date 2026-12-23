@@ -122,6 +122,42 @@ public sealed partial class SupabaseMediaStorage : IMediaStorage
         return BuildSignedUrl(result.SignedUrl);
     }
 
+    private const int MaxSignedUrlsPerRequest = 100;
+
+    public async Task<IReadOnlyDictionary<string, string>?> GetSignedUrlsAsync(
+        IReadOnlyCollection<string> storagePaths,
+        TimeSpan expiry,
+        CancellationToken cancellationToken = default)
+    {
+        MediaObjectRules.ValidateSignedUrlExpiry(expiry);
+        // Một đường dẫn sai định dạng chỉ mất link của chính nó, không làm hỏng cả lô.
+        var originals = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var path in storagePaths)
+        {
+            string normalized;
+            try { normalized = MediaObjectRules.NormalizePath(path); }
+            catch (ArgumentException) { continue; }
+            if (!originals.TryGetValue(normalized, out var sources)) originals[normalized] = sources = [];
+            sources.Add(path);
+        }
+
+        var signed = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var chunk in originals.Keys.Chunk(MaxSignedUrlsPerRequest))
+        {
+            using var response = await _httpClient.PostAsJsonAsync(
+                BuildStorageUri($"object/sign/{MediaObjectRules.EncodePath(_options.Bucket)}"),
+                new { expiresIn = checked((int)Math.Ceiling(expiry.TotalSeconds)), paths = chunk },
+                cancellationToken);
+            await EnsureSuccessAsync(response, cancellationToken);
+            var items = await response.Content.ReadFromJsonAsync<BatchSignedUrl[]>(cancellationToken)
+                        ?? throw new InvalidOperationException("SUPABASE_SIGNED_URL_INVALID_RESPONSE");
+            foreach (var item in items)
+                if (!string.IsNullOrWhiteSpace(item.SignedUrl) && item.Path is not null && originals.TryGetValue(item.Path, out var sources))
+                    foreach (var source in sources) signed[source] = BuildSignedUrl(item.SignedUrl);
+        }
+        return signed;
+    }
+
     public async Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default)
     {
         var normalizedPath = MediaObjectRules.NormalizePath(storagePath);
@@ -214,6 +250,10 @@ public sealed partial class SupabaseMediaStorage : IMediaStorage
     {
         public static readonly StorageError None = new(null, null);
     }
+
+    private sealed record BatchSignedUrl(
+        [property: JsonPropertyName("path")] string? Path,
+        [property: JsonPropertyName("signedURL")] string? SignedUrl);
 
     private sealed record SignedUrlResponse(
         [property: JsonPropertyName("signedURL")] string? SignedUrl);

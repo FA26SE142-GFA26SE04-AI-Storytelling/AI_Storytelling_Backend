@@ -304,7 +304,7 @@ public sealed partial class ParentStoryPackageTests
             .ReturnsAsync((StoryGenerationJob job, string token, StoryVersion version,
                 StoryPlatform.Application.Features.AIStoryInput.Models.AIStoryInputContextSnapshot context, bool vocabulary, bool quiz, CancellationToken ct) =>
                 new LearningBatchPackage(new() { Items = [new("Tom", "Definition for reading level " + context.ReadingLevel) { SourceQuote = "Tom has a red ball." }] },
-                    new() { Items = [new() { Type = "multiple_choice", Question = "What colour is the ball?", Options = ["A ball", "A box"], CorrectAnswer = "A ball", SourceQuote = "Tom has a red ball." },
+                    new() { Items = [new() { Type = "multiple_choice", Question = "What colour is the ball?", Options = ["A ball", "A box"], CorrectAnswer = "A ball", Hint = "Think about what Tom holds.", SourceQuote = "Tom has a red ball." },
                         new() { Type = "true_false", Question = "Tom sees a dog. True or false?", CorrectAnswer = "true", SourceQuote = "He sees a small dog." },
                         new() { Type = "short_answer", Question = "What drink does Tom give the dog?", CorrectAnswer = "A drink", SourceQuote = "Tom gives the dog a drink." }] }));
         var packages = await f.Packages.CreateAsync(1, f.StoryId, f.Create("learning-packages", 3, 4) with
@@ -330,6 +330,9 @@ public sealed partial class ParentStoryPackageTests
             new Mock<StoryPlatform.Application.Features.ReadingSessions.Interfaces.IChildRewardService>().Object);
         var own = await quizzes.GetQuizAsync(3, 100);
         Assert.Equal(3, own.Questions.Count);
+        var hinted = f.Store.Items<QuizItem>().Where(x => x.Hint == "Think about what Tom holds.").ToList();
+        Assert.Equal(2, hinted.Count);
+        Assert.All(hinted, x => Assert.True(x.HintApproved)); // Phụ huynh xác nhận gói cũng là duyệt gợi ý trong gói.
         var foreign = f.Store.Items<QuizItem>().First(x => x.ParentStoryPackageId == confirmed[1].PackageId);
         await Assert.ThrowsAsync<NotFoundException>(() => quizzes.SubmitAnswerAsync(3, 100, new() { QuizItemId = foreign.Id, Answer = "A ball" }));
         var word = f.Store.Items<StoryVocabulary>().Single(x => x.ParentStoryPackageId == confirmed[0].PackageId);

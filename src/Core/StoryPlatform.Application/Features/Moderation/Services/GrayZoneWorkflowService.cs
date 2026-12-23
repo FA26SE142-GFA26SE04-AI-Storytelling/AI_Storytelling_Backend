@@ -173,7 +173,8 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
                 x.StartOffset,
                 x.EndOffset
             });
-        return new(id, version.Id, version.VersionNo, GrayZoneEvaluator.Redact(version.Title ?? ""),
+        var numbers = await PublicVersionNumbers.LoadAsync(uow, [story.Id], ct);
+        return new(id, version.Id, numbers.GetValueOrDefault(version.Id, version.VersionNo), GrayZoneEvaluator.Redact(version.Title ?? ""),
             GrayZoneEvaluator.Redact(version.Content ?? ""), story.AgeBand, story.ReadingLevel,
             JsonSerializer.Serialize(flags, Json), item.RowVersion);
     }

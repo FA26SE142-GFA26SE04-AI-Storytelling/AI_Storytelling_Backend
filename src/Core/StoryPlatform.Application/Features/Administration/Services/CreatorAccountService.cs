@@ -219,8 +219,16 @@ public class CreatorAccountService : ICreatorAccountService
             cancellationToken: cancellationToken);
 
         var closed = new List<(ModerationItem Item, ModerationItemStatus Before, int? ClaimedBy)>();
-        foreach (var item in open.Where(item => !item.IsDeleted))
+        foreach (var candidate in open)
         {
+            // FindAsync đọc không theo dõi; lấy lại bằng GetByIdAsync để RowVersion so đúng giá trị gốc khi lưu.
+            var item = await items.GetByIdAsync(candidate.Id, cancellationToken);
+            if (item == null || item.IsDeleted
+                || item.Status is not (ModerationItemStatus.Pending or ModerationItemStatus.Claimed))
+            {
+                continue;
+            }
+
             var before = item.Status;
             var claimedBy = item.ClaimedByUserId;
             if (before == ModerationItemStatus.Pending)

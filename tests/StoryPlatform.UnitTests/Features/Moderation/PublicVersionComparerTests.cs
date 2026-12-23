@@ -54,6 +54,22 @@ public class PublicVersionComparerTests
     }
 
     [Fact]
+    public async Task Compare_LessonMessage_IsReportedAsItsOwnField()
+    {
+        var result = await CompareAsync(version => version.LessonMessage = "Rùa đã đi thật đều.");
+
+        Assert.False(result.IsIdentical);
+        Assert.Equal(new[] { "lessonMessage" }, result.ChangedFields);
+        Assert.Contains(result.FieldChanges, x => x.Type == "lessonMessage" && x.After == "Rùa đã đi thật đều.");
+    }
+
+    [Fact]
+    public async Task Compare_MissingAndEmptyLessonMessage_KeepTheSameFingerprint()
+    {
+        Assert.True((await CompareAsync(version => version.LessonMessage = "")).IsIdentical);
+    }
+
+    [Fact]
     public async Task Compare_SceneTextImageAndAudioChanges_AreReportedPerScene()
     {
         var result = await CompareAsync(version =>

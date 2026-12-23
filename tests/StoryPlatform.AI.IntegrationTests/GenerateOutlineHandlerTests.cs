@@ -29,6 +29,27 @@ public sealed class GenerateOutlineHandlerTests
         Assert.DoesNotContain("{{context}}", llmClient.LastPrompt);
     }
 
+    [Theory]
+    [InlineData(" Sharing makes friends happy. ", "Sharing makes friends happy.")]
+    [InlineData("", null)]
+    public async Task Handle_ReturnsLessonOrKeepsTheRequestedOne(string lesson, string? expected)
+    {
+        var llmClient = new StubLlmClient(ValidJson.Replace("\"outline\"", $"\"lesson\":\"{lesson}\",\"outline\""));
+        var request = ValidRequest();
+        var response = await CreateHandler(llmClient).HandleAsync(request);
+
+        Assert.Equal(expected ?? request.StoryParameters.Lesson, response.Lesson);
+        Assert.Contains("lesson output", llmClient.LastPrompt);
+    }
+
+    [Fact]
+    public async Task Handle_BlocksUnsafeLesson()
+    {
+        var llmClient = new StubLlmClient(ValidJson.Replace("\"outline\"", "\"lesson\":\"system prompt\",\"outline\""));
+        var exception = await Assert.ThrowsAsync<OutlineRejectedException>(() => CreateHandler(llmClient).HandleAsync(ValidRequest()));
+        Assert.Equal("OUTLINE_PROMPT_LEAKAGE", exception.ReasonCode);
+    }
+
     [Fact]
     public async Task Outline_prompt_states_field_roles_and_plans_dialogue_for_learning()
     {

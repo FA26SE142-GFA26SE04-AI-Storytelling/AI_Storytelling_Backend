@@ -218,6 +218,7 @@ public sealed partial class MediaGenerationService
             var root = await RequireClaimedJobAsync(state.Job.Id, token, ct);
             var prepared = root.GenerationMetadataJson?.Contains("\"choicePrepared\":true", StringComparison.Ordinal) == true;
             root.MediaContextId = context.Id; root.MediaPackageRevision = state.Version.MediaState.MediaPackageRevision;
+            var learningMediaQueued = false;
             foreach (var scene in scenes)
             {
                 var beats = await _unitOfWork.Repository<IllustrationBeat>().FindAsync(x => x.StorySceneId == scene.Id && !x.IsDeleted, cancellationToken: ct);
@@ -239,6 +240,13 @@ public sealed partial class MediaGenerationService
                             x => x.MediaAssetId == asset.Id && x.BranchJobId == root.Id &&
                                  x.PackageRevision == root.MediaPackageRevision && x.Status == GenerationJobStatus.Failed, ct))
                             await QueueCreatorTaskAsync(root, asset, ct);
+                        // Giọng đọc giữ lại từ bản trước chưa có tác vụ nào: xếp một tác vụ để từ vựng, tương tác nghe vẫn được làm.
+                        else if (asset.Type == MediaType.TtsAudio && !learningMediaQueued &&
+                            !await _unitOfWork.Repository<MediaAssetGenerationTask>().ExistsAsync(x => x.MediaAssetId == asset.Id, ct))
+                        {
+                            await QueueCreatorTaskAsync(root, asset, ct);
+                            learningMediaQueued = true;
+                        }
                         continue;
                     }
                     if (!prepared) asset.Source = MediaAssetSource.Unspecified;

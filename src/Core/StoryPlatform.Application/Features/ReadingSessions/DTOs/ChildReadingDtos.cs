@@ -62,6 +62,11 @@ public class ReadingContentDto
     public int StoryId { get; set; }
     public string Title { get; set; } = string.Empty;
     public string? Lesson { get; set; }
+    /// <summary>Lời nhắn bé nghe ngay sau khi đọc xong, trước cảm xúc và câu đố; null thì app bỏ qua trang này.</summary>
+    public string? LessonMessage { get; set; }
+    /// <summary>Giọng đọc của LessonMessage; null (chưa tạo xong) thì app đọc bằng giọng máy.</summary>
+    public string? LessonAudioUrl { get; set; }
+    public string? LessonWordTimingsJson { get; set; }
     /// <summary>"Chỉ nghe truyện" của truyện này; true thì app không dừng để hỏi tương tác.</summary>
     public bool ListenOnly { get; set; }
     /// <summary>Hội thoại cùng người kể có được bật trên máy chủ không; false thì app ẩn nút hỏi và không tự mời.</summary>

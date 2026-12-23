@@ -453,6 +453,7 @@ public sealed class Phase1To4SequentialWorkflowTests
                 {
                     Title = "Câu chuyện tình bạn",
                     Lesson = "Biết chia sẻ",
+                    LessonMessage = "Lan và Minh đã chia sẻ sách với nhau. Con cũng thử chia sẻ một món đồ nhé.",
                     StorySections = [new StorySectionDto(1, "Câu chuyện", "Lan và Minh cùng chia sẻ sách trong rừng với bạn bè.")]
                 }
             });

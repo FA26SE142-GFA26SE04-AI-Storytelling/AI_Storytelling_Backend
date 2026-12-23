@@ -161,6 +161,14 @@ public sealed partial class GrayZoneEvaluator : IGrayZoneEvaluator
         return result;
     }
 
+    /// <summary>Phần bài học của một lần quét cả truyện. Lời nhắn chỉ thêm khi có chữ để kết quả quét của truyện cũ vẫn dùng lại được.</summary>
+    public static IReadOnlyList<ModerationText> LessonParts(string? lesson, string? lessonMessage)
+    {
+        var parts = new List<ModerationText> { new("section", "lesson", lesson ?? "") };
+        if (!string.IsNullOrWhiteSpace(lessonMessage)) parts.Add(new("section", "lessonMessage", lessonMessage));
+        return parts;
+    }
+
     public static string Redact(string text) => Phone().Replace(Email().Replace(text, "[email]"), "[số điện thoại]");
     [GeneratedRegex(@"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}")] private static partial Regex Email();
     [GeneratedRegex(@"(?<!\d)(?:\+?\d[\s().-]?){9,15}(?!\d)")] private static partial Regex Phone();

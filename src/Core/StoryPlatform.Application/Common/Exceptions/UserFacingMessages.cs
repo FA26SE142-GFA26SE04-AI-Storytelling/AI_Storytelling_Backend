@@ -129,6 +129,7 @@ public static partial class UserFacingMessages
         ["FINDING_QUOTE_NOT_FOUND"] = "Không tìm thấy đoạn trích trong nội dung cảnh đã chọn.",
         ["FINDING_VERDICTS_INCOMPLETE"] = "Cần kết luận Đạt hoặc Chưa đạt cho tất cả mục lỗi của lần trước.",
         ["FINDING_RESPONSE_TEXT_REQUIRED"] = "Cần nhập lời giải trình.",
+        ["FINDING_MEDIA_NOT_READY"] = "Tranh và giọng đọc chỉ chọn “Đã sửa” được ở bước 7, khi bản sửa đã có tranh và giọng đọc. Giờ bạn vẫn có thể giải trình.",
         ["AI_FIX_PART_NOT_SUPPORTED"] = "Loại phần này chưa hỗ trợ AI gợi ý sửa. Bạn hãy sửa tay nhé.",
         ["AI_FIX_ATTEMPTS_EXHAUSTED"] = "Đã dùng hết lượt gợi ý của AI cho mục này. Bạn hãy sửa tay nhé.",
         ["AI_FIX_QUOTE_NOT_FOUND"] = "Không xác định được đoạn bị đánh dấu trong nội dung hiện tại. Bạn hãy sửa tay nhé.",

@@ -226,13 +226,14 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
                 ? await _unitOfWork.Repository<UserAccount>().GetByIdAsync(item.CreatedByUserId.Value, cancellationToken)
                 : null);
 
+        var numbers = await PublicVersionNumbers.LoadAsync(_unitOfWork, [context.Story.Id], cancellationToken);
         var package = new PublicReviewPackageDto
         {
             ReadingMediaOnly = StoryModerationPolicy.IsReadingMediaOnly(context.Story),
             ItemId = item.Id,
             StoryId = context.Story.Id,
             StoryVersionId = context.Version.Id,
-            VersionNo = context.Version.VersionNo,
+            VersionNo = numbers.GetValueOrDefault(context.Version.Id, context.Version.VersionNo),
             IsResubmission = item.IsResubmission,
             HasPublicComparison = await _unitOfWork.Repository<StoryVersion>().ExistsAsync(
                 version => version.StoryId == context.Story.Id && !version.IsDeleted &&
@@ -267,7 +268,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
                 OutlineDevelopment = context.Version.OutlineDevelopment,
                 OutlineEnding = context.Version.OutlineEnding,
                 Content = context.Version.Content,
-                Lesson = context.Version.Lesson
+                Lesson = context.Version.Lesson,
+                LessonMessage = context.Version.LessonMessage
             },
             Scenes = content.Scenes.Select(scene => new PublicReviewSceneDto
             {

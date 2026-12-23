@@ -23,6 +23,7 @@ public class QuizItemConfiguration : IEntityTypeConfiguration<QuizItem>
 
         builder.Property(x => x.CorrectAnswer).HasColumnType("text");
         builder.Property(x => x.Choices).HasColumnType("text");
+        builder.Property(x => x.HintApproved).HasDefaultValue(false);
 
         builder.HasOne(x => x.StoryVersion)
             .WithMany()

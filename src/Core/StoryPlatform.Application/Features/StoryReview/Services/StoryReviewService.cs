@@ -129,6 +129,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Title = version.Title,
             Content = version.Content ?? string.Empty,
             Lesson = version.Lesson ?? string.Empty,
+            LessonMessage = version.LessonMessage,
             ReadabilityAlgorithm = readability.Algorithm,
             ReadabilityFkgl = version.ReadabilityFkgl ?? readability.Fkgl,
             ReadabilityFre = version.ReadabilityFre ?? readability.Fre,
@@ -169,6 +170,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Title = version.Title,
             Content = version.Content ?? string.Empty,
             Lesson = version.Lesson ?? string.Empty,
+            LessonMessage = version.LessonMessage,
             ReadabilityAlgorithm = readability.Algorithm,
             ReadabilityFkgl = version.ReadabilityFkgl ?? readability.Fkgl,
             ReadabilityFre = version.ReadabilityFre ?? readability.Fre,
@@ -210,6 +212,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
         {
             throw new BadRequestException("Bạn cần nhập đủ tiêu đề, nội dung và bài học.");
         }
+        if (input.Title.Trim().Length > StoryVersion.TitleMaxLength)
+            throw new BadRequestException($"Tiêu đề truyện tối đa {StoryVersion.TitleMaxLength} ký tự.");
 
         // Phase 4 hardening: KHÔNG ghi đè current version.
         // Mọi chỉnh sửa phải tạo StoryVersion mới (EditType = HumanEdited) để bảo toàn audit trail.
@@ -219,6 +223,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
         GenerationStoryAccess.EnsureSupported(story);
         await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         EnsureContentEditable(story);
+        // Chốt lời nhắn trước khi chấm an toàn: đoạn được chấm phải đúng là đoạn được lưu và bé sẽ nghe.
+        input = input with { LessonMessage = await ResolveLessonMessageAsync(storyId, input, cancellationToken) };
 
         decimal? creatorSafetyScore = null;
         if (story.Scope == StoryScope.Creator)
@@ -236,6 +242,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 {
                     Title = input.Title,
                     Lesson = input.Lesson,
+                    LessonMessage = input.LessonMessage,
                     StorySections = [new StorySectionDto(1, string.Empty, input.Content)]
                 }
             }, cancellationToken);
@@ -286,6 +293,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 Title = input.Title.Trim(),
                 Content = input.Content.Trim(),
                 Lesson = input.Lesson.Trim(),
+                LessonMessage = input.LessonMessage,
                 OutlineOpening = currentVersion.OutlineOpening,
                 OutlineDevelopment = currentVersion.OutlineDevelopment,
                 OutlineEnding = currentVersion.OutlineEnding,
@@ -322,6 +330,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 Title = newVersion.Title,
                 Content = newVersion.Content,
                 Lesson = newVersion.Lesson,
+                LessonMessage = newVersion.LessonMessage,
                 ReadabilityAlgorithm = readability.Algorithm,
                 ReadabilityFkgl = newVersion.ReadabilityFkgl,
                 ReadabilityFre = newVersion.ReadabilityFre
@@ -333,6 +342,26 @@ public sealed partial class StoryReviewService : IStoryReviewService
             throw;
         }
     }
+
+    /// <summary>null = client không gửi: giữ lời nhắn đang có. Truyện vốn không có lời nhắn thì gửi trống vẫn là không có.</summary>
+    private async Task<string?> ResolveLessonMessageAsync(int storyId, UpdateStoryRequestDto input, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(input.LessonMessage))
+        {
+            var message = input.LessonMessage.Trim();
+            return LessonMessageIssue(message) is { } issue ? throw new BadRequestException(issue) : message;
+        }
+        var saved = (await _versionRepo.FirstOrDefaultAsync(
+            v => v.Id == input.VersionId && v.StoryId == storyId, cancellationToken: ct))?.LessonMessage;
+        if (input.LessonMessage is not null && saved is not null)
+            throw new BadRequestException(LessonMessageIssue(string.Empty)!);
+        return saved;
+    }
+
+    private static string? LessonMessageIssue(string message) =>
+        string.IsNullOrWhiteSpace(message) ? "Bài học cho bé đang trống. Hãy viết vài câu bé sẽ nghe sau khi đọc xong."
+        : message.Length > StoryVersion.LessonMessageMaxLength ? $"Bài học cho bé tối đa {StoryVersion.LessonMessageMaxLength} ký tự."
+        : null;
 
     public async Task<CreateProposalResponseDto> CreateProposalAsync(int userId, int storyId, PartialEditRequestDto input, CancellationToken cancellationToken = default)
     {
@@ -786,6 +815,15 @@ public sealed partial class StoryReviewService : IStoryReviewService
         checks.Add(new ValidationCheckDto { Name = "story_complete", Passed = storyValid, Message = storyValid ? null : "Tiêu đề, nội dung hoặc bài học đang trống." });
         if (!storyValid) issues.Add("Truyện chưa đủ tiêu đề, nội dung và bài học.");
 
+        var messageIssue = version.LessonMessage is null ? null : LessonMessageIssue(version.LessonMessage);
+        if (version.LessonMessage is not null)
+        {
+            checks.Add(new ValidationCheckDto { Name = "lesson_message", Passed = messageIssue is null, Message = messageIssue });
+            if (messageIssue is not null) issues.Add(messageIssue);
+        }
+
+        // Bé nghe cả lời nhắn, nên từ bị chặn được tìm trong cả hai.
+        var childText = string.Join('\n', version.Content, version.LessonMessage);
         var safetyPolicy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
             policy => policy.ChildProfileId == story.ChildProfileId,
             cancellationToken: cancellationToken);
@@ -801,7 +839,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             };
             var prohibited = (context.BlockedCategoryTerms ?? context.BlockedCategoryCodes)
                 .Where(term => !string.IsNullOrWhiteSpace(term))
-                .Any(term => System.Text.RegularExpressions.Regex.IsMatch(version.Content ?? "",
+                .Any(term => System.Text.RegularExpressions.Regex.IsMatch(childText,
                     $@"(?<![\p{{L}}\p{{N}}]){System.Text.RegularExpressions.Regex.Escape(term)}(?![\p{{L}}\p{{N}}])",
                     System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant));
             if (prohibited)
@@ -879,7 +917,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 var terms = cats.SelectMany(c => new[] { c.DisplayName, c.Code })
                     .Where(t => !string.IsNullOrWhiteSpace(t))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                var hit = terms.FirstOrDefault(t => (version.Content ?? string.Empty).Contains(t, StringComparison.OrdinalIgnoreCase));
+                var hit = terms.FirstOrDefault(t => childText.Contains(t, StringComparison.OrdinalIgnoreCase));
                 if (hit != null)
                 {
                     safetyPassed = false;
@@ -993,7 +1031,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
         });
         if (!reviewComplete) issues.Add("Bạn chưa hoàn tất các bước duyệt bắt buộc.");
 
-        var canApprove = !checks.Any(check => check.Name == "creator_audience_policy" && !check.Passed) && storyValid &&
+        var canApprove = !checks.Any(check => check.Name == "creator_audience_policy" && !check.Passed) && storyValid && messageIssue is null &&
                          readability.Passed && readabilityContextCurrent &&
                          safetyPassed &&
                          profilePassed &&
@@ -1010,9 +1048,12 @@ public sealed partial class StoryReviewService : IStoryReviewService
         };
     }
 
-    public async Task<ApproveResponseDto> ApproveAsync(int userId, int storyId, CancellationToken cancellationToken = default)
+    public Task<ApproveResponseDto> ApproveAsync(int userId, int storyId, CancellationToken cancellationToken = default) =>
+        ApproveCoreAsync(userId, storyId, true, cancellationToken);
+
+    private async Task<ApproveResponseDto> ApproveCoreAsync(int userId, int storyId, bool humanReviewed, CancellationToken cancellationToken)
     {
-        await QueueReviewedMediaAsync(userId, storyId, false, null, cancellationToken);
+        await QueueReviewedMediaAsync(userId, storyId, false, null, cancellationToken, humanReviewed: humanReviewed);
         return new ApproveResponseDto
         {
             Success = true,
@@ -1039,7 +1080,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
     // Content confirmation queues media only; public review remains owned by Moderator.
     private async Task<int> QueueReviewedMediaAsync(int userId, int storyId, bool creatorConfirmation,
-        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null, string? narrationMode = null)
+        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null, string? narrationMode = null,
+        bool humanReviewed = true)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
         var storyForAuthorization = await _storyRepo.FirstOrDefaultAsync(
@@ -1134,6 +1176,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 : null;
             StoryPlatform.Application.Features.MediaGeneration.Services.MediaPackageConfirmation.Invalidate(approvedVersion);
             _versionRepo.Update(approvedVersion);
+            if (humanReviewed)
+                await LearningArtifactDetails.ApproveHintsAsync(_unitOfWork, approvedVersion.Id, null, cancellationToken);
             var resolvedNarrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(narrationMode ?? package?.NarrationMode);
             await jobs.AddAsync(new StoryGenerationJob
             {
@@ -1200,8 +1244,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
             return null;
         }
 
-        // Tự động phê duyệt và chuyển Phase 5 Media
-        return await ApproveAsync(story.AuthorUserId, storyId, cancellationToken);
+        // Tự động phê duyệt và chuyển Phase 5 Media; chưa ai đọc gợi ý câu đố nên không đánh dấu gợi ý đã duyệt.
+        return await ApproveCoreAsync(story.AuthorUserId, storyId, false, cancellationToken);
     }
 
     public async Task<RejectStoryResponseDto> RejectAsync(int userId, int storyId, RejectStoryRequestDto input, CancellationToken cancellationToken = default)
@@ -1295,6 +1339,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             {
                 Title = input.Title,
                 Lesson = input.Lesson,
+                LessonMessage = input.LessonMessage,
                 StorySections = [new StorySectionDto(1, string.Empty, input.Content)]
             }
         }, ct);

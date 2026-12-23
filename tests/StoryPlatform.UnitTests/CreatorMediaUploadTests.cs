@@ -558,4 +558,53 @@ public sealed class CreatorMediaUploadTests
         Assert.Equal(1,Assert.Single(f.Store.Items<MediaAssetGenerationTask>()).AttemptNo);
         Assert.Equal(1,f.Storage.Writes);
     }
+
+    private static async Task<Fixture> WithLearningPictureAsync()
+    {
+        var f=new Fixture(); await f.Initialize();
+        f.Store.Seed(new ListeningInteraction { Id=91, StoryVersionId=10, StorySceneId=f.Package.Scenes[0].SceneId,
+            Type=ListeningInteractionType.PicturePrediction, AnchorOffset=f.Store.Items<StoryVersion>().Single().Content!.Length, Prompt="Na giúp ai?" });
+        f.Store.Seed(new ListeningInteractionOption { Id=92, ListeningInteractionId=91, SortOrder=0, Text="Bạn nhỏ", ImageDescription="Na giúp bạn nhỏ", IsMatch=true });
+        await f.Media.SelectCreatorMediaAsync(1,1,f.Package.Scenes[0].Audio[0].SegmentId,false,f.Command("learning-picture"),null,null);
+        return f;
+    }
+
+    [Fact]
+    public async Task Learning_picture_cooldown_in_a_narration_task_waits_without_spending_attempts()
+    {
+        var f=await WithLearningPictureAsync(); f.Providers.DeferredImages=4;
+        for(var i=0;i<4;i++)
+        {
+            var now=MediaTestPump.ClockOf(f.Media).GetUtcNow().UtcDateTime; // đồng hồ giả đứng yên: không phụ thuộc tốc độ máy
+            Assert.Equal("MEDIA_PROVIDER_COOLDOWN",(await f.Media.ProcessBranchNextAsync(MediaType.TtsAudio)).ErrorCode);
+            var task=Assert.Single(f.Store.Items<MediaAssetGenerationTask>());
+            Assert.Equal(GenerationJobStatus.Pending,task.Status); Assert.Equal(0,task.AttemptNo);
+            Assert.Equal(now.AddSeconds(120),task.NextAttemptAt);
+            var picture=f.Store.Items<MediaAsset>().Single(x=>x.Type==MediaType.ListeningImage);
+            Assert.Equal(0,picture.AttemptCount); Assert.Equal(MediaStatus.Queued,picture.Status);
+            // Giọng đọc đã xong giữ nguyên: chỉ ảnh học liệu phải chờ.
+            var narration=f.Store.Items<MediaAsset>().Single(x=>x.Id==task.MediaAssetId);
+            Assert.Equal(MediaStatus.Ready,narration.Status); Assert.Equal(1,narration.AttemptCount);
+            task.NextAttemptAt=now.AddMinutes(-1);
+        }
+        var audio=f.Providers.Audio;
+        Assert.True((await f.Media.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
+        Assert.Equal(audio,f.Providers.Audio);
+        var ready=f.Store.Items<MediaAsset>().Single(x=>x.Type==MediaType.ListeningImage);
+        Assert.Equal(MediaStatus.Ready,ready.Status); Assert.Equal(1,ready.AttemptCount);
+    }
+
+    [Fact]
+    public async Task Learning_picture_quality_failures_in_a_narration_task_stay_bounded()
+    {
+        var f=new Fixture(); await f.Initialize(new QualityEvaluator(false,int.MaxValue));
+        f.Store.Seed(new ListeningInteraction { Id=91, StoryVersionId=10, StorySceneId=f.Package.Scenes[0].SceneId,
+            Type=ListeningInteractionType.PicturePrediction, AnchorOffset=f.Store.Items<StoryVersion>().Single().Content!.Length, Prompt="Na giúp ai?" });
+        f.Store.Seed(new ListeningInteractionOption { Id=92, ListeningInteractionId=91, SortOrder=0, Text="Bạn nhỏ", ImageDescription="Na giúp bạn nhỏ", IsMatch=true });
+        await f.Media.SelectCreatorMediaAsync(1,1,f.Package.Scenes[0].Audio[0].SegmentId,false,f.Command("learning-quality"),null,null);
+        Assert.False((await f.Media.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
+        var task=Assert.Single(f.Store.Items<MediaAssetGenerationTask>());
+        Assert.Equal(GenerationJobStatus.Failed,task.Status); Assert.Equal(1,task.AttemptNo);
+        Assert.Equal(1,f.Store.Items<MediaAsset>().Single(x=>x.Type==MediaType.ListeningImage).AttemptCount);
+    }
 }

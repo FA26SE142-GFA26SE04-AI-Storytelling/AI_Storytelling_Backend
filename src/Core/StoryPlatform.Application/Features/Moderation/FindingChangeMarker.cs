@@ -85,10 +85,10 @@ public static class FindingChangeMarker
 
     private static Outcome Metadata(PublicVersionComparisonDto comparison)
     {
-        var fields = comparison.FieldChanges.Where(x => x.Type is "title" or "lesson").ToList();
+        var fields = comparison.FieldChanges.Where(x => x.Type is "title" or "lesson" or "lessonMessage").ToList();
         if (fields.Count == 0) return new Outcome(Unchanged);
         string Join(Func<TextDiffEntryDto, string?> pick) =>
-            string.Join("\n", fields.Select(x => $"{(x.Type == "title" ? "Tiêu đề" : "Bài học")} · {pick(x)}"));
+            string.Join("\n", fields.Select(x => $"{x.Type switch { "title" => "Tiêu đề", "lesson" => "Bài học", _ => "Bài học cho bé" }} · {pick(x)}"));
         return new Outcome(Changed, Excerpt(Join(x => x.Before)), Excerpt(Join(x => x.After)));
     }
 

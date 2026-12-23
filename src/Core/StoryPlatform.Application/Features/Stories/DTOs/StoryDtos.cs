@@ -98,6 +98,12 @@ public class UpdateStoryRequestDto
     public string Language { get; set; } = "vi";
 }
 
+/// <summary>Số truyện của phụ huynh cùng trạng thái, cùng việc đã công khai hay chưa và cùng nguồn; chuỗi giống <see cref="StoryDto"/>.</summary>
+public sealed record StoryStatusGroupDto(string Status, bool IsPublished, string Source, int Count);
+
+/// <summary>Số truyện của phụ huynh theo nhóm; không có truyện thì rỗng.</summary>
+public sealed record StorySummaryDto(IReadOnlyList<StoryStatusGroupDto> Groups);
+
 public class StoryFilterRequestDto : PageRequest
 {
     public string? Genre { get; set; }

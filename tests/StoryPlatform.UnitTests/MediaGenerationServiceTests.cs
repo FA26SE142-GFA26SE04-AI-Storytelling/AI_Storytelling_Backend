@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration;
 using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
@@ -1634,6 +1635,24 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task PackagePreview_SignsLinksInParallelAndKeepsEachLinkOnItsItem()
+    {
+        var (store, confirm, _) = CreatorManualMediaTests.Setup();
+        await confirm.ConfirmAsync(1, 1, new(10, "rev1"));
+        Assert.True((await Create(store).RunPackageAsync()).Success);
+        var storage = new ParallelOnlyStorage();
+
+        var package = await Create(store, storage: storage).GetPackageAsync(1, 1);
+
+        Assert.InRange(storage.MaxInFlight, 2, 8);
+        var paths = store.Items<MediaAsset>().ToDictionary(x => x.Id, x => x.Url);
+        var links = package.Scenes.SelectMany(x => x.Audio.Select(a => (a.AssetId, a.Url))
+            .Concat(x.Illustrations.Select(i => (i.AssetId, i.Url)))).ToArray();
+        Assert.NotEmpty(links);
+        Assert.All(links, x => Assert.Equal($"https://media.test/{paths[x.AssetId!.Value]}?token=test", x.Url));
+    }
+
+    [Fact]
     public async Task ConfirmRejectsStaleVersionRevisionAndActiveJob()
     {
         var (store, queue, _) = CreatorManualMediaTests.Setup();
@@ -2452,6 +2471,32 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     /// <summary>Kho media đã mất một file: ký link cho file đó lỗi như Supabase trả 400.</summary>
+    /// <summary>Lượt ký đầu chỉ xong khi đã có lượt thứ hai chạy cùng lúc; ký lần lượt thì hết giờ và mất link.</summary>
+    private sealed class ParallelOnlyStorage : IMediaStorage
+    {
+        private readonly TaskCompletionSource _second = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _sync = new();
+        private int _inFlight;
+        public int MaxInFlight { get; private set; }
+
+        public Task<string> UploadAsync(string storagePath, Stream content, string mimeType,
+            CancellationToken cancellationToken = default) => Task.FromResult(storagePath);
+
+        public async Task<string> GetSignedUrlAsync(string storagePath, TimeSpan expiry, CancellationToken cancellationToken = default)
+        {
+            lock (_sync)
+            {
+                MaxInFlight = Math.Max(MaxInFlight, ++_inFlight);
+                if (_inFlight == 2) _second.TrySetResult();
+            }
+            try { await _second.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellationToken); }
+            finally { lock (_sync) _inFlight--; }
+            return $"https://media.test/{storagePath}?token=test";
+        }
+
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
     private sealed class MissingObjectStorage(string missingPath) : IMediaStorage
     {
         public Task<string> UploadAsync(string storagePath, Stream content, string mimeType,
@@ -2570,6 +2615,226 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Contains("đổi góc nhìn", combined.PromptFeedback);
         Assert.Same(spec, MediaGenerationService.ApplyModeratorFeedback(spec, "   "));
         Assert.Same(spec, MediaGenerationService.ApplyModeratorFeedback(spec, null));
+    }
+
+    // ───── Bản sửa theo yêu cầu của Moderator: giữ tranh và giọng đọc không phải sửa ─────
+
+    [Fact]
+    public async Task RevisionAfterChangeRequest_KeepsOldMedia_AndRedoesOnlyFlaggedPicturesAndEditedOrFlaggedNarration()
+    {
+        var (store, images, tts) = await RunRevisionAsync("A\n\nB moi\n\nC", flag: s =>
+        {
+            FlagMedia(s, 0, MediaType.Illustration, 91, "Tranh khong khop noi dung");
+            FlagMedia(s, 2, MediaType.TtsAudio, 92, "Doc sai");
+        });
+
+        Assert.Contains("Tranh khong khop noi dung", Assert.Single(images.Specifications).PromptFeedback);
+        Assert.Equal(["B moi", "C"], tts.Inputs.Select(x => x.Trim()).OrderBy(x => x, StringComparer.Ordinal));
+        Assert.NotEqual(SceneUrl(store, 10, 0, MediaType.Illustration), SceneUrl(store, 11, 0, MediaType.Illustration));
+        Assert.Equal(SceneUrl(store, 10, 1, MediaType.Illustration), SceneUrl(store, 11, 1, MediaType.Illustration));
+        Assert.Equal(SceneUrl(store, 10, 2, MediaType.Illustration), SceneUrl(store, 11, 2, MediaType.Illustration));
+        Assert.Equal(SceneUrl(store, 10, 0, MediaType.TtsAudio), SceneUrl(store, 11, 0, MediaType.TtsAudio));
+        Assert.Equal(StoryStatus.MediaReview, store.Items<Story>().Single().Status);
+    }
+
+    [Fact]
+    public async Task RevisionFindingTheCreatorExplained_KeepsThatPicture()
+    {
+        var (store, images, _) = await RunRevisionAsync("A\n\nB\n\nC", flag: s =>
+        {
+            FlagMedia(s, 0, MediaType.Illustration, 91, "Tranh khong khop noi dung");
+            s.Items<ModerationReviewFinding>().Single().CreatorResponse = FindingCreatorResponse.Explained;
+        });
+
+        Assert.Empty(images.Specifications);
+        Assert.Equal(SceneUrl(store, 10, 0, MediaType.Illustration), SceneUrl(store, 11, 0, MediaType.Illustration));
+    }
+
+    [Fact]
+    public async Task RevisionWithAnAddedParagraph_OnlyReadsTheNewParagraph()
+    {
+        var (store, images, tts) = await RunRevisionAsync("A\n\nX\n\nB\n\nC");
+
+        Assert.Empty(images.Specifications);
+        Assert.Equal("X", Assert.Single(tts.Inputs).Trim());
+        Assert.Equal(SceneUrl(store, 10, 2, MediaType.Illustration), SceneUrl(store, 11, 2, MediaType.Illustration));
+    }
+
+    [Fact]
+    public async Task RevisionThatIsNotAModeratorChangeRequest_RegeneratesEverything()
+    {
+        var (_, images, tts) = await RunRevisionAsync("A\n\nB\n\nC", outcome: StoryModerationOutcome.None);
+
+        Assert.Equal(3, images.Specifications.Count);
+        Assert.Equal(3, tts.Inputs.Count);
+    }
+
+    [Fact]
+    public async Task RevisionInChooseMode_WithEverythingKept_ReachesMediaReviewWithoutAsking()
+    {
+        var (store, images, tts) = await RunRevisionAsync("A\n\nB\n\nC", manual: true,
+            jobMetadata: "{\"mediaMode\":\"choose\"}");
+
+        Assert.Empty(images.Specifications);
+        Assert.Empty(tts.Inputs);
+        Assert.DoesNotContain(store.Items<MediaAsset>(), x => x.StoryVersionId == 11 && x.Source == MediaAssetSource.Unspecified);
+        Assert.Equal(StoryStatus.MediaReview, store.Items<Story>().Single().Status);
+    }
+
+    [Fact]
+    public async Task RevisionKeepsInteractionPictures_Hotspot_Speech_AndQuizAudio_OfUnchangedContent()
+    {
+        var locator = new FakeLocator(Found);
+        var (store, images, tts) = await RunRevisionAsync("A\n\nB\n\nC", seed: SeedLearningContent, locator: locator);
+
+        Assert.Empty(images.Specifications);
+        Assert.Empty(tts.Inputs);
+        Assert.Equal(OptionImageUrl(store, 90), OptionImageUrl(store, 1090));
+        Assert.Equal(OptionImageUrl(store, 91), OptionImageUrl(store, 1091));
+        // Chỉ định vị một lần ở bản gốc; bản sửa dùng lại khung trên đúng tranh đó.
+        Assert.Single(locator.Labels);
+        var box = HotspotBox.TryParse(store.Items<ListeningInteraction>().Single(x => x.Id == 1834).HotspotJson);
+        Assert.Equal(11, store.Items<MediaAsset>().Single(x => x.Id == box!.AssetId).StoryVersionId);
+        Assert.Equal("quiz-question.mp3", Assert.Single(store.Items<MediaAsset>(), x => x.QuizItemId == 1500).Url);
+    }
+
+    [Fact]
+    public async Task RevisionWithAChangedAnswerAndQuizQuestion_RedoesOnlyThose()
+    {
+        var (store, images, _) = await RunRevisionAsync("A\n\nB\n\nC", seed: SeedLearningContent, locator: new FakeLocator(Found),
+            flag: s =>
+            {
+                s.Items<ListeningInteractionOption>().Single(x => x.Id == 1090).ImageDescription = "Bác Gấu cầm ô";
+                s.Items<QuizItem>().Single(x => x.Id == 1500).Question = "Ai giúp Thỏ về nhà?";
+            });
+
+        Assert.Single(images.Specifications);
+        Assert.NotEqual(OptionImageUrl(store, 90), OptionImageUrl(store, 1090));
+        Assert.Equal(OptionImageUrl(store, 91), OptionImageUrl(store, 1091));
+        Assert.DoesNotContain(store.Items<MediaAsset>(), x => x.QuizItemId == 1500);
+    }
+
+    [Fact]
+    public async Task RevisionWithAFlaggedInteraction_RedrawsItsPicturesWithTheNote()
+    {
+        var (store, images, _) = await RunRevisionAsync("A\n\nB\n\nC", seed: SeedLearningContent, locator: new FakeLocator(Found),
+            flag: s =>
+            {
+                s.Seed(new ModerationItem
+                {
+                    Id = 88, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+                    StoryId = 1, StoryVersionId = 10, DecidedAt = DateTime.UtcNow
+                });
+                s.Seed(new ModerationReviewFinding
+                {
+                    Id = 93, ModerationItemId = 88, StoryId = 1, StoryVersionId = 10, PartId = 71,
+                    PartType = PublicReviewRequirements.ListeningPart, Note = "Tranh dap an gay so"
+                });
+            });
+
+        Assert.Equal(2, images.Specifications.Count);
+        Assert.All(images.Specifications, x => Assert.Contains("Tranh dap an gay so", x.PromptFeedback));
+        Assert.NotEqual(OptionImageUrl(store, 91), OptionImageUrl(store, 1091));
+    }
+
+    private static void SeedLearningContent(StoryReviewServiceTests.FakeUnitOfWork store)
+    {
+        SeedPicturePrediction(store);
+        store.Items<ListeningInteraction>().Single().RevealOffset = store.Items<StoryVersion>().Single().Content!.Length;
+        store.Seed(new ListeningInteraction { Id = 834, StoryVersionId = 10, TargetAge = 7, Type = ListeningInteractionType.PictureSearch,
+            AnchorOffset = FirstBlockEnd, SourceStart = 0, SourceEnd = 1, TargetLabel = "A", Prompt = "Tìm A" });
+        store.Seed(new StoryVocabulary { Id = 400, StoryVersionId = 10, Term = "A", Definition = "chữ A" });
+        store.Seed(new QuizItem { Id = 500, StoryVersionId = 10, Question = "Ai giúp Thỏ?", CorrectAnswer = "Bác Gấu" });
+        store.Seed(new MediaAsset
+        {
+            Id = 700, StoryVersionId = 10, QuizItemId = 500, AudioPartKey = QuizAudioParts.Question, Type = MediaType.QuizAudio,
+            Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, IsCurrent = true, Url = "quiz-question.mp3"
+        });
+    }
+
+    // Như CreateRevisionAsync: tương tác, từ vựng, câu đố sang bản mới với Id mới, chưa gắn media nào.
+    private static void CopyLearningContent(StoryReviewServiceTests.FakeUnitOfWork store)
+    {
+        foreach (var x in store.Items<ListeningInteraction>().Where(x => x.StoryVersionId == 10).ToList())
+        {
+            foreach (var o in store.Items<ListeningInteractionOption>().Where(o => o.ListeningInteractionId == x.Id).ToList())
+                store.Seed(new ListeningInteractionOption { Id = o.Id + 1000, ListeningInteractionId = x.Id + 1000, SortOrder = o.SortOrder,
+                    Text = o.Text, Feedback = o.Feedback, IsMatch = o.IsMatch, ImageDescription = o.ImageDescription });
+            store.Seed(new ListeningInteraction { Id = x.Id + 1000, StoryVersionId = 11, Type = x.Type, TargetAge = x.TargetAge,
+                AnchorOffset = x.AnchorOffset, RevealOffset = x.RevealOffset, Prompt = x.Prompt, WaitFeedback = x.WaitFeedback,
+                SourceStart = x.SourceStart, SourceEnd = x.SourceEnd, TargetLabel = x.TargetLabel });
+        }
+        foreach (var x in store.Items<StoryVocabulary>().Where(x => x.StoryVersionId == 10).ToList())
+            store.Seed(new StoryVocabulary { Id = x.Id + 1000, StoryVersionId = 11, Term = x.Term, Definition = x.Definition });
+        foreach (var x in store.Items<QuizItem>().Where(x => x.StoryVersionId == 10).ToList())
+            store.Seed(new QuizItem { Id = x.Id + 1000, StoryVersionId = 11, Question = x.Question, Choices = x.Choices, CorrectAnswer = x.CorrectAnswer });
+    }
+
+    private static string OptionImageUrl(StoryReviewServiceTests.FakeUnitOfWork store, int optionId) =>
+        store.Items<MediaAsset>().Single(x => x.ListeningInteractionOptionId == optionId && x.Type == MediaType.ListeningImage && x.IsCurrent).Url!;
+
+    private static async Task<(StoryReviewServiceTests.FakeUnitOfWork Store, CapturingImageProvider Images, RecordingTtsProvider Tts)> RunRevisionAsync(
+        string content, Action<StoryReviewServiceTests.FakeUnitOfWork>? flag = null,
+        StoryModerationOutcome outcome = StoryModerationOutcome.RequestEditAndResubmit, bool manual = false, string? jobMetadata = null,
+        Action<StoryReviewServiceTests.FakeUnitOfWork>? seed = null, FakeLocator? locator = null)
+    {
+        var store = Seed();
+        var story = store.Items<Story>().Single();
+        story.Scope = StoryScope.Creator;
+        story.Source = manual ? StorySource.Manual : StorySource.Ai;
+        story.ChildProfileId = null;
+        store.Items<UserAccount>().Single().Role = UserRole.ContentCreator;
+        var first = store.Items<StoryVersion>().Single();
+        first.Content = "A\n\nB\n\nC";
+        seed?.Invoke(store);
+        IMediaStorage storage = locator is null ? new RecordingMediaStorage() : new ReadableStorage();
+        var original = await Create(store, storage: storage, locator: locator).RunPackageAsync();
+        Assert.True(original.Success, original.ErrorCode);
+        CopyLearningContent(store);
+
+        first.IsCurrent = false;
+        store.Seed(new StoryVersion { Id = 11, StoryId = 1, VersionNo = 2, IsCurrent = true, BaseVersionId = 10, Title = "Story", Content = content });
+        store.Seed(new StoryGenerationJob
+        {
+            Id = 200, StoryId = 1, RequestedByUserId = 1, StoryVersionId = 11, BaseStoryVersionId = 11, Operation = GenerationJobOperation.GenerateMediaPackage,
+            Stage = JobStage.MediaPending, Status = GenerationJobStatus.Pending, MaxAttempts = 3, ConcurrencyToken = "revision",
+            GenerationMetadataJson = jobMetadata
+        });
+        story.Status = StoryStatus.Approved;
+        story.ModerationOutcome = outcome;
+        flag?.Invoke(store);
+
+        var images = new CapturingImageProvider();
+        var tts = new RecordingTtsProvider();
+        var result = await Create(store, image: images, tts: tts, storage: storage, locator: locator).RunPackageAsync();
+        Assert.True(result.Success, result.ErrorCode);
+        return (store, images, tts);
+    }
+
+    private static MediaAsset SceneAsset(StoryReviewServiceTests.FakeUnitOfWork store, int versionId, int sceneIndex, MediaType type)
+    {
+        var scene = store.Items<StoryScene>().Single(x => x.StoryVersionId == versionId && x.SceneIndex == sceneIndex);
+        return store.Items<MediaAsset>().First(x => x.StoryVersionId == versionId && x.StorySceneId == scene.Id && x.Type == type && x.IsCurrent);
+    }
+
+    private static string SceneUrl(StoryReviewServiceTests.FakeUnitOfWork store, int versionId, int sceneIndex, MediaType type) =>
+        SceneAsset(store, versionId, sceneIndex, type).Url!;
+
+    private static void FlagMedia(StoryReviewServiceTests.FakeUnitOfWork store, int sceneIndex, MediaType type, int findingId, string note)
+    {
+        var asset = SceneAsset(store, 10, sceneIndex, type);
+        if (!store.Items<ModerationItem>().Any(x => x.Id == 88))
+            store.Seed(new ModerationItem
+            {
+                Id = 88, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+                StoryId = 1, StoryVersionId = 10, DecidedAt = DateTime.UtcNow
+            });
+        store.Seed(new ModerationReviewFinding
+        {
+            Id = findingId, ModerationItemId = 88, StoryId = 1, StoryVersionId = 10, PartId = asset.StorySceneId, SceneIndex = sceneIndex,
+            PartType = type == MediaType.Illustration ? PublicReviewRequirements.SceneImagePart : PublicReviewRequirements.SceneAudioPart,
+            Note = note, TargetSnapshotJson = $"{{\"mediaAssetId\":{asset.Id},\"url\":\"{asset.Url}\"}}"
+        });
     }
 
     private static (ModerationReviewFinding Finding, StoryScene DraftScene) SeedImageFinding(

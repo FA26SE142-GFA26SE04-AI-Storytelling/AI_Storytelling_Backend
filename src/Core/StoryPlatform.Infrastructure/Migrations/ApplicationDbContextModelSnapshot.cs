@@ -1383,6 +1383,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime>("PeriodStart")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTime?>("ReadsCountedUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("TotalValidReads")
                         .HasColumnType("integer");
 
@@ -5119,6 +5122,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("Hint")
                         .HasColumnType("text");
 
+                    b.Property<bool>("HintApproved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -7509,6 +7517,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<string>("Lesson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("LessonMessage")
                         .HasColumnType("text");
 
                     b.Property<DateTime?>("OutlineApprovedAt")

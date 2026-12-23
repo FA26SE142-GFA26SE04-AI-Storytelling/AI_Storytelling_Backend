@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.StoryReview.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -34,6 +35,7 @@ public sealed partial class ParentStoryPackageService
             p.Status = "Confirmed";
             p.ConfirmedAt = DateTime.UtcNow; p.ConfirmedByUserId = actor; Rotate(p);
             uow.Repository<ParentStoryPackage>().Update(p);
+            await LearningArtifactDetails.ApproveHintsAsync(uow, p.StoryVersionId, p.Id, ct);
             await uow.SaveChangesAsync(ct);
             await _aiActivity.ReconcileStoryAiActivityAsync(actor, storyId, ct);
             return Dto(p);
@@ -116,12 +118,12 @@ public sealed partial class ParentStoryPackageService
         var completedManifest = p.ManifestJson == "{}" ? null : JsonSerializer.Deserialize<ParentPackageManifest>(p.ManifestJson, Json);
         var ownAssets = await uow.Repository<MediaAsset>().FindAsync(x => x.ParentStoryPackageId == p.Id && x.IsCurrent && !x.IsDeleted,
             cancellationToken: ct);
-        var selectedIds = completedManifest?.MediaAssetIds ?? [];
-        var selectedAssets = selectedIds.Length == 0 ? [] : await uow.Repository<MediaAsset>().FindAsync(x => selectedIds.Contains(x.Id) && !x.IsDeleted,
+        // List rather than arrays: EF Core 8 cannot evaluate array.Contains in a query on .NET 10.
+        var selectedIds = completedManifest?.MediaAssetIds?.ToList() ?? [];
+        var selectedAssets = selectedIds.Count == 0 ? [] : await uow.Repository<MediaAsset>().FindAsync(x => selectedIds.Contains(x.Id) && !x.IsDeleted,
             cancellationToken: ct);
         var assets = completedManifest is null ? ownAssets : selectedAssets;
-        var ready = assets.Where(x => x.Status == MediaStatus.Ready && x.ValidationStatus == ValidationStatus.Passed &&
-            !string.IsNullOrWhiteSpace(x.Url)).ToArray();
+        var ready = assets.Where(x => IsUsableMedia(x.Status, x.ValidationStatus, x.Url)).ToArray();
         var manifest = completedManifest ?? ParentPackageManifest.Empty with { MediaAssetIds = ready.Select(x => x.Id).ToArray() };
         var words = await uow.Repository<StoryVocabulary>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
         var quiz = await uow.Repository<QuizItem>().FindAsync(x => x.ParentStoryPackageId == p.Id && !x.IsDeleted, cancellationToken: ct);
@@ -129,7 +131,7 @@ public sealed partial class ParentStoryPackageService
         var listeningIds = listening.Select(x => x.Id).ToList();
         var options = await uow.Repository<ListeningInteractionOption>().FindAsync(x => listeningIds.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct);
         var scenes = await uow.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == p.StoryVersionId && !x.IsDeleted, cancellationToken: ct);
-        var sceneIds = scenes.Select(x => x.Id).ToArray();
+        var sceneIds = scenes.Select(x => x.Id).ToList();
         var beats = await uow.Repository<IllustrationBeat>().FindAsync(x => sceneIds.Contains(x.StorySceneId) && !x.IsDeleted, cancellationToken: ct);
         var segments = await uow.Repository<StorySegment>().FindAsync(x => sceneIds.Contains(x.StorySceneId) && !x.IsDeleted, cancellationToken: ct);
         var sceneById = scenes.ToDictionary(x => x.Id);

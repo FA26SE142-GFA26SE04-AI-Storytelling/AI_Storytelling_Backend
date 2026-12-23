@@ -31,6 +31,19 @@ public class FindingChangeMarkerTests
     }
 
     [Fact]
+    public void Metadata_IsChanged_WhenOnlyTheLessonMessageChanges()
+    {
+        var before = Snapshot(OldVersion);
+        var current = Snapshot(NewVersion);
+        current.Version.LessonMessage = "Rùa đã đi thật đều.";
+
+        var mark = Mark(Finding("metadata"), before, current);
+
+        Assert.Equal(FindingChangeMarker.Changed, mark.Status);
+        Assert.Contains("Bài học cho bé · Rùa đã đi thật đều.", mark.After);
+    }
+
+    [Fact]
     public void SceneText_QuoteStillPresent_IsUnchanged_EvenWhenOtherTextChanged()
     {
         var before = Snapshot(OldVersion, scenes: [Scene(OldVersion, 1, "Con rùa chạy thật nhanh rồi nghỉ.")]);

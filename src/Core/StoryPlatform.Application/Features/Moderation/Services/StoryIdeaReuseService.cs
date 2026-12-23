@@ -123,6 +123,8 @@ public sealed class StoryIdeaReuseService(
                 .ToDictionary(u => u.Id)
             : new Dictionary<int, UserAccount>();
 
+        var numbers = await PublicVersionNumbers.LoadAsync(unitOfWork, pageStoryIds, cancellationToken);
+
         var items = pageStories.Select(s =>
         {
             modItems.TryGetValue(s.Id, out var decisionItem);
@@ -130,7 +132,7 @@ public sealed class StoryIdeaReuseService(
             var violatedParts = ResolveViolatedParts(s, decisionItem);
             var targetVersionId = s.ModerationTargetVersionId ?? decisionItem?.TargetVersionId ?? decisionItem?.StoryVersionId;
             int? targetVersionNo = targetVersionId.HasValue && versions.TryGetValue(targetVersionId.Value, out var tv)
-                ? tv.VersionNo
+                ? numbers.GetValueOrDefault(tv.Id, tv.VersionNo)
                 : null;
             var authorName = users.TryGetValue(s.AuthorUserId, out var author)
                 ? ModerationQueuePolicy.DisplayName(author)

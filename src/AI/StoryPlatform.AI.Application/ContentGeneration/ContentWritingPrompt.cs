@@ -58,7 +58,7 @@ internal static class ContentWritingPrompt
         prompt += FieldRoles(parameters, constraints.RequiresDialogue, refining, fromOutline: true);
         if (constraints.MinimumWords > 0)
         {
-            prompt += FormattableString.Invariant($"\nCount ONLY the storySections[].content body: {constraints.MinimumWords}-{constraints.MaximumWords} Unicode lexical units, target {target}. Whitespace-separated Vietnamese syllables count individually; do not use linguistic word segmentation. Exclude title, headings, description and lesson from this count. Aim near the target, not the upper bound; your own count tends to run low, so when unsure finish slightly above the target rather than below the minimum. Do not pad by repeating sentences.");
+            prompt += FormattableString.Invariant($"\nCount ONLY the storySections[].content body: {constraints.MinimumWords}-{constraints.MaximumWords} Unicode lexical units, target {target}. Whitespace-separated Vietnamese syllables count individually; do not use linguistic word segmentation. Exclude title, headings, description, lesson and lessonMessage from this count. Aim near the target, not the upper bound; your own count tends to run low, so when unsure finish slightly above the target rather than below the minimum. Do not pad by repeating sentences.");
             var opening = (int)Math.Round(target * .2);
             var ending = opening;
             prompt += FormattableString.Invariant($"\nPlan the body before writing: opening about {opening}, development about {target - opening - ending}, ending about {ending} lexical units. Distribute these budgets across the required sections; do not add a planning section to the output.");
@@ -75,6 +75,9 @@ internal static class ContentWritingPrompt
             prompt += "\nCore evaluates readability on the exact saved text.";
             prompt += FormattableString.Invariant($"\nAim for about {sentenceTarget} lexical units per sentence, with roughly {(int)Math.Ceiling((double)target / sentenceTarget)} complete sentences across the body. This is a planning aid, not an extra output field. Use sentence-ending punctuation; commas alone do not split long sentences.");
         }
+        prompt += "\nlessonMessage: a short message spoken to the child right after the story ends, in the story language: 3 to 5 short sentences, about 50 to 80 words, at most 500 characters. " +
+            "It is the only lesson text the adult reviews and the child hears, so it must be complete on its own: recall what the named characters did in this story and what came of it, then say plainly the whole lesson that follows from it, covering every idea of the lesson field in your own words, then suggest one small thing the child can try. " +
+            "Use only events of the story you return, warm and simple words, no blame, no threat, no question to answer, no heading and no quotation of the lesson field. It is separate from the story body.";
         // Heading is a required schema field, but the saved text prepends it to each section; a title line breaks the narration for the child.
         prompt += "\nSet every storySections[].heading to an empty string. Do not name or title sections or paragraphs; the story must read as one continuous narration that flows from one paragraph to the next.";
         // Listening RolePlay/WhoSaidIt/AlternateReading are planned only from quoted speech, so spoken lines must stay as direct quotes.

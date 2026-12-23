@@ -76,7 +76,8 @@ public class ChildMediaUrlSignerTests
             ReadAloudPractice = new ReadAloudPracticeDto
             {
                 AudioUrl = "908/practice.wav", PraiseAudioUrl = "908/praise.wav"
-            }
+            },
+            LessonAudioUrl = "908/lesson.wav"
         };
 
         await ((Application.Features.ReadingSessions.Interfaces.IChildMediaUrlSigner)_sut).SignAsync(content, CancellationToken.None);
@@ -93,6 +94,7 @@ public class ChildMediaUrlSignerTests
         Assert.Equal("https://signed/908/word.wav", content.Vocabulary[0].AudioUrl);
         Assert.Equal("https://signed/908/practice.wav", content.ReadAloudPractice.AudioUrl);
         Assert.Equal("https://signed/908/praise.wav", content.ReadAloudPractice.PraiseAudioUrl);
+        Assert.Equal("https://signed/908/lesson.wav", content.LessonAudioUrl);
     }
 
     [Fact]

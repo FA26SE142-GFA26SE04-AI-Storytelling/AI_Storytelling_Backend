@@ -115,7 +115,7 @@ public sealed class StoryIdeaReuseServiceTests
         var all = await _sut.ListRemovalRecordsAsync(ModeratorId, 1, 20);
         Assert.Equal(3, all.TotalCount);
         Assert.DoesNotContain(all.Items, x => x.StoryId == 13);
-        Assert.Equal(2, all.Items.First(x => x.StoryId == 10).TargetVersionNo);
+        Assert.Equal(1, all.Items.First(x => x.StoryId == 10).TargetVersionNo); // chưa từng công khai
 
         var onlySaved = await _sut.ListRemovalRecordsAsync(ModeratorId, 1, 20, hasSavedInput: true);
         Assert.Equal([11, 10], onlySaved.Items.Select(x => x.StoryId).OrderByDescending(x => x).ToArray());

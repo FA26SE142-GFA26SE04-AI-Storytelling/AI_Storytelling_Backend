@@ -90,6 +90,8 @@ public class PublicReviewVersionDto
     public string? OutlineEnding { get; set; }
     public string? Content { get; set; }
     public string? Lesson { get; set; }
+    /// <summary>Lời nhắn bé nghe sau khi đọc xong; null khi truyện không có phần này.</summary>
+    public string? LessonMessage { get; set; }
 }
 
 public class PublicReviewSceneDto

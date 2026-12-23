@@ -20,7 +20,53 @@ public class ChildStoryBrowseServiceTests
     {
         _eligibility.Setup(e => e.EvaluateAsync(It.IsAny<ChildProfile>(), It.IsAny<Story?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((ChildRoadmapSkipReason?)null);
+        _eligibility.Setup(e => e.FindEligibleIdsAsync(
+                It.IsAny<ChildProfile>(), It.IsAny<IReadOnlyCollection<Story>>(), It.IsAny<CancellationToken>()))
+            .Returns((ChildProfile child, IReadOnlyCollection<Story> stories, CancellationToken ct) => EligibleOneByOne(child, stories, ct));
         _sut = new ChildStoryBrowseService(_h.UnitOfWork.Object, _eligibility.Object);
+    }
+
+    /// <summary>Hàm xét cả trang trả đúng theo EvaluateAsync mà từng test đã setup.</summary>
+    private async Task<IReadOnlySet<int>> EligibleOneByOne(ChildProfile child, IReadOnlyCollection<Story> stories, CancellationToken ct)
+    {
+        var ids = new HashSet<int>();
+        foreach (var story in stories)
+        {
+            if (await _eligibility.Object.EvaluateAsync(child, story, ct) == null) ids.Add(story.Id);
+        }
+
+        return ids;
+    }
+
+    private void OnlyEligible(params int[] ids) => _eligibility.Setup(e => e.FindEligibleIdsAsync(
+            It.IsAny<ChildProfile>(), It.IsAny<IReadOnlyCollection<Story>>(), It.IsAny<CancellationToken>()))
+        .ReturnsAsync(new HashSet<int>(ids));
+
+    [Fact]
+    public async Task SearchAsync_ChecksThePageOnce_AndHidesStoriesNotReturned()
+    {
+        AddCreatorStory(20, "Thư viện 20");
+        OnlyEligible(20);
+
+        var page = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto());
+
+        Assert.Equal(20, Assert.Single(page.Items).StoryId);
+        _eligibility.Verify(e => e.FindEligibleIdsAsync(
+            It.IsAny<ChildProfile>(), It.IsAny<IReadOnlyCollection<Story>>(), It.IsAny<CancellationToken>()), Times.Once);
+        _eligibility.Verify(e => e.EvaluateAsync(
+            It.IsAny<ChildProfile>(), It.IsAny<Story?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SearchAsync_NoEligibleStory_KeepsTotalCount()
+    {
+        AddCreatorStory(20, "Thư viện 20");
+        OnlyEligible();
+
+        var page = await _sut.SearchAsync(ReadingHarness.Child, new ChildStoryQueryDto());
+
+        Assert.Empty(page.Items);
+        Assert.Equal(2, page.TotalCount);
     }
 
     private Story AddCreatorStory(int id, string title)

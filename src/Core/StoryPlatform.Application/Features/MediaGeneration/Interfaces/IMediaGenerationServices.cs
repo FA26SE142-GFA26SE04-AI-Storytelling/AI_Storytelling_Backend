@@ -147,6 +147,8 @@ public interface IMediaGenerationJobProcessor
     Task<bool> BackfillListeningInstructionAudioAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
     /// <summary>Lúc rảnh: tạo bù một đoạn giọng đọc (câu hỏi, đáp án, phản hồi) cho câu đố sau truyện. True nếu đã làm một đoạn.</summary>
     Task<bool> BackfillQuizAudioAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
+    /// <summary>Lúc rảnh: tạo giọng đọc lời nhắn cho bé của một truyện đã sẵn sàng. True nếu đã làm một truyện.</summary>
+    Task<bool> BackfillLessonAudioAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
     /// <summary>Lúc rảnh: định vị bù khung đồ vật trong tranh cho tương tác Tìm chi tiết / Đúng sai chưa có khung. True nếu đã làm một truyện.</summary>
     Task<bool> BackfillListeningHotspotsAsync(CancellationToken cancellationToken = default) => Task.FromResult(false);
     /// <summary>Lúc rảnh: nghe lại audio Gemini cũ bằng STT để bù mốc từng chữ (chỉ khi đã bật căn mốc). True nếu đã xử lý một audio.</summary>

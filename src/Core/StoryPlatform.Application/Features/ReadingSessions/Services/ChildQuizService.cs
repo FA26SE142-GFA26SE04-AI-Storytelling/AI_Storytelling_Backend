@@ -85,9 +85,12 @@ public class ChildQuizService : IChildQuizService
                               && last.QuizItemId == item.Id
                               && string.Equals(last.AnswerGiven, answer, StringComparison.Ordinal)
                               && DateTime.UtcNow - last.AnsweredAt < ChildQuizPolicy.DoubleTapWindow;
+            // Thử lại sau gợi ý không lưu gì: phần trăm, EXP và lịch sử chỉ theo câu trả lời đầu tiên của lần làm này.
+            // Câu chưa trả lời trong lần làm này thì vẫn là câu trả lời đầu, dù máy khách gửi IsRetry.
+            var isRetry = request.IsRetry && QuizRunCalculator.AnsweredInCurrentRun(context.Attempts, item.Id);
             IReadOnlyList<QuizAttempt> attempts = context.Attempts;
             var reward = RewardOutcome.None;
-            if (!isDoubleTap)
+            if (!isDoubleTap && !isRetry)
             {
                 // Câu này đã từng được trả lời đúng ở bất kỳ lần nào trước đó chưa (chống "cày" EXP).
                 var firstTimeCorrect = isCorrect
@@ -129,14 +132,18 @@ public class ChildQuizService : IChildQuizService
 
             var runs = QuizRunCalculator.Split(attempts);
             var current = runs.Count == 0 ? new QuizRun(0, 0) : runs[^1];
-            var shownCorrect = isDoubleTap ? last!.IsCorrect == true : isCorrect;
+            var shownCorrect = isDoubleTap && !isRetry ? last!.IsCorrect == true : isCorrect;
             var feedbackKey = shownCorrect ? QuizAudioParts.Correct : QuizAudioParts.NotMatched;
-            (await LoadAudioAsync([item], ct)).TryGetValue((item.Id, feedbackKey), out var feedbackAudio);
+            var audio = await LoadAudioAsync([item], ct);
+            audio.TryGetValue((item.Id, feedbackKey), out var feedbackAudio);
+            var hint = shownCorrect ? null : QuizAudioParts.ApprovedHint(item);
             return new QuizAnswerResultDto
             {
                 QuizItemId = item.Id,
                 IsCorrect = shownCorrect,
                 Feedback = shownCorrect ? ChildQuizPolicy.CorrectFeedback : ChildQuizPolicy.NotMatchedFeedback,
+                Hint = hint,
+                HintAudioUrl = hint is null ? null : audio.GetValueOrDefault((item.Id, QuizAudioParts.Hint))?.Url,
                 FeedbackAudioUrl = feedbackAudio?.Url,
                 FeedbackWordTimings = WordTimingsOf(feedbackAudio),
                 RunCompleted = context.Items.Count > 0 && current.Answered == context.Items.Count,

@@ -240,6 +240,99 @@ public sealed class StoryReviewServiceTests
     }
 
     [Fact]
+    public async Task Update_story_limits_the_title_to_200_characters()
+    {
+        var store = SeedContentReview();
+        UpdateStoryRequestDto Edit(int length) => new()
+        {
+            VersionId = 1, Title = $" {new string('a', length)} ", Content = "Cáo nhỏ chia bánh cho Thỏ.", Lesson = "Biết chia sẻ"
+        };
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => Service(store).UpdateStoryAsync(1, 1, Edit(201)));
+        Assert.Equal("Tiêu đề truyện tối đa 200 ký tự.", error.Message);
+        Assert.Single(store.Items<StoryVersion>());
+
+        await Service(store).UpdateStoryAsync(1, 1, Edit(200));
+        Assert.Equal(200, store.Items<StoryVersion>().Single(v => v.IsCurrent).Title.Length);
+    }
+
+    // ---------- Lời nhắn cho bé ----------
+
+    private static UpdateStoryRequestDto MessageEdit(string? message) => new()
+    {
+        VersionId = 1, Title = "Cáo nhỏ tốt bụng", Content = "Cáo nhỏ chia bánh cho Thỏ.", Lesson = "Biết chia sẻ", LessonMessage = message
+    };
+
+    [Theory]
+    [InlineData("Lời cũ.", null, "Lời cũ.")] // client cũ không gửi: giữ nguyên
+    [InlineData("Lời cũ.", "  Cáo nhỏ đã chia bánh. ", "Cáo nhỏ đã chia bánh.")]
+    [InlineData("", "Cáo nhỏ đã chia bánh.", "Cáo nhỏ đã chia bánh.")]
+    [InlineData(null, "", null)] // truyện vốn không có lời nhắn
+    public async Task Update_story_saves_and_safety_checks_the_lesson_message(string? saved, string? sent, string? expected)
+    {
+        var store = SeedContentReview();
+        store.Items<StoryVersion>().Single().LessonMessage = saved;
+        store.Seed(new SafetyPolicy { Id = 1, ChildProfileId = 1, SafetyScoreThreshold = 80m });
+        EvaluateContentSafetyRequest? scanned = null;
+        var ai = new Moq.Mock<IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        ai.Setup(x => x.EvaluateContentSafetyAsync(Moq.It.IsAny<EvaluateContentSafetyRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .Callback<EvaluateContentSafetyRequest, CancellationToken>((request, _) => scanned = request)
+            .ReturnsAsync(new EvaluateContentSafetyResponse { IsAllowed = true, SafetyScore = 100 });
+        var service = Service(store, ai.Object);
+
+        var result = await service.UpdateStoryAsync(1, 1, MessageEdit(sent));
+
+        Assert.Equal(expected, result.LessonMessage);
+        Assert.Equal(expected, store.Items<StoryVersion>().Single(v => v.IsCurrent).LessonMessage);
+        Assert.Equal(expected, scanned!.Story.LessonMessage);
+        Assert.Equal(expected, (await service.GetReviewPackageAsync(1, 1)).LessonMessage);
+    }
+
+    [Theory]
+    [InlineData("  ", "đang trống")]
+    [InlineData(null, "tối đa 600")]
+    public async Task Update_story_rejects_a_blank_or_too_long_lesson_message(string? sent, string expected)
+    {
+        var store = SeedContentReview();
+        store.Items<StoryVersion>().Single().LessonMessage = "Lời cũ.";
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() =>
+            Service(store).UpdateStoryAsync(1, 1, MessageEdit(sent ?? new string('a', StoryVersion.LessonMessageMaxLength + 1))));
+
+        Assert.Contains(expected, error.Message);
+        Assert.Single(store.Items<StoryVersion>());
+    }
+
+    [Fact]
+    public async Task Blocked_topic_in_the_lesson_message_stops_approval()
+    {
+        var store = SeedContentReviewWithAllArtifacts();
+        store.Seed(new SafetyPolicy { Id = 1, ChildProfileId = 1 });
+        store.Seed(new ContentCategory { Id = 1, Code = "VIOLENCE", DisplayName = "bạo lực", IsActive = true });
+        store.Seed(new SafetyPolicyCategory { Id = 1, SafetyPolicyId = 1, ContentCategoryId = 1, Rule = PolicyRule.Blocked });
+        store.Items<StoryVersion>().Single().LessonMessage = "Cáo nhỏ đã chia bánh.";
+        Assert.True((await Service(store).ValidateAsync(1, 1)).CanApprove);
+
+        store.Items<StoryVersion>().Single().LessonMessage = "Cáo nhỏ đã dùng bạo lực.";
+        Assert.False((await Service(store).ValidateAsync(1, 1)).CanApprove);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("Cáo nhỏ đã chia bánh.", true)]
+    [InlineData("", false)] // truyện AI thiếu lời nhắn: phải viết trước khi duyệt
+    public async Task Missing_lesson_message_blocks_approval_only_for_stories_that_need_one(string? message, bool approvable)
+    {
+        var store = SeedContentReviewWithAllArtifacts();
+        store.Items<StoryVersion>().Single().LessonMessage = message;
+
+        var result = await Service(store).ValidateAsync(1, 1);
+
+        Assert.Equal(approvable, result.CanApprove);
+        Assert.Equal(message is not null, result.Checks.Any(c => c.Name == "lesson_message"));
+    }
+
+    [Fact]
     public async Task Parent_ManualEdit_StoresSafetyScore_SoThresholdCheckCanPass()
     {
         var store = SeedContentReview();
@@ -346,6 +439,32 @@ public sealed class StoryReviewServiceTests
 
         var validation = await service.ValidateAsync(1, 1);
         Assert.Contains(validation.Issues, issue => issue.StartsWith("1 mục từ vựng/câu hỏi cần xem lại"));
+    }
+
+    [Fact]
+    public async Task Vocabulary_quote_can_be_replaced_with_another_story_sentence_and_other_terms_stay()
+    {
+        const string content = "Bông bay lơ lửng trên bầu trời xanh. Gió nhẹ đưa Bông đi.";
+        const string breeze = "Gió nhẹ đưa Bông đi.", sky = "Bông bay lơ lửng trên bầu trời xanh.";
+        var store = SeedContentReview();
+        store.Items<StoryVersion>().Single().Content = content;
+        store.Seed(new StoryVocabulary { Id = 1, StoryVersionId = 1, Term = "lơ lửng", Definition = "Trôi nhẹ", SourceQuote = "Bông bay lơ lửng trên bầu trời xanh biếc." });
+        store.Seed(new StoryVocabulary { Id = 2, StoryVersionId = 1, Term = "gió nhẹ", Definition = "Gió thổi êm",
+            SourceQuote = breeze, SourceStart = content.IndexOf(breeze, StringComparison.Ordinal), SourceEnd = content.Length });
+        var service = Service(store);
+        var items = (await service.GetVocabularyForReviewAsync(1, 1)).Items;
+        Assert.Equal(1, Assert.Single(items, v => v.NeedsReview).Id);
+        Task<VocabularyReviewDto> Save(string quote) => service.UpdateVocabularyAsync(1, 1, new UpdateVocabularyRequestDto { VersionId = 1, Items =
+            [new() { Id = 1, Term = "lơ lửng", Definition = "Trôi nhẹ", SourceQuote = quote, Reviewed = true }, items.Single(v => v.Id == 2)] });
+
+        await Assert.ThrowsAsync<BadRequestException>(() => Save("Bông lơ lửng trên núi."));
+        await Assert.ThrowsAsync<BadRequestException>(() => Save(breeze));
+        var saved = await Save(sky);
+
+        Assert.DoesNotContain(saved.Items, v => v.NeedsReview);
+        Assert.Equal(sky, saved.Items.Single(v => v.Id == 1).SourceQuote);
+        var kept = saved.Items.Single(v => v.Id == 2);
+        Assert.Equal(("gió nhẹ", "Gió thổi êm", breeze), (kept.Term, kept.Definition, kept.SourceQuote));
     }
 
     [Fact]
@@ -727,6 +846,28 @@ public sealed class StoryReviewServiceTests
         });
 
         Assert.Single(result.Items);
+    }
+
+    [Theory]
+    [InlineData("Câu 3?", "Gợi ý cũ", true)]
+    [InlineData("Câu 3?", "Gợi ý mới", false)]
+    [InlineData("Câu 3 đã đổi?", "Gợi ý cũ", false)]
+    public async Task UpdateQuiz_ChangingTheQuestionOrHint_NeedsApprovalAgain(string question, string hint, bool stillApproved)
+    {
+        var unitOfWork = SeedContentReviewWithAllArtifacts();
+        var item = unitOfWork.Items<QuizItem>().Single(q => q.Id == 3);
+        item.Hint = "Gợi ý cũ";
+        item.HintApproved = true;
+
+        await Service(unitOfWork).UpdateQuizAsync(1, 1, new UpdateQuizRequestDto
+        {
+            VersionId = 1,
+            Items = [new AppQuizItemDto { Id = 3, Type = "ShortAnswer", Question = question, CorrectAnswer = "Bài học", Hint = hint }]
+        });
+
+        var saved = unitOfWork.Items<QuizItem>().Single(q => q.Id == 3);
+        Assert.Equal(hint, saved.Hint);
+        Assert.Equal(stillApproved, saved.HintApproved);
     }
 
     [Fact]

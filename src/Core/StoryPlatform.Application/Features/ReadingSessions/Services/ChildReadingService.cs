@@ -441,7 +441,20 @@ public class ChildReadingService : IChildReadingService
             OccurredAt = DateTime.UtcNow
         }, ct);
 
-    private async Task<ReadingSession> RequireSessionAsync(int childProfileId, int sessionId, CancellationToken ct)
+    private async Task<ReadingSession> RequireSessionAsync(int childProfileId, int sessionId, CancellationToken ct) =>
+        (await RequireSessionWithPackageAsync(childProfileId, sessionId, ct)).Session;
+
+    /// <summary>Phiên đọc của bé kèm gói gia đình vừa được kiểm tra; Package là null khi phiên không đọc từ gói.</summary>
+    private async Task<(ReadingSession Session, ParentStoryPackage? Package)> RequireSessionWithPackageAsync(
+        int childProfileId, int sessionId, CancellationToken ct)
+    {
+        var session = await FindOwnSessionAsync(childProfileId, sessionId, ct);
+        var package = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
+        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
+        return (session, package);
+    }
+
+    private async Task<ReadingSession> FindOwnSessionAsync(int childProfileId, int sessionId, CancellationToken ct)
     {
         // Read without tracking so a second read after the workflow lock sees the latest saved state.
         var session = await _unitOfWork.Repository<ReadingSession>().FirstOrDefaultAsync(
@@ -451,8 +464,6 @@ public class ChildReadingService : IChildReadingService
             throw new NotFoundException("Phiên đọc", sessionId);
         }
 
-        await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
-        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
         return session;
     }
 
@@ -483,7 +494,7 @@ public class ChildReadingService : IChildReadingService
 
     public async Task<ReadingContentDto> GetContentAsync(int childProfileId, int sessionId, CancellationToken ct = default)
     {
-        var session = await RequireSessionAsync(childProfileId, sessionId, ct);
+        var (session, parentPackage) = await RequireSessionWithPackageAsync(childProfileId, sessionId, ct);
         if (session.Status == SessionStatus.ForceExited || session.ForceExitRequestedAt != null)
         {
             throw new ForbiddenException(ReadingSessionInterruptPolicy.ChildMessage);
@@ -491,7 +502,6 @@ public class ChildReadingService : IChildReadingService
 
         var version = await RequireSessionVersionAsync(session, ct);
         var versionId = version.Id;
-        var parentPackage = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
         var manifest = ChildListeningCatalog.ManifestOf(parentPackage);
         var allowedWords = manifest?.VocabularyIds.ToList() ?? [];
         var (scenes, segments, beats, assets, interactions, options) =
@@ -524,12 +534,19 @@ public class ChildReadingService : IChildReadingService
         // AI trực tiếp không bật thì mọi câu người kể nói với bé phải nằm trong gói đã được người duyệt; chưa có gói thì không có hội thoại.
         if (approvedStorytelling is null) conversationOn = false;
 
+        // Gói gia đình chỉ gồm các phần phụ huynh đã chọn và xác nhận, không có lời nhắn.
+        var lessonMessage = parentPackage is null && !string.IsNullOrWhiteSpace(version.LessonMessage) ? version.LessonMessage : null;
+        var lessonAudio = lessonMessage is null ? null : await MediaGeneration.Services.LessonAudioParts.FindAsync(_unitOfWork, versionId, lessonMessage, ct);
+
         var content = new ReadingContentDto
         {
             SessionId = session.Id,
             StoryId = session.StoryId,
             Title = version.Title,
             Lesson = version.Lesson,
+            LessonMessage = lessonMessage,
+            LessonAudioUrl = lessonAudio?.Url,
+            LessonWordTimingsJson = lessonAudio?.WordTimings,
             ListenOnly = listenOnly,
             StorytellingConversationEnabled = conversationOn,
             StorytellingVoiceInputMode = storytellingSettings.VoiceInputMode.ToString(),
@@ -936,7 +953,10 @@ public class ChildReadingService : IChildReadingService
 
     public async Task<ForceExitSignalDto> GetSignalAsync(int childProfileId, int sessionId, CancellationToken ct = default)
     {
-        var session = await RequireSessionAsync(childProfileId, sessionId, ct);
+        // Gọi mỗi 8 giây: chỉ kiểm tra những gì buộc bé dừng đọc, không đếm lại từ vựng, quiz và bài nghe của gói.
+        var session = await FindOwnSessionAsync(childProfileId, sessionId, ct);
+        await ParentStoryPackageReader.EnsureSessionStillAllowedAsync(_unitOfWork, session, ct);
+        await ParentManualGrantReader.EnsureParentStoryGrantAsync(_unitOfWork, session, ct);
         var interrupted = session.ForceExitRequestedAt != null;
         // ReadingSessionInterruptService chỉ đặt ForceExited khi có ForceExitRequestedAt, nên ForceExited không kèm
         // ForceExitRequestedAt nghĩa là phiên đã thoát vì hết giờ ở lần signal trước.

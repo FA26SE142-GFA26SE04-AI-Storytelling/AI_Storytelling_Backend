@@ -39,6 +39,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct)).ToList();
         var version = allVersions.FirstOrDefault(x => x.IsCurrent) ?? throw new NotFoundException("StoryVersion");
         var versionsById = allVersions.ToDictionary(v => v.Id);
+        var numbers = await PublicVersionNumbers.LoadAsync(uow, [storyId], ct);
         var moderationItems = (await uow.Repository<ModerationItem>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted &&
             (x.ItemType == ModerationItemType.PublicStoryReview ||
              x.ItemType == ModerationItemType.PublicStoryRemoval ||
@@ -98,7 +99,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             return new CreatorApprovalHistoryDto(
                 x.Id,
                 x.StoryVersionId,
-                ver?.VersionNo,
+                ver is null ? null : numbers.GetValueOrDefault(ver.Id, ver.VersionNo),
                 x.DecidedAt,
                 ResolveDeciderName(deciders, x.DecidedByUserId));
         }).ToList();
@@ -107,7 +108,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
         {
             var itemTargetVersionId = x.TargetVersionId ?? x.StoryVersionId;
             int? itemTargetVersionNo = itemTargetVersionId.HasValue && versionsById.TryGetValue(itemTargetVersionId.Value, out var tv)
-                ? tv.VersionNo
+                ? numbers.GetValueOrDefault(tv.Id, tv.VersionNo)
                 : null;
             var itemOutcome = !string.IsNullOrWhiteSpace(x.DecisionOutcome)
                 ? x.DecisionOutcome!
@@ -141,7 +142,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
 
         var targetVersionId = story.ModerationTargetVersionId ?? latestDecision?.TargetVersionId ?? latestDecision?.StoryVersionId;
         int? targetVersionNo = targetVersionId.HasValue && versionsById.TryGetValue(targetVersionId.Value, out var targetVer)
-            ? targetVer.VersionNo
+            ? numbers.GetValueOrDefault(targetVer.Id, targetVer.VersionNo)
             : null;
 
         var dueAt = LatestMinorRequest(moderationItems)?.RevisionDueAt;
@@ -167,6 +168,11 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             || reviews.Any(r => r.StoryVersionId == version.Id);
         var isSelfRejected = story.Status == StoryStatus.Rejected && !isLocked;
         var canEditBase = !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && !versionImmutable;
+        var canResubmitWithdrawn = !isTrashed && !isLocked && open == null
+            && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null;
+        // Khớp với PublicStorySubmissionService: bản đã từng gửi chỉ gửi lại được khi mọi lần trước đều được rút lúc còn chờ.
+        var canSubmitVersion = canResubmitLabels
+            || (version.Moderation.ReviewStatus == VersionReviewStatus.None && (!versionImmutable || canResubmitWithdrawn));
         var allowedActions = new CreatorStoryAllowedActionsDto(
             CanCreateRevision: canCreateRevision,
             CanViewRemovalReason: isLocked || story.ModerationOutcome == StoryModerationOutcome.RequestEditAndResubmit || removalHistory.Count > 0,
@@ -175,7 +181,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             CanEditCover: !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && story.Status == StoryStatus.Ready,
             CanSubmitReview: !isTrashed && !isLocked && !story.IsPublished && open == null && story.Status == StoryStatus.Ready
                 && !string.IsNullOrWhiteSpace(story.CoverImageUrl)
-                && (version.Moderation.ReviewStatus == VersionReviewStatus.None || canResubmitLabels),
+                && canSubmitVersion,
             CanResumeAi: !isTrashed && !isLocked && !story.IsPublished && open == null && !isSelfRejected && story.Source == StorySource.Ai
                 && story.Status is StoryStatus.Draft or StoryStatus.OutlineReview or StoryStatus.ContentReview or StoryStatus.MediaProcessing or StoryStatus.MediaReview,
             CanReuseIdea: hasSavedInput && await StoryIdeaReusePolicy.IsIdeaReusePermittedAsync(uow, story, ct),
@@ -190,7 +196,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             FindingCount = latestRound.Count,
             AnsweredFindingCount = latestRound.Count(x => x.CreatorResponse != null),
             SafetyCheck = await new CreatorSafetyCheckService(uow, moderation).GetAsync(story, version, ct),
-            CanResubmitWithdrawn = !isTrashed && !isLocked && open == null && await WithdrawnPublicStorySubmission.FindReusableAsync(uow, story, version, ct) != null,
+            CanResubmitWithdrawn = canResubmitWithdrawn,
             CanResubmitLabels = canResubmitLabels,
             Labels = links.Join(categories, link => link.ContentCategoryId, category => category.Id,
                 (link, category) => new PublicReviewLabelDto { ContentCategoryId = category.Id, Code = category.Code,
@@ -511,6 +517,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 Title = source.Title,
                 Content = source.Content,
                 Lesson = source.Lesson,
+                LessonMessage = source.LessonMessage,
                 OutlineOpening = source.OutlineOpening,
                 OutlineDevelopment = source.OutlineDevelopment,
                 OutlineEnding = source.OutlineEnding,
@@ -675,7 +682,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             .Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToList();
         var versionNos = versionIds.Count == 0
             ? new Dictionary<int, int>()
-            : (await uow.Repository<StoryVersion>().FindAsync(x => versionIds.Contains(x.Id), cancellationToken: ct)).ToDictionary(x => x.Id, x => x.VersionNo);
+            : (await PublicVersionNumbers.LoadAsync(uow, storyIds, ct)).Where(x => versionIds.Contains(x.Key)).ToDictionary(x => x.Key, x => x.Value);
         var itemIds = items.Values.Select(x => x.Id).ToList();
         var findingsByItem = itemIds.Count == 0
             ? new Dictionary<int, List<ModerationReviewFinding>>()

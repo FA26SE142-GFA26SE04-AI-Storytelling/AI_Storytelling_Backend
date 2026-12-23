@@ -334,7 +334,8 @@ thái lúc tính, không phải trạng thái ở cuối kỳ; khoá tạm 15 ph
 Chỉ role `ContentCreator`. Mã Creator luôn lấy từ token đăng nhập, không nhận từ request. Kết quả chỉ là số tổng hợp theo
 truyện, không có dữ liệu của trẻ. Không cần migration mới.
 
-Tham số chung: `periodStart`, `periodEnd` (kỳ tính trọn ngày theo UTC, gồm cả ngày cuối, như mục 6) và `storyId` (tuỳ chọn).
+Tham số chung: `periodStart`, `periodEnd` (từ 23/12/2026 kỳ tính trọn ngày theo **giờ Việt Nam**,
+gồm cả ngày cuối; khác mục 6 vẫn theo UTC) và `storyId` (tuỳ chọn).
 Không truyền `storyId` thì trả các truyện đang Published của Creator. Truyền `storyId` của Creator khác → 403; truyện
 không tồn tại → 404; `periodEnd` trước `periodStart` → 400.
 
@@ -366,7 +367,7 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 | `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 200) |
 | `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi, tính tới hết hôm nay (giờ Việt Nam), đếm theo cài đặt hiện tại |
 | `closedEarningsVnd` | Phần thu nhập của những ngày đã chốt: đúng số đã cộng vào số dư khi chốt kỳ. Kỳ chốt chỉ nằm một phần trong khoảng xem được chia theo lượt hợp lệ của Creator rơi vào phần giao (không có lượt thì chia theo số ngày) |
-| `unclosedEstimatedEarningsVnd` | Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay: `lượt của mình × quỹ của đoạn đó ÷ tổng lượt hợp lệ của mọi Creator trong đoạn đó`, làm tròn xuống. Bằng số Creator sẽ nhận nếu chốt ngay hôm nay |
+| `unclosedEstimatedEarningsVnd` | Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay: `lượt của mình × quỹ của đoạn đó ÷ tổng lượt hợp lệ của mọi Creator trong đoạn đó`, làm tròn xuống. "Chốt kỳ ngay" chỉ chốt đến hết hôm qua nên số nhận được có thể khác |
 | `closedThrough` | Ngày cuối đã chốt trong khoảng xem, `null` nếu chưa chốt ngày nào |
 | `estimatedEarningsVnd` | `closedEarningsVnd + unclosedEstimatedEarningsVnd` |
 | `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd`. Phần đã chốt của truyện chia từ số đã chốt theo lượt của truyện; phần chưa chốt tính như trên |
@@ -401,6 +402,9 @@ phần rơi vào kỳ = Amount × tỷ lệ quỹ ÷ 100 × (thời gian chu k�
 - Bảng `creator_earning_periods` có cột `FundBasis` (`PaidAt` / `CycleDays`). Các kỳ chốt trước thay đổi này là
   `PaidAt`: giao dịch có `PaidAt` thuộc những kỳ đó giữ trọn phần quỹ ở ngày trả và không chia sang kỳ sau, để không chi
   trùng. Kỳ chốt từ nay là `CycleDays`. Số của kỳ đã chốt không thay đổi.
+- Từ 23/12/2026 (migration `AddCreatorPeriodReadsCountedUntil`): `POST /api/v1/admin/creator-payouts/periods/close-now` chốt đến
+  hết **hôm qua** giờ Việt Nam, lượt đọc của hôm nay sang kỳ sau; đã chốt tới hôm qua thì trả 409. Cột `ReadsCountedUntil` ghi mốc
+  lượt đọc đã đếm để kỳ sau không trả trùng; `null` là kỳ chốt theo cách cũ. Quỹ vẫn chia theo ngày UTC như trên.
 
 ### 7.3 Lượt đọc hợp lệ
 

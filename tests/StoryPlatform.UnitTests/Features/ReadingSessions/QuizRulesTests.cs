@@ -107,4 +107,15 @@ public class QuizRulesTests
     {
         Assert.Empty(QuizRules.ParseChoices(QuizType.ShortAnswer, "[\"a\",\"b\"]"));
     }
+
+    [Theory]
+    [InlineData(QuizType.MultipleChoice, "Chú Thỏ", "Bạn này là chu tho.", true)]
+    [InlineData(QuizType.MultipleChoice, "An", "Bé nghe lại đoạn đầu nhé.", false)]
+    [InlineData(QuizType.ShortAnswer, "vườn|ngoài vườn", "Thỏ ra VƯỜN chơi.", true)]
+    [InlineData(QuizType.TrueFalse, "true", "Bé nhớ xem có đúng thế không.", false)]
+    [InlineData(QuizType.ShortAnswer, "vườn", null, false)]
+    public void RevealsAnswer_FindsTheWholeAnswerOnly(QuizType type, string answer, string? hint, bool expected)
+    {
+        Assert.Equal(expected, QuizRules.RevealsAnswer(type, answer, hint));
+    }
 }

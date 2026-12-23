@@ -157,7 +157,7 @@ public sealed class ProposalService : IProposalService
         // Không chấm được thì để trống: bước duyệt coi là chưa đạt và yêu cầu chấm lại.
         var score = _reviewService is not null && NextContent(version, proposal) is { } next
             ? await _reviewService.EvaluateParentSafetyAsync(proposal.StoryId, new UpdateStoryRequestDto
-                { VersionId = version.Id, Title = version.Title, Content = next, Lesson = version.Lesson ?? string.Empty }, cancellationToken)
+                { VersionId = version.Id, Title = version.Title, Content = next, Lesson = version.Lesson ?? string.Empty, LessonMessage = version.LessonMessage }, cancellationToken)
             : null;
         return new(content, score);
     }

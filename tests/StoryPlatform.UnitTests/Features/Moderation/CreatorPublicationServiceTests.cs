@@ -46,6 +46,46 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal(5, Assert.Single(status.LastProposedLabels).ContentCategoryId);
     }
 
+    /// <summary>Quyền gửi duyệt phải khớp với API nhận yêu cầu: bản đã có yêu cầu bị đóng thì chỉ còn cách tạo bản chỉnh sửa.</summary>
+    [Theory]
+    [InlineData(new ModerationItemStatus[0], true)]
+    [InlineData(new[] { ModerationItemStatus.Withdrawn }, true)]
+    [InlineData(new[] { ModerationItemStatus.Closed }, false)]
+    [InlineData(new[] { ModerationItemStatus.Withdrawn, ModerationItemStatus.Closed }, false)]
+    public async Task PublicationStatus_CanSubmitReview_FollowsEarlierSubmissionsOfTheVersion(ModerationItemStatus[] earlier, bool expected)
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Stories[0].CoverImageUrl = "https://cdn/cover.png";
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.None;
+        h.Versions[0].Moderation.ReviewSubmittedAt = null;
+        for (var i = 0; i < earlier.Length; i++)
+            h.Items.Add(new ModerationItem { Id = 120 + i, StoryId = StoryId, StoryVersionId = VersionId, CreatedByUserId = Creator,
+                ItemType = ModerationItemType.PublicStoryReview, Status = earlier[i],
+                WithdrawnAt = earlier[i] == ModerationItemStatus.Withdrawn ? DateTime.UtcNow : null,
+                DecidedAt = earlier[i] == ModerationItemStatus.Closed ? DateTime.UtcNow : null });
+
+        var status = await service.GetStatusAsync(Creator, StoryId);
+
+        Assert.Equal(expected, status.AllowedActions.CanSubmitReview);
+        Assert.Equal(expected && earlier.Length > 0, status.CanResubmitWithdrawn);
+        Assert.True(status.AllowedActions.CanCreateRevision);
+    }
+
+    [Fact]
+    public async Task PublicationStatus_CanSubmitReview_StaysAllowedWhenReturnedForLabelsOnly()
+    {
+        h.Stories[0].IsPublished = false;
+        h.Stories[0].Status = StoryStatus.Ready;
+        h.Stories[0].CoverImageUrl = "https://cdn/cover.png";
+        h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        h.Items.Add(new ModerationItem { Id = 110, StoryId = StoryId, StoryVersionId = VersionId,
+            ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.ChangesRequested,
+            DecidedAt = DateTime.UtcNow, Feedback = "{\"parts\":[{\"partType\":\"metadata\"}]}" });
+
+        Assert.True((await service.GetStatusAsync(Creator, StoryId)).AllowedActions.CanSubmitReview);
+    }
+
     [Theory]
     [InlineData("{\"parts\":[{\"partType\":\"metadata\"}]}", true)]
     [InlineData("{\"parts\":[{\"partType\":\"metadata\"},{\"partType\":\"scene_text\"}]}", false)]
@@ -87,6 +127,7 @@ public sealed class CreatorPublicationServiceTests
     public async Task RemovalRequest_DoesNotUnlockUntilClaimedModeratorApproves_ThenClonesVersion()
     {
         var old = h.Versions[0];
+        old.LessonMessage = "Message";
         h.Stories[0].UnpublishedAt = DateTime.UtcNow.AddDays(-2);
         h.Vocabulary.Add(new() { Id = 1, StoryVersionId = old.Id, Term = "rÃ¹a", Definition = "con váº­t" });
         var result = await Request();
@@ -112,6 +153,7 @@ public sealed class CreatorPublicationServiceTests
         Assert.Null(current.Moderation.ReviewSubmittedAt);
         Assert.Equal(old.Id, current.BaseVersionId);
         Assert.Equal(old.Content, current.Content);
+        Assert.Equal("Message", current.LessonMessage);
         Assert.Equal(2, h.Vocabulary.Count);
         Assert.DoesNotContain(h.Assets, x => x.StoryVersionId == current.Id);
         await CreatorPublicationGuard.EnsureWritableAsync(h.UnitOfWork.Object, StoryId, current.Id, default);
@@ -742,6 +784,39 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal("Giữ vì ...", h.Findings[0].CreatorResponseText);
         Assert.NotNull(h.Findings[0].RespondedAt);
         Assert.Equal(FindingCreatorResponse.Explained, dto.CreatorResponse);
+    }
+
+    [Theory]
+    [InlineData("scene_image", StoryStatus.ContentReview, true)]
+    [InlineData("scene_audio", StoryStatus.ContentReview, true)]
+    [InlineData("scene_image", StoryStatus.Ready, false)] // vẫn là bản bị yêu cầu sửa
+    public async Task RespondToFinding_FixedMediaBeforeRevisionReachesMedia_IsBadRequest(string partType, StoryStatus status, bool hasRevision)
+    {
+        GivenMediaFinding(partType, status, hasRevision);
+        var ex = await Assert.ThrowsAsync<BadRequestException>(() => service.RespondToFindingAsync(Creator, StoryId, 1,
+            new FindingResponseRequest { Response = FindingCreatorResponse.Fixed }));
+        Assert.Equal("FINDING_MEDIA_NOT_READY", ex.Message);
+        Assert.Null(h.Findings[0].CreatorResponse);
+    }
+
+    [Theory]
+    [InlineData(StoryStatus.MediaReview, FindingCreatorResponse.Fixed, true)]
+    [InlineData(StoryStatus.Ready, FindingCreatorResponse.Fixed, true)]
+    [InlineData(StoryStatus.ContentReview, FindingCreatorResponse.Explained, false)]
+    public async Task RespondToFinding_MediaFinding_AllowsFixedAtMediaStepAndExplainedAnyTime(StoryStatus status, FindingCreatorResponse response, bool hasRevision)
+    {
+        GivenMediaFinding("scene_image", status, hasRevision);
+        await service.RespondToFindingAsync(Creator, StoryId, 1, new FindingResponseRequest { Response = response, Text = "Ghi chú" });
+        Assert.Equal(response, h.Findings[0].CreatorResponse);
+    }
+
+    private void GivenMediaFinding(string partType, StoryStatus status, bool hasRevision)
+    {
+        var finding = GivenChangesRequestedWithFinding();
+        finding.PartType = partType;
+        h.Stories[0].Status = status;
+        // Có bản sửa mới: mục lỗi thuộc về phiên bản cũ, không còn là phiên bản hiện tại.
+        if (hasRevision) finding.StoryVersionId = h.Versions[0].Id + 1000;
     }
 
     [Fact]

@@ -31,6 +31,20 @@ public class NotificationController : BaseApiController
         return HandleResult(result, "Lấy danh sách thông báo thành công.");
     }
 
+    /// <summary>
+    /// Lấy một trang thông báo, mới nhất trước; lọc bằng ?group= như danh sách đầy đủ và ?unreadOnly=true.
+    /// </summary>
+    [HttpGet("paged")]
+    public async Task<ActionResult<ApiResponse<PagedResult<NotificationDto>>>> ListNotificationsPaged(
+        [FromQuery] string? group = null, [FromQuery] bool unreadOnly = false,
+        [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _notificationService.ListPagedAsync(
+            GetCurrentUserId(), group, unreadOnly, pageIndex, pageSize, cancellationToken);
+        return HandleResult(result, "Lấy danh sách thông báo thành công.");
+    }
+
     /// <summary>Số thông báo chưa đọc của người dùng hiện tại.</summary>
     [HttpGet("unread-count")]
     public async Task<ActionResult<ApiResponse<int>>> GetUnreadCount(

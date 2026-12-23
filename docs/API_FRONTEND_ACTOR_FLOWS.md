@@ -612,7 +612,7 @@ Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. F
 
 ### S1. Thông báo
 
-GET /Notification, GET /unread-count; PUT /{notificationId}/read hoặc /read-all; DELETE /{notificationId}. Quyền theo người nhận hiện tại.
+GET /Notification, GET /Notification/paged (phân trang, `group`, `unreadOnly`), GET /unread-count; PUT /{notificationId}/read hoặc /read-all; DELETE /{notificationId}. Quyền theo người nhận hiện tại.
 
 SignalR /hubs/notifications dùng JWT người lớn, event **ReceiveNotification**, payload NotificationDto. Publisher Clients.User(recipientUserId); không tự đặt group/userId. Hub không khai method gửi tin. Reconnect đồng bộ REST.
 
@@ -2518,7 +2518,7 @@ Guard/nghiệp vụ: [ModerationQueueService.cs](../src/Core/StoryPlatform.Appli
 - Action/chức năng: **GetStatistics** — F-19 thống kê hàng đợi và SLA cho Moderator. [ModerationQueueController](../src/Core/StoryPlatform.Api/Controllers/ModerationQueueController.cs).
 - Quyền: **chỉ Moderator** (Administrator, ContentCreator, User đều 403).
 - Request: **query** `periodStart`, `periodEnd` (ngày; kỳ tính trọn ngày theo UTC, gồm cả ngày cuối; `periodEnd` trước `periodStart` → 400).
-- Response: ApiResponse.data = `ModerationStatisticsDto`: `periodStart`, `periodEnd`, `asOfUtc`, `pending`, `claimed`, `overdue` (cả hàng đợi tại `asOfUtc`), `queueByType[]` (`itemType`, `pending`, `claimed`, `overdue`), `myApproved`, `myRejected`, `myChangesRequested` (mục chính Moderator đang đăng nhập đã quyết định trong kỳ), `myDecisionsByType[]` (`itemType`, `approved`, `rejected`, `changesRequested`), `resubmissionCount`, `grayZoneCount` (mục tạo trong kỳ). Chỉ số tổng hợp, không có nội dung truyện, feedback hay dữ liệu trẻ. HTTP: 200.
+- Response: ApiResponse.data = `ModerationStatisticsDto`: `periodStart`, `periodEnd`, `asOfUtc`, `pending`, `claimed`, `overdue` (hàng đợi tại `asOfUtc`, chỉ gồm hồ sơ Moderator đó thấy trong danh sách: bỏ hồ sơ do chính họ tạo và bài dự thi của sự kiện họ không phụ trách), `queueByType[]` (`itemType`, `pending`, `claimed`, `overdue`), `myApproved`, `myRejected`, `myChangesRequested` (mục chính Moderator đang đăng nhập đã quyết định trong kỳ), `myDecisionsByType[]` (`itemType`, `approved`, `rejected`, `changesRequested`), `resubmissionCount`, `grayZoneCount` (mục tạo trong kỳ). Chỉ số tổng hợp, không có nội dung truyện, feedback hay dữ liệu trẻ. HTTP: 200.
 - Frontend: **CHƯA_MAP** — chưa có màn hình.
 
 <a id="controller-creatorstatistics"></a>
@@ -2949,13 +2949,14 @@ Plans/transactions adult; mismatch/mark-paid Admin. Webhook có header xác th�
 - Frontend: **GỌI_API** — [staffService.markPaid](../../AI_Storytelling_Frontend/src/app/services/staffService.ts#L75); nơi dùng: [AdminSystem.tsx](../../AI_Storytelling_Frontend/src/app/features/staff/AdminSystem.tsx#L163)
 
 <a id="controller-notification"></a>
-### Notification — 5 route
+### Notification — 6 route
 
 Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLocal có thể bỏ gọi server.
 
 | Method + route | Mapping |
 |---|---|
 | [GET /api/v1/Notification](#ep-notification-listnotifications-get) | API_CÓ_MOCK_LOCAL |
+| [GET /api/v1/Notification/paged](#ep-notification-listnotificationspaged-get) | API |
 | [GET /api/v1/Notification/unread-count](#ep-notification-getunreadcount-get) | API_CÓ_MOCK_LOCAL |
 | [PUT /api/v1/Notification/{notificationId}/read](#ep-notification-markasread-put) | API_CÓ_MOCK_LOCAL |
 | [PUT /api/v1/Notification/read-all](#ep-notification-markallasread-put) | API_CÓ_MOCK_LOCAL |
@@ -2969,6 +2970,14 @@ Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLoca
 - Request: **query** group: `string?`; nullable.
 - Response: ApiResponse.data: [List&lt;NotificationDto&gt;](#dto-notificationdto). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **API_CÓ_MOCK_LOCAL** — [guardianService.notifications](../../AI_Storytelling_Frontend/src/app/services/guardianService.ts#L111); nơi dùng: [NotificationBell.tsx](../../AI_Storytelling_Frontend/src/app/components/shell/NotificationBell.tsx#L23); [SupervisionTodos.tsx](../../AI_Storytelling_Frontend/src/app/features/home/SupervisionTodos.tsx#L24)
+
+<a id="ep-notification-listnotificationspaged-get"></a>
+#### GET /api/v1/Notification/paged
+
+- Action/chức năng: **ListNotificationsPaged** — Lấy một trang thông báo, mới nhất trước. [NotificationController](../src/Core/StoryPlatform.Api/Controllers/NotificationController.cs).
+- Quyền: Authorize người lớn; chỉ trả thông báo của người dùng hiện tại.
+- Request: **query** group: `string?` (như GET /Notification); unreadOnly: `bool`, mặc định false; pageIndex: `int`, mặc định 1; pageSize: `int`, mặc định 20, kẹp trong 1..100.
+- Response: ApiResponse.data: `PagedResult<NotificationDto>`. HTTP: 200; `group` không hợp lệ trả 400.
 
 <a id="ep-notification-getunreadcount-get"></a>
 #### GET /api/v1/Notification/unread-count
@@ -3006,14 +3015,26 @@ Adult theo người nhận, SignalR mục 12. Frontend USE_MOCK/notificationLoca
 - Response: ApiResponse.data: `object?`. Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **API_CÓ_MOCK_LOCAL** — [guardianService.deleteNotification](../../AI_Storytelling_Frontend/src/app/services/guardianService.ts#L132); nơi dùng: [NotificationBell.tsx](../../AI_Storytelling_Frontend/src/app/components/shell/NotificationBell.tsx#L61)
 
+<a id="controller-events-paged"></a>
+### Events — danh sách phân trang cho Moderator/Admin
+
+Quyền `Moderation.EventOperate` và phải được phân công sự kiện (như danh sách đầy đủ). Query chung: pageIndex mặc định 1; pageSize mặc định 20, kẹp trong 1..100. Response: ApiResponse.data là `PagedResult<T>`. Các route cũ không có `/paged` vẫn trả mảng đầy đủ.
+
+| Method + route | Query thêm | T |
+|---|---|---|
+| GET /api/v1/events/{eventId}/submissions/paged | `pendingParentReview` (false): chỉ bài của Parent đang chờ duyệt, kèm `submittedText`; danh sách thường trả `submittedText` null | EventSubmissionDto |
+| GET /api/v1/events/{eventId}/votes/paged | — | EventVoteDto |
+| GET /api/v1/events/{eventId}/appeals/paged | `openOnly` (false): chỉ đơn Open, UnderReview, Escalated | EventAppealDto |
+
 <a id="controller-story"></a>
-### Story — 9 route
+### Story — 10 route
 
 GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ trả truyện của chính người gọi (truyện người khác → 404); danh sách không trả `Content` (từ 2026-12-18). POST/PUT/DELETE/PATCH publish là CRUD cũ Parent, không thay review/manual. `GET /Story` và `GET /Story/{id}` chỉ trả truyện Parent (có test chặn Creator); truyện Creator đã duyệt đi qua `GET /Story/community`. `GET /Story/community/showcase` (trang giới thiệu, không cần đăng nhập) được cache 60 giây trong RAM của server khi gọi không kèm token, nên kết quả có thể chậm tối đa 60 giây (từ 2026-12-18).
 
 | Method + route | Mapping |
 |---|---|
 | [GET /api/v1/Story](#ep-story-getstories-get) | GỌI_API |
+| [GET /api/v1/Story/summary](#ep-story-getstorysummary-get) | GỌI_API |
 | [GET /api/v1/Story/community](#ep-story-getcommunitystories-get) | GỌI_API |
 | [GET /api/v1/Story/community/{id}/media](#ep-story-getcommunitystorymedia-get) | GỌI_API |
 | [PUT /api/v1/stories/{storyId}/cover](#ep-storycover-setcover-put) | GỌI_API |
@@ -3031,6 +3052,15 @@ GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ t
 - Request: **query** filter: [StoryFilterRequestDto](#dto-storyfilterrequestdto).
 - Response: ApiResponse.data: [PagedResult&lt;StoryDto&gt;](#dto-pagedresult). Field đầy đủ tại schema; envelope mục 2. HTTP nhánh controller: 200.
 - Frontend: **GỌI_API** — [storyService.getStories](../../AI_Storytelling_Frontend/src/app/services/storyService.ts#L15); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx#L58); [readingService.ts](../../AI_Storytelling_Frontend/src/app/services/readingService.ts#L68)
+
+<a id="ep-story-getstorysummary-get"></a>
+#### GET /api/v1/Story/summary
+
+- Action/chức năng: **GetStorySummary** — Đếm truyện của phụ huynh đang đăng nhập, cùng tập truyện với `GET /Story` khi không lọc. [StoryController](../src/Core/StoryPlatform.Api/Controllers/StoryController.cs).
+- Quyền: (User) `Parent.StoryAuthor`; chỉ đếm truyện của chính người gọi.
+- Request: không có tham số.
+- Response: ApiResponse.data: `{ groups: [{ status, isPublished, source, count }] }`; `status` và `source` cùng chuỗi với StoryDto; chưa có truyện thì `groups` rỗng. HTTP nhánh controller: 200.
+- Frontend: **GỌI_API** — [storyService.getStorySummary](../../AI_Storytelling_Frontend/src/app/services/storyService.ts); nơi dùng: [WorkspaceDataContext.tsx](../../AI_Storytelling_Frontend/src/app/context/WorkspaceDataContext.tsx) (số truyện chờ duyệt trên menu, số liệu màn Báo cáo)
 
 <a id="ep-story-getcommunitystories-get"></a>
 #### GET /api/v1/Story/community

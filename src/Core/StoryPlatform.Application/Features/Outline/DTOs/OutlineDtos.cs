@@ -55,6 +55,8 @@ public sealed class OutlineVersionDto
     public string Opening { get; init; } = string.Empty;
     public string Development { get; init; } = string.Empty;
     public string Ending { get; init; } = string.Empty;
+    /// <summary>Bài học định hướng, được duyệt cùng dàn ý; null với dàn ý tạo trước khi có phần này.</summary>
+    public string? Lesson { get; init; }
     public bool IsCurrent { get; init; }
     public int? EditorUserId { get; init; }
     public int? OutlineApprovedByUserId { get; init; }
@@ -75,6 +77,10 @@ public sealed class EditOutlineRequestDto
 
     [Required, StringLength(4_000, MinimumLength = 1)]
     public string Ending { get; init; } = string.Empty;
+
+    /// <summary>Bài học định hướng; bỏ trống trường (null) thì giữ bài học đang có.</summary>
+    [StringLength(500, ErrorMessage = "Bài học tối đa 500 ký tự.")]
+    public string? Lesson { get; init; }
 }
 
 public sealed class RegenerateOutlineRequestDto

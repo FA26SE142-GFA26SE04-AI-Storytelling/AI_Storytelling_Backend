@@ -116,6 +116,21 @@ for. Two consequences:
   writing a corrective migration — migrations are forward-only, so recovery is always a new
   migration, never a revert of one already applied to the shared environment.
 
+## Seeding demo data on a new database
+
+Pass `--context seedDatabaseOnStart=true` on the single `cdk deploy` that should load `Database/Seed/*.sql`. The API then
+seeds at startup, in one transaction, **only if `user_accounts` is empty**. On that empty database it first deletes the
+default rows created by migrations in the seeded tables, so the result matches `Database/Seed-Database.ps1`. A database
+that already has any user (soft-deleted ones included) is never touched. Deploy again without the flag afterwards.
+
+Check the outcome in the `/ecs/storyplatform-core-api` log group; the API starts normally in all three cases:
+
+| `DatabaseSeed` log line | Meaning |
+|---|---|
+| `Seed data applied successfully from N file(s)` | Seeded |
+| `the database already has users; seed skipped` | Nothing changed |
+| `Failed to apply seed data` | Rolled back, nothing seeded; the exception follows |
+
 ## Full teardown-and-redeploy caveat
 
 `cdk destroy` deletes the stack's resources, but the 2 Secrets Manager secrets (1 consolidated app
@@ -163,6 +178,48 @@ aws sns subscribe --topic-arn "$(aws cloudformation describe-stacks --stack-name
 ```
 
 List or remove subscriptions with `aws sns list-subscriptions-by-topic` / `aws sns unsubscribe`.
+
+## Request timing (find slow APIs)
+
+The Core API writes one log entry per API request to `/ecs/storyplatform-core-api` (kept for 7 days):
+
+```text
+RequestTiming Method=GET Route=api/v1/child/reading/stories Status=200 DurationMs=143
+```
+
+`Route` is the route template, never the real path. Query strings, headers, bodies, IP addresses and user
+or child ids are not logged. CORS preflights, health checks, SignalR hubs and Swagger are skipped.
+`Status=499` means the client disconnected before a response started.
+
+In CloudWatch Logs Insights (region ap-southeast-1), select that log group and run:
+
+```text
+filter @message like /RequestTiming Method=/
+| parse @message "Method=* Route=* Status=* DurationMs=*" as method, route, status, ms
+| stats count(*) as requests, pct(ms, 50) as p50, pct(ms, 95) as p95, max(ms) as slowest by method, route
+| sort p95 desc
+| limit 30
+```
+
+To find where the API spends the most time overall:
+
+```text
+filter @message like /RequestTiming Method=/
+| parse @message "Method=* Route=* Status=* DurationMs=*" as method, route, status, ms
+| stats sum(ms) as totalMs, count(*) as requests by method, route
+| sort totalMs desc
+| limit 30
+```
+
+When reading the numbers:
+
+- Routes that call an AI provider directly are slow because of the provider.
+- The first minutes after a deploy are slower than usual.
+- p95 means little for a route with few requests.
+- Network, Cloudflare and time queued before the pipeline are not included, so users may see longer times.
+
+It is on by default. To turn it off, set `RequestTiming__Enabled=false` on the API container in the CDK stack
+and run `cdk deploy`.
 
 ## Cloudflare Tunnel (public entry point)
 

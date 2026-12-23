@@ -12,6 +12,9 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 
 public sealed partial class MediaGenerationService
 {
+    // Set while a narration task draws learning pictures, so a throttled picture waits instead of spending attempts.
+    private bool _creatorLearningImages;
+
     private async Task<MediaJobProcessResult> ProcessCreatorChoiceTaskAsync(MediaType type, CancellationToken ct)
     {
         var image = type == MediaType.Illustration;
@@ -64,6 +67,7 @@ public sealed partial class MediaGenerationService
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
         _claimedImageTask = (task.Id, root.Id, task.ConcurrencyToken);
         _imageGenerationCompleted = false;
+        _creatorLearningImages = false;
         var token = root.ConcurrencyToken;
         using var usage = BeginMediaUsage(task.StoryId, root.Id);
         Exception? failure = null;
@@ -140,16 +144,17 @@ public sealed partial class MediaGenerationService
                 if (failure is null) await AssertFreshAsync(root.Id, token, task.StoryVersionId, task.MediaContextId, ct);
                 var asset = await FreshAsync<MediaAsset>(task.MediaAssetId, ct);
                 var generatedImage = task.Kind == MediaTaskKind.GenerateChosenImage;
-                var deferred = failure is not null && generatedImage && IsProviderDeferral(failure);
+                var deferred = failure is not null && (generatedImage || _creatorLearningImages) && IsProviderDeferral(failure);
                 if (deferred)
                 {
                     if (fresh.AttemptNo > 0) fresh.AttemptNo--;
-                    if (asset is { AttemptCount: > 0 }) { asset.AttemptCount--; _unitOfWork.Repository<MediaAsset>().Update(asset); }
+                    // A deferred learning picture already got its own attempt back; the narration asset keeps its count.
+                    if (generatedImage && asset is { AttemptCount: > 0 }) { asset.AttemptCount--; _unitOfWork.Repository<MediaAsset>().Update(asset); }
                 }
                 var gaveUp = deferred && WaitedTooLong(fresh);
                 var retry = !gaveUp && failure is not null && (generatedImage
                     ? ShouldRetryGeneratedImage(failure, asset?.AttemptCount ?? fresh.AttemptNo, deferred)
-                    : failure is TransientMediaGenerationException or TimeoutException or OperationCanceledException && fresh.AttemptNo < _assetMaxAttempts);
+                    : deferred || failure is TransientMediaGenerationException or TimeoutException or OperationCanceledException && fresh.AttemptNo < _assetMaxAttempts);
                 fresh.Status = failure is null ? GenerationJobStatus.Completed : retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed;
                 fresh.ErrorCode = failure is null ? null : gaveUp ? ProviderWaitExceeded : PublicErrorCode(failure); fresh.LeaseExpiresAt = null;
                 fresh.NextAttemptAt = retry ? _clock.GetUtcNow().UtcDateTime.Add((failure as TransientMediaGenerationException)?.RetryAfter ?? TimeSpan.FromSeconds(60)) : null;
@@ -161,7 +166,7 @@ public sealed partial class MediaGenerationService
             }
             catch { await RollbackMediaAsync(CancellationToken.None); throw; }
         }
-        finally { _claimedImageTask = null; }
+        finally { _claimedImageTask = null; _creatorLearningImages = false; }
         if (failure is not null) _logger.LogWarning("Creator media task failed Story={StoryId} Task={TaskId} Asset={AssetId} Code={Code}", task.StoryId, task.Id, task.MediaAssetId, PublicErrorCode(failure));
         return failure is null ? MediaJobProcessResult.Completed : MediaJobProcessResult.Failed(IsPermanentFailure(failure), PublicErrorCode(failure));
     }
@@ -186,6 +191,7 @@ public sealed partial class MediaGenerationService
         }
         var interactions = await LoadListeningInteractionsAsync(version, ct);
         var options = await LoadListeningOptionsAsync(interactions, ct);
+        _creatorLearningImages = true;
         foreach (var interaction in interactions.Where(ListeningMediaRequirements.HasOptionImages))
         {
             var scene = await FreshAsync<StoryScene>(interaction.StorySceneId!.Value, ct)

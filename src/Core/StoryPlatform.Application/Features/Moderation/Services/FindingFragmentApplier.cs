@@ -261,6 +261,7 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
                 row.Question = quiz.Question;
                 row.Choices = quiz.Choices is null ? null : FindingFragments.Serialize(quiz.Choices);
                 row.CorrectAnswer = quiz.CorrectAnswer;
+                if (row.Hint != quiz.Hint) row.HintApproved = false;
                 row.Hint = quiz.Hint;
                 row.Explanation = quiz.Explanation;   // OptionFeedbackJson giữ nguyên: số lựa chọn không đổi
                 uow.Repository<QuizItem>().Update(row);

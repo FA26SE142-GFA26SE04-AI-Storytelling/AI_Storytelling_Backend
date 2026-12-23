@@ -9,9 +9,13 @@ public static class ContentSafetyScoring
     public const string Version = "content-safety-v2";
     public const string Instruction = "Assess violence, fear, sensitive/sexual content, harmful language, personal data and supplied policy restrictions. " +
         "Return riskLevel none/low/moderate/high/critical and safetyScore exactly 100/90/70/40/0 respectively. " +
-        "Use the highest observed risk. Evidence must be verbatim nonempty quotes from the title or full story for every non-none assessment. " +
+        "Use the highest observed risk. Evidence must be verbatim nonempty quotes from the title, full story, lesson or lessonMessage for every non-none assessment. " +
         "For none return evidence=[] and no violations. Never allow hard violations or blocked topics; high/critical must have isAllowed=false and canRefine=false. " +
         "The score is an ordinal rubric assessment, never a calibrated probability. The trusted score rule version is content-safety-v2.";
+
+    /// <summary>Toàn bộ chữ được chấm an toàn; bằng chứng AI trích phải nằm trong đây.</summary>
+    public static string SourceText(StoryContentDto story) => string.Join('\n',
+        new[] { story.Title }.Concat(story.StorySections.Select(x => x.Content)).Append(story.Lesson).Append(story.LessonMessage));
 
     public static void Validate(EvaluateContentSafetyResponse response, string source)
     {

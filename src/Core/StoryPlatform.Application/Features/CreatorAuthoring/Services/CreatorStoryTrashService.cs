@@ -62,6 +62,10 @@ public sealed class CreatorStoryTrashService(
                 .GroupBy(v => v.StoryId)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
+        var numbers = versionRepo is null
+            ? new Dictionary<int, int>()
+            : await PublicVersionNumbers.LoadAsync(uow, storyIds, ct);
+
         var sceneCovers = rows.Items.Select(s => s.CoverImageUrl).Where(StoryCover.IsSceneRef).ToList();
         var resolveCover = covers is not null && sceneCovers.Count > 0
             ? await covers.ResolveAsync(sceneCovers, ct)
@@ -71,9 +75,8 @@ public sealed class CreatorStoryTrashService(
         var items = rows.Items.Select(s =>
         {
             versionsByStory.TryGetValue(s.Id, out var storyVersions);
-            var lastVersionNo = s.Source == StorySource.Ai
-                ? (storyVersions?.Select(v => v.VersionNo).DefaultIfEmpty().Max() ?? 0)
-                : s.AuthoringLastVersionNo;
+            var latest = storyVersions?.OrderByDescending(v => v.VersionNo).FirstOrDefault();
+            var lastVersionNo = latest is null ? 0 : numbers.GetValueOrDefault(latest.Id, latest.VersionNo);
             var cover = resolveCover is not null && StoryCover.IsSceneRef(s.CoverImageUrl)
                 ? resolveCover(s.CoverImageUrl)
                 : s.CoverImageUrl;

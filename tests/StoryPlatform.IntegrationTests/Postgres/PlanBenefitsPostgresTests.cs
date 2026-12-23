@@ -122,6 +122,10 @@ public sealed class PlanBenefitsPostgresTests(AuthoringGuidePostgresFixture fixt
 
         public Task<ChildRoadmapSkipReason?> EvaluateForParentSelectionAsync(ChildProfile child, Story? story, CancellationToken cancellationToken = default) =>
             Task.FromResult<ChildRoadmapSkipReason?>(null);
+
+        public Task<IReadOnlySet<int>> FindEligibleIdsAsync(
+            ChildProfile child, IReadOnlyCollection<Story> stories, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlySet<int>>(stories.Select(story => story.Id).ToHashSet());
     }
 
     private sealed class NoRecorder : IChildRoadmapProgressRecorder

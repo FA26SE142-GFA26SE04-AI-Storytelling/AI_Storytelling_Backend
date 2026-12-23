@@ -36,6 +36,8 @@ public class SubmitQuizAnswerRequestDto
 {
     public int QuizItemId { get; set; }
     public string? Answer { get; set; }
+    /// <summary>Bé thử lại câu vừa trả lời sau khi xem gợi ý: chỉ chấm để khen, không tính phần trăm, EXP hay lịch sử.</summary>
+    public bool IsRetry { get; set; }
 }
 
 /// <summary>Lời bé nói đã chuyển thành chữ để điền vào ô trả lời; bé đọc lại, sửa rồi mới gửi. Rỗng khi nghe chưa rõ.</summary>
@@ -54,6 +56,10 @@ public class QuizAnswerResultDto
     public bool IsCorrect { get; set; }
     /// <summary>Lời khen hoặc gợi ý nhẹ nhàng; không bao giờ nêu đáp án.</summary>
     public string Feedback { get; set; } = string.Empty;
+    /// <summary>Gợi ý của câu khi bé trả lời chưa khớp; null khi chưa được người lớn duyệt, để trống hoặc lộ đáp án.</summary>
+    public string? Hint { get; set; }
+    /// <summary>Giọng đọc gợi ý; null khi không có gợi ý hoặc chưa tạo xong.</summary>
+    public string? HintAudioUrl { get; set; }
     /// <summary>Giọng đọc lời phản hồi; null khi chưa tạo xong.</summary>
     public string? FeedbackAudioUrl { get; set; }
     public string? FeedbackWordTimings { get; set; }

@@ -87,7 +87,7 @@ public sealed class GenerateStoryContentHandler
     }
 
     internal static string?[] VisibleText(StoryContentDto story) =>
-        [story.Title, story.Description, story.Lesson, .. story.StorySections.SelectMany(item => new[] { item.Heading, item.Content })];
+        [story.Title, story.Description, story.Lesson, story.LessonMessage, .. story.StorySections.SelectMany(item => new[] { item.Heading, item.Content })];
 
     internal static StoryContentDto EnsureDescription(StoryContentDto story)
     {
@@ -292,7 +292,7 @@ public sealed class EvaluateContentSafetyHandler
             Violations = generated.Value.Violations,
             Metadata = generated.Generation.ToMetadata(template.Version) with { AttemptCount = generated.AttemptCount }
         };
-        StoryPlatform.Contracts.AI.Models.ContentSafetyScoring.Validate(response, request.Story.Title + "\n" + string.Join("\n", request.Story.StorySections.Select(x => x.Content)) + "\n" + request.Story.Lesson);
+        StoryPlatform.Contracts.AI.Models.ContentSafetyScoring.Validate(response, StoryPlatform.Contracts.AI.Models.ContentSafetyScoring.SourceText(request.Story));
         return response;
     }
 

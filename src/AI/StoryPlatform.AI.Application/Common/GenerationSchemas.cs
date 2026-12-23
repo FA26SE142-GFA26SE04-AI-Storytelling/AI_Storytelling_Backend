@@ -35,9 +35,10 @@ internal static class GenerationSchemas
           "type":"object",
           "properties":{
             "title":{"type":"string"},
+            "lesson":{"type":"string"},
             "outline":{"type":"object","properties":{"opening":{"type":"string"},"development":{"type":"string"},"ending":{"type":"string"}},"required":["opening","development","ending"],"additionalProperties":false}
           },
-          "required":["title","outline"],
+          "required":["title","lesson","outline"],
           "additionalProperties":false
         }
         """);
@@ -64,9 +65,10 @@ internal static class GenerationSchemas
             "title":{"type":"string"},
             "description":{"type":"string"},
             "storySections":{"type":"array","minItems":1,"items":{"type":"object","properties":{"order":{"type":"integer"},"heading":{"type":"string"},"content":{"type":"string"}},"required":["order","heading","content"],"additionalProperties":false}},
-            "lesson":{"type":"string"}
+            "lesson":{"type":"string"},
+            "lessonMessage":{"type":"string"}
           },
-          "required":["title","storySections","lesson"],
+          "required":["title","storySections","lesson","lessonMessage"],
           "additionalProperties":false
         }
         """);

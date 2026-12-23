@@ -3,6 +3,7 @@ using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
+using StoryPlatform.Application.Features.StoryReview.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -464,6 +465,7 @@ public partial class PublicStoryReviewService
                 story.ViolatedPartsJson = null;
                 story.ModerationTargetVersionId = version.Id;
                 _unitOfWork.Repository<Story>().Update(story);
+                await LearningArtifactDetails.ApproveHintsAsync(_unitOfWork, version.Id, null, cancellationToken);
             }
             else if (outcome == StoryModerationOutcome.RequestEditAndResubmit)
             {

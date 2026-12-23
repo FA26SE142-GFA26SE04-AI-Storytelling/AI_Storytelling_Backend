@@ -1869,6 +1869,7 @@ Table quiz_items {
   CreatedAt timestamptz [not null]
   Explanation text
   Hint text
+  HintApproved boolean [not null, default: false]
   Id int [pk, not null, increment]
   IsDeleted boolean [not null]
   LearningGoal text

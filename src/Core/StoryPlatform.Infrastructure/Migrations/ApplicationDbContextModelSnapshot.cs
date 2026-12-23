@@ -5119,6 +5119,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<string>("Hint")
                         .HasColumnType("text");
 
+                    b.Property<bool>("HintApproved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 

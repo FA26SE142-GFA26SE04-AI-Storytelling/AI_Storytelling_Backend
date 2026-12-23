@@ -1086,4 +1086,30 @@ public sealed class StoryReviewListeningTests
         uow.Seed(legacy);
         return (uow, story, legacy);
     }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Quiz_hints_are_marked_approved_only_when_an_adult_approves(bool auto, bool approved)
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        uow.Seed(new SafetyPolicy
+        {
+            Id = 1, ChildProfileId = 1, ParentalGateEnabled = false,
+            RequiredApprovalMode = ApprovalMode.AutoPublishOnThreshold, SafetyScoreThreshold = 80m
+        });
+        var quiz = uow.Items<QuizItem>().OrderBy(x => x.Id).ToList();
+        quiz[0].Hint = "Bé nhớ lại đoạn đầu nhé.";
+        quiz[1].Hint = null;
+        var (service, _, _) = Build(uow);
+        await service.CompleteListeningReviewAsync(1, 1);
+
+        if (auto) Assert.NotNull(await service.EvaluateAndApplyAutoPublishAsync(1));
+        else await service.ApproveAsync(1, 1);
+
+        Assert.Equal(StoryStatus.Approved, uow.Items<Story>().Single().Status);
+        Assert.Equal(approved, uow.Items<QuizItem>().Single(x => x.Id == quiz[0].Id).HintApproved);
+        Assert.False(uow.Items<QuizItem>().Single(x => x.Id == quiz[1].Id).HintApproved);
+    }
 }

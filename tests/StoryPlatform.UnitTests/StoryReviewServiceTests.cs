@@ -831,6 +831,28 @@ public sealed class StoryReviewServiceTests
         Assert.Single(result.Items);
     }
 
+    [Theory]
+    [InlineData("Câu 3?", "Gợi ý cũ", true)]
+    [InlineData("Câu 3?", "Gợi ý mới", false)]
+    [InlineData("Câu 3 đã đổi?", "Gợi ý cũ", false)]
+    public async Task UpdateQuiz_ChangingTheQuestionOrHint_NeedsApprovalAgain(string question, string hint, bool stillApproved)
+    {
+        var unitOfWork = SeedContentReviewWithAllArtifacts();
+        var item = unitOfWork.Items<QuizItem>().Single(q => q.Id == 3);
+        item.Hint = "Gợi ý cũ";
+        item.HintApproved = true;
+
+        await Service(unitOfWork).UpdateQuizAsync(1, 1, new UpdateQuizRequestDto
+        {
+            VersionId = 1,
+            Items = [new AppQuizItemDto { Id = 3, Type = "ShortAnswer", Question = question, CorrectAnswer = "Bài học", Hint = hint }]
+        });
+
+        var saved = unitOfWork.Items<QuizItem>().Single(q => q.Id == 3);
+        Assert.Equal(hint, saved.Hint);
+        Assert.Equal(stillApproved, saved.HintApproved);
+    }
+
     [Fact]
     public async Task UpdateQuiz_ThrowsOnInvalidType()
     {

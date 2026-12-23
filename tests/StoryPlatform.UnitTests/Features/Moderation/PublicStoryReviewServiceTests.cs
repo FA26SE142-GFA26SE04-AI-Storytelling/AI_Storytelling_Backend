@@ -719,6 +719,22 @@ public class PublicStoryReviewServiceTests
     }
 
     [Fact]
+    public async Task ApproveAsync_MarksTheReviewedQuizHintsAsApproved()
+    {
+        _h.MakeApprovable();
+        var quiz = new QuizItem
+        {
+            Id = 901, StoryVersionId = PublicStoryReviewHarness.VersionId, Type = QuizType.TrueFalse, Question = "Rùa thắng.",
+            CorrectAnswer = "true", Hint = "Bé nhớ ai về đích trước nhé."
+        };
+        _h.Quizzes.Add(quiz);
+
+        await ApproveDecisionAsync();
+
+        Assert.True(_h.Quizzes.Single(x => x.Id == 901).HintApproved);
+    }
+
+    [Fact]
     public async Task ApproveAsync_AllConditionsMet_PublishesAndRecordsDecision()
     {
         _h.MakeApprovable();

@@ -73,6 +73,21 @@ internal static class LearningArtifactDetails
         if (input.Example is not null) { entity.Example = Anchor(content, input.Example).Quote; }
         else if (changed) entity.Example = null;
     }
+    /// <summary>
+    /// Người lớn vừa duyệt bản truyện (hoặc gói gia đình) có hiện các gợi ý này. Không gọi khi truyện được duyệt tự động.
+    /// Chỉ ghi câu chưa duyệt: sửa câu đố làm giọng đọc của câu bị coi là cũ và phải tạo lại.
+    /// </summary>
+    public static async Task ApproveHintsAsync(IUnitOfWork uow, int versionId, int? packageId, CancellationToken ct)
+    {
+        var quiz = uow.Repository<QuizItem>();
+        foreach (var item in await quiz.FindAsync(x => x.StoryVersionId == versionId && x.ParentStoryPackageId == packageId
+            && !x.IsDeleted && !x.HintApproved && x.Hint != null && x.Hint != "", cancellationToken: ct))
+        {
+            item.HintApproved = true;
+            quiz.Update(item);
+        }
+    }
+
     public static void Apply(QuizItem entity, QuizItemDto input, string content)
     {
         var changed = !string.Equals(entity.Type.ToString(), input.Type, StringComparison.OrdinalIgnoreCase) ||
@@ -91,7 +106,9 @@ internal static class LearningArtifactDetails
         }
         else if (changed) { entity.SourceQuote = null; entity.SourceStart = entity.SourceEnd = null; }
         entity.Explanation = input.Explanation ?? (changed ? null : entity.Explanation);
-        entity.Hint = input.Hint ?? (changed ? null : entity.Hint);
+        var hint = input.Hint ?? (changed ? null : entity.Hint);
+        if (changed || hint != entity.Hint) entity.HintApproved = false;
+        entity.Hint = hint;
         entity.LearningGoal = input.LearningGoal ?? (changed ? null : entity.LearningGoal);
         entity.OptionFeedbackJson = input.OptionFeedback is not null ? JsonSerializer.Serialize(input.OptionFeedback) : changed ? null : entity.OptionFeedbackJson;
         if (input.OptionFeedback is not null && (input.Choices?.Count ?? 0) != input.OptionFeedback.Count)

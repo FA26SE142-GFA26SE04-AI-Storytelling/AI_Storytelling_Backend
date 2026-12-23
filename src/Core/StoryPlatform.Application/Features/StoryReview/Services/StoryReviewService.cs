@@ -1046,9 +1046,12 @@ public sealed partial class StoryReviewService : IStoryReviewService
         };
     }
 
-    public async Task<ApproveResponseDto> ApproveAsync(int userId, int storyId, CancellationToken cancellationToken = default)
+    public Task<ApproveResponseDto> ApproveAsync(int userId, int storyId, CancellationToken cancellationToken = default) =>
+        ApproveCoreAsync(userId, storyId, true, cancellationToken);
+
+    private async Task<ApproveResponseDto> ApproveCoreAsync(int userId, int storyId, bool humanReviewed, CancellationToken cancellationToken)
     {
-        await QueueReviewedMediaAsync(userId, storyId, false, null, cancellationToken);
+        await QueueReviewedMediaAsync(userId, storyId, false, null, cancellationToken, humanReviewed: humanReviewed);
         return new ApproveResponseDto
         {
             Success = true,
@@ -1075,7 +1078,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
     // Content confirmation queues media only; public review remains owned by Moderator.
     private async Task<int> QueueReviewedMediaAsync(int userId, int storyId, bool creatorConfirmation,
-        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null, string? narrationMode = null)
+        int? expectedVersionId, CancellationToken cancellationToken, ConfirmStoryPackageRequestDto? package = null, string? narrationMode = null,
+        bool humanReviewed = true)
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
         var storyForAuthorization = await _storyRepo.FirstOrDefaultAsync(
@@ -1170,6 +1174,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 : null;
             StoryPlatform.Application.Features.MediaGeneration.Services.MediaPackageConfirmation.Invalidate(approvedVersion);
             _versionRepo.Update(approvedVersion);
+            if (humanReviewed)
+                await LearningArtifactDetails.ApproveHintsAsync(_unitOfWork, approvedVersion.Id, null, cancellationToken);
             var resolvedNarrationMode = StoryPlatform.Application.Features.MediaGeneration.Services.NarrationModeSelection.Normalize(narrationMode ?? package?.NarrationMode);
             await jobs.AddAsync(new StoryGenerationJob
             {
@@ -1236,8 +1242,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
             return null;
         }
 
-        // Tự động phê duyệt và chuyển Phase 5 Media
-        return await ApproveAsync(story.AuthorUserId, storyId, cancellationToken);
+        // Tự động phê duyệt và chuyển Phase 5 Media; chưa ai đọc gợi ý câu đố nên không đánh dấu gợi ý đã duyệt.
+        return await ApproveCoreAsync(story.AuthorUserId, storyId, false, cancellationToken);
     }
 
     public async Task<RejectStoryResponseDto> RejectAsync(int userId, int storyId, RejectStoryRequestDto input, CancellationToken cancellationToken = default)

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -33,7 +34,7 @@ public sealed partial class MediaGenerationService
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
-            var audio = await _ttsProvider.GenerateAsync(part.Text, timeout.Token);
+            var audio = await GenerateAfterReadingSpeechAsync(part.Text, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             var gate = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(part.Text));
             if (!gate.IsPass) throw new InvalidOperationException(gate.Reason ?? "AUDIO_QUALITY_GATE_FAILED");
@@ -71,6 +72,10 @@ public sealed partial class MediaGenerationService
         await SaveInstructionAssetAsync(asset, ct);
         return true;
     }
+
+    // Phần sau truyện (bài học, câu đố, gợi ý) đọc ấm áp như lời kể; nhà cung cấp không nhận chỉ dẫn thì đọc thường.
+    private Task<GeneratedMedia> GenerateAfterReadingSpeechAsync(string text, CancellationToken ct) =>
+        _ttsProvider.GenerateAsync(text, _ttsProvider.SupportsNarrationDirection ? NarrationDirection.Base : null, ct);
 
     /// <summary>
     /// Câu đố cần tạo bù audio, theo Id tăng dần: câu của truyện thư viện đang dùng mà đoạn cuối (notMatched) chưa xong.

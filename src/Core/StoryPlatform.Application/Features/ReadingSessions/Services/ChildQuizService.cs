@@ -134,13 +134,16 @@ public class ChildQuizService : IChildQuizService
             var current = runs.Count == 0 ? new QuizRun(0, 0) : runs[^1];
             var shownCorrect = isDoubleTap && !isRetry ? last!.IsCorrect == true : isCorrect;
             var feedbackKey = shownCorrect ? QuizAudioParts.Correct : QuizAudioParts.NotMatched;
-            (await LoadAudioAsync([item], ct)).TryGetValue((item.Id, feedbackKey), out var feedbackAudio);
+            var audio = await LoadAudioAsync([item], ct);
+            audio.TryGetValue((item.Id, feedbackKey), out var feedbackAudio);
+            var hint = shownCorrect ? null : QuizAudioParts.ApprovedHint(item);
             return new QuizAnswerResultDto
             {
                 QuizItemId = item.Id,
                 IsCorrect = shownCorrect,
                 Feedback = shownCorrect ? ChildQuizPolicy.CorrectFeedback : ChildQuizPolicy.NotMatchedFeedback,
-                Hint = shownCorrect ? null : HintFor(item),
+                Hint = hint,
+                HintAudioUrl = hint is null ? null : audio.GetValueOrDefault((item.Id, QuizAudioParts.Hint))?.Url,
                 FeedbackAudioUrl = feedbackAudio?.Url,
                 FeedbackWordTimings = WordTimingsOf(feedbackAudio),
                 RunCompleted = context.Items.Count > 0 && current.Answered == context.Items.Count,
@@ -174,11 +177,6 @@ public class ChildQuizService : IChildQuizService
             RunCompleted = total > 0 && current.Answered == total
         };
     }
-
-    private static string? HintFor(QuizItem item) =>
-        item.HintApproved && !string.IsNullOrWhiteSpace(item.Hint) && !QuizRules.RevealsAnswer(item.Type, item.CorrectAnswer, item.Hint)
-            ? item.Hint.Trim()
-            : null;
 
     private static string? WordTimingsOf(MediaAsset? asset) =>
         string.IsNullOrWhiteSpace(asset?.WordTimings) ? null : asset.WordTimings;

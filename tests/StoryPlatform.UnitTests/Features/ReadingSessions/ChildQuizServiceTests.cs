@@ -743,13 +743,16 @@ public class ChildQuizServiceTests
         TwoQuestions();
         _h.Quizzes[0].Hint = hint;
         _h.Quizzes[0].HintApproved = approved;
+        AddQuizAudio(1, QuizAudioParts.Hint);
         var session = Finished();
 
         var wrong = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Rùa"));
         var right = await _sut.SubmitAnswerAsync(ReadingHarness.Child, session.Id, Retry(1, "Chú Thỏ"));
 
         Assert.Equal(shown, wrong.Hint);
+        Assert.Equal(shown is null ? null : "https://cdn.test/quiz-1-hint.mp3", wrong.HintAudioUrl);
         Assert.Null(right.Hint);
+        Assert.Null(right.HintAudioUrl);
     }
 
     [Fact]

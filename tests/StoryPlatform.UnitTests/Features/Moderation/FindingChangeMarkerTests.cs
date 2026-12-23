@@ -40,7 +40,7 @@ public class FindingChangeMarkerTests
         var mark = Mark(Finding("metadata"), before, current);
 
         Assert.Equal(FindingChangeMarker.Changed, mark.Status);
-        Assert.Contains("Lời nhắn cho bé · Rùa đã đi thật đều.", mark.After);
+        Assert.Contains("Bài học cho bé · Rùa đã đi thật đều.", mark.After);
     }
 
     [Fact]

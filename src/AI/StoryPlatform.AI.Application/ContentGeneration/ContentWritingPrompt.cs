@@ -75,8 +75,8 @@ internal static class ContentWritingPrompt
             prompt += "\nCore evaluates readability on the exact saved text.";
             prompt += FormattableString.Invariant($"\nAim for about {sentenceTarget} lexical units per sentence, with roughly {(int)Math.Ceiling((double)target / sentenceTarget)} complete sentences across the body. This is a planning aid, not an extra output field. Use sentence-ending punctuation; commas alone do not split long sentences.");
         }
-        prompt += "\nlessonMessage: a short message spoken to the child right after the story ends, in the story language: 3 to 4 short sentences, about 40 to 70 words, at most 500 characters. " +
-            "Recall what the named characters did in this story and what came of it, explain the lesson through that, then suggest one small thing the child can try. " +
+        prompt += "\nlessonMessage: a short message spoken to the child right after the story ends, in the story language: 3 to 5 short sentences, about 50 to 80 words, at most 500 characters. " +
+            "It is the only lesson text the adult reviews and the child hears, so it must be complete on its own: recall what the named characters did in this story and what came of it, then say plainly the whole lesson that follows from it, covering every idea of the lesson field in your own words, then suggest one small thing the child can try. " +
             "Use only events of the story you return, warm and simple words, no blame, no threat, no question to answer, no heading and no quotation of the lesson field. It is separate from the story body.";
         // Heading is a required schema field, but the saved text prepends it to each section; a title line breaks the narration for the child.
         prompt += "\nSet every storySections[].heading to an empty string. Do not name or title sections or paragraphs; the story must read as one continuous narration that flows from one paragraph to the next.";

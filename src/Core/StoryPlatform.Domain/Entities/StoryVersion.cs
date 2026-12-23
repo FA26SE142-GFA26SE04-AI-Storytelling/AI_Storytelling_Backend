@@ -13,6 +13,7 @@ public class StoryVersion : BaseEntity
     public int? EditorUserId { get; set; }
     public virtual UserAccount? EditorUser { get; set; }
 
+    public const int TitleMaxLength = 200;
     public string Title { get; set; } = string.Empty;
     public string? OutlineOpening { get; set; }
     public string? OutlineDevelopment { get; set; }

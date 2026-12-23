@@ -12,7 +12,8 @@ public static partial class NarrationDirection
 {
     public const int MaxLength = 400;
 
-    private const string Base =
+    /// <summary>Cách kể chung, không theo cảm xúc của đoạn. Bài học và câu đố dùng riêng câu này để các đáp án đều được đọc như nhau.</summary>
+    public const string Base =
         "Kể tự nhiên, ấm áp cho trẻ 6 đến 10 tuổi, ngắt ở dấu câu. Giữ một giọng kể nhất quán; không kịch tính quá mức.";
     private const string Opening = "Đây là phần mở đầu: giới thiệu chậm rãi, gợi tò mò.";
     private const string Ending = "Đây là phần kết: chậm dần, êm và trọn vẹn.";

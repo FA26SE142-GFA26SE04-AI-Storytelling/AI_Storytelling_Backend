@@ -112,6 +112,8 @@ public sealed partial class MediaGenerationServiceTests
         var assets = QuizAudio(uow);
         Assert.Equal(["question", "choice:0", "choice:1", "correct", "notMatched"], assets.Select(x => x.AudioPartKey));
         Assert.Equal([QuizQuestion, "Vườn", "Sông", ChildQuizPolicy.CorrectFeedback, ChildQuizPolicy.NotMatchedFeedback], tts.Inputs);
+        // Mọi phần cùng một cách kể để giọng đọc không làm lộ đáp án nào khác biệt.
+        Assert.Equal(Enumerable.Repeat(NarrationDirection.Base, 5), tts.Directions);
         Assert.All(assets, asset =>
         {
             Assert.Equal(60, asset.QuizItemId);
@@ -225,6 +227,7 @@ public sealed partial class MediaGenerationServiceTests
         Assert.False(await service.BackfillLessonAudioAsync());
 
         Assert.Equal(["Thỏ đã chia cà rốt."], tts.Inputs);
+        Assert.Equal([NarrationDirection.Base], tts.Directions);
         var asset = Assert.Single(LessonAudio(uow));
         Assert.Equal((10, MediaStatus.Ready, ValidationStatus.Passed), (asset.StoryVersionId, asset.Status, asset.ValidationStatus));
         Assert.True(asset.AudioPartKey!.Length <= 30);

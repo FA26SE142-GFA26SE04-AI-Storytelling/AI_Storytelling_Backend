@@ -327,7 +327,7 @@ public sealed class StoryIdeaReuseService(
         }
         if (!StoryModerationPolicy.IsRemovedAndLocked(story))
         {
-            throw new BadRequestException("MODERATION_DECISION_INVALID");
+            throw new BadRequestException("IDEA_REUSE_STORY_NOT_LOCKED", "IDEA_REUSE_STORY_NOT_LOCKED");
         }
         return story;
     }

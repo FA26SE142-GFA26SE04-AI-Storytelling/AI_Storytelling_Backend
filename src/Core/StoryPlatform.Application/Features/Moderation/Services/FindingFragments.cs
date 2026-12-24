@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
@@ -26,7 +27,8 @@ public sealed record MetadataFragment(string Title, string Lesson);
 /// <summary>Từ (<c>Term</c>) luôn giữ nguyên; chỉ giải nghĩa và ví dụ được viết lại.</summary>
 public sealed record VocabularyFragment(string Term, string Definition, string? Example);
 public sealed record QuizFragment(string Type, string Question, List<string>? Choices, string CorrectAnswer, string? Hint, string? Explanation);
-public sealed record ListeningOptionFragment(int SortOrder, string Text, string? Feedback, string? Counterpoint);
+/// <param name="EvidenceLabel">Chỉ câu đúng/sai: chi tiết trong tranh được chỉ vào khi nói đáp án; phải khớp câu nhận định.</param>
+public sealed record ListeningOptionFragment(int SortOrder, string Text, string? Feedback, string? Counterpoint, string? EvidenceLabel = null);
 /// <summary>Chỉ phần chữ của tương tác nghe; loại, neo, đáp án đúng/sai và cấu trúc giữ nguyên.</summary>
 public sealed record ListeningFragment(string? Prompt, string? Hint, string? Explanation, string? TargetLabel,
     string? MatchFeedback, string? NoMatchFeedback, string? WaitFeedback, List<ListeningOptionFragment> Options);
@@ -205,8 +207,11 @@ public static class FindingFragments
         {
             var text = Clean(now.Text);
             if (text.Length == 0 || text.Length > 300) throw Invalid("Mỗi lựa chọn cần có nội dung (tối đa 300 ký tự).");
+            var evidence = Field(was.EvidenceLabel, now.EvidenceLabel, "chi tiết trong tranh");
+            if (evidence is not null && ListeningInteractionRules.CountWords(evidence) > ListeningInteractionRules.TargetLabelMaxWords)
+                throw Invalid($"Chi tiết trong tranh tối đa {ListeningInteractionRules.TargetLabelMaxWords} từ.");
             return new ListeningOptionFragment(was.SortOrder, text, Field(was.Feedback, now.Feedback, "phản hồi của lựa chọn"),
-                Field(was.Counterpoint, now.Counterpoint, "ý ngược lại của lựa chọn"));
+                Field(was.Counterpoint, now.Counterpoint, "ý ngược lại của lựa chọn"), evidence);
         }).ToList();
 
         var result = new ListeningFragment(
@@ -216,7 +221,7 @@ public static class FindingFragments
             Field(original.WaitFeedback, candidate.WaitFeedback, "phản hồi khi chờ"), options);
         var baseline = new ListeningFragment(Opt(original.Prompt), Opt(original.Hint), Opt(original.Explanation), Opt(original.TargetLabel),
             Opt(original.MatchFeedback), Opt(original.NoMatchFeedback), Opt(original.WaitFeedback),
-            wasOptions.Select(x => new ListeningOptionFragment(x.SortOrder, Clean(x.Text), Opt(x.Feedback), Opt(x.Counterpoint))).ToList());
+            wasOptions.Select(x => new ListeningOptionFragment(x.SortOrder, Clean(x.Text), Opt(x.Feedback), Opt(x.Counterpoint), Opt(x.EvidenceLabel))).ToList());
         if (Serialize(result) == Serialize(baseline)) throw Invalid(NoChange);
         return result;
     }

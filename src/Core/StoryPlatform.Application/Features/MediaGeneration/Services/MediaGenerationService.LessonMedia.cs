@@ -1,8 +1,11 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -29,6 +32,91 @@ public static class LessonAudioParts
 // Giọng đọc lời nhắn cho bé sau truyện. Tạo ở nền, không chặn việc truyện sẵn sàng; thiếu giọng thì app tự đọc bằng giọng máy.
 public sealed partial class MediaGenerationService
 {
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> DraftNarrationLocks = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Các phần đọc to của bản thảo: tiêu đề, từng đoạn văn, rồi bài học. Thứ tự và cách tách đoạn phải khớp listeningParts ở web.
+    /// </summary>
+    public static IReadOnlyList<string> DraftNarrationParts(StoryVersion version) =>
+    [
+        version.Title.Trim(),
+        .. (version.Content ?? string.Empty).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+        (string.IsNullOrWhiteSpace(version.LessonMessage) ? version.Lesson ?? string.Empty : version.LessonMessage).Trim()
+    ];
+
+    /// <summary>
+    /// Người lớn nghe thử bản thảo lúc duyệt bằng đúng giọng sẽ kể cho bé. Chữ lấy từ phiên bản đang duyệt, không nhận chữ từ client.
+    /// Audio lưu theo nội dung nên nghe lại không gọi TTS nữa; không ghi MediaAsset nên bé không bao giờ nhận bản này.
+    /// </summary>
+    public async Task<DraftNarrationAudio> GetDraftNarrationAsync(
+        int userId, int storyId, DraftNarrationRequest request, CancellationToken ct = default)
+    {
+        await LoadAuthorizedStoryAsync(userId, storyId, ct);
+        var version = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
+            x => x.StoryId == storyId && x.IsCurrent && !x.IsDeleted, cancellationToken: ct);
+        if (version is null || version.Id != request.StoryVersionId) throw new ConflictException("STALE_STORY_VERSION");
+        var parts = DraftNarrationParts(version);
+        if (request.PartIndex < 0 || request.PartIndex >= parts.Count || parts[request.PartIndex].Length == 0)
+            throw new BadRequestException("Phần truyện này không có nội dung để đọc.");
+        var text = parts[request.PartIndex];
+        var isLesson = request.PartIndex == parts.Count - 1;
+
+        // Đổi giọng, đổi kiểu đọc hoặc đổi chữ thì ra khoá khác, không nghe nhầm bản cũ.
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{_ttsProvider.ConfigurationFingerprint}\n{(isLesson ? "lesson" : "story")}\n{text}"))).ToLowerInvariant();
+        var basePath = $"{storyId}/draft-narration/{key}";
+        var gate = DraftNarrationLocks.GetOrAdd(basePath, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
+        {
+            var path = await FindDraftNarrationAsync(basePath, ct);
+            if (path is null)
+            {
+                var audio = await GenerateDraftNarrationAsync(text, isLesson, ct);
+                await using var content = audio.OpenReadStream();
+                path = await _mediaStorage.UploadAsync(basePath + audio.SuggestedExtension, content, audio.MimeType, ct);
+            }
+            return new(version.Id, request.PartIndex, await _mediaStorage.GetSignedUrlAsync(path, TimeSpan.FromHours(1), ct));
+        }
+        finally { gate.Release(); }
+    }
+
+    private async Task<string?> FindDraftNarrationAsync(string basePath, CancellationToken ct)
+    {
+        foreach (var extension in new[] { ".wav", ".mp3" })
+        {
+            try
+            {
+                if ((await _mediaStorage.ReadAsync(basePath + extension, ct)).Content.Length > 0) return basePath + extension;
+            }
+            // Chưa có tệp thì kho báo lỗi: coi như chưa tạo.
+            catch (Exception) when (!ct.IsCancellationRequested) { }
+        }
+        return null;
+    }
+
+    private async Task<GeneratedMedia> GenerateDraftNarrationAsync(string text, bool isLesson, CancellationToken ct)
+    {
+        GeneratedMedia audio;
+        try
+        {
+            // Lời kể đọc như gói media thường; bài học đọc như giọng sau truyện.
+            audio = await GenerateSpeechAsync(text,
+                isLesson && _ttsProvider.SupportsNarrationDirection ? NarrationDirection.Base : null, ct);
+        }
+        catch (OperationCanceledException exception) when (!ct.IsCancellationRequested)
+        {
+            throw new TransientMediaGenerationException("TTS_TIMEOUT", exception);
+        }
+        var check = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(text));
+        if (!check.IsPass)
+        {
+            _logger.LogWarning("Draft narration rejected by the audio quality gate: {Reason}", check.Reason);
+            throw new TransientMediaGenerationException("AUDIO_QUALITY_GATE_FAILED");
+        }
+        return audio;
+    }
+
     /// <summary>
     /// Tạo bù giọng đọc lời nhắn của một truyện đã duyệt. Worker gọi lúc rảnh. Trả true nếu đã làm một truyện.
     /// Chỉ đọc lại đúng chữ người lớn đã duyệt, không gọi AI viết thêm.

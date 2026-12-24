@@ -86,6 +86,19 @@ public sealed class MediaGenerationController : ControllerBase
         return Accepted();
     }
 
+    /// <summary>Nghe thử một phần của bản thảo khi duyệt, bằng đúng giọng sẽ kể cho bé. Phần đã nghe được lưu lại, không tạo lần hai.</summary>
+    [HttpPost("draft-narration")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<ApiResponse<DraftNarrationAudio>>> GetDraftNarration(
+        int storyId, DraftNarrationRequest request, CancellationToken ct)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<DraftNarrationAudio>.Ok(await _service.GetDraftNarrationAsync(userId, storyId, request, ct)));
+    }
+
     [HttpPost("retry")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     [ProducesResponseType(typeof(ApiResponse<MediaGenerationProgress>), StatusCodes.Status200OK)]

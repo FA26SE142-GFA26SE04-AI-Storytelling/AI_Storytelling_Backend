@@ -747,16 +747,22 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     public async Task<List<ModerationFindingDto>> ListFindingsAsync(int userId, int storyId, CancellationToken ct = default)
     {
         await AuthorizeCreator(userId, storyId, ct);
-        var findings = await new ModerationFindingService(uow).ListLatestRoundAsync(storyId, ct);
-        return await ModerationFindingService.ToViewerDtosAsync(findings, mediaStorage, FindingMediaUrlLifetime, logger, covers, ct);
+        var service = new ModerationFindingService(uow);
+        var findings = await ModerationFindingService.ToViewerDtosAsync(
+            await service.ListLatestRoundAsync(storyId, ct), mediaStorage, FindingMediaUrlLifetime, logger, covers, ct);
+        await service.FillListeningContentAsync(findings, ct);
+        return findings;
     }
 
     public Task<ModerationFindingDto> RespondToFindingAsync(int userId, int storyId, int findingId, FindingResponseRequest input, CancellationToken ct = default) =>
         Locked(storyId, async () =>
         {
             await AuthorizeCreator(userId, storyId, ct);
-            var finding = await new ModerationFindingService(uow).RespondAsync(storyId, findingId, input, ct);
-            return (await ModerationFindingService.ToViewerDtosAsync([finding], mediaStorage, FindingMediaUrlLifetime, logger, covers, ct))[0];
+            var service = new ModerationFindingService(uow);
+            var finding = await service.RespondAsync(storyId, findingId, input, ct);
+            var viewed = await ModerationFindingService.ToViewerDtosAsync([finding], mediaStorage, FindingMediaUrlLifetime, logger, covers, ct);
+            await service.FillListeningContentAsync(viewed, ct);
+            return viewed[0];
         }, ct);
 
     private static List<string> ResolveRejectionReasons(ModerationItem item)

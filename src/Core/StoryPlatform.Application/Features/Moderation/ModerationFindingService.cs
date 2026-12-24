@@ -47,7 +47,8 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
         IReadOnlyList<MediaAsset> Assets,
         IReadOnlyList<QuizItem> Quizzes,
         IReadOnlyList<StoryVocabulary> Vocabulary,
-        IReadOnlyList<ListeningInteraction> Listening);
+        IReadOnlyList<ListeningInteraction> Listening,
+        IReadOnlyList<ListeningInteractionOption> ListeningOptions);
 
     public async Task<FindingDraftSet> PrepareAsync(
         Story story, StoryVersion version, IReadOnlyList<ChangeRequestPartDto>? parts, bool required, CancellationToken ct = default)
@@ -345,6 +346,31 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
         return findings.Select(finding => ToDto(finding, mapMedia, mapCover)).ToList();
     }
 
+    /// <summary>
+    /// Mục tương tác nghe chụp trước khi snapshot có câu hỏi và lựa chọn: đọc bù từ phiên bản đã bị yêu cầu sửa
+    /// (bản đó không đổi nữa). Chỉ bù vào dữ liệu trả về, không ghi lại DB.
+    /// </summary>
+    public async Task FillListeningContentAsync(IReadOnlyCollection<ModerationFindingDto> findings, CancellationToken ct = default)
+    {
+        var missing = findings.Where(x => x.PartType == PublicReviewRequirements.ListeningPart && x.PartId.HasValue
+            && x.Snapshot.ValueKind == JsonValueKind.Object && !x.Snapshot.TryGetProperty("options", out _)).ToList();
+        if (missing.Count == 0) return;
+        var ids = missing.Select(x => x.PartId!.Value).Distinct().ToList();
+        var rows = await uow.Repository<ListeningInteraction>().FindAsync(x => ids.Contains(x.Id), cancellationToken: ct);
+        var options = await ListeningOptionsAsync(rows, ct);
+        foreach (var finding in missing)
+            if (rows.FirstOrDefault(x => x.Id == finding.PartId && x.StoryVersionId == finding.StoryVersionId) is { } row)
+                finding.Snapshot = JsonSerializer.SerializeToElement(ListeningSnapshot(row, options, finding.SceneIndex), JsonOptions);
+    }
+
+    private async Task<IReadOnlyList<ListeningInteractionOption>> ListeningOptionsAsync(IReadOnlyList<ListeningInteraction> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0) return [];
+        var ids = rows.Select(x => x.Id).ToList();
+        return await uow.Repository<ListeningInteractionOption>().FindAsync(
+            x => ids.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct);
+    }
+
     private async Task<VersionTargets> LoadTargetsAsync(int versionId, CancellationToken ct)
     {
         var scenes = await uow.Repository<StoryScene>().FindAsync(x => x.StoryVersionId == versionId, cancellationToken: ct);
@@ -354,7 +380,7 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
         var quizzes = await uow.Repository<QuizItem>().FindAsync(x => x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: ct);
         var vocabulary = await uow.Repository<StoryVocabulary>().FindAsync(x => x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: ct);
         var listening = await uow.Repository<ListeningInteraction>().FindAsync(x => x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: ct);
-        return new VersionTargets(scenes, assets, quizzes, vocabulary, listening);
+        return new VersionTargets(scenes, assets, quizzes, vocabulary, listening, await ListeningOptionsAsync(listening, ct));
     }
 
     private static ChangeRequestPartDto Normalize(ChangeRequestPartDto part, VersionTargets targets)
@@ -421,7 +447,8 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
             PublicReviewRequirements.CoverPart => new { coverImageUrl = story.CoverImageUrl },
             PublicReviewRequirements.QuizPart => QuizSnapshot(targets.Quizzes.Single(x => x.Id == part.PartId!.Value)),
             PublicReviewRequirements.VocabularyPart => VocabularySnapshot(targets.Vocabulary.Single(x => x.Id == part.PartId!.Value)),
-            PublicReviewRequirements.ListeningPart => ListeningSnapshot(part, targets),
+            PublicReviewRequirements.ListeningPart => ListeningSnapshot(
+                targets.Listening.Single(x => x.Id == part.PartId!.Value), targets.ListeningOptions, ResolveSceneIndex(part, targets)),
             _ => new { title = version.Title, description = story.Description, lesson = version.Lesson, lessonMessage = version.LessonMessage }
         };
         return JsonSerializer.Serialize(payload, JsonOptions);
@@ -433,11 +460,15 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
     private static object VocabularySnapshot(StoryVocabulary word) =>
         new { term = word.Term, definition = word.Definition, sourceQuote = word.SourceQuote };
 
-    private static object ListeningSnapshot(ChangeRequestPartDto part, VersionTargets targets)
+    private static object ListeningSnapshot(
+        ListeningInteraction interaction, IReadOnlyList<ListeningInteractionOption> options, int? sceneIndex) => new
     {
-        var interaction = targets.Listening.Single(x => x.Id == part.PartId!.Value);
-        return new { type = interaction.Type.ToString(), targetLabel = interaction.TargetLabel, sceneIndex = ResolveSceneIndex(part, targets) };
-    }
+        type = interaction.Type.ToString(), targetLabel = interaction.TargetLabel, sceneIndex,
+        characterName = interaction.CharacterName, prompt = interaction.Prompt, sourceQuote = interaction.SourceQuote,
+        hiddenWord = interaction.HiddenWord,
+        options = options.Where(x => x.ListeningInteractionId == interaction.Id).OrderBy(x => x.SortOrder)
+            .Select(x => new { text = x.Text, isMatch = x.IsMatch, role = x.Role.ToString(), correctOrder = x.CorrectOrder }).ToList()
+    };
 
     private static object SceneSnapshot(ChangeRequestPartDto part, VersionTargets targets, bool includeText)
     {

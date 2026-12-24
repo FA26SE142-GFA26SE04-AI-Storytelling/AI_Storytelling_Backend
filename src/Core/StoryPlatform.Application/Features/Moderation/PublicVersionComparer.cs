@@ -95,7 +95,7 @@ public static class PublicVersionComparer
         IEnumerable<string> details = item.Kind switch
         {
             "quiz" => snapshot.Quizzes.Where(q => Matches(q.Question)).Select(q =>
-                Lines(("Lựa chọn", q.Choices), ("Đáp án", q.CorrectAnswer), ("Giải thích", q.Explanation),
+                Lines(("Lựa chọn", q.Choices), ("Đáp án", AnswerText(q)), ("Giải thích", q.Explanation),
                     ("Gợi ý", q.Hint), ("Căn cứ", q.SourceQuote), ("Mục tiêu", q.LearningGoal))),
             "vocabulary" => snapshot.Vocabulary.Where(w => Matches(w.Term)).Select(w =>
                 Lines(("Nghĩa", w.Definition), ("Ví dụ", w.Example), ("Căn cứ", w.SourceQuote))),
@@ -106,6 +106,10 @@ public static class PublicVersionComparer
         };
         return string.Join("\n", details);
     }
+
+    /// <summary>Câu Đúng/Sai lưu "true"/"false"; người đọc cần thấy chữ.</summary>
+    private static string? AnswerText(QuizItem quiz) =>
+        quiz.Type == QuizType.TrueFalse && bool.TryParse(quiz.CorrectAnswer, out var right) ? right ? "Đúng" : "Sai" : quiz.CorrectAnswer;
 
     private static PublicVersionMetricsDto BuildMetrics(StoryVersion version)
     {

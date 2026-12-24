@@ -157,6 +157,8 @@ public class ReportedListeningOptionDto
     public string Text { get; set; } = string.Empty;
     public string? Feedback { get; set; }
     public bool IsMatch { get; set; }
+    /// <summary>None, Item, Target, Result, Clue, Node, Card, Fact.</summary>
+    public string Role { get; set; } = "None";
     public int? CorrectOrder { get; set; }
     public string? ImageDescription { get; set; }
     public string? ImageUrl { get; set; }

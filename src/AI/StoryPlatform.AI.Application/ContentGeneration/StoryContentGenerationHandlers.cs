@@ -189,13 +189,21 @@ public sealed class GenerateVocabularyHandler
                 var result = DeserializeVocabulary(json, maxItems);
                 // Grounding repairs near-miss quotations to the verbatim story text; persist the repaired list so
                 // downstream anchoring is an exact ordinal match.
-                return request.Batch is null ? result : result with
+                if (request.Batch is null) return result;
+                var grounded = LearningArtifactGrounding.Vocabulary(request.Story, result.Items, request.Batch, result.ShortfallReason);
+                return result with
                 {
-                    Items = LearningArtifactGrounding.Vocabulary(request.Story, result.Items, request.Batch, result.ShortfallReason)
+                    Items = grounded,
+                    // Grounding may drop words after the model returned the full count. Core rejects a short list that has
+                    // no reason, so the words that are fine would be thrown away and the whole step would fail.
+                    ShortfallReason = grounded.Count < result.Items.Count && string.IsNullOrWhiteSpace(result.ShortfallReason)
+                        ? DroppedWordsReason : result.ShortfallReason
                 };
             }, cancellationToken, request.Batch?.TechnicalAttempts);
         return new GenerateVocabularyResponse { RequestId = request.RequestId, Items = generated.Value.Items, ShortfallReason = generated.Value.ShortfallReason, Metadata = generated.Generation.ToMetadata(template.Version) with { AttemptCount = generated.AttemptCount } };
     }
+
+    private const string DroppedWordsReason = "Một số từ vựng AI gợi ý không khớp nguyên văn với truyện nên đã được bỏ.";
 
     private sealed record VocabularyPayload(IReadOnlyList<GeneratedVocabularyItemDto> Items, string ShortfallReason = "");
     private static VocabularyPayload DeserializeVocabulary(string json, int maxItems)

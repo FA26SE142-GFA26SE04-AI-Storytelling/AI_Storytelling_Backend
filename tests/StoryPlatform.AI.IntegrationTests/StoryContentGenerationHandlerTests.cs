@@ -627,6 +627,50 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal(1, llm.CallCount);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task Grounded_vocabulary_explains_the_words_it_dropped_so_core_accepts_the_rest(string modelReason)
+    {
+        // Three words as asked, so the model owes no reason; grounding then drops the one with an invented quotation.
+        var llm = new StubLlmClient($$"""{"items":[{"term":"toy","definition":"An object for play.","sourceQuote":"Na repaired the toy.","example":""},{"term":"repaired","definition":"Fixed.","sourceQuote":"Na repaired the toy.","example":""},{"term":"Na","definition":"A child.","sourceQuote":"Na bought a kite.","example":""}],"shortfallReason":"{{modelReason}}"}""");
+        var response = await VocabularyHandler(llm).HandleAsync(GroundedVocabulary(targetCount: 3));
+
+        Assert.Equal(["toy", "repaired"], response.Items.Select(item => item.Term));
+        Assert.False(string.IsNullOrWhiteSpace(response.ShortfallReason));
+        // Core checks the same response again with the same rule: before the fix it failed with LEARNING_BATCH_COUNT_INVALID.
+        var accepted = LearningArtifactGrounding.Vocabulary(GroundedStory(), response.Items,
+            GroundedVocabulary(targetCount: 3).Batch!, response.ShortfallReason);
+        Assert.Equal(2, accepted.Count);
+    }
+
+    [Fact]
+    public async Task Grounded_vocabulary_keeps_the_reason_the_model_gave()
+    {
+        var llm = new StubLlmClient("""{"items":[{"term":"toy","definition":"An object for play.","sourceQuote":"Na repaired the toy.","example":""},{"term":"Na","definition":"A child.","sourceQuote":"Na bought a kite.","example":""}],"shortfallReason":"The story is short."}""");
+        var response = await VocabularyHandler(llm).HandleAsync(GroundedVocabulary(targetCount: 3));
+        Assert.Single(response.Items);
+        Assert.Equal("The story is short.", response.ShortfallReason);
+    }
+
+    [Fact]
+    public async Task Grounded_vocabulary_gives_no_reason_when_every_word_is_kept()
+    {
+        var llm = new StubLlmClient("""{"items":[{"term":"toy","definition":"An object for play.","sourceQuote":"Na repaired the toy.","example":""}],"shortfallReason":""}""");
+        var response = await VocabularyHandler(llm).HandleAsync(GroundedVocabulary(targetCount: 1));
+        Assert.Single(response.Items);
+        Assert.Equal("", response.ShortfallReason);
+    }
+
+    private static GenerateVocabularyHandler VocabularyHandler(StubLlmClient llm) => new(new StoryContentGenerationExecutor(llm,
+        Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })), new StubPromptProvider());
+
+    private static GenerateVocabularyRequest GroundedVocabulary(int targetCount) => new()
+    {
+        RequestId = "grounded-vocab", Story = GroundedStory(), AgeBand = "6-8", Language = "vi",
+        Batch = new LearningBatchSpec { Kind = "vocabulary", TargetCount = targetCount }
+    };
+
     [Fact]
     public async Task Grounded_batch_preserves_429_for_core_retry_owner()
     {

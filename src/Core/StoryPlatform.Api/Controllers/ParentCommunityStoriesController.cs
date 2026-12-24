@@ -38,6 +38,15 @@ public sealed class ParentCommunityStoriesController(
     public async Task<ActionResult<ApiResponse<PersonalInfoReportDto>>> PersonalInfo(int storyId, CancellationToken ct) =>
         HandleResult(await service.GetPersonalInfoAsync(GetCurrentUserId(), storyId, ct));
 
+    /// <summary>Sửa phần giới thiệu của bản chia sẻ chưa công khai và không đang chờ duyệt.</summary>
+    [HttpPut("{storyId:int}/description")]
+    [ProducesResponseType(typeof(ApiResponse<CommunityShareDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ApiResponse<CommunityShareDto>>> UpdateDescription(
+        int storyId, [FromBody] UpdateCommunityShareDescriptionRequest request, CancellationToken ct) =>
+        HandleResult(await service.UpdateDescriptionAsync(GetCurrentUserId(), storyId, request, ct), "Đã lưu phần giới thiệu.");
+
     /// <summary>Gửi bản chia sẻ cho moderator. Truyện chỉ công khai sau khi được duyệt.</summary>
     [HttpPost("{storyId:int}/submit")]
     [ProducesResponseType(typeof(ApiResponse<PublicStorySubmissionResultDto>), StatusCodes.Status200OK)]

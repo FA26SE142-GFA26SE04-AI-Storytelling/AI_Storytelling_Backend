@@ -99,6 +99,30 @@ public partial class TokenQuotaService
 
     public async Task RefundSubmissionAsync(int moderationItemId, CancellationToken cancellationToken = default)
     {
+        var charged = await FindActiveSubmissionUsageAsync(moderationItemId, cancellationToken);
+        if (charged == null)
+        {
+            return;
+        }
+
+        var ownsTransaction = !_unitOfWork.HasActiveTransaction;
+        if (ownsTransaction) await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            // Cùng khoá với lúc trừ lượt: hai lần hoàn vào một lô phải cộng lần lượt.
+            await _unitOfWork.AcquireTransactionLockAsync(charged.UserId, cancellationToken);
+            await RefundLockedSubmissionAsync(moderationItemId, cancellationToken);
+            if (ownsTransaction) await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            if (ownsTransaction) await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task RefundLockedSubmissionAsync(int moderationItemId, CancellationToken cancellationToken)
+    {
         var usage = await FindActiveSubmissionUsageAsync(moderationItemId, cancellationToken);
         if (usage == null)
         {
@@ -106,7 +130,9 @@ public partial class TokenQuotaService
         }
 
         var now = DateTime.UtcNow;
-        var lot = await _unitOfWork.Repository<CreditLot>().GetByIdAsync(usage.LotId, cancellationToken);
+        // Đọc thẳng CSDL (không lấy bản đang theo dõi) để thấy số lượt sau khi có khoá.
+        var lot = await _unitOfWork.Repository<CreditLot>().FirstOrDefaultAsync(
+            item => item.Id == usage.LotId, cancellationToken: cancellationToken);
         if (lot != null)
         {
             // Hoàn về đúng lô đã trừ; lô hạn mức tháng đã qua tháng thì lượt hoàn cũng hết hạn theo.

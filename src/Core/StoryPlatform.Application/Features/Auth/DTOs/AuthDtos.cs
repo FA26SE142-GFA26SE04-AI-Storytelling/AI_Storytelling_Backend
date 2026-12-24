@@ -192,6 +192,9 @@ public class DeleteAccountRequestDto
 
     /// <summary>Đồng ý bỏ thu nhập chưa nhận.</summary>
     public bool ForfeitBalance { get; set; }
+
+    /// <summary>Số dư (VND) phụ huynh đã thấy khi đồng ý bỏ; khác số dư hiện tại thì trả 409 để xem lại.</summary>
+    public long? ExpectedForfeitVnd { get; set; }
 }
 
 public class ResendVerificationEmailRequestDto

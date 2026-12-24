@@ -161,7 +161,7 @@ const SHARE = "/api/v1/parent/community-stories";
 const CREATE = (over = {}) => J({ sourceStoryId: 1, operationId: "share-guide-0001", description: "Truyện nhà mình tự kể cho bé.", sourceDeclaration: "Gia đình tự viết", rightsDeclaration: "Gia đình có quyền chia sẻ", ...over });
 const VERSION = (op, content) => J({ operationId: op, revisionToken: "<REV_TOKEN>", baseVersionId: "<VERSION_ID>", title: "Chú Thỏ Thông Minh", content, sourceDeclaration: "Gia đình tự viết", rightsDeclaration: "Gia đình có quyền chia sẻ" });
 const SUBMIT = (over = {}) => J({ storyVersionId: "<VERSION_ID>", contentCategoryIds: [11], consentToPublish: true, acknowledgePersonalInfo: true, ...over });
-const DELETE_ME = forfeit => JSON.stringify({ currentPassword: "Demo@123", deleteChildProfiles: true, forfeitBalance: forfeit });
+const DELETE_ME = (forfeit, seen) => JSON.stringify({ currentPassword: "Demo@123", deleteChildProfiles: true, forfeitBalance: forfeit, ...(seen === undefined ? {} : { expectedForfeitVnd: seen }) });
 
 const STEPS = [
 {
@@ -244,6 +244,14 @@ const STEPS = [
     tests: [
       ["ok", "Có số điện thoại và tên bé", "200; hasContactInfo = true, warnings có text = \"Bé An\"", `Đăng nhập parent_demo1. GET ${SHARE}/2006/personal-info`],
       ["neg", "Bản chia sẻ của người khác", "404", `Đăng nhập parent_demo2. GET ${SHARE}/2006/personal-info`]
+    ] },
+  { m: "PUT", p: SHARE + "/{storyId}/description", role: "User (phụ huynh)",
+    what: "Sửa phần giới thiệu khi bản chia sẻ chưa công khai và không có yêu cầu đang mở.",
+    tests: [
+      ["neg", "Có email", "409, errors chứa PERSONAL_INFO_BLOCKED", `Đăng nhập parent_demo1. PUT ${SHARE}/2006/description với { "description": "Viết cho nhà mình: a@b.vn" }`],
+      ["neg", "Bỏ trống", "400", `Đăng nhập parent_demo1. PUT ${SHARE}/2006/description với { "description": " " }`],
+      ["neg", "Bản chia sẻ của người khác", "404", `Đăng nhập parent_demo2. PUT ${SHARE}/2006/description với { "description": "Thử" }`],
+      ["ok", "Lưu giới thiệu mới", "200 \"Đã lưu phần giới thiệu.\"", `Đăng nhập parent_demo1. PUT ${SHARE}/2006/description với { "description": "Chuyện chú thỏ thông minh trong khu rừng nhỏ." }`]
     ] },
   { m: "POST", p: "/api/v1/creator/stories/{storyId}/manual/versions (bỏ số điện thoại)", role: "ContentCreator / User (chủ bản chia sẻ)",
     what: "Lưu lại nội dung chỉ còn tên bé, dùng cho các bước sau.",
@@ -390,7 +398,8 @@ const STEPS = [
     what: "Xóa tài khoản. Gỡ truyện chia sẻ, đóng yêu cầu duyệt đang mở, xóa thông tin ngân hàng.",
     tests: [
       ["neg", "Còn số dư, chưa xác nhận", "400 \"Bạn còn số dư thu nhập chưa nhận. Hãy xác nhận bỏ số dư này để tiếp tục.\"", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(false)}`],
-      ["ok", "Xác nhận bỏ số dư", "200; đăng nhập lại parent_demo1 không được nữa", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(true)}`]
+      ["neg", "Đồng ý bỏ nhưng số dư đã khác số đã xem", "409, errors chứa FORFEIT_BALANCE_CHANGED", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(true, 50000)}`],
+      ["ok", "Xác nhận bỏ số dư", "200; đăng nhập lại parent_demo1 không được nữa", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(true, 70000)}`]
     ] }
   ]
 }

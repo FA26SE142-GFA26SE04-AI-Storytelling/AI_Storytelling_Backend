@@ -47,10 +47,10 @@ public sealed class ParentCommunityEarningsApiTests(ApiFactory factory) : IClass
         return (parent, factory.ClientFor(parent));
     }
 
-    private static Task<HttpResponseMessage> DeleteAsync(HttpClient client, bool forfeit = false) =>
+    private static Task<HttpResponseMessage> DeleteAsync(HttpClient client, bool forfeit = false, long? expected = null) =>
         client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/v1/Auth/me")
         {
-            Content = JsonContent.Create(new { currentPassword = Password, deleteChildProfiles = true, forfeitBalance = forfeit })
+            Content = JsonContent.Create(new { currentPassword = Password, deleteChildProfiles = true, forfeitBalance = forfeit, expectedForfeitVnd = expected })
         });
 
     [Fact]
@@ -122,6 +122,25 @@ public sealed class ParentCommunityEarningsApiTests(ApiFactory factory) : IClass
         });
     }
 
+    /// <summary>Có thêm thu nhập sau khi phụ huynh xem số dư: không được bỏ phần chưa đồng ý.</summary>
+    [Theory]
+    [InlineData(50_000L)]
+    [InlineData(null)]
+    public async Task Forfeit_must_match_the_balance_the_parent_saw(long? expected)
+    {
+        var (parent, client) = await ParentAsync();
+        await BalanceAsync(parent.Id, 70_000);
+
+        using var response = await DeleteAsync(client, forfeit: true, expected);
+
+        await AssertErrorAsync(response, HttpStatusCode.Conflict, "FORFEIT_BALANCE_CHANGED");
+        await factory.WithDbAsync(async db =>
+        {
+            Assert.False((await db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == parent.Id)).IsDeleted);
+            Assert.True(await db.Set<CreatorPayoutAccount>().AnyAsync(x => x.CreatorUserId == parent.Id));
+        });
+    }
+
     [Fact]
     public async Task Deletion_unpublishes_shares_closes_reviews_and_removes_bank_details()
     {
@@ -134,7 +153,7 @@ public sealed class ParentCommunityEarningsApiTests(ApiFactory factory) : IClass
         var moderator = await factory.ClientForNewUserAsync(UserRole.Moderator);
         await ClaimAndViewAsync(factory, moderator, claimedId);
 
-        using var response = await DeleteAsync(client, forfeit: true);
+        using var response = await DeleteAsync(client, forfeit: true, expected: 70_000);
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
 
         using var approve = await moderator.PostAsJsonAsync($"/api/v1/PublicStoryReview/{claimedId}/approve", new { });

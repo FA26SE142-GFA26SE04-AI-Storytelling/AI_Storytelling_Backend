@@ -3,6 +3,7 @@ using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
+using StoryPlatform.Application.Features.CreatorPayouts.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -15,13 +16,15 @@ public interface IParentCommunityAccountCleanup
     Task<ParentCommunityAccountSummary> GetSummaryAsync(int userId, CancellationToken ct = default);
 
     /// <summary>
-    /// Khóa mọi bản chia sẻ rồi khóa tài khoản, và bỏ dữ liệu đã đọc trước khóa. Nơi gọi phải đang mở transaction và phải
+    /// Khóa chốt kỳ, mọi bản chia sẻ rồi tài khoản, và bỏ dữ liệu đã đọc trước khóa. Nơi gọi phải đang mở transaction và phải
     /// đọc lại dữ liệu của mình sau lệnh này.
     /// </summary>
     Task LockAsync(int userId, CancellationToken ct = default);
 
     /// <summary>Gỡ truyện, đóng yêu cầu duyệt, xóa thông tin ngân hàng. Trả id các truyện vừa rời thư viện.</summary>
-    Task<IReadOnlyList<int>> CleanUpAsync(int userId, bool forfeitBalance, DateTime now, CancellationToken ct = default);
+    /// <param name="expectedForfeitVnd">Số dư phụ huynh đã thấy khi đồng ý bỏ; phải đúng bằng số dư hiện tại.</param>
+    Task<IReadOnlyList<int>> CleanUpAsync(
+        int userId, bool forfeitBalance, long? expectedForfeitVnd, DateTime now, CancellationToken ct = default);
 
     /// <summary>Báo thư viện tải lại; gọi sau khi commit, lỗi chỉ ghi log.</summary>
     Task PublishUnpublishedAsync(int userId, IReadOnlyList<int> storyIds, CancellationToken ct = default);
@@ -34,6 +37,7 @@ public sealed class ParentCommunityAccountCleanup(
     IRealtimeActivityPublisher? activity = null) : IParentCommunityAccountCleanup
 {
     public const string ClosedReason = "author_account_deleted";
+    public const string BalanceChangedCode = "FORFEIT_BALANCE_CHANGED";
 
     public async Task<ParentCommunityAccountSummary> GetSummaryAsync(int userId, CancellationToken ct = default) =>
         new(await uow.Repository<Story>().CountAsync(
@@ -42,6 +46,8 @@ public sealed class ParentCommunityAccountCleanup(
 
     public async Task LockAsync(int userId, CancellationToken ct = default)
     {
+        // Chốt kỳ cộng tiền mà không khóa từng tài khoản; nó không lấy thêm khóa nào nên đứng đầu là an toàn.
+        await uow.AcquireTransactionLockAsync(CreatorPayoutService.PeriodCloseLockId, ct);
         // Truyện trước, tài khoản sau: cùng thứ tự với gửi duyệt (khóa truyện rồi mới trừ lượt) để không khóa chéo.
         foreach (var storyId in (await SharesAsync(userId, ct)).Select(x => x.Id).Order())
             await uow.AcquireTransactionLockAsync(storyId, ct);
@@ -49,11 +55,14 @@ public sealed class ParentCommunityAccountCleanup(
         uow.DiscardTrackedChanges();
     }
 
-    public async Task<IReadOnlyList<int>> CleanUpAsync(int userId, bool forfeitBalance, DateTime now, CancellationToken ct = default)
+    public async Task<IReadOnlyList<int>> CleanUpAsync(
+        int userId, bool forfeitBalance, long? expectedForfeitVnd, DateTime now, CancellationToken ct = default)
     {
         var balance = await BalanceAsync(userId, ct);
         if (balance > 0 && !forfeitBalance)
             throw new BadRequestException("Bạn còn số dư thu nhập chưa nhận. Hãy xác nhận bỏ số dư này để tiếp tục.");
+        if (balance > 0 && expectedForfeitVnd != balance)
+            throw new ConflictException("Số dư thu nhập của bạn vừa thay đổi. Hãy xem lại số dư rồi xác nhận.", BalanceChangedCode);
 
         var shares = await SharesAsync(userId, ct);
         var unpublished = new List<int>();

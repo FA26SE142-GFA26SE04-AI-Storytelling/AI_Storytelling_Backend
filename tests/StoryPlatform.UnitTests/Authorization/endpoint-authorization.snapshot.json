@@ -1611,6 +1611,9 @@
   "ParentCommunityStoriesController.Submit#POST {storyId:int}/submit": [
     "User"
   ],
+  "ParentCommunityStoriesController.UpdateDescription#PUT {storyId:int}/description": [
+    "User"
+  ],
   "ParentOutlineExpansionController.Cancel#POST {expansionId:int}/cancel": [
     "User"
   ],

@@ -15,6 +15,11 @@ public static class FindingChangeMarker
     public const string Unchanged = "Unchanged";
     public const string Removed = "Removed";
     public const string NotComparable = "NotComparable";
+    /// <summary>Bản mới chưa chuẩn bị tranh và giọng đọc nên chưa có gì để so sánh; không phải tác giả đã bỏ.</summary>
+    public const string NotPrepared = "NotPrepared";
+
+    /// <summary>Nhãn đề xuất thuộc về từng lần gửi duyệt, không nằm trong phiên bản truyện.</summary>
+    public const string LabelsField = "labels";
 
     private const int ExcerptLength = 300;
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
@@ -39,7 +44,7 @@ public static class FindingChangeMarker
     private static Outcome Evaluate(ModerationReviewFinding f, PublicVersionSnapshot before,
         PublicVersionSnapshot current, PublicVersionComparisonDto comparison) => f.PartType switch
     {
-        PublicReviewRequirements.SceneTextPart => SceneText(f, before, current),
+        PublicReviewRequirements.SceneTextPart => SceneText(f, before, current, comparison.CurrentScenesNotPrepared),
         PublicReviewRequirements.SceneImagePart => SceneMedia(f, comparison, change => change.ImageChanged),
         PublicReviewRequirements.SceneAudioPart => SceneMedia(f, comparison, change => change.AudioChanged),
         PublicReviewRequirements.QuizPart => Artifact("quiz",
@@ -53,10 +58,17 @@ public static class FindingChangeMarker
         _ => new Outcome(NotComparable)
     };
 
-    private static Outcome SceneText(ModerationReviewFinding f, PublicVersionSnapshot before, PublicVersionSnapshot current)
+    private static Outcome SceneText(ModerationReviewFinding f, PublicVersionSnapshot before, PublicVersionSnapshot current, bool scenesNotPrepared)
     {
         var oldScene = before.Scenes.FirstOrDefault(s => s.SceneIndex == f.SceneIndex);
         if (f.SceneIndex is null || oldScene is null) return new Outcome(NotComparable);
+        if (scenesNotPrepared)
+        {
+            // Chưa chia cảnh thì tìm đoạn bị đánh dấu trong toàn bộ nội dung bản mới.
+            var marked = Normalize(string.IsNullOrWhiteSpace(f.Quote) ? oldScene.SceneText : f.Quote);
+            var kept = Normalize(current.Version.Content).Contains(marked, StringComparison.Ordinal);
+            return new Outcome(kept ? Unchanged : Changed, Excerpt(oldScene.SceneText));
+        }
         var newScene = current.Scenes.FirstOrDefault(s => s.SceneIndex == f.SceneIndex);
         if (newScene is null) return new Outcome(Removed, Excerpt(oldScene.SceneText));
         var changed = string.IsNullOrWhiteSpace(f.Quote)
@@ -68,6 +80,7 @@ public static class FindingChangeMarker
     private static Outcome SceneMedia(ModerationReviewFinding f, PublicVersionComparisonDto comparison, Func<SceneChangeDto, bool> flag)
     {
         if (f.SceneIndex is null) return new Outcome(NotComparable);
+        if (comparison.CurrentScenesNotPrepared) return new Outcome(NotPrepared);
         var change = comparison.SceneChanges.FirstOrDefault(c => c.SceneIndex == f.SceneIndex);
         if (change is null) return new Outcome(Unchanged);
         if (change.Change == "removed") return new Outcome(Removed);
@@ -85,10 +98,10 @@ public static class FindingChangeMarker
 
     private static Outcome Metadata(PublicVersionComparisonDto comparison)
     {
-        var fields = comparison.FieldChanges.Where(x => x.Type is "title" or "lesson" or "lessonMessage").ToList();
+        var fields = comparison.FieldChanges.Where(x => x.Type is "title" or "lesson" or "lessonMessage" or LabelsField).ToList();
         if (fields.Count == 0) return new Outcome(Unchanged);
         string Join(Func<TextDiffEntryDto, string?> pick) =>
-            string.Join("\n", fields.Select(x => $"{x.Type switch { "title" => "Tiêu đề", "lesson" => "Bài học", _ => "Bài học cho bé" }} · {pick(x)}"));
+            string.Join("\n", fields.Select(x => $"{x.Type switch { "title" => "Tiêu đề", "lesson" => "Bài học", LabelsField => "Nhãn nội dung", _ => "Bài học cho bé" }} · {pick(x)}"));
         return new Outcome(Changed, Excerpt(Join(x => x.Before)), Excerpt(Join(x => x.After)));
     }
 

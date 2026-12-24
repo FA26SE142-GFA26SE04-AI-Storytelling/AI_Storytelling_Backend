@@ -1826,6 +1826,45 @@ public class PublicStoryReviewServiceTests
             PublicStoryReviewHarness.ItemId, null, It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Fact]
+    public async Task CompareAsync_Previous_LabelsOnlyResubmission_MarksMetadataFindingChanged()
+    {
+        // Bị trả về vì nhãn thì Creator gửi lại đúng phiên bản cũ, chỉ khác bộ nhãn đề xuất.
+        GivenPreviousRoundFinding();
+        _h.ContentCategories.Add(new ContentCategory
+            { Id = 6, Code = "kindness", DisplayName = "Lòng tốt", Group = ContentCategoryGroup.LifeValue, IsActive = true });
+        _h.Items.Single(item => item.Id == 90).ProposedContentCategoryIds = "[5]";
+        _h.Items[0].ProposedContentCategoryIds = "[5,6]";
+
+        var result = await _h.Sut.CompareAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, "previous");
+
+        var mark = Assert.Single(result.FindingMarks);
+        Assert.Equal(FindingChangeMarker.Changed, mark.Status);
+        Assert.False(mark.FixedButUnchanged);
+        Assert.Equal("Nhãn nội dung · Tình bạn", mark.Before);
+        Assert.Equal("Nhãn nội dung · Tình bạn, Lòng tốt", mark.After);
+        Assert.Contains("labels", result.ChangedFields);
+        Assert.False(result.IsIdentical);
+    }
+
+    [Theory]
+    [InlineData("[5]")]
+    [InlineData(null)] // Yêu cầu cũ chưa lưu nhãn: không có gì để so, không được báo là đã đổi.
+    public async Task CompareAsync_Previous_LabelsNotChanged_StillWarnsFixedButUnchanged(string? previousLabels)
+    {
+        GivenPreviousRoundFinding();
+        _h.Items.Single(item => item.Id == 90).ProposedContentCategoryIds = previousLabels;
+
+        var result = await _h.Sut.CompareAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, "previous");
+
+        var mark = Assert.Single(result.FindingMarks);
+        Assert.Equal(FindingChangeMarker.Unchanged, mark.Status);
+        Assert.True(mark.FixedButUnchanged);
+        Assert.True(result.IsIdentical);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(48)]

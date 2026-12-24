@@ -9,5 +9,6 @@ public interface IParentCommunityStoryService
     Task<CommunityShareDto> CreateAsync(int userId, CreateCommunityShareRequest request, CancellationToken ct = default);
     Task<PagedResult<CommunityShareDto>> ListAsync(int userId, int? sourceStoryId, int pageIndex, int pageSize, CancellationToken ct = default);
     Task<PublicStorySubmissionResultDto> SubmitAsync(int userId, int storyId, SubmitCommunityShareRequest request, CancellationToken ct = default);
+    Task<CommunityShareDto> UpdateDescriptionAsync(int userId, int storyId, UpdateCommunityShareDescriptionRequest request, CancellationToken ct = default);
     Task<PersonalInfoReportDto> GetPersonalInfoAsync(int userId, int storyId, CancellationToken ct = default);
 }

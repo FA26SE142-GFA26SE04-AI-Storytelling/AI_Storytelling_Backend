@@ -69,6 +69,15 @@ public class AccountDeletionService : IAccountDeletionService
         return preview;
     }
 
+    private static void EnsureChildDeletionConfirmed(IReadOnlyCollection<ChildProfile> ownedProfiles, DeleteAccountRequestDto request)
+    {
+        if (ownedProfiles.Count > 0 && !request.DeleteChildProfiles)
+        {
+            throw new BadRequestException(
+                $"Bạn còn {ownedProfiles.Count} hồ sơ trẻ sẽ bị xóa cùng tài khoản. Hãy xác nhận xóa các hồ sơ này để tiếp tục.");
+        }
+    }
+
     public async Task DeleteAccountAsync(
         int userId, DeleteAccountRequestDto request,
         CancellationToken cancellationToken = default)
@@ -80,17 +89,13 @@ public class AccountDeletionService : IAccountDeletionService
         }
 
         var ownedProfiles = await LoadOwnedProfilesAsync(userId, cancellationToken);
-        if (ownedProfiles.Count > 0 && !request.DeleteChildProfiles)
-        {
-            throw new BadRequestException(
-                $"Bạn còn {ownedProfiles.Count} hồ sơ trẻ sẽ bị xóa cùng tài khoản. Hãy xác nhận xóa các hồ sơ này để tiếp tục.");
-        }
+        EnsureChildDeletionConfirmed(ownedProfiles, request);
 
         var originalEmail = user.Email;
         var originalName = user.FullName;
         var now = DateTime.UtcNow;
         IReadOnlyList<int> unpublishedStoryIds;
-        var erased = ownedProfiles.Select(profile => new { profile.Id, Status = profile.Status.ToString() }).ToList();
+        var erased = new List<(int Id, string Status)>();
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -99,7 +104,11 @@ public class AccountDeletionService : IAccountDeletionService
             // Đọc lại sau khi có khóa: moderator có thể vừa duyệt, admin có thể vừa ghi nhận chi.
             user = await LoadUserAsync(userId, cancellationToken);
             ownedProfiles = await LoadOwnedProfilesAsync(userId, cancellationToken);
-            unpublishedStoryIds = await _communityShares.CleanUpAsync(userId, request.ForfeitBalance, now, cancellationToken);
+            EnsureChildDeletionConfirmed(ownedProfiles, request);
+            // Ghi lại trạng thái cũ trước khi xóa; dọn ghi âm và nhật ký bên dưới dùng đúng danh sách này.
+            erased.AddRange(ownedProfiles.Select(profile => (profile.Id, profile.Status.ToString())));
+            unpublishedStoryIds = await _communityShares.CleanUpAsync(
+                userId, request.ForfeitBalance, request.ExpectedForfeitVnd, now, cancellationToken);
             foreach (var profile in ownedProfiles)
             {
                 await _childProfileEraser.EraseAsync(profile, userId, now, cancellationToken);

@@ -640,6 +640,19 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal([CreatorA, CreatorC], (await _sut.GetDueAsync()).Select(row => row.CreatorUserId));
     }
 
+    [Fact]
+    public async Task CloseDuePeriod_SkipsDeletedAccounts()
+    {
+        SeedCreator(CreatorA, 0);
+        _store.Seed(new UserAccount { Id = 9, Role = UserRole.User, Status = AccountStatus.Active, IsDeleted = true });
+        SetupEarnings((CreatorA, 60, 655_000), (9, 20, 150_000));
+
+        Assert.True(await _sut.CloseDuePeriodAsync(new DateTime(2026, 12, 7, 17, 0, 0, DateTimeKind.Utc)));
+
+        Assert.Equal(655_000, Assert.Single(_store.Items<CreatorEarningPeriod>()).DistributedVnd);
+        Assert.Equal((655_000L, 0L), (BalanceOf(CreatorA), BalanceOf(9)));
+    }
+
     [Theory]
     [InlineData(1, 1, true)]     // ngày chốt 1: chốt tháng 11 ngay ngày 1/12
     [InlineData(15, 14, false)]  // ngày chốt 15: ngày 14/12 chưa chốt

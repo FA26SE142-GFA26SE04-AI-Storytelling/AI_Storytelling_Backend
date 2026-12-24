@@ -30,8 +30,7 @@ public sealed class ParentCommunityStoryService(
         var description = Required(request.Description, 1000, "Mô tả");
         var sourceDeclaration = Required(request.SourceDeclaration, 2000, "Khai báo nguồn");
         var rightsDeclaration = Required(request.RightsDeclaration, 2000, "Khai báo quyền sử dụng");
-        if (PersonalInfoScanner.ContainsContactInfo(description))
-            throw new ConflictException(CommunitySharePrivacy.BlockedMessage, CommunitySharePrivacy.BlockedCode);
+        EnsureNoContactInfo(description);
         var hash = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { kind = "community-share", request.SourceStoryId, description, sourceDeclaration, rightsDeclaration }, JsonOptions)));
 
@@ -134,6 +133,35 @@ public sealed class ParentCommunityStoryService(
             StoryId = storyId, StoryVersionId = request.StoryVersionId, ContentCategoryIds = request.ContentCategoryIds ?? []
         }, new ParentPublishConsent(request.ConsentToPublish, request.AcknowledgePersonalInfo), ct);
 
+    /// <summary>
+    /// Sửa phần giới thiệu khi bản chia sẻ chưa công khai và không có yêu cầu đang mở. Giới thiệu nằm trên truyện nên sửa được
+    /// cả sau khi rút yêu cầu; moderator luôn đọc bản hiện tại và lần gửi sau vẫn quét lại thông tin riêng.
+    /// </summary>
+    public async Task<CommunityShareDto> UpdateDescriptionAsync(
+        int userId, int storyId, UpdateCommunityShareDescriptionRequest request, CancellationToken ct = default)
+    {
+        var description = Required(request.Description, 1000, "Mô tả");
+        EnsureNoContactInfo(description);
+        await uow.BeginTransactionAsync(ct);
+        try
+        {
+            await uow.AcquireTransactionLockAsync(storyId, ct);
+            await RequireParentAsync(userId, ct);
+            var story = await uow.Repository<Story>().FirstOrDefaultAsync(
+                x => x.Id == storyId && x.AuthorUserId == userId && x.Scope == StoryScope.Creator, cancellationToken: ct)
+                ?? throw new NotFoundException("Story", storyId);
+            await CreatorPublicationGuard.EnsureWritableAsync(uow, storyId, null, ct, allowSubmittedVersion: true);
+            story.Description = description;
+            uow.Repository<Story>().Update(story);
+            await audit.LogAsync(userId, "ParentCommunityShareDescriptionUpdated", nameof(Story), storyId, null, new { storyId }, ct);
+            await uow.SaveChangesAsync(ct);
+            var result = (await MapAsync([story], ct))[0];
+            await uow.CommitTransactionAsync(ct);
+            return result;
+        }
+        catch { await uow.RollbackTransactionAsync(CancellationToken.None); throw; }
+    }
+
     public async Task<PersonalInfoReportDto> GetPersonalInfoAsync(int userId, int storyId, CancellationToken ct = default)
     {
         await RequireParentAsync(userId, ct);
@@ -214,6 +242,12 @@ public sealed class ParentCommunityStoryService(
                 story.IsPublished && !locked, locked, story.TrashedAt != null, open?.Id,
                 latest is null or { Status: ModerationItemStatus.Approved } ? null : latest.DecisionReason, story.CreatedAt, removalPending);
         }).ToList();
+    }
+
+    private static void EnsureNoContactInfo(string description)
+    {
+        if (PersonalInfoScanner.ContainsContactInfo(description))
+            throw new ConflictException(CommunitySharePrivacy.BlockedMessage, CommunitySharePrivacy.BlockedCode);
     }
 
     private static string Required(string? value, int maxLength, string label)

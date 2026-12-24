@@ -188,6 +188,57 @@ public sealed class ParentCommunityStoriesApiTests(ApiFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task Description_can_be_fixed_before_submission()
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var client = factory.ClientFor(parent);
+        var id = await ShareAsync(client, (await EditorStoryAsync(factory, parent.Id)).Id);
+        await factory.WithDbAsync(db => db.Stories.Where(x => x.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Description, "Gọi 0912345678")));
+
+        using var contact = await client.PutAsJsonAsync($"{Url}/{id}/description", new { description = "Viết cho a@b.vn" });
+        await AssertErrorAsync(contact, HttpStatusCode.Conflict, "PERSONAL_INFO_BLOCKED");
+        foreach (var bad in new[] { " ", new string('a', 1001) })
+        {
+            using var invalid = await client.PutAsJsonAsync($"{Url}/{id}/description", new { description = bad });
+            await AssertErrorAsync(invalid, HttpStatusCode.BadRequest);
+        }
+
+        await DataAsync(await client.PutAsJsonAsync($"{Url}/{id}/description", new { description = "  Chú ếch ngắm trăng  " }));
+
+        Assert.Equal("Chú ếch ngắm trăng", await factory.WithDbAsync(db => db.Stories.Where(x => x.Id == id).Select(x => x.Description).SingleAsync()));
+        Assert.False((await DataAsync(await client.GetAsync($"{Url}/{id}/personal-info"))).GetProperty("hasContactInfo").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("other", HttpStatusCode.NotFound)]
+    [InlineData("family", HttpStatusCode.NotFound)]
+    [InlineData("published", HttpStatusCode.Conflict)]
+    [InlineData("pending", HttpStatusCode.Conflict)]
+    [InlineData("trashed", HttpStatusCode.Conflict)]
+    [InlineData("locked", HttpStatusCode.Conflict)]
+    public async Task Description_is_read_only_when_the_share_cannot_change(string state, HttpStatusCode expected)
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var client = factory.ClientFor(parent);
+        var source = await EditorStoryAsync(factory, parent.Id);
+        var id = await ShareAsync(client, source.Id);
+        await factory.WithDbAsync(async db =>
+        {
+            var story = await db.Stories.SingleAsync(x => x.Id == id);
+            if (state == "published") story.IsPublished = true;
+            else if (state == "trashed") story.TrashedAt = DateTime.UtcNow;
+            else if (state == "locked") { story.ArchivedAt = DateTime.UtcNow; }
+            else if (state == "pending")
+                db.Add(new ModerationItem { ItemType = ModerationItemType.PublicStoryReview, StoryId = id, Status = ModerationItemStatus.Pending, CreatedByUserId = parent.Id });
+        });
+        var caller = state == "other" ? await factory.ClientForNewUserAsync(UserRole.User) : client;
+
+        using var response = await caller.PutAsJsonAsync($"{Url}/{(state == "family" ? source.Id : id)}/description", new { description = "Mới" });
+
+        await AssertErrorAsync(response, expected);
+    }
+
+    [Fact]
     public async Task Personal_info_lists_child_and_parent_names()
     {
         var parent = await factory.AddUserAsync(UserRole.User);

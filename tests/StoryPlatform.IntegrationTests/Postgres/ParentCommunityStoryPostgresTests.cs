@@ -117,9 +117,119 @@ public sealed class ParentCommunityStoryPostgresTests(AuthoringGuidePostgresFixt
                 NullLogger<ParentCommunityAccountCleanup>.Instance);
             await uow.BeginTransactionAsync();
             await cleanup.LockAsync(parentId);
-            await cleanup.CleanUpAsync(parentId, forfeitBalance: true, DateTime.UtcNow);
+            var balance = (await cleanup.GetSummaryAsync(parentId)).UnpaidBalanceVnd;
+            await cleanup.CleanUpAsync(parentId, forfeitBalance: true, balance, DateTime.UtcNow);
             await uow.CommitTransactionAsync();
             return true;
         }
     }
+
+    /// <summary>Lưu tài khoản ngân hàng đang chờ trong lúc tài khoản bị xóa: không được ghi lại sau khi đã xóa.</summary>
+    [PostgresFact]
+    public async Task Bank_account_is_not_saved_after_deletion()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var context = new ApplicationDbContext(database.Options);
+        await using var deletion = new UnitOfWork(context);
+        await deletion.BeginTransactionAsync();
+        await Cleanup(deletion).LockAsync(database.ParentUserId);
+
+        var save = SaveBankAsync();
+        await Task.Delay(500);
+        await context.Users.Where(x => x.Id == database.ParentUserId).ExecuteUpdateAsync(s => s.SetProperty(x => x.IsDeleted, true));
+        await deletion.CommitTransactionAsync();
+
+        await Assert.ThrowsAsync<NotFoundException>(() => save);
+        await using var check = new ApplicationDbContext(database.Options);
+        Assert.False(await check.Set<CreatorPayoutAccount>().IgnoreQueryFilters().AnyAsync(x => x.CreatorUserId == database.ParentUserId));
+
+        async Task SaveBankAsync()
+        {
+            await using var db = new ApplicationDbContext(database.Options);
+            await using var uow = new UnitOfWork(db);
+            await new CreatorPayoutService(uow, null!, new AuditLogWriter(uow), new NotificationService(uow, publisher: null!))
+                .UpdatePayoutAccountAsync(database.ParentUserId, new UpdateCreatorPayoutAccountRequestDto
+                {
+                    BankName = "VCB", AccountNumber = "123456789", AccountHolderName = "PH"
+                });
+        }
+    }
+
+    /// <summary>Chốt kỳ cộng tiền cho nhiều tài khoản mà không giữ khóa từng tài khoản, nên xóa tài khoản phải chờ chung khóa chốt kỳ.</summary>
+    [PostgresFact]
+    public async Task Deletion_waits_for_period_close()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var closeDb = new ApplicationDbContext(database.Options);
+        await using var close = new UnitOfWork(closeDb);
+        await close.BeginTransactionAsync();
+        await close.AcquireTransactionLockAsync(int.MinValue);
+
+        await using var context = new ApplicationDbContext(database.Options);
+        await using var uow = new UnitOfWork(context);
+        await uow.BeginTransactionAsync();
+        var locking = Cleanup(uow).LockAsync(database.ParentUserId);
+        await Task.WhenAny(locking, Task.Delay(500));
+        Assert.False(locking.IsCompleted);
+
+        closeDb.Add(new CreatorBalanceEntry { CreatorUserId = database.ParentUserId, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 5_000 });
+        await closeDb.SaveChangesAsync();
+        await close.CommitTransactionAsync();
+        await locking;
+        Assert.Equal(5_000, (await Cleanup(uow).GetSummaryAsync(database.ParentUserId)).UnpaidBalanceVnd);
+    }
+
+    /// <summary>Hai lần hoàn lượt cùng lúc vào một lô tháng phải cộng đủ hai lượt.</summary>
+    [PostgresFact]
+    public async Task Concurrent_refunds_restore_every_credit()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        int lotId;
+        int[] itemIds;
+        await using (var db = new ApplicationDbContext(database.Options))
+        {
+            var lot = new CreditLot
+            {
+                UserId = database.ParentUserId, CreditType = CreditType.Submit, Source = CreditSource.CreatorMonthly, Total = 2, Remaining = 0,
+                ExpiresAt = DateTime.UtcNow.AddDays(5)
+            };
+            var items = Enumerable.Range(0, 2).Select(_ => new ModerationItem
+            {
+                ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.Withdrawn, CreatedByUserId = database.ParentUserId
+            }).ToArray();
+            db.Add(lot);
+            db.AddRange(items.Cast<object>());
+            await db.SaveChangesAsync();
+            db.AddRange(items.Select(item => (object)new CreditUsage
+            {
+                UserId = database.ParentUserId, LotId = lot.Id, Amount = 1, Reason = CreditUsageReason.PublicSubmission, ModerationItemId = item.Id
+            }));
+            await db.SaveChangesAsync();
+            (lotId, itemIds) = (lot.Id, items.Select(x => x.Id).ToArray());
+        }
+
+        await using (var holderDb = new ApplicationDbContext(database.Options))
+        await using (var holder = new UnitOfWork(holderDb))
+        {
+            await holder.BeginTransactionAsync();
+            await new TokenQuotaService(holder).RefundSubmissionAsync(itemIds[0]);
+            var second = RefundAsync(itemIds[1]);
+            await Task.Delay(500);
+            await holder.CommitTransactionAsync();
+            await second;
+        }
+
+        await using var check = new ApplicationDbContext(database.Options);
+        Assert.Equal(2, (await check.Set<CreditLot>().SingleAsync(x => x.Id == lotId)).Remaining);
+
+        async Task RefundAsync(int itemId)
+        {
+            await using var db = new ApplicationDbContext(database.Options);
+            await using var uow = new UnitOfWork(db);
+            await new TokenQuotaService(uow).RefundSubmissionAsync(itemId);
+        }
+    }
+
+    private static ParentCommunityAccountCleanup Cleanup(UnitOfWork uow) =>
+        new(uow, new TokenQuotaService(uow), new AuditLogWriter(uow), NullLogger<ParentCommunityAccountCleanup>.Instance);
 }

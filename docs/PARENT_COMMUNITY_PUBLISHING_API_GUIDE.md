@@ -71,6 +71,10 @@ Query: `sourceStoryId` (tùy chọn), `pageIndex` từ 1, `pageSize` từ 1 đ�
 
 `{ storyVersionId, hasContactInfo, warnings: [{ field, start, length, text }] }`. `hasContactInfo = true` thì không gửi duyệt được. `warnings` là tên bé hoặc tên phụ huynh; phụ huynh được gửi nếu xác nhận.
 
+### `PUT /{storyId}/description`
+
+`{ "description": "..." }`, 1 đến 1.000 ký tự. Trả 200 cùng bản chia sẻ. Có email hoặc số điện thoại thì trả 409 `PERSONAL_INFO_BLOCKED`. Truyện đang công khai, có yêu cầu đang mở, trong thùng rác hoặc bị khóa cũng trả 409.
+
 ### `POST /{storyId}/submit`
 
 ```json
@@ -113,7 +117,7 @@ Trả 200 "Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong t
 
 ## 6. Xóa tài khoản
 
-`GET /Auth/me/delete-preview` trả thêm `publishedStoryCount` và `unpaidBalanceVnd`. Còn số dư thì `DELETE /Auth/me` cần `forfeitBalance: true`, nếu không trả 400 "Bạn còn số dư thu nhập chưa nhận. Hãy xác nhận bỏ số dư này để tiếp tục." Khi xóa, hệ thống gỡ các bản chia sẻ, đóng yêu cầu duyệt đang mở và xóa thông tin ngân hàng.
+`GET /Auth/me/delete-preview` trả thêm `publishedStoryCount` và `unpaidBalanceVnd`. Còn số dư thì `DELETE /Auth/me` cần `forfeitBalance: true` và `expectedForfeitVnd` bằng đúng `unpaidBalanceVnd` phụ huynh đã xem. Số dư đã khác thì trả 409 `FORFEIT_BALANCE_CHANGED`, màn hình phải tải lại bản xem trước và hỏi lại. Thiếu `forfeitBalance` thì trả 400 "Bạn còn số dư thu nhập chưa nhận. Hãy xác nhận bỏ số dư này để tiếp tục." Khi xóa, hệ thống gỡ các bản chia sẻ, đóng yêu cầu duyệt đang mở và xóa thông tin ngân hàng.
 
 ## 7. Cài đặt và triển khai
 

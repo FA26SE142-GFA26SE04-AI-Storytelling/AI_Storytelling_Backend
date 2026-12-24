@@ -133,6 +133,7 @@ Controller `ParentCommunityStoriesController`, route `api/v1/parent/community-st
 | `POST /` | Tạo bản chia sẻ. Body: `sourceStoryId`, `operationId`, `description`, `sourceDeclaration`, `rightsDeclaration`. Trả 201. |
 | `GET /?sourceStoryId&pageIndex&pageSize` | Bản chia sẻ của mình, lọc được theo truyện gốc: id, id truyện gốc, tiêu đề, bìa, trạng thái duyệt, đã đăng hay chưa, lý do trả về gần nhất. |
 | `GET /{storyId}/personal-info` | Danh sách cảnh báo ở mục 6 cho phiên bản hiện hành. |
+| `PUT /{storyId}/description` | Sửa phần giới thiệu khi truyện chưa công khai và không có yêu cầu đang mở. |
 | `POST /{storyId}/submit` | Body: `storyVersionId`, `contentCategoryIds`, `consentToPublish`, `acknowledgePersonalInfo`. Gọi `IPublicStorySubmissionService.SubmitForParentAsync`: kiểm mục 6 trong khóa truyện rồi theo đúng luồng gửi duyệt hiện có. |
 | `GET /quota` | Số lượt gửi duyệt còn lại và ngày làm mới. |
 
@@ -162,7 +163,7 @@ Kiểm tra riêng tư phải áp dụng đúng cho phiên bản được gửi. 
 Trong transaction của `AccountDeletionService`:
 - Đưa mọi bản chia sẻ đang đăng khỏi thư viện (`IsPublished = false`, `ChildVisibleAt = null`, đặt `UnpublishedAt`) và đóng các yêu cầu duyệt đang mở.
 - Xóa thông tin ngân hàng trong `CreatorPayoutAccount`. Giữ sổ `CreatorBalanceEntry` để đối soát.
-- Bản xem trước khi xóa trả thêm `publishedStoryCount` và `unpaidBalanceVnd`. Còn số dư dương thì phải có `forfeitBalance = true`, nếu không trả 400 với câu giải thích.
+- Bản xem trước khi xóa trả thêm `publishedStoryCount` và `unpaidBalanceVnd`. Còn số dư dương thì phải có `forfeitBalance = true`, nếu không trả 400 với câu giải thích; `expectedForfeitVnd` phải bằng số dư hiện tại, nếu khác trả 409 `FORFEIT_BALANCE_CHANGED`.
 
 Xóa một hồ sơ bé không gỡ bản chia sẻ, vì bản này không liên kết với hồ sơ. Màn xóa hồ sơ bé nhắc phụ huynh kiểm tra truyện đã chia sẻ.
 
@@ -223,6 +224,13 @@ Tuân theo `src/AGENTS.md`: thêm màn qua `nav.ts` và `ParentShell`, import đ
 
 ### Test frontend
 Nút chia sẻ theo trạng thái, xác nhận riêng tư và đồng ý, nhãn trạng thái duyệt, điều hướng thông báo, ẩn phần chỉ dành cho creator, quyền mở màn. Chạy `npm test` và `npm run build`.
+
+11. Quyết định sau khi review PR (2026-12-24):
+   - Xóa tài khoản giữ khóa chốt kỳ, khóa các bản chia sẻ rồi khóa tài khoản. Lưu thông tin ngân hàng và hoàn lượt gửi duyệt cũng giữ khóa tài khoản.
+   - Chốt kỳ không cộng tiền cho tài khoản đã xóa; phần đó ở lại quỹ, không chia lại.
+   - Hồ sơ bé được đọc lại sau khi có khóa: có hồ sơ mới mà chưa đồng ý xóa thì trả 400.
+   - Giữ nguyên mục 13: admin tắt quyền chia sẻ thì phụ huynh không mở được trang thu nhập và danh sách chia sẻ.
+   - Để lại: khóa tài khoản và khóa truyện dùng chung một dãy mã trên toàn hệ thống nên hai id bằng nhau phải chờ nhau.
 
 ### Tài liệu
 - `docs/PARENT_COMMUNITY_PUBLISHING_API_GUIDE.md`.

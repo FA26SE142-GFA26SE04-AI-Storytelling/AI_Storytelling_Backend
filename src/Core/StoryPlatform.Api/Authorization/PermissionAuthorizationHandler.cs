@@ -13,7 +13,11 @@ public sealed class PermissionAuthorizationHandler(IPermissionService permission
         var role = context.User.FindFirst(ClaimTypes.Role)?.Value;
         if (string.IsNullOrEmpty(role)) return;
 
-        if (await permissions.RoleHasAsync(role, requirement.Permission))
+        foreach (var permission in requirement.AnyOf)
+        {
+            if (!await permissions.RoleHasAsync(role, permission)) continue;
             context.Succeed(requirement);
+            return;
+        }
     }
 }

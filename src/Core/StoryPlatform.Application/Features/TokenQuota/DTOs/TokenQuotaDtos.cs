@@ -64,6 +64,8 @@ public class CreditAdjustmentDto
     public int? TotalRemainingAfter { get; set; }
 }
 
+public sealed record ParentSubmitQuotaDto(int MonthlyAllowance, int Remaining, DateTime ResetsAt);
+
 /// <summary>Lượt còn lại của Content Creator (Luồng 2, 2f): lượt AI và lượt gửi duyệt, tách hạn mức tháng và lượt đã mua.</summary>
 public class CreatorQuotaDto
 {

@@ -49,6 +49,7 @@ public class AccountDeletionServiceTests
     private readonly Mock<IParentStorySummaryService> _storySummaries = new();
     private readonly Mock<IParentReadAloudRecordingService> _readAloudRecordings = new();
     private readonly Mock<IParentStoryReflectionService> _storyReflections = new();
+    private readonly Mock<StoryPlatform.Application.Features.ParentCommunity.IParentCommunityAccountCleanup> _communityShares = new();
     private readonly AccountDeletionService _sut;
 
     public AccountDeletionServiceTests()
@@ -58,6 +59,8 @@ public class AccountDeletionServiceTests
         _unitOfWork.Setup(u => u.Repository<PaymentTransaction>()).Returns(_paymentRepo.Object);
         _unitOfWork.Setup(u => u.Repository<RefreshToken>()).Returns(_refreshRepo.Object);
         SetupOwnedProfiles();
+        _communityShares.Setup(s => s.GetSummaryAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new StoryPlatform.Application.Features.ParentCommunity.ParentCommunityAccountSummary(0, 0));
+        _communityShares.Setup(s => s.CleanUpAsync(It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _paymentRepo.Setup(r => r.FindAsync(It.IsAny<Expression<Func<PaymentTransaction, bool>>>(), null,
             It.IsAny<CancellationToken>())).ReturnsAsync(new List<PaymentTransaction>());
         _refreshRepo.Setup(r => r.FindAsync(It.IsAny<Expression<Func<RefreshToken, bool>>>(), null,
@@ -76,7 +79,7 @@ public class AccountDeletionServiceTests
         _passwordHasher.Setup(p => p.HashPassword(It.IsAny<string>())).Returns("random-hash");
         _sut = new AccountDeletionService(_unitOfWork.Object, _passwordHasher.Object, _eraser.Object,
             _childSessionRevoker.Object, _emailSender.Object, _auditLogWriter.Object, _storySummaries.Object, _readAloudRecordings.Object, _storyReflections.Object,
-            NullLogger<AccountDeletionService>.Instance);
+            _communityShares.Object, NullLogger<AccountDeletionService>.Instance);
     }
 
     [Fact]

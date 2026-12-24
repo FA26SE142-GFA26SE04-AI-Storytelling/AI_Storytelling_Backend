@@ -68,9 +68,10 @@ public partial class AdminStatisticsService
             PreviousSeries = previousSeries,
             CreditsUsedBySource = CreditsUsedBySource(
                 used.Where(usage => window.Contains(usage.CreatedAt)), lotSources, currentSummary["aiCreditsUsed"]),
+            ParentAuthors = creators.Count(row => !IsContentCreator(row)),
             Creators = PageCreators(creators, query),
-            ByTier = creators.GroupBy(row => row.Tier).OrderBy(group => group.Key, StringComparer.Ordinal)
-                .Select(group => Breakdown(group.Key, group.Key, group.Count(), creators.Count)).ToList()
+            ByTier = creators.Where(IsContentCreator).GroupBy(row => row.Tier).OrderBy(group => group.Key, StringComparer.Ordinal)
+                .Select(group => Breakdown(group.Key, group.Key, group.Count(), creators.Count(IsContentCreator))).ToList()
         };
 
         Dictionary<string, decimal> Summarize(
@@ -90,18 +91,21 @@ public partial class AdminStatisticsService
         }
 
         List<AdminCreatorStatisticsRowDto> Filter(AdminCreatorStatisticsDto overview) => overview.Creators
-            .Where(row => (tiers.Count == 0 || tiers.Contains(row.Tier)) &&
+            .Where(row => (tiers.Count == 0 || (IsContentCreator(row) && tiers.Contains(row.Tier))) &&
                           (statuses.Count == 0 || statuses.Contains(row.Status)))
             .ToList();
     }
 
+    /// <summary>Phụ huynh có truyện chia sẻ nằm trong bảng và tổng tiền, nhưng không tính vào số nhà sáng tạo và cấp đối tác.</summary>
+    private static bool IsContentCreator(AdminCreatorStatisticsRowDto row) => row.AccountRole == nameof(UserRole.ContentCreator);
+
     private static Dictionary<string, decimal> SummarizeCreators(
         IReadOnlyList<AdminCreatorStatisticsRowDto> creators, long creatorFund) => new()
     {
-        ["totalCreators"] = creators.Count,
-        ["activeCreators"] = creators.Count(row => row.Status == nameof(AccountStatus.Active)),
-        ["partnerCreators"] = creators.Count(row => row.Tier == nameof(CreatorTier.Partner)),
-        ["creatorsWithActivity"] = creators.Count(row => row.StoriesCreated > 0 || row.Views > 0),
+        ["totalCreators"] = creators.Count(IsContentCreator),
+        ["activeCreators"] = creators.Count(row => IsContentCreator(row) && row.Status == nameof(AccountStatus.Active)),
+        ["partnerCreators"] = creators.Count(row => IsContentCreator(row) && row.Tier == nameof(CreatorTier.Partner)),
+        ["creatorsWithActivity"] = creators.Count(row => IsContentCreator(row) && (row.StoriesCreated > 0 || row.Views > 0)),
         ["storiesCreated"] = creators.Sum(row => row.StoriesCreated),
         ["publishedStories"] = creators.Sum(row => row.PublishedStories),
         ["views"] = creators.Sum(row => row.Views),

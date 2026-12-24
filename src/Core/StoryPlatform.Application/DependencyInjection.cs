@@ -77,6 +77,8 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<ICreatorAuthoringService, CreatorAuthoringService>();
+        services.AddScoped<Features.ParentCommunity.IParentCommunityStoryService, Features.ParentCommunity.ParentCommunityStoryService>();
+        services.AddScoped<Features.ParentCommunity.IParentCommunityAccountCleanup, Features.ParentCommunity.ParentCommunityAccountCleanup>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.IParentManualReadingAuthority>(sp =>
             sp.GetRequiredService<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>());

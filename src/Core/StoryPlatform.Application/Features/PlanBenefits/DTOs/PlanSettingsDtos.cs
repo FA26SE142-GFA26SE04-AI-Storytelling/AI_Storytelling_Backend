@@ -12,6 +12,8 @@ public class PlanSettingsDto
     /// <summary>Hạn mức hằng tháng của Creator đối tác.</summary>
     public int PartnerMonthlyAiCredits { get; set; }
     public int PartnerMonthlySubmitCredits { get; set; }
+    /// <summary>Lượt gửi duyệt truyện chia sẻ của phụ huynh mỗi tháng, mặc định 2.</summary>
+    public int ParentMonthlySubmitCredits { get; set; }
     public int PartnerWindowDays { get; set; }
     public int PartnerMinPublishedStories { get; set; }
     public int PartnerMinCompletionPercent { get; set; }
@@ -77,6 +79,8 @@ public class UpdatePlanSettingsRequestDto
     public int CreatorMonthlySubmitCredits { get; set; }
     public int PartnerMonthlyAiCredits { get; set; }
     public int PartnerMonthlySubmitCredits { get; set; }
+    /// <summary>Bỏ trống thì giữ giá trị hiện tại (client cũ chưa gửi trường này).</summary>
+    public int? ParentMonthlySubmitCredits { get; set; }
     /// <summary>Bỏ trống thì giữ giá trị hiện tại.</summary>
     public int? PartnerWindowDays { get; set; }
     public int? PartnerMinPublishedStories { get; set; }

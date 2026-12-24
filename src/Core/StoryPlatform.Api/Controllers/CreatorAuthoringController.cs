@@ -21,14 +21,14 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/creator/stories")]
 public sealed class CreatorAuthoringController(ICreatorAuthoringService service) : BaseApiController
 {
-    [HasPermission(Permissions.Creator.Studio)]
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpGet("{storyId:int}/history")]
     public async Task<ActionResult<ApiResponse<List<SavedStoryVersion>>>> History(
         int storyId, [FromServices] StoryHistoryService history, CancellationToken ct) =>
         Ok(ApiResponse<List<SavedStoryVersion>>.Ok(
             await history.ListAsync(GetCurrentUserId(), storyId, StoryScope.Creator, ct)));
 
-    [HasPermission(Permissions.Creator.Studio)]
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpGet("{storyId:int}/history/compare")]
     public async Task<ActionResult<ApiResponse<PublicVersionComparisonDto>>> CompareSaved(
         int storyId, [FromQuery] int from, [FromQuery] int to, [FromServices] StoryHistoryService history, CancellationToken ct) =>
@@ -54,7 +54,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     }
 
     /// <summary>Chốt bản thủ công và xếp hàng Phase 5 ảnh/audio; không duyệt công khai.</summary>
-    [HasPermission(Permissions.Creator.Studio)]
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpPost("{storyId:int}/manual/confirm-content")]
     [ProducesResponseType(typeof(ApiResponse<StoryPlatform.Application.Features.CreatorAuthoring.Services.ConfirmManualContentResult>), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -66,15 +66,18 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
         CancellationToken ct) => Accepted(ApiResponse<StoryPlatform.Application.Features.CreatorAuthoring.Services.ConfirmManualContentResult>.Ok(
             await media.ConfirmAsync(GetCurrentUserId(), storyId, request, ct)));
 
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("manual")]
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> Create(CreateCreatorDraftRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorDraftDto>.Ok(await service.CreateDraftAsync(GetCurrentUserId(), request, ct)));
 
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpGet]
     public async Task<ActionResult<ApiResponse<PagedResult<CreatorDraftDto>>>> Mine(
         CancellationToken ct, [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20) =>
         Ok(ApiResponse<PagedResult<CreatorDraftDto>>.Ok(await service.GetMineAsync(GetCurrentUserId(), pageIndex, pageSize, ct)));
 
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpGet("{storyId:int}")]
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> Get(int storyId, CancellationToken ct) =>
         Ok(ApiResponse<CreatorDraftDto>.Ok(await service.GetDraftAsync(GetCurrentUserId(), storyId, ct)));
@@ -85,6 +88,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> UpdateTargetAge(int storyId, UpdateCreatorTargetAgeRequest request, CancellationToken ct) =>
         Ok(ApiResponse<CreatorDraftDto>.Ok(await service.UpdateTargetAgeAsync(GetCurrentUserId(), storyId, request, ct)));
 
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpPost("{storyId:int}/manual/versions")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Save(int storyId, SaveCreatorContentRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.SaveContentAsync(GetCurrentUserId(), storyId, request, ct)));
@@ -132,22 +136,27 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
         return Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateListeningAsync(GetCurrentUserId(), storyId, parsed, ct)));
     }
 
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpGet("{storyId:int}/content/versions")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<CreatorVersionDto>>>> Versions(int storyId, CancellationToken ct) =>
         Ok(ApiResponse<IReadOnlyList<CreatorVersionDto>>.Ok(await service.GetVersionsAsync(GetCurrentUserId(), storyId, ct)));
 
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpGet("{storyId:int}/content/versions/{versionId:int}")]
     public async Task<ActionResult<ApiResponse<CreatorVersionDto>>> Version(int storyId, int versionId, CancellationToken ct) =>
         Ok(ApiResponse<CreatorVersionDto>.Ok(await service.GetVersionAsync(GetCurrentUserId(), storyId, versionId, ct)));
 
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpPost("{storyId:int}/content/restore")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Restore(int storyId, RestoreCreatorVersionRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.RestoreVersionAsync(GetCurrentUserId(), storyId, request, ct)));
 
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/imports/preview")]
     public async Task<ActionResult<ApiResponse<CreatorImportPreviewDto>>> Preview(int storyId, PreviewCreatorImportRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorImportPreviewDto>.Ok(await service.PreviewImportAsync(GetCurrentUserId(), storyId, request, ct)));
 
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/imports/preview-file")]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(5_250_000)]
@@ -160,6 +169,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
         return StatusCode(201, ApiResponse<CreatorImportPreviewDto>.Ok(result));
     }
 
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/imports/confirm")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Confirm(int storyId, ConfirmCreatorImportRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.ConfirmImportAsync(GetCurrentUserId(), storyId, request, ct)));

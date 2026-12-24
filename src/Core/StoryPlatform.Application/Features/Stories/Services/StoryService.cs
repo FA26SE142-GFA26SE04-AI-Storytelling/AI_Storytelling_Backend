@@ -120,6 +120,7 @@ public class StoryService : IStoryService
         return dto;
     }
 
+    public const string CommunityParentAuthorName = "Phụ huynh";
     public const string CommunityCacheKeyPrefix = "community-stories:";
 
     // Lượt xem / thích / sao chỉ cần gần đúng. TTL ngắn nên truyện bị gỡ hay archive biến khỏi danh sách trong
@@ -546,7 +547,10 @@ public class StoryService : IStoryService
         dto.IsPublished = story.IsPublished;
         dto.PublishedAt = story.PublishedAt;
         dto.AuthorUserId = story.AuthorUserId;
-        dto.AuthorName = story.Author?.FullName ?? story.Author?.Username;
+        // Truyện phụ huynh chia sẻ: người đọc không thấy tên thật (moderator và admin xem ở API riêng).
+        dto.AuthorName = story is { Scope: StoryScope.Creator, Author.Role: UserRole.User }
+            ? CommunityParentAuthorName
+            : story.Author?.FullName ?? story.Author?.Username;
         dto.AuthorIsPartner = story.Author?.CreatorTier == CreatorTier.Partner;
         dto.CreatedAt = story.CreatedAt;
         dto.UpdatedAt = story.UpdatedAt;

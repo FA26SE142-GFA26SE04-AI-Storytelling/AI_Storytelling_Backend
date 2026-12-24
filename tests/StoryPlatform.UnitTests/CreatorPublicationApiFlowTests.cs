@@ -39,7 +39,7 @@ public sealed class CreatorPublicationApiFlowTests
         host.Store.Items<Story>().Add(story); host.Store.Items<StoryVersion>().Add(version);
         const string root = "/api/v1/creator/stories/200";
         await host.SendAsync(HttpMethod.Post, root + "/revisions", new { sourceVersionId = 201 }, host.Creator, HttpStatusCode.Conflict);
-        await host.SendAsync(HttpMethod.Post, root + "/removal-requests", new { reason = "Sửa lại phần kết" }, host.Parent, HttpStatusCode.Forbidden);
+        await host.SendAsync(HttpMethod.Post, root + "/removal-requests", new { reason = "Sửa lại phần kết" }, host.Parent, HttpStatusCode.NotFound);
         var request = await host.SendAsync(HttpMethod.Post, root + "/removal-requests", new { reason = "Sửa lại phần kết" }, host.Creator, HttpStatusCode.OK);
         int itemId = request.GetProperty("itemId").GetInt32();
         var publication = await host.SendAsync(HttpMethod.Get, root + "/publication", null, host.Creator, HttpStatusCode.OK);

@@ -33,6 +33,22 @@ public sealed class StoryRatingServiceTests
     }
 
     [Fact]
+    public async Task Author_cannot_rate_own_story_but_other_parent_can()
+    {
+        _h.Stories.Single(x => x.Id == PublicStoryId).AuthorUserId = ParentId;
+        _h.Sessions.Single(x => x.ChildProfileId == OtherChildId).Status = SessionStatus.Completed;
+
+        var error = await Assert.ThrowsAsync<ForbiddenException>(() => Upsert(ParentId, 5, null));
+
+        Assert.Equal("Bạn không thể đánh giá truyện của chính mình.", error.Message);
+        Assert.Empty(_h.Ratings);
+        Assert.False((await _h.Service().GetForStoryAsync(ParentId, PublicStoryId, new())).CanRate);
+        Assert.True((await _h.Service().GetForStoryAsync(OtherParentId, PublicStoryId, new())).CanRate);
+        await Upsert(OtherParentId, 5, null);
+        Assert.Single(_h.Ratings);
+    }
+
+    [Fact]
     public async Task Upsert_LowRatingWithText_IsPublishedImmediately_WithoutModerationItem()
     {
         var created = await Upsert(ParentId, 2, "Kết truyện hơi vội");

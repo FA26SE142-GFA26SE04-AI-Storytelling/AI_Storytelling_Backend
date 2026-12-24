@@ -537,13 +537,15 @@ public class PublicStorySubmissionServiceTests
     [Fact]
     public void Controller_IsRestrictedToContentCreatorAndExposesSubmitAndWithdraw()
     {
-        var authorize = typeof(PublicStorySubmissionController).GetCustomAttribute<AuthorizeAttribute>();
+        // Phụ huynh gửi qua API chia sẻ riêng nên submit chỉ dành cho Creator; rút yêu cầu thì dùng chung.
+        string? Granted(string method) => typeof(PublicStorySubmissionController).GetMethod(method)!
+            .GetCustomAttribute<AuthorizeAttribute>()?.GrantedRoles();
         var methods = typeof(PublicStorySubmissionController)
             .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Select(method => method.Name).OrderBy(name => name).ToArray();
 
-        Assert.NotNull(authorize);
-        Assert.Equal("ContentCreator", authorize!.GrantedRoles());
+        Assert.Equal("ContentCreator", Granted("Submit"));
+        Assert.Equal("User,ContentCreator", Granted("Withdraw"));
         Assert.Equal(new[] { "Submit", "Withdraw" }, methods);
     }
 

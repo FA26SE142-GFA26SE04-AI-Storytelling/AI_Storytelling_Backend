@@ -92,9 +92,9 @@ public sealed class CreatorPayoutApiTests(ApiFactory factory) : IClassFixture<Ap
         var creator = await factory.AddUserAsync(UserRole.ContentCreator);
         var creatorClient = factory.ClientFor(creator);
         var moderator = await factory.ClientForNewUserAsync(UserRole.Moderator);
-        var parent = await factory.ClientForNewUserAsync(UserRole.User);
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await parent.GetAsync("/api/v1/creator-payouts/me")).StatusCode);
+        // Phụ huynh nay xem được số dư của mình vì có thu nhập từ truyện chia sẻ; kiểm duyệt viên thì không.
+        Assert.Equal(HttpStatusCode.Forbidden, (await moderator.GetAsync("/api/v1/creator-payouts/me")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await creatorClient.GetAsync("/api/v1/admin/creator-payouts/due")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,
             (await creatorClient.GetAsync($"/api/v1/admin/creator-payouts/creators/{creator.Id}")).StatusCode);

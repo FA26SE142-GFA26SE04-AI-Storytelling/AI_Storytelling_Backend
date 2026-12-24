@@ -9,7 +9,7 @@ using StoryPlatform.Application.Features.AccessControl;
 namespace StoryPlatform.Api.Controllers;
 
 /// <summary>API cho Content Creator gửi, gửi lại hoặc rút yêu cầu duyệt truyện Public Library.</summary>
-[HasPermission(Permissions.Creator.Studio)]
+[Authorize]
 public class PublicStorySubmissionController : BaseApiController
 {
     private readonly IPublicStorySubmissionService _submissionService;
@@ -26,6 +26,7 @@ public class PublicStorySubmissionController : BaseApiController
     /// Các trường hợp bị trả về khác cần phiên bản mới có nội dung, media hoặc artifact khác bản bị trả về.
     /// Mỗi truyện chỉ có một mục Pending/Claimed tại một thời điểm.
     /// </remarks>
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("submit")]
     public async Task<ActionResult<ApiResponse<PublicStorySubmissionResultDto>>> Submit(
         [FromBody] SubmitPublicStoryRequestDto request, CancellationToken cancellationToken)
@@ -39,6 +40,7 @@ public class PublicStorySubmissionController : BaseApiController
     /// Chỉ Content Creator đã gửi yêu cầu mới được rút và chỉ khi mục còn Pending. Phiên bản sẽ trở về
     /// trạng thái chưa gửi duyệt để Creator tiếp tục chỉnh sửa hoặc gửi lại.
     /// </remarks>
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     [HttpPost("{itemId:int}/withdraw")]
     public async Task<ActionResult<ApiResponse<PublicStorySubmissionResultDto>>> Withdraw(
         int itemId, CancellationToken cancellationToken)

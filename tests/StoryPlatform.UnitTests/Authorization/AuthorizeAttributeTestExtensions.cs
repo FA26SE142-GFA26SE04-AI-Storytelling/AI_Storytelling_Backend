@@ -13,8 +13,14 @@ public static class AuthorizeAttributeTestExtensions
     public static string? GrantedRoles(this AuthorizeAttribute attribute)
     {
         if (attribute.Roles is not null) return attribute.Roles;
-        if (attribute is not HasPermissionAttribute permission) return null;
-        var roles = RoleCodes.All.Where(role => DefaultRolePermissions.Map[role].Contains(permission.Permission));
+        string[] codes = attribute switch
+        {
+            HasPermissionAttribute one => [one.Permission],
+            HasAnyPermissionAttribute any => [.. any.Permissions],
+            _ => []
+        };
+        if (codes.Length == 0) return null;
+        var roles = RoleCodes.All.Where(role => DefaultRolePermissions.Map[role].Overlaps(codes));
         return string.Join(",", roles);
     }
 }

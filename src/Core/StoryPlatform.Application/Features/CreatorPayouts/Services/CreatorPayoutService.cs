@@ -248,7 +248,7 @@ public class CreatorPayoutService : ICreatorPayoutService
         }
 
         var creators = (await _unitOfWork.Repository<UserAccount>().FindAsync(
-                user => dueIds.Contains(user.Id) && user.Role == UserRole.ContentCreator
+                user => dueIds.Contains(user.Id) && (user.Role == UserRole.ContentCreator || user.Role == UserRole.User)
                         && user.Status == AccountStatus.Active && !user.IsDeleted,
                 cancellationToken: cancellationToken))
             .ToDictionary(user => user.Id);
@@ -265,6 +265,7 @@ public class CreatorPayoutService : ICreatorPayoutService
                     CreatorUserId = creator.Id,
                     Username = creator.Username,
                     FullName = creator.FullName,
+                    AccountRole = creator.Role.ToString(),
                     BalanceVnd = balances[creator.Id],
                     HasPayoutAccount = account != null,
                     BankName = account?.BankName,
@@ -325,16 +326,16 @@ public class CreatorPayoutService : ICreatorPayoutService
             var creator = await RequireCreatorAsync(creatorUserId, cancellationToken);
             if (creator.Status != AccountStatus.Active)
             {
-                throw new ConflictException("Nhà sáng tạo đang bị vô hiệu hoá; số dư được giữ đến khi tài khoản được kích hoạt lại.");
+                throw new ConflictException($"{AuthorLabel(creator)} đang bị vô hiệu hoá; số dư được giữ đến khi tài khoản được kích hoạt lại.");
             }
 
             var account = await FindAccountAsync(creator.Id, cancellationToken)
-                          ?? throw new ConflictException("Nhà sáng tạo chưa nhập thông tin nhận tiền.");
+                          ?? throw new ConflictException($"{AuthorLabel(creator)} chưa nhập thông tin nhận tiền.");
             if (!string.Equals(account.BankName, expectedBankName, StringComparison.Ordinal)
                 || !string.Equals(account.AccountNumber, expectedAccountNumber, StringComparison.Ordinal)
                 || !string.Equals(account.AccountHolderName, expectedAccountHolderName, StringComparison.Ordinal))
             {
-                throw new ConflictException("Thông tin nhận tiền của nhà sáng tạo vừa thay đổi. Tải lại danh sách chi và kiểm tra tài khoản trước khi ghi nhận.");
+                throw new ConflictException($"Thông tin nhận tiền của {AuthorLabel(creator).ToLowerInvariant()} vừa thay đổi. Tải lại danh sách chi và kiểm tra tài khoản trước khi ghi nhận.");
             }
 
             var settings = await GetSettingsAsync(cancellationToken);
@@ -728,7 +729,7 @@ public class CreatorPayoutService : ICreatorPayoutService
         }
 
         var creators = (await _unitOfWork.Repository<UserAccount>().FindAsync(
-                user => missingIds.Contains(user.Id) && user.Role == UserRole.ContentCreator
+                user => missingIds.Contains(user.Id) && (user.Role == UserRole.ContentCreator || user.Role == UserRole.User)
                         && user.Status == AccountStatus.Active && !user.IsDeleted,
                 cancellationToken: cancellationToken))
             .Select(user => user.Id)
@@ -819,10 +820,13 @@ public class CreatorPayoutService : ICreatorPayoutService
             deniedMessage: "Chỉ quản trị viên đang hoạt động mới ghi nhận được chi trả cho nhà sáng tạo.",
             cancellationToken: cancellationToken);
 
+    private static string AuthorLabel(UserAccount author) => author.Role == UserRole.User ? "Tác giả" : "Nhà sáng tạo";
+
+    /// <summary>Người nhận tiền: nhà sáng tạo, hoặc phụ huynh có truyện chia sẻ được duyệt.</summary>
     private async Task<UserAccount> RequireCreatorAsync(int creatorUserId, CancellationToken cancellationToken)
     {
         var creator = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(creatorUserId, cancellationToken);
-        if (creator == null || creator.IsDeleted || creator.Role != UserRole.ContentCreator)
+        if (creator == null || creator.IsDeleted || creator.Role is not (UserRole.ContentCreator or UserRole.User))
         {
             throw new NotFoundException("Tài khoản nhà sáng tạo nội dung", creatorUserId);
         }

@@ -99,7 +99,8 @@ public partial class TokenQuotaService : ITokenQuotaService
             return false;
         }
 
-        if (story.Scope == StoryScope.Creator)
+        var paidByCreator = await IsPaidByCreatorAsync(story, userId, cancellationToken);
+        if (paidByCreator)
         {
             await EnsureCreatorMonthlyGrantedAsync(userId, DateTime.UtcNow, cancellationToken);
         }
@@ -109,8 +110,7 @@ public partial class TokenQuotaService : ITokenQuotaService
         }
 
         await HoldOneCreditAsync(
-            userId, story, story.Scope == StoryScope.Creator ? CreatorOutOfAiCreditsMessage : OutOfCreditsMessage,
-            cancellationToken);
+            userId, story, paidByCreator ? CreatorOutOfAiCreditsMessage : OutOfCreditsMessage, cancellationToken);
         return true;
     }
 
@@ -119,6 +119,11 @@ public partial class TokenQuotaService : ITokenQuotaService
         story.Scope == StoryScope.Parent && story.ChildProfileId.HasValue
             ? (await GetChildAsync(story.ChildProfileId.Value, cancellationToken)).OwnerUserId
             : story.AuthorUserId;
+
+    /// <summary>Bản chia sẻ của phụ huynh có Scope Creator nhưng vẫn dùng lượt AI của phụ huynh.</summary>
+    private async Task<bool> IsPaidByCreatorAsync(Story story, int payerUserId, CancellationToken cancellationToken) =>
+        story.Scope == StoryScope.Creator
+        && (await _unitOfWork.Repository<UserAccount>().GetByIdAsync(payerUserId, cancellationToken))?.Role != UserRole.User;
 
     public async Task<bool> HoldStoryCreditForRetryAsync(int storyId, CancellationToken cancellationToken = default, int? requestId = null)
     {
@@ -148,7 +153,8 @@ public partial class TokenQuotaService : ITokenQuotaService
             return false;
         }
 
-        if (story.Scope == StoryScope.Creator)
+        var paidByCreator = await IsPaidByCreatorAsync(story, userId, cancellationToken);
+        if (paidByCreator)
         {
             await EnsureCreatorMonthlyGrantedAsync(userId, DateTime.UtcNow, cancellationToken);
         }
@@ -157,7 +163,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             ? await StoryGenerationEventAsync(storyId, cancellationToken, requestId)
             : null;
         await HoldOneCreditAsync(
-            userId, story, story.Scope == StoryScope.Creator ? CreatorOutOfAiCreditsMessage : OutOfCreditsMessage,
+            userId, story, paidByCreator ? CreatorOutOfAiCreditsMessage : OutOfCreditsMessage,
             cancellationToken, parentEventId, fallbackWhenEventClosed: true);
         return true;
     }

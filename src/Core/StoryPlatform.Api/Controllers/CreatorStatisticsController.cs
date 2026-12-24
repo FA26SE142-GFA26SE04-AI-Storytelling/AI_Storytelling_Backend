@@ -12,7 +12,6 @@ namespace StoryPlatform.Api.Controllers;
 /// Thống kê của Content Creator trên truyện của chính họ (F-20, F-21). Mã Creator luôn lấy từ token đăng nhập,
 /// không nhận từ request; kết quả chỉ là số tổng hợp, không có dữ liệu của trẻ.
 /// </summary>
-[HasPermission(Permissions.Creator.Studio)]
 public class CreatorStatisticsController : BaseApiController
 {
     private readonly ICreatorStatisticsService _creatorStatisticsService;
@@ -27,6 +26,7 @@ public class CreatorStatisticsController : BaseApiController
     /// Truyền storyId để xem một truyện; truyện của Creator khác trả 403.
     /// </summary>
     [HttpGet("reading")]
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     public async Task<ActionResult<ApiResponse<CreatorReadingStatisticsDto>>> GetReading(
         [FromQuery] DateTime periodStart, [FromQuery] DateTime periodEnd, [FromQuery] int? storyId,
         CancellationToken cancellationToken)
@@ -41,6 +41,7 @@ public class CreatorStatisticsController : BaseApiController
     /// Chỉ số của chính Creator đăng nhập; không nhận mã Creator hay truyện từ request.
     /// </summary>
     [HttpGet("content")]
+    [HasPermission(Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<CreatorContentStatisticsDto>>> GetContent(
         [FromQuery] DateTime periodStart, [FromQuery] DateTime periodEnd, CancellationToken cancellationToken)
     {
@@ -54,6 +55,7 @@ public class CreatorStatisticsController : BaseApiController
     /// Ngày đã chốt dùng số đã cộng vào số dư; ngày chưa chốt chỉ ước tính tới hôm nay. Truyện của Creator khác trả 403.
     /// </summary>
     [HttpGet("revenue")]
+    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
     public async Task<ActionResult<ApiResponse<CreatorRevenueStatisticsDto>>> GetRevenue(
         [FromQuery] DateTime periodStart, [FromQuery] DateTime periodEnd, [FromQuery] int? storyId,
         CancellationToken cancellationToken)

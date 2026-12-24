@@ -1814,6 +1814,7 @@ Table plan_settings {
   MinimumPayoutVnd bigint [not null]
   MinimumReadSeconds int [not null]
   OutlineRegenerationLimit int [not null]
+  ParentMonthlySubmitCredits int [not null, default: 2]
   PartnerMonthlyAiCredits int [not null]
   PartnerMonthlySubmitCredits int [not null]
   PartnerMinCompletionPercent int [not null]

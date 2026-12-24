@@ -38,6 +38,44 @@ public class PermissionAuthorizationTests
         Assert.False(await AuthorizeAsync(AuthorizationMatrix.Child, Permissions.Parent.StoryAuthor));
     }
 
+    private static async Task<bool> AuthorizeAnyAsync(System.Security.Claims.ClaimsPrincipal user, params string[] permissions)
+    {
+        var policy = await Services.GetRequiredService<IAuthorizationPolicyProvider>()
+            .GetPolicyAsync(new HasAnyPermissionAttribute(permissions).Policy!);
+        using var scope = Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<IAuthorizationService>()
+            .AuthorizeAsync(user, null, policy!)).Succeeded;
+    }
+
+    [Theory]
+    [InlineData("User", true)]
+    [InlineData("ContentCreator", true)]
+    [InlineData("Moderator", false)]
+    [InlineData("CreatorApplicant", false)]
+    public async Task Any_permission_succeeds_with_one_match(string role, bool expected)
+    {
+        Assert.Equal(expected, await AuthorizeAnyAsync(AuthorizationMatrix.Adult(role),
+            Permissions.Creator.Studio, Permissions.Parent.CommunityPublish));
+    }
+
+    [Fact]
+    public async Task Any_permission_rejects_child_token()
+    {
+        var child = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new("token_type", "child"), new(System.Security.Claims.ClaimTypes.Role, "User")], "TestAuth"));
+        Assert.False(await AuthorizeAnyAsync(child, Permissions.Creator.Studio, Permissions.Parent.CommunityPublish));
+    }
+
+    [Fact]
+    public void Default_user_role_has_community_publish_but_not_studio()
+    {
+        var user = DefaultRolePermissions.Map[RoleCodes.User];
+        Assert.Contains("parent.community.publish", user);
+        Assert.DoesNotContain(Permissions.Creator.Studio, user);
+        Assert.Equal([AccessConditions.OwnCreatorStory, AccessConditions.PlanLimits],
+            DefaultRolePermissions.ConditionsFor(RoleCodes.User, Permissions.Parent.CommunityPublish));
+    }
+
     [Fact]
     public async Task Unknown_permission_is_denied()
     {

@@ -16,6 +16,7 @@ public static class Permissions
         public const string StoryRatingWrite = "story.rating.write";
         public const string QuotaView = "quota.parent.view";
         public const string EventParticipate = "event.parent.participate";
+        public const string CommunityPublish = "parent.community.publish";
     }
 
     public static class Shared

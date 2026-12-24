@@ -8,6 +8,7 @@ using StoryPlatform.Application.Features.Auth.DTOs;
 using StoryPlatform.Application.Features.Auth.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Sessions.Interfaces;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.ParentCommunity;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -28,6 +29,7 @@ public class AccountDeletionService : IAccountDeletionService
     private readonly IParentStorySummaryService _storySummaries;
     private readonly IParentReadAloudRecordingService _readAloudRecordings;
     private readonly IParentStoryReflectionService _storyReflections;
+    private readonly IParentCommunityAccountCleanup _communityShares;
     private readonly ILogger<AccountDeletionService> _logger;
 
     public AccountDeletionService(
@@ -40,6 +42,7 @@ public class AccountDeletionService : IAccountDeletionService
         IParentStorySummaryService storySummaries,
         IParentReadAloudRecordingService readAloudRecordings,
         IParentStoryReflectionService storyReflections,
+        IParentCommunityAccountCleanup communityShares,
         ILogger<AccountDeletionService> logger)
     {
         _unitOfWork = unitOfWork;
@@ -51,6 +54,7 @@ public class AccountDeletionService : IAccountDeletionService
         _storySummaries = storySummaries;
         _readAloudRecordings = readAloudRecordings;
         _storyReflections = storyReflections;
+        _communityShares = communityShares;
         _logger = logger;
     }
 
@@ -58,7 +62,11 @@ public class AccountDeletionService : IAccountDeletionService
         int userId, CancellationToken cancellationToken = default)
     {
         await LoadUserAsync(userId, cancellationToken);
-        return BuildPreview(await LoadOwnedProfilesAsync(userId, cancellationToken));
+        var preview = BuildPreview(await LoadOwnedProfilesAsync(userId, cancellationToken));
+        var shares = await _communityShares.GetSummaryAsync(userId, cancellationToken);
+        preview.PublishedStoryCount = shares.PublishedStoryCount;
+        preview.UnpaidBalanceVnd = Math.Max(shares.UnpaidBalanceVnd, 0);
+        return preview;
     }
 
     public async Task DeleteAccountAsync(
@@ -81,11 +89,17 @@ public class AccountDeletionService : IAccountDeletionService
         var originalEmail = user.Email;
         var originalName = user.FullName;
         var now = DateTime.UtcNow;
+        IReadOnlyList<int> unpublishedStoryIds;
         var erased = ownedProfiles.Select(profile => new { profile.Id, Status = profile.Status.ToString() }).ToList();
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
+            await _communityShares.LockAsync(userId, cancellationToken);
+            // Đọc lại sau khi có khóa: moderator có thể vừa duyệt, admin có thể vừa ghi nhận chi.
+            user = await LoadUserAsync(userId, cancellationToken);
+            ownedProfiles = await LoadOwnedProfilesAsync(userId, cancellationToken);
+            unpublishedStoryIds = await _communityShares.CleanUpAsync(userId, request.ForfeitBalance, now, cancellationToken);
             foreach (var profile in ownedProfiles)
             {
                 await _childProfileEraser.EraseAsync(profile, userId, now, cancellationToken);
@@ -151,6 +165,8 @@ public class AccountDeletionService : IAccountDeletionService
             await _unitOfWork.RollbackTransactionAsync(cancellationToken);
             throw;
         }
+
+        await _communityShares.PublishUnpublishedAsync(userId, unpublishedStoryIds, cancellationToken);
 
         // Giọng nói của trẻ không được nằm lại trong kho lưu trữ; lỗi kho lưu trữ không làm hỏng việc xóa tài khoản.
         foreach (var profile in erased)

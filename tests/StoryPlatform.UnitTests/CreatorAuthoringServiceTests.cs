@@ -249,7 +249,7 @@ public sealed class CreatorAuthoringServiceTests
         Assert.Equal(StoryScope.Creator, story.Scope);
         Assert.Equal(StorySource.Manual, story.Source);
         Assert.Empty(store.Items<StoryGenerationJob>());
-        Assert.Equal(UserRole.User, store.Items<UserAccount>().Single(x => x.Id == 1).Role);
+        Assert.Equal(UserRole.ContentCreator, store.Items<UserAccount>().Single(x => x.Id == 1).Role);
     }
 
     [Fact]
@@ -577,8 +577,8 @@ public sealed class CreatorAuthoringServiceTests
             Uow.Setup(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>())).Returns(() => { _transaction.Release(); return Task.CompletedTask; });
             Uow.Setup(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>())).Returns(() => { _transaction.Release(); return Task.CompletedTask; });
             Items<UserAccount>().AddRange([
-                new UserAccount { Id = 1, Status = AccountStatus.Active },
-                new UserAccount { Id = 2, Status = AccountStatus.Active },
+                new UserAccount { Id = 1, Status = AccountStatus.Active, Role = UserRole.ContentCreator },
+                new UserAccount { Id = 2, Status = AccountStatus.Active, Role = UserRole.ContentCreator },
                 new UserAccount { Id = 9, Status = AccountStatus.Active, Role = UserRole.Administrator }
             ]);
             Service = new CreatorAuthoringService(Uow.Object, options ?? new CreatorAuthoringOptions(), Protector);

@@ -2,7 +2,8 @@ using Microsoft.AspNetCore.Authorization;
 
 namespace StoryPlatform.Api.Authorization;
 
-public sealed class PermissionRequirement(string permission) : IAuthorizationRequirement
+/// <summary>Cần giữ ít nhất một permission trong <see cref="AnyOf"/>.</summary>
+public sealed class PermissionRequirement(params string[] anyOf) : IAuthorizationRequirement
 {
-    public string Permission { get; } = permission;
+    public IReadOnlyList<string> AnyOf { get; } = anyOf;
 }

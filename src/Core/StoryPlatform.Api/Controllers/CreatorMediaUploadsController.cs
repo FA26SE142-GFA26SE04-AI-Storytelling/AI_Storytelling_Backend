@@ -13,7 +13,7 @@ using StoryPlatform.Application.Features.AccessControl;
 
 namespace StoryPlatform.Api.Controllers;
 
-[HasPermission(Permissions.Creator.Studio)]
+[HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
 [EnableRateLimiting(RateLimitPolicies.Ai)]
 [Route("api/v1/creator/stories/{storyId:int}/media")]
 [StoryAiUsage]

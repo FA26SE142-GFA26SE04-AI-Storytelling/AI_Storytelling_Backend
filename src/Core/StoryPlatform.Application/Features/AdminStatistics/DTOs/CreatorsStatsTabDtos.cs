@@ -23,4 +23,7 @@ public class CreatorsStatsTabDto : AdminStatisticsBaseDto
     public PagedResult<AdminCreatorStatisticsRowDto> Creators { get; set; } = new();
     public List<StatBreakdownRowDto> ByTier { get; set; } = [];
     public List<StatBreakdownRowDto> CreditsUsedBySource { get; set; } = [];
+
+    /// <summary>Số phụ huynh có truyện chia sẻ trong bảng (không tính vào TotalCreators).</summary>
+    public int ParentAuthors { get; set; }
 }

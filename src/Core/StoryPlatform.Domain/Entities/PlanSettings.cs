@@ -31,6 +31,9 @@ public class PlanSettings : BaseEntity
     /// <summary>Hạn mức hằng tháng của Creator đối tác.</summary>
     public int PartnerMonthlyAiCredits { get; set; } = 6;
     public int PartnerMonthlySubmitCredits { get; set; } = 10;
+    public const int DefaultParentMonthlySubmitCredits = 2;
+    /// <summary>Lượt gửi duyệt truyện chia sẻ của phụ huynh mỗi tháng; 0 = tạm ngừng nhận.</summary>
+    public int ParentMonthlySubmitCredits { get; set; } = DefaultParentMonthlySubmitCredits;
 
     public int PartnerWindowDays { get; set; } = DefaultPartnerWindowDays;
     public int PartnerMinPublishedStories { get; set; } = DefaultPartnerMinPublishedStories;

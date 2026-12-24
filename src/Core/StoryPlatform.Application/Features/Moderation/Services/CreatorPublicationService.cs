@@ -618,7 +618,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     private async Task<Story> AuthorizeCreator(int userId, int storyId, CancellationToken ct)
     {
         var user = await uow.Repository<UserAccount>().FirstOrDefaultAsync(x => x.Id == userId, cancellationToken: ct);
-        if (user == null || user.IsDeleted || user.Role != UserRole.ContentCreator || user.Status != AccountStatus.Active || user.LockedUntil > DateTime.UtcNow)
+        if (!StoryPlatform.Application.Common.CommunityAuthorAccess.IsActiveAuthor(user, DateTime.UtcNow))
             throw new ForbiddenException();
         // Tracked load keeps the original AuthoringRevisionToken as the concurrency value when it is rotated below.
         var story = await uow.Repository<Story>().GetByIdAsync(storyId, ct);
@@ -657,7 +657,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     public async Task<List<CreatorContentReportDto>> ListContentReportsAsync(int userId, CancellationToken ct = default)
     {
         var user = await uow.Repository<UserAccount>().FirstOrDefaultAsync(x => x.Id == userId, cancellationToken: ct);
-        if (user == null || user.IsDeleted || user.Role != UserRole.ContentCreator || user.Status != AccountStatus.Active || user.LockedUntil > DateTime.UtcNow)
+        if (!StoryPlatform.Application.Common.CommunityAuthorAccess.IsActiveAuthor(user, DateTime.UtcNow))
             throw new ForbiddenException();
 
         var stories = (await uow.Repository<Story>().FindAsync(x => x.AuthorUserId == userId && x.Scope == StoryScope.Creator &&

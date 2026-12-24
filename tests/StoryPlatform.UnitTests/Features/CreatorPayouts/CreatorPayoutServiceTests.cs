@@ -668,6 +668,66 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal(new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), Assert.Single(_store.Items<CreatorEarningPeriod>()).PeriodMonth);
     }
 
+    // ---------- Phụ huynh chia sẻ truyện ----------
+
+    private const int ParentId = 9;
+
+    private UserAccount SeedParent(long balance, bool withAccount = true, AccountStatus status = AccountStatus.Active)
+    {
+        SeedCreator(ParentId, balance, withAccount, status);
+        var parent = _store.Items<UserAccount>().Single(user => user.Id == ParentId);
+        parent.Role = UserRole.User;
+        return parent;
+    }
+
+    [Fact]
+    public async Task ClosedPeriod_CreditsParent_AndListsThemAsDueWithTheirRole()
+    {
+        SeedCreator(CreatorA, 0);
+        SeedParent(0);
+        SetupEarnings((CreatorA, 60, 655_000), (ParentId, 30, 300_000));
+
+        Assert.True(await _sut.CloseDuePeriodAsync(new DateTime(2026, 12, 7, 17, 0, 0, DateTimeKind.Utc)));
+
+        Assert.Equal(300_000, BalanceOf(ParentId));
+        Assert.Equal([(CreatorA, "ContentCreator"), (ParentId, "User")],
+            (await _sut.GetDueAsync()).Select(row => (row.CreatorUserId, row.AccountRole)));
+    }
+
+    [Fact]
+    public async Task ParentWithoutBankAccount_IsRemindedWhenThePeriodCloses()
+    {
+        SeedParent(0, withAccount: false);
+        SetupEarnings((ParentId, 30, 300_000));
+
+        await _sut.CloseDuePeriodAsync(new DateTime(2026, 12, 7, 17, 0, 0, DateTimeKind.Utc));
+
+        _notifications.Verify(n => n.CreateStoredAsync(ParentId, NotificationType.CreatorPayoutAccountRequired,
+            It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Admin_CanPayAndCancelParentPayout()
+    {
+        SeedParent(300_000);
+
+        var payout = await _sut.MarkPaidAsync(AdminId, ParentId, Paid(300_000, creatorId: ParentId));
+        Assert.Equal(0, BalanceOf(ParentId));
+
+        await _sut.CancelPayoutAsync(AdminId, payout.PayoutId, new CancelCreatorPayoutRequestDto { Reason = "Ngân hàng trả lại" });
+        Assert.Equal(300_000, BalanceOf(ParentId));
+    }
+
+    [Fact]
+    public async Task SuspendedParent_IsNotDue_AndCannotBePaid()
+    {
+        SeedParent(300_000, status: AccountStatus.Suspended);
+
+        Assert.Empty(await _sut.GetDueAsync());
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, ParentId, Paid(300_000, creatorId: ParentId)));
+        Assert.StartsWith("Tác giả đang bị vô hiệu hoá", error.Message);
+    }
+
     // ---------- Chốt kỳ ngay ----------
 
     private static DateTime Day(int month, int day, int year = 2026) => new(year, month, day, 0, 0, 0, DateTimeKind.Utc);

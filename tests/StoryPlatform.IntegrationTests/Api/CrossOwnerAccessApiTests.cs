@@ -84,14 +84,15 @@ public sealed class CrossOwnerAccessApiTests(ApiFactory factory, ITestOutputHelp
                 .Select(data => data.Policy)
                 .LastOrDefault(policy => policy?.StartsWith(PermissionPolicyProvider.Prefix, StringComparison.Ordinal) == true)
                 ?[PermissionPolicyProvider.Prefix.Length..];
-            var definition = permission is null ? null : PermissionCatalog.Find(permission);
-            if (definition is null || !OwnedGroups.Contains(definition.Group)) continue;
+            // HasAnyPermission nối nhiều mã trong một policy; giữ đủ các mã để endpoint đó vẫn được quét.
+            var codes = permission?.Split(PermissionPolicyProvider.AnyOfSeparator) ?? [];
+            if (!codes.Any(code => PermissionCatalog.Find(code) is { } found && OwnedGroups.Contains(found.Group))) continue;
 
             foreach (var method in endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
             foreach (var caller in new[] { RoleCodes.User, RoleCodes.ContentCreator })
             {
                 // Người gọi phải giữ quyền của endpoint, để 403 đến từ kiểm chủ sở hữu chứ không phải từ phân quyền.
-                if (!DefaultRolePermissions.Map[caller].Contains(permission!)) continue;
+                if (!DefaultRolePermissions.Map[caller].Overlaps(codes)) continue;
                 var storyId = caller == RoleCodes.ContentCreator ? owned.CreatorStoryId : owned.FamilyStoryId;
                 var url = "/" + Regex.Replace(template, @"\{(\w+)(?::[^}]*)?\}", match => match.Groups[1].Value switch
                 {

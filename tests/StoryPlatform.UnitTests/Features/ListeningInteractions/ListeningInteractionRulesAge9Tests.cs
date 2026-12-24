@@ -153,6 +153,79 @@ public sealed class ListeningInteractionRulesAge9Tests
         Assert.Contains("LENGTH_LIMIT", Codes(item));
     }
 
+    // Mỗi đoạn gửi cho AI là một khối riêng, không kèm dấu xuống dòng, nên AI nối hai đoạn bằng một dấu cách.
+    [Fact]
+    public void FindWrongDetail_QuoteAcrossTwoParagraphsJoinedWithASpace_IsAcceptedAsVerbatimText()
+    {
+        var item = Base(T.FindWrongDetail) with
+        {
+            AnchorBlockId = "P2",
+            SourceQuote = "Nam mang hạt giống tới. Nam giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc ô.",
+            Prompt = "Nam mang hạt giống tới. Nam giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc lá.",
+            HiddenWord = "chiếc lá",
+            Options = [Opt("chiếc ô", true), Opt("cái mũ"), Opt("chiếc lá")]
+        };
+
+        Assert.Empty(Codes(item));
+        var saved = Assert.Single(ListeningInteractionMapper.Resolve([item], Content, Blocks).Items);
+        Assert.Equal("Nam mang hạt giống tới.\n\nNam giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc ô.", saved.SourceQuote);
+        Assert.Equal(saved.SourceQuote, Content[saved.SourceStart!.Value..saved.SourceEnd!.Value]);
+        Assert.Equal("Nam mang hạt giống tới.\n\nNam giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc lá.", saved.Prompt);
+    }
+
+    [Fact]
+    public void FindWrongDetail_RepairedQuote_SwapsTheSameOccurrenceTheAiSwapped()
+    {
+        // "Nam" có ba lần trong đoạn; AI đổi lần thứ hai.
+        var item = Base(T.FindWrongDetail) with
+        {
+            AnchorBlockId = "P2",
+            SourceQuote = "Nam mang hạt giống tới. Nam giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc ô.",
+            Prompt = "Nam mang hạt giống tới. Bướm giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc ô.",
+            HiddenWord = "Bướm",
+            Options = [Opt("Nam", true), Opt("Ong"), Opt("Bướm")]
+        };
+
+        Assert.Empty(Codes(item));
+        var saved = Assert.Single(ListeningInteractionMapper.Resolve([item], Content, Blocks).Items);
+        Assert.Equal("Nam mang hạt giống tới.\n\nBướm giúp Mai gieo hạt. An che nắng cho Nam bằng chiếc ô.", saved.Prompt);
+    }
+
+    [Fact]
+    public void FindWrongDetail_RepairedQuote_StillRejectsABadSwapAndInventedOrLaterText()
+    {
+        var across = Base(T.FindWrongDetail) with
+        {
+            AnchorBlockId = "P2",
+            SourceQuote = "Nam mang hạt giống tới. Nam giúp Mai gieo hạt.",
+            Prompt = "Nam mang hạt giống tới. Nam giúp Mai hái quả ngay.", HiddenWord = "hái quả",
+            Options = [Opt("gieo hạt", true), Opt("tưới cây"), Opt("hái quả")]
+        };
+        Assert.Contains("DETAIL_SWAP_INVALID", Codes(across));
+        Assert.Contains("QUOTE_NOT_FOUND", Codes(across with { SourceQuote = "Nam mang hạt giống tới. Nam giúp Mai hái hoa." }));
+        Assert.Contains("QUOTE_AFTER_ANCHOR", Codes(across with { AnchorBlockId = "P1" }));
+    }
+
+    [Fact]
+    public void FindWrongDetail_SpeechWithItsIntroduction_IsOneSentenceNotTwo()
+    {
+        // Đúng dạng đã gặp ở truyện thật: câu dẫn và lời thoại nằm ở hai đoạn, trong ngoặc kép cong.
+        const string content = "Hoa rũ xuống. Bác Nhím ân cần nhắc nhở:\n\n“Cây cỏ cũng biết khát.”\n\nCáo cúi đầu. Cáo đi lấy nước.";
+        var blocks = new StoryBlockParser().Parse(content);
+        var item = Base(T.FindWrongDetail) with
+        {
+            AnchorBlockId = "P2",
+            SourceQuote = "Bác Nhím ân cần nhắc nhở: “Cây cỏ cũng biết khát.”",
+            Prompt = "Bác Nhím ân cần nhắc nhở: “Cây cỏ cũng biết hát.”", HiddenWord = "hát",
+            Options = [Opt("khát", true), Opt("chạy"), Opt("hát")]
+        };
+        var mapped = ListeningInteractionMapper.Resolve([item], content, blocks);
+        Assert.Empty(mapped.Errors);
+        // Chỉ có một câu thì bé không có gì để chọn, nên vẫn phải từ chối, nhưng với đúng lý do.
+        Assert.Equal(["LENGTH_LIMIT"], ListeningInteractionRules.Validate(mapped.Items,
+            Ctx(T.FindWrongDetail) with { Content = content, Blocks = blocks, GroundingSource = content }).Select(e => e.Code));
+    }
+
     // ---- RelationshipMap ----
     [Fact]
     public void RelationshipMap_EvidenceMissingACharacterName_IsRejected()

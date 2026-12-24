@@ -193,7 +193,8 @@ public static class ListeningInteractionMapper
     private static string? BlockIdEndingAt(IReadOnlyList<StoryTextBlock> blocks, int offset) =>
         blocks.FirstOrDefault(b => b.EndOffset == offset)?.BlockId;
 
-    // Câu căn cứ phải nằm hẳn trong phần trẻ đã nghe [0, anchorEnd).
+    // Câu căn cứ phải nằm hẳn trong phần trẻ đã nghe [0, anchorEnd). AI nhận truyện theo từng đoạn rời nên câu trích
+    // qua hai đoạn được nối bằng dấu cách; khi đó ghi lại câu trích đúng nguyên văn trong truyện.
     private static ListeningInteractionDraft LocateBeforeAnchor(
         ListeningInteractionDraft item, int index, string content, int anchorEnd, List<ListeningValidationError> errors)
     {
@@ -204,9 +205,43 @@ public static class ListeningInteractionMapper
         }
         var start = content[..anchorEnd].IndexOf(item.SourceQuote, StringComparison.Ordinal);
         if (start >= 0) return item with { SourceStart = start, SourceEnd = start + item.SourceQuote.Length };
-        errors.Add(new(content.Contains(item.SourceQuote, StringComparison.Ordinal) ? "QUOTE_AFTER_ANCHOR" : "QUOTE_NOT_FOUND",
+        if (FindQuote(content, item.SourceQuote, 0, anchorEnd) is { } span)
+        {
+            var verbatim = content[span.Start..span.End];
+            return item with
+            {
+                SourceQuote = verbatim, SourceStart = span.Start, SourceEnd = span.End,
+                Prompt = item.Type == ListeningInteractionType.FindWrongDetail ? RetellVerbatim(item, verbatim) : item.Prompt
+            };
+        }
+        errors.Add(new(FindQuote(content, item.SourceQuote, 0, content.Length) is null ? "QUOTE_NOT_FOUND" : "QUOTE_AFTER_ANCHOR",
             index, "sourceQuote"));
         return item;
+    }
+
+    /// <summary>
+    /// Câu trích vừa được ghi lại nguyên văn thì bản kể lại cũng phải theo nguyên văn, vẫn chỉ khác đúng chi tiết AI đã đổi.
+    /// AI đổi sai thì giữ nguyên bản kể để luật báo DETAIL_SWAP_INVALID.
+    /// </summary>
+    private static string? RetellVerbatim(ListeningInteractionDraft item, string verbatim)
+    {
+        var original = item.SourceQuote!.Trim();
+        var retold = item.Prompt?.Trim();
+        var wrong = item.HiddenWord?.Trim();
+        var correct = item.Options.FirstOrDefault(option => option.IsMatch)?.Text.Trim();
+        if (string.IsNullOrEmpty(retold) || string.IsNullOrEmpty(wrong) || string.IsNullOrEmpty(correct)) return item.Prompt;
+        var swappedAt = retold.IndexOf(wrong, StringComparison.Ordinal);
+        if (swappedAt < 0 || retold.Replace(wrong, correct, StringComparison.Ordinal) != original) return item.Prompt;
+
+        // Chi tiết đúng có thể lặp lại trong đoạn: đổi đúng lần xuất hiện mà AI đã đổi.
+        int source = -1, target = -1;
+        do
+        {
+            source = original.IndexOf(correct, source + 1, StringComparison.Ordinal);
+            target = verbatim.IndexOf(correct, target + 1, StringComparison.Ordinal);
+            if (source < 0 || target < 0) return item.Prompt;
+        } while (source < swappedAt);
+        return verbatim[..target] + wrong + verbatim[(target + correct.Length)..];
     }
 
     /// <summary>

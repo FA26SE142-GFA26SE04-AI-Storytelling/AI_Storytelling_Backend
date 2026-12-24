@@ -16,6 +16,13 @@ public sealed class Age9PureFunctionsTests
             SentenceSplitter.Split("  Một câu...  Câu nữa! Cuối cùng?  "));
 
     [Fact]
+    public void Splitter_keeps_a_closing_curly_quote_with_its_sentence()
+    {
+        Assert.Equal(["Thỏ hỏi: “Có ai không?”"], SentenceSplitter.Split("Thỏ hỏi: “Có ai không?”"));
+        Assert.Equal(["Thỏ hỏi: “Có ai không?”", "Gấu cười."], SentenceSplitter.Split("Thỏ hỏi: “Có ai không?” Gấu cười."));
+    }
+
+    [Fact]
     public void Editor_requires_all_main_sentences_within_limit()
     {
         Assert.True(EditorSentences.Grade([true, false, true, false, false], new HashSet<int> { 0, 2 }).Matched);

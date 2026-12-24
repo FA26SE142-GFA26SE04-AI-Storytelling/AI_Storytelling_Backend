@@ -6,6 +6,7 @@ using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.ListeningInteractions.Models;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Services;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Domain.Entities;
@@ -80,6 +81,30 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
         }
     }
 
+    /// <summary>
+    /// Loại và vai trò từng lựa chọn của một tương tác nghe, để Creator biết đâu là đáp án, đâu là nơi cần đặt vào.
+    /// Lấy theo bản hiện hành (Creator có thể đã sửa tay đáp án); null với mọi loại phần khác.
+    /// </summary>
+    public async Task<FindingInteractionDto?> InteractionAsync(ModerationReviewFinding finding, CancellationToken ct)
+    {
+        if (finding.PartType != PublicReviewRequirements.ListeningPart || finding.PartId is not int id) return null;
+        var reviewed = await ListeningRowsAsync(finding.StoryVersionId, ct);
+        var index = reviewed.FindIndex(x => x.Id == id);
+        if (index < 0) return null;
+        var current = await uow.Repository<StoryVersion>().FirstOrDefaultAsync(
+            x => x.StoryId == finding.StoryId && x.IsCurrent && !x.IsDeleted, cancellationToken: ct);
+        var rows = current is null || current.Id == finding.StoryVersionId ? reviewed : await ListeningRowsAsync(current.Id, ct);
+        var row = index < rows.Count && rows[index].Type == reviewed[index].Type ? rows[index] : reviewed[index];
+        return new FindingInteractionDto
+        {
+            Type = row.Type.ToString(),
+            Options = (await OptionsAsync(row.Id, ct)).Select(x => new FindingInteractionOptionDto
+            {
+                SortOrder = x.SortOrder, IsMatch = x.IsMatch, Role = x.Role.ToString()
+            }).ToList()
+        };
+    }
+
     // ---- Tìm đúng chỗ trong bản nháp và xác nhận nó chưa bị sửa ----
 
     public async Task<FragmentTarget> ResolveAsync(StoryVersion draft, ModerationReviewFinding finding, string originalJson, CancellationToken ct)
@@ -124,7 +149,11 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
                 var rows = await ListeningRowsAsync(draft.Id, ct);
                 if (index < 0 || index >= rows.Count) throw AiFixErrors.Conflict(AiFixErrors.TargetChanged);
                 var options = await OptionsAsync(rows[index].Id, ct);
-                if (FindingFragments.Serialize(CanonListening(rows[index], options)) != original)
+                var current = CanonListening(rows[index], options);
+                // Gợi ý tạo trước khi có evidenceLabel: so sánh không kèm trường này, và áp dụng sẽ giữ nguyên nó.
+                if (FindingFragments.Read<ListeningFragment>(original).Options.All(x => x.EvidenceLabel is null))
+                    current = current with { Options = current.Options.Select(x => x with { EvidenceLabel = null }).ToList() };
+                if (FindingFragments.Serialize(current) != original)
                     throw AiFixErrors.Conflict(AiFixErrors.TargetChanged);
                 return new FragmentTarget { PartType = finding.PartType, Draft = draft, Listening = rows[index], Options = options };
             }
@@ -136,7 +165,7 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
     // ---- Luật phụ thuộc ngữ cảnh truyện ----
 
     /// <summary>
-    /// Luật chữ của tương tác nghe (cùng <c>ListeningInteractionRules.ValidateText</c> mà luồng sửa tay dùng) và từ vựng còn nằm trong truyện.
+    /// Luật chữ và luật riêng từng loại của tương tác nghe (cùng <c>ListeningInteractionRules</c> mà luồng sửa tay dùng) và từ vựng còn nằm trong truyện.
     /// Ném <see cref="FragmentInvalidException"/> khi vi phạm.
     /// </summary>
     public void CheckInContext(Story story, FragmentTarget target, string normalizedJson, IReadOnlyList<string> blockedTerms)
@@ -144,14 +173,24 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
         var content = target.Draft.Content ?? string.Empty;
         if (target.PartType == PublicReviewRequirements.VocabularyPart)
         {
-            var term = FindingFragments.Read<VocabularyFragment>(normalizedJson).Term;
+            var (term, _, example) = FindingFragments.Read<VocabularyFragment>(normalizedJson);
             if (!content.Contains(term, StringComparison.OrdinalIgnoreCase)) throw new FragmentInvalidException("Từ vựng phải còn xuất hiện trong nội dung truyện.");
+            // Ví dụ là câu trích từ truyện: đổi sang câu ngoài truyện thì bước Duyệt báo mục này "cần xem lại".
+            if (example is not null && example != FindingFragments.Opt(target.Vocabulary?.Example) && !content.Contains(example, StringComparison.Ordinal))
+                throw new FragmentInvalidException("Câu ví dụ phải lấy nguyên văn từ truyện, hoặc giữ nguyên câu ví dụ cũ.");
         }
         if (target.PartType != PublicReviewRequirements.ListeningPart || target.Listening is null) return;
 
         var fragment = FindingFragments.Read<ListeningFragment>(normalizedJson);
         var blocks = new StoryBlockParser().Parse(content);
-        var draft = ListeningInteractionMapper.ToDraft(target.Listening, target.Options.OrderBy(x => x.SortOrder).ToArray(), blocks);
+        var before = ListeningInteractionMapper.ToDraft(target.Listening, target.Options.OrderBy(x => x.SortOrder).ToArray(), blocks);
+        // Làm theo lời kể: nơi cần đặt và cảnh kết quả đã có tranh riêng, đổi chữ là lệch tranh và lệch đáp án.
+        if (before.Type == ListeningInteractionType.FollowAction)
+            for (var i = 0; i < before.Options.Count; i++)
+                if (before.Options[i].Role is ListeningOptionRole.Target or ListeningOptionRole.Result &&
+                    !string.Equals(fragment.Options[i].Text, FindingFragments.Clean(before.Options[i].Text), StringComparison.Ordinal))
+                    throw new FragmentInvalidException($"Phải giữ nguyên chữ của {(before.Options[i].Role == ListeningOptionRole.Target ? "nơi cần đặt vào" : "cảnh sau khi đặt đúng")}: \"{FindingFragments.Clean(before.Options[i].Text)}\".");
+        var draft = before;
         draft = draft with
         {
             Prompt = fragment.Prompt ?? draft.Prompt, Hint = fragment.Hint ?? draft.Hint, Explanation = fragment.Explanation ?? draft.Explanation,
@@ -160,7 +199,8 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
             Options = draft.Options.Select((option, i) => option with
             {
                 Text = fragment.Options[i].Text, Feedback = fragment.Options[i].Feedback ?? option.Feedback,
-                Counterpoint = fragment.Options[i].Counterpoint ?? option.Counterpoint
+                Counterpoint = fragment.Options[i].Counterpoint ?? option.Counterpoint,
+                ImageDescription = fragment.Options[i].EvidenceLabel ?? option.ImageDescription
             }).ToArray()
         };
         var context = new ListeningRuleContext
@@ -169,9 +209,17 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
             Content = content, Blocks = blocks, GroundingSource = $"{content} {target.Draft.Lesson}",
             IsSafe = text => LearningSafetyText.IsAllowed(text, blockedTerms), GradingWords = ListeningInteractionRules.DefaultGradingWords
         };
-        var errors = ListeningInteractionRules.ValidateText(draft, 0, context);
-        if (errors.Count > 0) throw new FragmentInvalidException("Nội dung tương tác nghe chưa đúng quy tắc: " + string.Join(", ", errors.Select(x => x.Code).Distinct()) + ".");
+        // Luật riêng của từng loại: chỉ tính lỗi mới do bản viết lại gây ra. Lỗi có sẵn (neo, câu trích…) không sửa được ở đây.
+        var known = ListeningInteractionRules.Validate([before], context);
+        var errors = ListeningInteractionRules.ValidateText(draft, 0, context)
+            .Concat(ListeningInteractionRules.Validate([draft], context).Except(known)).Distinct().ToArray();
+        if (errors.Length > 0)
+            throw new FragmentInvalidException("Nội dung tương tác nghe chưa đúng quy tắc: " + string.Join("; ", errors.Select(x => Describe(x, draft.Type)).Distinct()) + ".");
     }
+
+    /// <summary>Câu tiếng Việt cho Creator, kèm mã và tên trường để AI biết sửa chỗ nào.</summary>
+    private static string Describe(ListeningValidationError error, ListeningInteractionType type) =>
+        $"{ListeningInteractionRules.Reason(error.Code, error.Field, type)} ({error.Code}{(error.Field is null ? "" : $", {error.Field}")})";
 
     // ---- Dạng chuẩn của từng dòng DB (dùng cho cả gốc lẫn bản nháp nên so sánh được bằng chuỗi) ----
 
@@ -186,7 +234,9 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
         new(FindingFragments.Opt(i.Prompt), FindingFragments.Opt(i.Hint), FindingFragments.Opt(i.Explanation), FindingFragments.Opt(i.TargetLabel),
             FindingFragments.Opt(i.MatchFeedback), FindingFragments.Opt(i.NoMatchFeedback), FindingFragments.Opt(i.WaitFeedback),
             options.OrderBy(o => o.SortOrder).ThenBy(o => o.Id)
-                .Select(o => new ListeningOptionFragment(o.SortOrder, FindingFragments.Clean(o.Text), FindingFragments.Opt(o.Feedback), FindingFragments.Opt(o.Counterpoint))).ToList());
+                .Select(o => new ListeningOptionFragment(o.SortOrder, FindingFragments.Clean(o.Text), FindingFragments.Opt(o.Feedback), FindingFragments.Opt(o.Counterpoint),
+                    // Loại khác dùng cột này làm mô tả để vẽ tranh, không phải chữ Creator cần sửa.
+                    i.Type == ListeningInteractionType.TrueFalse ? FindingFragments.Opt(o.ImageDescription) : null)).ToList());
 
     private static List<string>? ParseChoices(string? json)
     {
@@ -292,6 +342,12 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
                     options[i].Text = fragment.Options[i].Text;
                     options[i].Feedback = fragment.Options[i].Feedback ?? options[i].Feedback;
                     options[i].Counterpoint = fragment.Options[i].Counterpoint ?? options[i].Counterpoint;
+                    if (fragment.Options[i].EvidenceLabel is { } evidence && !string.Equals(evidence, options[i].ImageDescription, StringComparison.Ordinal))
+                    {
+                        options[i].ImageDescription = evidence;
+                        options[i].HotspotJson = null;
+                        options[i].ResetHotspotMisses();
+                    }
                     optionRepo.Update(options[i]);
                 }
                 // Chữ đổi thì media đã sinh cho tương tác này không còn khớp: tắt để bước media sinh lại (cùng luồng sửa tay).

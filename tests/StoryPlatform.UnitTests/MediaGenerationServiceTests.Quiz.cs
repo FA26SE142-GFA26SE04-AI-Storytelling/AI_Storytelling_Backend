@@ -11,6 +11,81 @@ public sealed partial class MediaGenerationServiceTests
 {
     private const string QuizQuestion = "Thỏ ra đâu?";
 
+    // Kho giữ lại tệp đã tải lên, để kiểm việc nghe lại không tạo giọng lần hai.
+    private sealed class KeepingStorage : StoryPlatform.Application.Features.MediaStorage.Interfaces.IMediaStorage
+    {
+        private readonly Dictionary<string, StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia> _files = [];
+        public async Task<string> UploadAsync(string storagePath, Stream content, string mimeType, CancellationToken cancellationToken = default)
+        {
+            using var buffer = new MemoryStream();
+            await content.CopyToAsync(buffer, cancellationToken);
+            _files[storagePath] = new(buffer.ToArray(), mimeType);
+            return storagePath;
+        }
+        public Task<StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia> ReadAsync(string storagePath, CancellationToken cancellationToken = default) =>
+            _files.TryGetValue(storagePath, out var file) ? Task.FromResult(file) : throw new HttpRequestException("404");
+        public Task<string> GetSignedUrlAsync(string storagePath, TimeSpan expiry, CancellationToken cancellationToken = default) =>
+            Task.FromResult($"https://media.test/{storagePath}");
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private static StoryReviewServiceTests.FakeUnitOfWork SeedDraft()
+    {
+        var uow = Seed();
+        var version = uow.Items<StoryVersion>().Single();
+        version.Title = "Thỏ và cà rốt";
+        version.Content = "Thỏ ra vườn.\n\n  Thỏ gặp Gấu. \nHai bạn cùng ăn.";
+        version.Lesson = "Biết chia sẻ.";
+        version.LessonMessage = "Bé nhớ chia sẻ nhé.";
+        return uow;
+    }
+
+    [Fact]
+    public async Task DraftNarration_ReadsTheCurrentDraftWithTheStoryVoice_AndTheLessonWithTheLessonVoice()
+    {
+        var tts = new RecordingTtsProvider();
+        var uow = SeedDraft();
+        var service = Create(uow, tts: tts, storage: new KeepingStorage());
+
+        for (var i = 0; i < 5; i++)
+            Assert.StartsWith("https://media.test/1/draft-narration/", (await service.GetDraftNarrationAsync(1, 1, new(10, i))).AudioUrl);
+
+        Assert.Equal(["Thỏ và cà rốt", "Thỏ ra vườn.", "Thỏ gặp Gấu.", "Hai bạn cùng ăn.", "Bé nhớ chia sẻ nhé."], tts.Inputs);
+        Assert.Equal(["Bé nhớ chia sẻ nhé."], tts.DirectedInputs);
+        Assert.Empty(uow.Items<MediaAsset>());
+    }
+
+    [Fact]
+    public async Task DraftNarration_ListeningAgainReusesTheAudio_AndEditedTextIsReadAgain()
+    {
+        var tts = new RecordingTtsProvider();
+        var uow = SeedDraft();
+        var service = Create(uow, tts: tts, storage: new KeepingStorage());
+
+        var first = await service.GetDraftNarrationAsync(1, 1, new(10, 1));
+        var again = await service.GetDraftNarrationAsync(1, 1, new(10, 1));
+        uow.Items<StoryVersion>().Single().Content = "Thỏ ra đồng.";
+        var edited = await service.GetDraftNarrationAsync(1, 1, new(10, 1));
+
+        Assert.Equal(first, again);
+        Assert.NotEqual(first.AudioUrl, edited.AudioUrl);
+        Assert.Equal(["Thỏ ra vườn.", "Thỏ ra đồng."], tts.Inputs);
+    }
+
+    [Fact]
+    public async Task DraftNarration_RejectsAStaleVersion_AMissingPart_AndSomeoneElse_WithoutCallingTts()
+    {
+        var tts = new RecordingTtsProvider();
+        var uow = SeedDraft();
+        uow.Seed(new UserAccount { Id = 2, Role = UserRole.User, Status = AccountStatus.Active });
+        var service = Create(uow, tts: tts, storage: new KeepingStorage());
+
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ConflictException>(() => service.GetDraftNarrationAsync(1, 1, new(9, 1)));
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.BadRequestException>(() => service.GetDraftNarrationAsync(1, 1, new(10, 5)));
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ForbiddenException>(() => service.GetDraftNarrationAsync(2, 1, new(10, 1)));
+        Assert.Empty(tts.Inputs);
+    }
+
     // Truyện thư viện đã Ready, phiên bản 10 đang dùng, có một câu đố trắc nghiệm hai đáp án.
     private static QuizItem SeedQuiz(StoryReviewServiceTests.FakeUnitOfWork uow, int id = 60,
         QuizType type = QuizType.MultipleChoice, string? choices = "[\"Vườn\",\"Sông\"]", int? packageId = null,

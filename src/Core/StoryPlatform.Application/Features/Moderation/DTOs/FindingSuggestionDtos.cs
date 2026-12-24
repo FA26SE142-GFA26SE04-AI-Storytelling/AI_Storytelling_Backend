@@ -25,6 +25,24 @@ public sealed class FindingSuggestionListDto
     public IReadOnlyList<FindingSuggestionDto> Items { get; init; } = [];
     public int AttemptsUsed { get; init; }
     public int AttemptsMax { get; init; }
+    /// <summary>Chỉ phần tương tác nghe: loại và vai trò từng lựa chọn. Null với mọi phần khác.</summary>
+    public FindingInteractionDto? Interaction { get; init; }
+}
+
+public sealed class FindingInteractionDto
+{
+    /// <summary>TrueFalse, FollowAction, Checkpoint…</summary>
+    public string Type { get; init; } = string.Empty;
+    public IReadOnlyList<FindingInteractionOptionDto> Options { get; init; } = [];
+}
+
+/// <summary><c>SortOrder</c> khớp <c>options[].sortOrder</c> trong <c>original</c> / <c>suggested</c>.</summary>
+public sealed class FindingInteractionOptionDto
+{
+    public int SortOrder { get; init; }
+    public bool IsMatch { get; init; }
+    /// <summary>None, Item, Target, Result, Clue, Node, Card, Fact.</summary>
+    public string Role { get; init; } = "None";
 }
 
 /// <summary>Body tùy chọn của Apply: Creator chỉnh tay phần AI gợi ý (cùng hình dạng với <c>suggested</c>).</summary>

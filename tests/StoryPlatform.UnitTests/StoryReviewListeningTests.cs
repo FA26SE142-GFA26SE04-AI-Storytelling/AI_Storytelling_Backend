@@ -2,6 +2,7 @@ using Moq;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using System.Text.Json;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Services;
 using StoryPlatform.Application.Features.Moderation;
@@ -573,6 +574,27 @@ public sealed class StoryReviewListeningTests
         Assert.False(before.CanApprove);
         Assert.True(Check(after, "listening_reviewed").Passed);
     }
+
+    [Fact]
+    public async Task Validate_names_each_failing_type_with_its_reason()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow, ListeningInteractionType.Checkpoint);
+        var (service, _, _) = Build(uow);
+
+        var issue = Assert.Single((await service.ValidateAsync(1, 1)).Issues, x => x.StartsWith("Các tương tác khi nghe chưa đạt: "));
+        var review = await service.GetListeningForReviewAsync(1, 1);
+
+        Assert.Contains("(chưa có tương tác loại này)", issue);
+        Assert.All(review.Issues.Where(x => x.Code == "LISTENING_MISSING"), x => Assert.Equal("chưa có tương tác loại này", x.Message));
+        Assert.Contains(review.Issues, x => x.Code == "LISTENING_MISSING");
+    }
+
+    [Theory]
+    [InlineData(ListeningInteractionType.FollowAction, "câu yêu cầu cho bé phải bắt đầu bằng \"Bé giúp\"")]
+    [InlineData(ListeningInteractionType.PictureSearch, "câu hỏi hoặc yêu cầu chưa đúng mẫu của loại này")]
+    public void Reason_tells_the_reviewer_what_to_change(ListeningInteractionType type, string expected) =>
+        Assert.Equal(expected, ListeningInteractionRules.Reason("SCHEMA_INVALID", "question", type));
 
     [Fact]
     public async Task Validate_reports_missing_types_and_missing_context()

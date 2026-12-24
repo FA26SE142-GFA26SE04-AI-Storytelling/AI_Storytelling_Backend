@@ -828,7 +828,7 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal("fix-1", response.RequestId);
         Assert.Equal("Bé đi cùng mẹ dưới chiếc ô to.", response.Replacement.GetProperty("text").GetString());
         Assert.Equal("Cho bé đi cùng mẹ để an toàn hơn.", response.Explanation);
-        Assert.Equal("fragment-rewrite-v1", response.Metadata.PromptVersion);
+        Assert.Equal("fragment-rewrite-v2", response.Metadata.PromptVersion);
         Assert.Contains("Tránh cảnh trẻ chạy dưới mưa một mình", llm.LastPrompt);
         Assert.Contains("Bé chạy một mình dưới mưa lớn.", llm.LastPrompt);
         Assert.Contains("Trời tối dần.", llm.LastPrompt);
@@ -848,6 +848,37 @@ public sealed class StoryContentGenerationHandlerTests
 
         await handler.HandleAsync(FragmentRequest());
         Assert.DoesNotContain("Vocabulary words to keep", llm.LastPrompt);
+    }
+
+    [Fact]
+    public async Task FragmentRewrite_listening_prompt_explains_the_activity_answer_and_previous_rejection()
+    {
+        const string original = """{"prompt":null,"hint":null,"explanation":null,"targetLabel":null,"matchFeedback":"Giỏi quá!","noMatchFeedback":"Nghe lại nhé.","waitFeedback":null,"options":[]}""";
+        const string answer = """{"replacement":{"prompt":"","hint":"","explanation":"","targetLabel":"","matchFeedback":"Bé giỏi quá!","noMatchFeedback":"Nghe lại nhé.","waitFeedback":"","options":[]},"explanation":"Đổi lời khen."}""";
+        var llm = new StubLlmClient(answer, answer);
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+        var request = FragmentRequest("listening", original) with
+        {
+            InteractionType = "TrueFalse", AvoidWords = ["sai", "chưa đúng"],
+            InteractionOptions = [new(1, true, "None"), new(2, false, "None")]
+        };
+
+        await handler.HandleAsync(request);
+        Assert.Contains("Activity type: TrueFalse.", llm.LastPrompt);
+        Assert.Contains("there is no separate question", llm.LastPrompt);
+        Assert.Contains("change its evidenceLabel to match", llm.LastPrompt);
+        Assert.Contains("Option 1: the correct choice.", llm.LastPrompt);
+        Assert.Contains("Option 2: not the correct choice.", llm.LastPrompt);
+        Assert.Contains("\"sai\", \"chưa đúng\"", llm.LastPrompt);
+        Assert.DoesNotContain("previous rewrite was rejected", llm.LastPrompt);
+
+        // Hoạt động không có đáp án đúng thì không nhắc tới đáp án.
+        await handler.HandleAsync(request with
+        {
+            InteractionType = "EventOrdering", InteractionOptions = [new(1, false, "None")], PreviousRejection = "AI chưa thay đổi nội dung nào."
+        });
+        Assert.DoesNotContain("correct choice", llm.LastPrompt);
+        Assert.Contains("rejected for this reason: AI chưa thay đổi nội dung nào.", llm.LastPrompt);
     }
 
     [Fact]

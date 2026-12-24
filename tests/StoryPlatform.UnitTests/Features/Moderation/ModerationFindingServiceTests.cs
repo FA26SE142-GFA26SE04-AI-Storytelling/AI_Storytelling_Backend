@@ -107,6 +107,46 @@ public sealed class ModerationFindingServiceTests
     }
 
     [Fact]
+    public async Task PrepareAsync_Listening_SnapshotsThePromptAndTheRoleOfEachOption()
+    {
+        AddFollowAction();
+
+        var finding = Assert.Single((await Sut.PrepareAsync(Story, Version, [Part("listening", 91)], required: true)).Findings);
+
+        AssertFollowAction(ModerationFindingService.ToDto(finding).Snapshot);
+    }
+
+    [Fact]
+    public async Task FillListeningContent_CompletesAnOldSnapshot_ButOnlyFromItsOwnVersion()
+    {
+        AddFollowAction();
+        ModerationFindingDto Old(int versionId) => ModerationFindingService.ToDto(new ModerationReviewFinding
+        {
+            PartType = "listening", PartId = 91, StoryVersionId = versionId, Note = "Khó hiểu", TargetSnapshotJson = "{\"type\":\"FollowAction\"}"
+        });
+        var (own, other) = (Old(Version.Id), Old(999));
+
+        await Sut.FillListeningContentAsync([own, other]);
+
+        AssertFollowAction(own.Snapshot);
+        Assert.False(other.Snapshot.TryGetProperty("options", out _));
+    }
+
+    private void AddFollowAction()
+    {
+        _h.AddListening(91, Version.Id, ListeningInteractionType.FollowAction, 10, "Bé giúp Minh che ô nhé!", "Chiếc ô", "Bà");
+        _h.ListeningOptions[1].Role = ListeningOptionRole.Target;
+        _h.ListeningOptions[0].Role = ListeningOptionRole.Item;
+    }
+
+    private static void AssertFollowAction(System.Text.Json.JsonElement snapshot)
+    {
+        Assert.Equal("Bé giúp Minh che ô nhé!", snapshot.GetProperty("prompt").GetString());
+        Assert.Equal([("Chiếc ô", true, "Item"), ("Bà", false, "Target")], snapshot.GetProperty("options").EnumerateArray()
+            .Select(x => (x.GetProperty("text").GetString()!, x.GetProperty("isMatch").GetBoolean(), x.GetProperty("role").GetString()!)));
+    }
+
+    [Fact]
     public async Task PrepareAsync_TooManyParts_Throws()
     {
         var parts = Enumerable.Range(0, PublicReviewRequirements.MaxChangeParts + 1).Select(_ => Part("metadata")).ToList();

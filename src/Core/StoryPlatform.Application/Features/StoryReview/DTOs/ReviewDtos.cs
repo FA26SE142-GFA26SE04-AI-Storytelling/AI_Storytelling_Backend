@@ -286,6 +286,8 @@ public sealed record ListeningIssueDto
     public string? Type { get; init; }
     public int? ItemIndex { get; init; }
     public string? Field { get; init; }
+    /// <summary>Lý do bằng tiếng Việt để hiện cho người duyệt.</summary>
+    public string? Message { get; init; }
 }
 
 /// <summary>Chỉ sửa chữ (spec 6.1). null = giữ nguyên. Trường không được sửa rơi vào ExtensionData và bị trả FIELD_NOT_EDITABLE.</summary>

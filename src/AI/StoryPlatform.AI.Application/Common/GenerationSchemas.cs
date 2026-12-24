@@ -148,7 +148,7 @@ internal static class GenerationSchemas
         "{\"type\":\"object\",\"properties\":{\"prompt\":{\"type\":\"string\"},\"hint\":{\"type\":\"string\"},\"explanation\":{\"type\":\"string\"}," +
         "\"targetLabel\":{\"type\":\"string\"},\"matchFeedback\":{\"type\":\"string\"},\"noMatchFeedback\":{\"type\":\"string\"},\"waitFeedback\":{\"type\":\"string\"}," +
         "\"options\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"sortOrder\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"}," +
-        "\"feedback\":{\"type\":\"string\"},\"counterpoint\":{\"type\":\"string\"}},\"required\":[\"sortOrder\",\"text\",\"feedback\",\"counterpoint\"]}}}," +
+        "\"feedback\":{\"type\":\"string\"},\"counterpoint\":{\"type\":\"string\"},\"evidenceLabel\":{\"type\":\"string\"}},\"required\":[\"sortOrder\",\"text\",\"feedback\",\"counterpoint\",\"evidenceLabel\"]}}}," +
         "\"required\":[\"prompt\",\"hint\",\"explanation\",\"targetLabel\",\"matchFeedback\",\"noMatchFeedback\",\"waitFeedback\",\"options\"]}";
 
     /// <summary>Schema {replacement, explanation}; hình dạng của replacement phụ thuộc loại phần. Trường tùy chọn dùng chuỗi rỗng.</summary>

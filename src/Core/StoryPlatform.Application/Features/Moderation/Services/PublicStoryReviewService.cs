@@ -111,6 +111,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         // Ký một lượt cho cả hai danh sách rồi tách lại theo thứ tự.
         var all = await ModerationFindingService.ToViewerDtosAsync(
             [.. current, .. previous], _mediaStorage, ReviewMediaUrlLifetime, _logger, _coverResolver, cancellationToken);
+        await findingService.FillListeningContentAsync(all, cancellationToken);
         package.Findings = all.Take(current.Count).ToList();
         package.PreviousFindings = all.Skip(current.Count).ToList();
     }
@@ -363,6 +364,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
                         Text = option.Text,
                         Feedback = option.Feedback,
                         IsMatch = option.IsMatch,
+                        Role = option.Role.ToString(),
                         CorrectOrder = option.CorrectOrder,
                         SourceQuote = option.SourceQuote,
                         ImageDescription = option.ImageDescription,

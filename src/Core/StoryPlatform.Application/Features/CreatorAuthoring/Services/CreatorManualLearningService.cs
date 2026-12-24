@@ -403,7 +403,8 @@ public sealed class CreatorManualLearningService(
             Code = i.Code,
             Type = i.Type?.ToString(),
             ItemIndex = i.ItemIndex,
-            Field = i.Field
+            Field = i.Field,
+            Message = ListeningInteractionRules.Reason(i.Code, i.Field, i.Type)
         }).ToList();
 
         // Loại truyện không làm được thì bỏ qua; truyện ít đoạn vẫn phải viết thêm, trừ bộ đã đủ từ trước.

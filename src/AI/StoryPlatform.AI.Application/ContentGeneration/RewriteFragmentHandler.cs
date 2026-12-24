@@ -11,7 +11,7 @@ namespace StoryPlatform.AI.Application.ContentGeneration;
 /// </summary>
 public sealed class RewriteFragmentHandler
 {
-    internal const string PromptVersion = "fragment-rewrite-v1";
+    internal const string PromptVersion = "fragment-rewrite-v2";
     internal const int MaxExplanationLength = 500;
     private const int MaxInstructionLength = 2000;
     private static readonly HashSet<string> PartTypes = ["scene_text", "vocabulary", "quiz", "listening", "metadata"];
@@ -86,6 +86,7 @@ internal static class RewriteFragmentPrompt
         if (!string.IsNullOrWhiteSpace(request.Quote)) prompt.AppendLine($"The moderator highlighted this passage: \"{request.Quote.Trim()}\"");
         prompt.AppendLine($"Part type: {request.PartType}");
         prompt.AppendLine(PartRules(request.PartType));
+        if (request.PartType == "listening") AppendListeningRules(prompt, request);
         if (request.KeepTerms.Count > 0)
             prompt.AppendLine($"Vocabulary words to keep (use each one, spelled exactly, even when simplifying the text): {string.Join(", ", request.KeepTerms.Select(term => $"\"{term}\""))}.");
         prompt.AppendLine();
@@ -96,16 +97,68 @@ internal static class RewriteFragmentPrompt
         prompt.AppendLine();
         prompt.AppendLine("Original part (JSON):");
         prompt.AppendLine(request.Original.GetRawText());
+        if (!string.IsNullOrWhiteSpace(request.PreviousRejection))
+        {
+            prompt.AppendLine();
+            prompt.AppendLine($"Your previous rewrite was rejected for this reason: {request.PreviousRejection.Trim()}");
+            prompt.AppendLine("Write a new version that fixes exactly this and still follows every rule above.");
+        }
         return prompt.ToString();
     }
+
+    private static void AppendListeningRules(StringBuilder prompt, RewriteFragmentRequest request)
+    {
+        prompt.AppendLine("- A field that is empty in the original is discarded, so writing only there changes nothing. Fix the concern in the fields that have text.");
+        prompt.AppendLine("- Every feedback field that has text must keep friendly, encouraging text.");
+        prompt.AppendLine("- The text right before the part is the story the child has just heard. Use only its facts, names and words.");
+        prompt.AppendLine("- An option copied word for word from the story keeps its exact text; improve the other fields instead.");
+        if (request.AvoidWords.Count > 0)
+            prompt.AppendLine($"- Never use these words in any field except explanation: {string.Join(", ", request.AvoidWords.Select(word => $"\"{word}\""))}.");
+        if (string.IsNullOrWhiteSpace(request.InteractionType)) return;
+        prompt.AppendLine($"Activity type: {request.InteractionType}. {ActivityRules(request.InteractionType)}".TrimEnd());
+        // Có loại không có đáp án đúng (câu hỏi ý kiến, sắp xếp): khi đó không nói lựa chọn nào đúng.
+        var graded = request.InteractionOptions.Any(option => option.IsMatch);
+        foreach (var option in request.InteractionOptions)
+        {
+            var facts = new List<string>();
+            if (option.Role != "None") facts.Add($"role {option.Role}");
+            if (graded) facts.Add(option.IsMatch ? "the correct choice" : "not the correct choice");
+            if (facts.Count > 0) prompt.AppendLine($"- Option {option.SortOrder}: {string.Join(", ", facts)}.");
+        }
+        if (graded) prompt.AppendLine("The correct choice cannot be changed: after your rewrite it must still be correct according to the story, and the others must not become correct.");
+    }
+
+    private static string ActivityRules(string type) => type switch
+    {
+        "TrueFalse" => "The child hears two statements and picks the true one; there is no separate question. When the note says the question is unclear, rewrite the statements themselves. Each statement has at most 12 words and uses story words. The untrue statement changes one concrete detail, never merely adds 'không'. evidenceLabel is the visible thing in the picture (at most 6 words, named in the story) that shows why the true statement is true, or the real detail the untrue statement gets wrong. When you change a statement, change its evidenceLabel to match it.",
+        "FollowAction" => "The child picks the right item (role Item) and brings it to the place (role Target); role Result describes the place afterwards. The prompt must start with 'Bé giúp'. Return the text of role Target and role Result exactly unchanged. Each Item already has a picture, so it must keep naming the same thing.",
+        "PictureSearch" => "The child finds targetLabel in the picture. The prompt must start with 'Tìm' and contain targetLabel.",
+        "FillBlank" => "The options are the accepted answers: keep their text unchanged. The hint must not contain any of them.",
+        "EventOrdering" => "The options are events in story order. Each event has at most 10 words.",
+        "SentenceBuilder" or "AlternateReading" or "WhoSaidIt" or "CharacterLetter" or "RelationshipMap" or "StoryEditor" =>
+            "Keep the text of every option exactly unchanged; only the feedback and explanation fields may be rewritten.",
+        "FindWrongDetail" => "The prompt retells a passage with one wrong detail. Keep the prompt and the text of every option exactly unchanged; rewrite only the feedback and explanation.",
+        "InferenceQuestion" => "Keep the text of role Clue exactly unchanged. Each answer has at most 12 words and never copies a phrase of three or more words from the story.",
+        "CauseEffect" => "Role Target is a cause and role Item is its effect. Each has at most 10 words and must keep describing the same event.",
+        "SceneTitle" => "The options are titles for the scene. Each has at most 8 words and uses words from the story.",
+        "ThoughtBubble" => "The options are thoughts of the character in the prompt, at most 12 words each. The prompt must keep the character's name, and each thought keeps its emotion.",
+        "CharacterTrial" => "The prompt is a situation of one or two sentences, at most 40 words. The options are reasons, at most 12 words each; feedback is the good side and counterpoint is the limitation.",
+        "WhatIf" => "The prompt must start with 'Nếu', contain 'thì' and end with '?'. Each outcome has at most 12 words.",
+        "LogicPuzzle" => "The prompt must end with '?'. Role Fact has at most 12 words and keeps its meaning; answers have at most 6 words.",
+        "CompareTable" => "Keep the text of role Node exactly unchanged. Role Card has at most 10 words and must stay true for the same column.",
+        "ProblemPlan" => "The prompt is the problem, at most 50 words. Each card is an action of at most 10 words; feedback is the good side and counterpoint is the limitation.",
+        "ConsequenceChain" => "Each card has at most 10 words. The feedback of a correct card must start with 'Vì' and contain 'nên'.",
+        "ParallelTracks" => "Keep the text of role Node exactly unchanged. Each card has at most 12 words and keeps describing the same event.",
+        _ => string.Empty
+    };
 
     private static string PartRules(string partType) => partType switch
     {
         "scene_text" => "Rules for this part: return {\"text\": ...} with only the rewritten passage (it replaces the original text exactly where it stands). Keep line breaks. Keep every vocabulary word that appears in the original.",
         "metadata" => "Rules for this part: return {\"title\", \"lesson\"}. Keep the title short (at most 200 characters). If the lesson is empty in the original leave it empty.",
-        "vocabulary" => "Rules for this part: keep \"term\" exactly as is. Rewrite \"definition\" (and \"example\" when the original has one) in simple words for the age band.",
+        "vocabulary" => "Rules for this part: keep \"term\" exactly as is. Rewrite only \"definition\" in simple words for the age band. \"example\" is a sentence quoted from the story: return it exactly unchanged.",
         "quiz" => "Rules for this part: keep \"type\" and the number of choices. For MultipleChoice \"correctAnswer\" must equal one of \"choices\"; for TrueFalse it must be true or false and \"choices\" stays empty; for ShortAnswer \"choices\" stays empty.",
-        "listening" => "Rules for this part: only rewrite the wording of prompt, hint, explanation, targetLabel, the three feedback fields and each option's text/feedback/counterpoint. Keep the number of options and every sortOrder.",
+        "listening" => "Rules for this part: only rewrite the wording of prompt, hint, explanation, targetLabel, the three feedback fields and each option's text/feedback/counterpoint/evidenceLabel. Keep the number of options and every sortOrder.",
         _ => string.Empty
     };
 }

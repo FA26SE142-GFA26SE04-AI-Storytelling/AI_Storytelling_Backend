@@ -204,6 +204,13 @@ public sealed record FindingImageRegenerationRequest(
     [System.ComponentModel.DataAnnotations.Required] bool? ExpectedConfirmed,
     [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(100)] string OperationId = "");
 
+/// <summary>Một phần của bản thảo để nghe thử khi duyệt: 0 là tiêu đề, 1..n là từng đoạn văn, n + 1 là bài học cho bé.</summary>
+public sealed record DraftNarrationRequest(
+    [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
+    [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)] int PartIndex);
+
+public sealed record DraftNarrationAudio(int StoryVersionId, int PartIndex, string AudioUrl);
+
 public sealed record RegenerateMediaRequest(
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
     [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)] int PackageRevision,

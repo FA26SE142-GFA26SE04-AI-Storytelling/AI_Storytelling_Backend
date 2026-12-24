@@ -23,6 +23,26 @@ public static partial class ListeningInteractionRules
     public static bool IsEndOfStory(ListeningInteractionType type, int? targetAge = null) =>
         type == ListeningInteractionType.ReadAloud || type == ListeningInteractionType.EventOrdering && targetAge != 7;
 
+    /// <summary>Lý do bằng tiếng Việt cho người duyệt, từ mã lỗi và tên trường.</summary>
+    public static string Reason(string code, string? field, ListeningInteractionType? type) => code switch
+    {
+        "GRADING_WORD" => "không dùng từ chê như \"sai\", \"chưa đúng\"",
+        "FEEDBACK_MISSING" => "thiếu lời phản hồi",
+        "NOT_GROUNDED" => "phải nhắc tới chi tiết có trong truyện",
+        "UNSAFE_CONTENT" => "có nội dung bị chặn",
+        "TRUEFALSE_TRIVIAL" => "câu không đúng phải đổi một chi tiết, không chỉ thêm chữ \"không\"",
+        "SCHEMA_INVALID" when field == "question" && type == ListeningInteractionType.FollowAction => "câu yêu cầu cho bé phải bắt đầu bằng \"Bé giúp\"",
+        "SCHEMA_INVALID" when field == "question" => "câu hỏi hoặc yêu cầu chưa đúng mẫu của loại này",
+        "OPTION_COUNT_INVALID" => "các lựa chọn phải khác nhau và đủ số lượng",
+        "STALE_ANCHOR" => "đoạn truyện liên quan đã thay đổi",
+        "LISTENING_MISSING" => "chưa có tương tác loại này",
+        "LISTENING_NOT_IN_PLAN" => "loại này không còn trong kế hoạch của truyện",
+        "COUNT_MISMATCH" => "chưa đúng số lượng cần có",
+        "QUOTE_NOT_FOUND" or "QUOTE_AFTER_ANCHOR" => "câu trích không khớp với đoạn truyện",
+        _ when code == "LENGTH_LIMIT" || code.EndsWith("_TOO_LONG", StringComparison.Ordinal) => "có câu quá dài",
+        _ => "chưa đúng luật của loại này"
+    };
+
     public static IReadOnlyList<ListeningValidationError> Validate(
         IReadOnlyList<ListeningInteractionDraft> items, ListeningRuleContext context)
     {

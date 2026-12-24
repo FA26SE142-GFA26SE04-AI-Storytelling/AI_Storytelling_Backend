@@ -1007,7 +1007,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 : listening.Valid ? $"{listening.Inspection!.Items.Count} tương tác"
                 : string.Join(", ", ListeningIssues(listening).Select(i => i.Code).Distinct())
         });
-        if (!listening.Valid) issues.Add("Các tương tác khi nghe chưa khớp kế hoạch. Bạn hãy tạo lại các loại bị lỗi thời.");
+        if (!listening.Valid) issues.Add(ListeningIssueText(listening));
         checks.Add(new ValidationCheckDto
         {
             Name = "listening_reviewed",
@@ -1046,6 +1046,16 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Checks = checks,
             Issues = issues
         };
+    }
+
+    /// <summary>Nêu tên từng loại chưa đạt và lý do, để người duyệt biết sửa chỗ nào.</summary>
+    private static string ListeningIssueText(ListeningReviewState state)
+    {
+        var types = ListeningIssues(state).Where(x => x.Type is not null).GroupBy(x => x.Type!)
+            .Select(g => $"{UserFacingMessages.ListeningTypeName(g.Key)} ({string.Join("; ", g.Select(x => x.Message).Distinct())})").ToList();
+        return types.Count == 0
+            ? "Các tương tác khi nghe chưa khớp kế hoạch. Bạn hãy tạo lại các loại bị lỗi thời."
+            : $"Các tương tác khi nghe chưa đạt: {string.Join(", ", types)}. Bạn mở tab Khi nghe để chỉnh sửa hoặc sinh lại.";
     }
 
     public Task<ApproveResponseDto> ApproveAsync(int userId, int storyId, CancellationToken cancellationToken = default) =>

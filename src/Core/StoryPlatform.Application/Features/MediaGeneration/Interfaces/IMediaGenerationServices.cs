@@ -126,6 +126,8 @@ public interface IMediaGenerationService
     Task<StoryMediaPackage> GetPackageAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<StoryMediaPackage> GetPublishedCreatorPackageAsync(int storyId, CancellationToken cancellationToken = default);
     Task<MediaGenerationProgress> RetryAsync(int userId, int storyId, CancellationToken cancellationToken = default);
+    /// <summary>Giọng đọc thử một phần của bản thảo đang duyệt, cùng giọng với bước tranh và giọng đọc. Không tạo media cho bé.</summary>
+    Task<DraftNarrationAudio> GetDraftNarrationAsync(int userId, int storyId, DraftNarrationRequest request, CancellationToken ct = default);
     Task RegenerateIllustrationBeatAsync(int userId, int storyId, int beatId, RegenerateMediaRequest request, CancellationToken cancellationToken = default);
     Task RegenerateSegmentAudioAsync(int userId, int storyId, int segmentId, RegenerateMediaRequest request, CancellationToken cancellationToken = default);
     Task<MediaGenerationProgress> ConfirmAsync(int userId, int storyId, ConfirmMediaPackageRequest request, CancellationToken cancellationToken = default);

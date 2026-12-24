@@ -177,6 +177,10 @@ public class OwnedChildProfileSummaryDto
 public class DeleteAccountPreviewDto
 {
     public List<OwnedChildProfileSummaryDto> ChildProfiles { get; set; } = new();
+    /// <summary>Số truyện đang ở thư viện cộng đồng sẽ bị gỡ.</summary>
+    public int PublishedStoryCount { get; set; }
+    /// <summary>Thu nhập chưa nhận (VND); lớn hơn 0 thì phải xác nhận bỏ.</summary>
+    public long UnpaidBalanceVnd { get; set; }
 }
 
 public class DeleteAccountRequestDto
@@ -185,6 +189,12 @@ public class DeleteAccountRequestDto
     public string CurrentPassword { get; set; } = string.Empty;
 
     public bool DeleteChildProfiles { get; set; }
+
+    /// <summary>Đồng ý bỏ thu nhập chưa nhận.</summary>
+    public bool ForfeitBalance { get; set; }
+
+    /// <summary>Số dư (VND) phụ huynh đã thấy khi đồng ý bỏ; khác số dư hiện tại thì trả 409 để xem lại.</summary>
+    public long? ExpectedForfeitVnd { get; set; }
 }
 
 public class ResendVerificationEmailRequestDto

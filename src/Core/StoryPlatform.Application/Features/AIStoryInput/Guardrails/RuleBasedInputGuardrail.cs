@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace StoryPlatform.Application.Features.AIStoryInput.Guardrails;
 
-public sealed partial class RuleBasedInputGuardrail : IInputGuardrail
+public sealed class RuleBasedInputGuardrail : IInputGuardrail
 {
     public const string Version = "core-rule-based-input-v1";
 
@@ -30,7 +30,7 @@ public sealed partial class RuleBasedInputGuardrail : IInputGuardrail
             return Task.FromResult(Block("PROMPT_INJECTION", "Yêu cầu chứa chỉ dẫn không phù hợp. Vui lòng mô tả ý tưởng truyện mà không yêu cầu thay đổi quy tắc hệ thống."));
         }
 
-        if (EmailPattern().IsMatch(combined) || PhonePattern().IsMatch(combined))
+        if (Common.PersonalInfoScanner.ContainsContactInfo(combined))
         {
             return Task.FromResult(Block("UNNECESSARY_PERSONAL_DATA", "Không nhập email hoặc số điện thoại vào nội dung sáng tác."));
         }
@@ -93,10 +93,4 @@ public sealed partial class RuleBasedInputGuardrail : IInputGuardrail
         var educationalPrefixes = new[] { "chống", "phòng chống", "phòng tránh", "ngăn chặn", "nói không với" };
         return !educationalPrefixes.Any(prefix => localPrefix.EndsWith(prefix, StringComparison.Ordinal));
     }
-
-    [GeneratedRegex(@"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EmailPattern();
-
-    [GeneratedRegex(@"(?<!\d)(?:\+?84|0)(?:[ .-]?\d){9,10}(?!\d)", RegexOptions.CultureInvariant)]
-    private static partial Regex PhonePattern();
 }

@@ -6,7 +6,7 @@ using StoryPlatform.Application.Features.AccessControl;
 
 namespace StoryPlatform.Api.Controllers;
 
-[HasPermission(Permissions.Creator.Studio)]
+[HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
 [Route("api/v1/creator/stories")]
 public sealed class CreatorModerationCheckController(GrayZoneContentCheckService checks) : BaseApiController
 {

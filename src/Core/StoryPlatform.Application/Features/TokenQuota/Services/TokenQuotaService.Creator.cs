@@ -19,6 +19,9 @@ public partial class TokenQuotaService
     private const string CreatorOutOfSubmitCreditsMessage =
         "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau hoặc mua Gói nhà sáng tạo để gửi thêm truyện.";
 
+    private const string ParentOutOfSubmitCreditsMessage =
+        "Bạn đã hết lượt gửi duyệt của tháng này. Hãy chờ hạn mức tháng sau.";
+
     public async Task EnsureCreatorWithinQuotaAsync(int creatorUserId, CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
@@ -67,7 +70,9 @@ public partial class TokenQuotaService
             }
         }
 
-        await EnsureCreatorMonthlyGrantedAsync(creatorUserId, now, cancellationToken);
+        var isParent = await IsParentAsync(creatorUserId, cancellationToken);
+        if (isParent) await EnsureParentSubmitGrantedAsync(creatorUserId, now, cancellationToken);
+        else await EnsureCreatorMonthlyGrantedAsync(creatorUserId, now, cancellationToken);
         var lots = await GetUsableLotsAsync(creatorUserId, now, cancellationToken, CreditType.Submit,
             includeEventGrants: eventId.HasValue);
         if (eventId.HasValue && lots.Any(lot => lot.Source == CreditSource.EventGrant))
@@ -75,7 +80,7 @@ public partial class TokenQuotaService
             lots = await GetStoryLotsAsync(creatorUserId, null, CreditType.Submit, eventId, cancellationToken, lots);
         }
         var lot = OrderForUse(lots, preferEventGrants: eventId.HasValue).FirstOrDefault()
-                  ?? throw new ConflictException(CreatorOutOfSubmitCreditsMessage);
+                  ?? throw new ConflictException(isParent ? ParentOutOfSubmitCreditsMessage : CreatorOutOfSubmitCreditsMessage);
         lot.Remaining -= 1;
         lot.UpdatedAt = now;
         _unitOfWork.Repository<CreditLot>().Update(lot);
@@ -94,6 +99,30 @@ public partial class TokenQuotaService
 
     public async Task RefundSubmissionAsync(int moderationItemId, CancellationToken cancellationToken = default)
     {
+        var charged = await FindActiveSubmissionUsageAsync(moderationItemId, cancellationToken);
+        if (charged == null)
+        {
+            return;
+        }
+
+        var ownsTransaction = !_unitOfWork.HasActiveTransaction;
+        if (ownsTransaction) await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            // Cùng khoá với lúc trừ lượt: hai lần hoàn vào một lô phải cộng lần lượt.
+            await _unitOfWork.AcquireTransactionLockAsync(charged.UserId, cancellationToken);
+            await RefundLockedSubmissionAsync(moderationItemId, cancellationToken);
+            if (ownsTransaction) await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            if (ownsTransaction) await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    private async Task RefundLockedSubmissionAsync(int moderationItemId, CancellationToken cancellationToken)
+    {
         var usage = await FindActiveSubmissionUsageAsync(moderationItemId, cancellationToken);
         if (usage == null)
         {
@@ -101,7 +130,9 @@ public partial class TokenQuotaService
         }
 
         var now = DateTime.UtcNow;
-        var lot = await _unitOfWork.Repository<CreditLot>().GetByIdAsync(usage.LotId, cancellationToken);
+        // Đọc thẳng CSDL (không lấy bản đang theo dõi) để thấy số lượt sau khi có khoá.
+        var lot = await _unitOfWork.Repository<CreditLot>().FirstOrDefaultAsync(
+            item => item.Id == usage.LotId, cancellationToken: cancellationToken);
         if (lot != null)
         {
             // Hoàn về đúng lô đã trừ; lô hạn mức tháng đã qua tháng thì lượt hoàn cũng hết hạn theo.
@@ -132,6 +163,64 @@ public partial class TokenQuotaService
             MonthlyAllowanceResetsAt = CurrentCreatorMonthEnd(now)
         };
     }
+
+    public async Task<ParentSubmitQuotaDto> GetParentSubmitQuotaAsync(
+        int parentUserId, CancellationToken cancellationToken = default)
+    {
+        if (!await IsParentAsync(parentUserId, cancellationToken))
+        {
+            throw new ForbiddenException("Chỉ tài khoản phụ huynh có hạn mức gửi duyệt này.");
+        }
+
+        // Lô tháng cấp ở lần xem đầu tiên: khóa theo tài khoản để hai lần mở màn cùng lúc không cấp hai lô.
+        var ownsTransaction = !_unitOfWork.HasActiveTransaction;
+        if (ownsTransaction) await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await _unitOfWork.AcquireTransactionLockAsync(parentUserId, cancellationToken);
+            var now = DateTime.UtcNow;
+            await EnsureParentSubmitGrantedAsync(parentUserId, now, cancellationToken);
+            var lots = await GetUsableLotsAsync(parentUserId, now, cancellationToken, CreditType.Submit);
+            var allowance = (await SettingsAsync(cancellationToken)).ParentMonthlySubmitCredits;
+            if (ownsTransaction) await _unitOfWork.CommitTransactionAsync(cancellationToken);
+            return new ParentSubmitQuotaDto(allowance, lots.Sum(lot => lot.Remaining), CurrentCreatorMonthEnd(now));
+        }
+        catch
+        {
+            if (ownsTransaction) await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Lô gửi duyệt hằng tháng của phụ huynh, cùng cách tính tháng với Creator. Phụ huynh không có lượt AI hằng tháng và
+    /// không xét cấp đối tác. Nơi gọi đang giữ khóa tài khoản.
+    /// </summary>
+    private async Task EnsureParentSubmitGrantedAsync(int parentUserId, DateTime now, CancellationToken cancellationToken)
+    {
+        var monthEnd = CurrentCreatorMonthEnd(now);
+        var lots = _unitOfWork.Repository<CreditLot>();
+        if (await lots.ExistsAsync(
+                lot => lot.UserId == parentUserId && lot.Source == CreditSource.CreatorMonthly
+                       && lot.CreditType == CreditType.Submit && lot.ExpiresAt == monthEnd,
+                cancellationToken))
+        {
+            return;
+        }
+
+        var amount = (await SettingsAsync(cancellationToken)).ParentMonthlySubmitCredits;
+        await lots.AddAsync(
+            new CreditLot
+            {
+                UserId = parentUserId, CreditType = CreditType.Submit, Source = CreditSource.CreatorMonthly,
+                Total = amount, Remaining = amount, ExpiresAt = monthEnd
+            },
+            cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<bool> IsParentAsync(int userId, CancellationToken cancellationToken) =>
+        (await _unitOfWork.Repository<UserAccount>().GetByIdAsync(userId, cancellationToken))?.Role == UserRole.User;
 
     /// <summary>
     /// Cấp hạn mức tháng cho Creator đang Active ở lần đầu cần dùng trong tháng (thay cho worker chạy ngày 1;

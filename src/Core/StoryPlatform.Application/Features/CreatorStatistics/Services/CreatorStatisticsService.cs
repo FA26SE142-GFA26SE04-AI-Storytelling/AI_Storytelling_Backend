@@ -502,9 +502,13 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     {
         var (from, toExclusive) = ReportPeriod.Resolve(periodStart, periodEnd);
         var lastDay = toExclusive.AddDays(-1);
-        var creators = await _unitOfWork.Repository<UserAccount>().FindAsync(
-            user => user.Role == UserRole.ContentCreator && !user.IsDeleted, cancellationToken: cancellationToken);
         var creatorStories = await GetCreatorStoriesAsync(cancellationToken);
+        var authorIds = creatorStories.Select(story => story.AuthorUserId).Distinct().ToList();
+        // Phụ huynh chỉ có mặt khi đã có bản chia sẻ, để tổng tiền của các dòng khớp số đã chia.
+        var creators = await _unitOfWork.Repository<UserAccount>().FindAsync(
+            user => (user.Role == UserRole.ContentCreator || (user.Role == UserRole.User && authorIds.Contains(user.Id)))
+                    && !user.IsDeleted, cancellationToken: cancellationToken);
+        var contentCreators = creators.Where(user => user.Role == UserRole.ContentCreator).ToList();
         var authorByStory = creatorStories.ToDictionary(story => story.Id, story => story.AuthorUserId);
 
         // Cùng định nghĩa với GetReadingAsync: lượt xem = phiên mở trong kỳ, yêu thích = đang yêu thích.
@@ -540,6 +544,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                     Username = creator.Username,
                     FullName = creator.FullName,
                     Status = creator.Status.ToString(),
+                    AccountRole = creator.Role.ToString(),
                     Tier = creator.CreatorTier.ToString(),
                     StoriesCreated = stories.Count(story => story.CreatedAt >= from && story.CreatedAt < toExclusive),
                     PublishedStories = stories.Count(IsCurrentlyPublished),
@@ -561,10 +566,12 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         {
             PeriodStart = from,
             PeriodEnd = lastDay,
-            TotalCreators = rows.Count,
-            ActiveCreators = creators.Count(creator => creator.Status == AccountStatus.Active),
-            PartnerCreators = creators.Count(creator => creator.CreatorTier == CreatorTier.Partner),
-            CreatorsWithActivity = rows.Count(row => row.StoriesCreated > 0 || row.Views > 0),
+            TotalCreators = contentCreators.Count,
+            ActiveCreators = contentCreators.Count(creator => creator.Status == AccountStatus.Active),
+            PartnerCreators = contentCreators.Count(creator => creator.CreatorTier == CreatorTier.Partner),
+            ParentAuthors = creators.Count - contentCreators.Count,
+            CreatorsWithActivity = rows.Count(row => row.AccountRole == nameof(UserRole.ContentCreator)
+                                                     && (row.StoriesCreated > 0 || row.Views > 0)),
             StoriesCreated = rows.Sum(row => row.StoriesCreated),
             PublishedStories = rows.Sum(row => row.PublishedStories),
             Views = rows.Sum(row => row.Views),

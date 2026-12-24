@@ -147,6 +147,17 @@ public class CreatorsStatsTabTests
     }
 
     [Fact]
+    public async Task ParentAuthors_AreCountedApartFromCreators()
+    {
+        SeedStory(103, 1, From.AddDays(-30));
+
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery { From = From, To = To });
+
+        Assert.Equal((1, 3m), (result.ParentAuthors, result.Summary["totalCreators"].Value));
+        Assert.Contains(result.Creators.Items, row => row.CreatorUserId == 1 && row.AccountRole == nameof(UserRole.User));
+    }
+
+    [Fact]
     public async Task AdminOverview_UnchangedAfterRefactor()
     {
         var overview = await _creatorStatistics.GetAdminOverviewAsync(From, To);

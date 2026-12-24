@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phụ huynh chia sẻ truyện lên cộng đồng — test API</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6679; --line: #dfe3ea;
+    --accent: #2f5fd0; --ok: #1b8a4b; --warn: #b26a00; --bad: #c0392b;
+    --get: #1b8a4b; --post: #2f5fd0; --put: #b26a00; --delete: #c0392b;
+    --code: #eef1f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171e; --panel: #1c212b; --text: #e6e9ef; --muted: #9aa3b5; --line: #2d3442;
+      --accent: #7aa2ff; --ok: #4cc58a; --warn: #e5a23c; --bad: #ff7b6b;
+      --get: #4cc58a; --post: #7aa2ff; --put: #e5a23c; --delete: #ff7b6b;
+      --code: #232a37;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, "Segoe UI", sans-serif; }
+  header { padding: 24px 16px 8px; max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 24px; }
+  .sub { color: var(--muted); margin: 0; }
+  .layout { display: grid; grid-template-columns: 230px 1fr; gap: 24px; max-width: 1100px; margin: 0 auto; padding: 16px; }
+  nav { position: sticky; top: 12px; align-self: start; max-height: calc(100vh - 24px); overflow: auto; }
+  nav a { display: block; padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 14px; }
+  nav a:hover { background: var(--panel); }
+  nav .progress { color: var(--muted); font-size: 12px; margin: 10px 10px 0; }
+  main { min-width: 0; }
+  section.step { margin-bottom: 36px; }
+  section.step > h2 { font-size: 20px; margin: 0 0 4px; }
+  .step-desc { color: var(--muted); margin: 0 0 12px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .box h3 { margin: 0 0 6px; font-size: 15px; }
+  .box ul { margin: 6px 0 0; padding-left: 20px; }
+  .note { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--panel); border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 14px; }
+  .detail { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--panel); border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 14px; }
+  .detail-sec + .detail-sec { margin-top: 8px; }
+  .detail ul { margin: 4px 0 0; padding-left: 20px; }
+  details.api { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
+  details.api > summary { cursor: pointer; padding: 11px 14px; list-style: none; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  details.api > summary::-webkit-details-marker { display: none; }
+  .m { font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 6px; color: #fff; min-width: 58px; text-align: center; }
+  .m.GET { background: var(--get); } .m.POST { background: var(--post); } .m.PUT { background: var(--put); } .m.DELETE { background: var(--delete); }
+  @media (prefers-color-scheme: dark) { .m { color: #10131a; } }
+  .path { font-family: ui-monospace, Consolas, monospace; font-size: 13.5px; word-break: break-all; }
+  .role { margin-left: auto; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+  .ctl { font: 600 12px ui-monospace, Consolas, monospace; color: var(--accent); background: var(--code); border-radius: 6px; padding: 1px 7px; }
+  .ctl-line { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .ctl-line b { color: var(--text); }
+  nav .search { width: 100%; margin: 0 0 8px; font: 13px system-ui, "Segoe UI", sans-serif; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+  nav .found { color: var(--muted); font-size: 12px; margin: -4px 10px 6px; flex-basis: 100%; }
+  nav .found:empty { display: none; }
+  nav .search { flex-basis: 100%; }
+  .hidden-by-search { display: none !important; }
+  .api-body { padding: 0 16px 14px; border-top: 1px solid var(--line); }
+  .api-body p { margin: 10px 0 6px; }
+  pre { background: var(--code); border-radius: 8px; padding: 10px 12px; overflow: auto; font: 12.5px/1.5 ui-monospace, Consolas, monospace; margin: 6px 0 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 14px; }
+  table.tests { table-layout: fixed; }
+  table.tests th.chk { width: 34px; }
+  table.tests th.exp { width: 28%; }
+  th, td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  td.chk { width: 34px; }
+  td.exp { white-space: nowrap; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 6px; margin-right: 6px; }
+  .tag.ok { color: var(--ok); border: 1px solid var(--ok); }
+  .tag.neg { color: var(--bad); border: 1px solid var(--bad); }
+  .tag.edge { color: var(--warn); border: 1px solid var(--warn); }
+  .code { font-family: ui-monospace, Consolas, monospace; background: var(--code); border-radius: 5px; padding: 0 5px; font-size: 13px; }
+  .flow li { margin-bottom: 4px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 14px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.copy { font-size: 12px; padding: 1px 8px; margin-left: 6px; border-radius: 6px; }
+  .data { margin-top: 4px; padding: 6px 8px; background: var(--code); border-radius: 6px; font-size: 12.5px; color: var(--muted); }
+  .data b { color: var(--text); }
+  .data > b { display: block; margin-bottom: 2px; }
+  .data ul { margin: 0; padding-left: 18px; }
+  .data li { margin: 1px 0; }
+  .data .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; align-items: start; }
+  .data .kv > span:nth-child(odd) { color: var(--muted); white-space: nowrap; }
+  .data .kv > span:nth-child(even), .data .kv > ul { color: var(--text); min-width: 0; word-break: break-word; }
+  @media (max-width: 760px) { .data .kv { grid-template-columns: 1fr; } }
+  .reqbar { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  pre.req { margin: 3px 0 2px; max-height: 260px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .vars-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 12px; }
+  .vars-grid label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
+  .vars-grid input { font: 13px ui-monospace, Consolas, monospace; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); color: var(--text); min-width: 0; }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; max-height: none; display: flex; flex-wrap: wrap; gap: 4px; }
+    .role { margin-left: 0; }
+  }
+  .m.SQL { background: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>API và test case — Phụ huynh chia sẻ truyện lên cộng đồng</h1>
+  <p class="sub">AI Storytelling Backend · tạo bản chia sẻ, gửi duyệt, thu nhập, gỡ truyện và xóa tài khoản · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
+</header>
+
+<div class="layout">
+  <nav id="nav"></nav>
+  <main id="main">
+
+    <section class="step" id="chung">
+      <h2>Quy ước chung</h2>
+      <div class="box">
+        <h3>Cách gọi</h3>
+        <ul>
+          <li>Địa chỉ gốc: <span class="code">{host}/api/v1/{Controller}</span>. Phản hồi bọc trong <span class="code">ApiResponse</span>: <span class="code">{ "success", "message", "data", "errors" }</span>.</li>
+          <li>Đính kèm <span class="code">Authorization: Bearer {accessToken}</span>. Token trẻ chỉ dùng được cho API đánh dấu <b>ChildSession</b>.</li>
+          <li>Lỗi nghiệp vụ: <span class="code">{ "success": false, "message": "…", "data": null }</span>. Sai kiểu dữ liệu: 400 <span class="code">"Dữ liệu đầu vào không hợp lệ."</span> kèm <span class="code">errors</span>. Sai vai trò: <b>403 body rỗng</b>; không có token: <b>401</b>.</li>
+          <li>Mã lỗi: <b>400</b> sai dữ liệu, <b>401</b> chưa đăng nhập, <b>403</b> sai vai trò / không có quyền, <b>404</b> không có, <b>409</b> xung đột trạng thái.</li>
+          <li>Nhãn nội dung gửi bằng id: <span class="code">contentCategoryIds: [11]</span> là FABLES (Ngụ ngôn).</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>Dữ liệu thật trong Database/Seed (nạp bằng Seed-Database.ps1)</h3>
+        <ul>
+          <li><b>Trước hết:</b> áp migration mới nhất (có cột <span class="code">ParentMonthlySubmitCredits</span>), rồi chạy <span class="code">Database/Seed-Database.ps1</span>.</li>
+          <li><b>Mật khẩu mọi tài khoản demo: Demo@123.</b> Đăng nhập bằng <span class="code">POST /api/v1/Auth/login</span> với <span class="code">{ "identifier": "tên-đăng-nhập", "password": "Demo@123" }</span>.</li>
+          <li>Tài khoản dùng trong trang: <b>parent_demo1</b> (id 2, có bé An và bé Bình), <b>parent_demo2</b> (id 3), <b>creator_demo</b> (13), <b>moderator_demo1</b> (11), <b>admin_demo</b> (1).</li>
+          <li>Dữ liệu seed liên quan: truyện 1 (Ready, của parent_demo1), 900 (ContentReview, của parent_demo1), 15 (Draft, của parent_demo1), 3 (Ready, của parent_demo2), 14 (công khai, của creator_demo). Hạn mức gửi duyệt của phụ huynh: 2 lượt mỗi tháng.</li>
+          <li>Id kế tiếp trên DB mới seed: bản chia sẻ đầu tiên là truyện <b>2006</b>, phiên bản <b>2006</b>, mục duyệt <b>34</b>.</li>
+          <li><b>Lưu ý:</b> các Task nối tiếp nhau trên cùng DB: chạy từ trên xuống, bắt đầu từ DB vừa seed. Test xóa tài khoản để cuối. Bước tạo tranh và giọng đọc cần AI service và kho lưu trữ đang chạy.</li>
+        </ul>
+      </div>
+      <div class="note">Bảy Task theo plan <span class="code">docs/superpowers/plans/2026-12-24-parent-community-publishing.md</span>. Mục có nhãn SQL là kiểm tra trực tiếp trên database, không gọi API.</div>
+      <div class="box" id="vars">
+        <h3>Giá trị động (tự thay khi copy)</h3>
+        <p class="sub" style="margin:0 0 8px">Giá trị chỉ có sau khi gọi API được viết dạng <span class="code">&lt;TÊN&gt;</span>. Nhập giá trị thật vào ô dưới đây; khung JSON và nút Copy tự thay. Mặc định đúng cho DB vừa nạp seed.</p>
+        <div class="vars-grid"></div>
+      </div>
+      <div class="toolbar">
+        <button id="expand">Mở tất cả API</button>
+        <button id="collapse">Đóng tất cả</button>
+        <button id="reset">Xóa các dấu đã tích</button>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script>
+// =====================================================================
+// FILE MẪU HƯỚNG DẪN TEST API (khung lấy từ api-test-guide-buoc-1-7.html)
+// Chỉ sửa phần DỮ LIỆU từ đây tới "HẾT PHẦN DỮ LIỆU"; không sửa phần engine bên dưới.
+// =====================================================================
+const COPY = [];
+const J = o => JSON.stringify(o, null, 2);   // object → JSON đẹp (dùng cho body / resp)
+const A = (n, c = "a") => c.repeat(n);        // chuỗi dài n ký tự (test giới hạn độ dài)
+
+const SHARE = "/api/v1/parent/community-stories";
+const CREATE = (over = {}) => J({ sourceStoryId: 1, operationId: "share-guide-0001", description: "Truyện nhà mình tự kể cho bé.", sourceDeclaration: "Gia đình tự viết", rightsDeclaration: "Gia đình có quyền chia sẻ", ...over });
+const VERSION = (op, content) => J({ operationId: op, revisionToken: "<REV_TOKEN>", baseVersionId: "<VERSION_ID>", title: "Chú Thỏ Thông Minh", content, sourceDeclaration: "Gia đình tự viết", rightsDeclaration: "Gia đình có quyền chia sẻ" });
+const SUBMIT = (over = {}) => J({ storyVersionId: "<VERSION_ID>", contentCategoryIds: [11], consentToPublish: true, acknowledgePersonalInfo: true, ...over });
+const DELETE_ME = (forfeit, seen) => JSON.stringify({ currentPassword: "Demo@123", deleteChildProfiles: true, forfeitBalance: forfeit, ...(seen === undefined ? {} : { expectedForfeitVnd: seen }) });
+
+const STEPS = [
+{
+  id: "t1", title: "Task 1 — Quyền và phạm vi của phụ huynh",
+  desc: "Chỉ tài khoản phụ huynh (User) có quyền parent.community.publish. Phụ huynh không vào được studio của nhà sáng tạo.",
+  flow: ["Bắt đầu từ DB vừa nạp seed.", "Gọi hạn mức bằng nhiều loại tài khoản.", "Thử hai API chỉ dành cho nhà sáng tạo."],
+  apis: [
+  { m: "GET", p: SHARE + "/quota", role: "User (phụ huynh)",
+    what: "Số lượt gửi duyệt còn lại trong tháng (giờ Việt Nam).",
+    detail: [["Kết quả", ["monthlyAllowance: hạn mức admin đặt (seed: 2).", "remaining: lượt còn lại.", "resetsAt: 0 giờ ngày 1 tháng sau, giờ Việt Nam (trả về UTC)."]]],
+    resp: J({ success: true, message: "Thao tác thành công.", data: { monthlyAllowance: 2, remaining: 2, resetsAt: "2026-12-31T17:00:00Z" }, errors: null }),
+    tests: [
+      ["ok", "Phụ huynh xem hạn mức", "200; monthlyAllowance = 2, remaining = 2", `Đăng nhập parent_demo1. GET ${SHARE}/quota`],
+      ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)", `Đăng nhập creator_demo. GET ${SHARE}/quota`],
+      ["neg", "Gọi bằng token Moderator", "403 (body rỗng)", `Đăng nhập moderator_demo1. GET ${SHARE}/quota`],
+      ["neg", "Gọi bằng token Administrator", "403 (body rỗng)", `Đăng nhập admin_demo. GET ${SHARE}/quota`],
+      ["neg", "Gọi bằng token bé", "403 (body rỗng)"],
+      ["neg", "Không gửi token", "401"]
+    ] },
+  { m: "GET", p: "/api/v1/creator/stories", role: "ContentCreator",
+    what: "Danh sách truyện trong studio. Phụ huynh không dùng API này.",
+    tests: [["neg", "Phụ huynh gọi studio", "403 (body rỗng)", `Đăng nhập parent_demo1. GET /api/v1/creator/stories`]] }
+  ]
+},
+{
+  id: "t2", title: "Task 2 — Tạo bản chia sẻ",
+  desc: "Sao chép một truyện đã hoàn thành của gia đình thành bản chia sẻ riêng. Truyện gốc không đổi và bản chia sẻ chưa công khai.",
+  flow: ["parent_demo1 chia sẻ truyện 1.", "Gọi lại cùng operationId để thử mất mạng.", "Xem danh sách."],
+  apis: [
+  { m: "POST", p: SHARE, role: "User (phụ huynh)",
+    what: "Tạo bản chia sẻ từ truyện của gia đình.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["sourceStoryId < 1 → 400 \"Mã truyện gốc không hợp lệ.\"", "operationId 1–100, description 1–1000, hai khai báo 1–2000 ký tự → nếu sai: 400.", "Tài khoản phụ huynh đang hoạt động → nếu không: 403.", "operationId đã dùng: cùng nội dung trả lại bản cũ, khác nội dung → 409.", "Không phải chủ truyện → 404.", "Truyện gốc phải Ready (hoặc truyện soạn tay), chưa lưu trữ → nếu không: 409 COMMUNITY_SHARE_SOURCE_NOT_READY.", "Bản cũ bị gỡ và khóa → 409 COMMUNITY_SHARE_LOCKED; đã có bản chia sẻ → 409 COMMUNITY_SHARE_EXISTS."]],
+      ["Kết quả", ["storyId của bản chia sẻ, status Draft, isPublished = false."]]
+    ],
+    body: CREATE(),
+    tests: [
+      ["ok", "Chia sẻ truyện đã hoàn thành", "201 \"Đã tạo bản chia sẻ. Truyện chưa công khai.\"; storyId = 2006, status = Draft, isPublished = false", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE()],
+      ["edge", "Gửi lại đúng request cũ", "201; vẫn storyId = 2006, không tạo bản thứ hai", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE()],
+      ["neg", "operationId cũ, nội dung khác", "409 \"OperationId đã được dùng cho yêu cầu khác.\"", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ description: "Mô tả khác" })],
+      ["neg", "Truyện đã có bản chia sẻ", "409 \"Truyện này đã có bản chia sẻ.\" (COMMUNITY_SHARE_EXISTS)", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ operationId: "share-guide-0002" })],
+      ["neg", "Truyện chưa hoàn thành", "409 \"Truyện chưa hoàn thành hoặc không còn dùng được nên chưa thể chia sẻ.\" (COMMUNITY_SHARE_SOURCE_NOT_READY)", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ sourceStoryId: 900, operationId: "share-guide-0003" })],
+      ["neg", "Truyện của gia đình khác", "404", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ sourceStoryId: 3, operationId: "share-guide-0004" })],
+      ["neg", "Mã truyện gốc bằng 0", "400 \"Mã truyện gốc không hợp lệ.\"", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ sourceStoryId: 0, operationId: "share-guide-0005" })],
+      ["neg", "Thiếu mô tả", "400 \"Mô tả cần từ 1 đến 1000 ký tự.\"", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ description: "   ", operationId: "share-guide-0006" })],
+      ["neg", "Mô tả 1001 ký tự", "400 \"Mô tả cần từ 1 đến 1000 ký tự.\"", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ description: A(1001), operationId: "share-guide-0007" })],
+      ["neg", "Thiếu khai báo quyền", "400 \"Khai báo quyền sử dụng cần từ 1 đến 2000 ký tự.\"", `Đăng nhập parent_demo1. POST ${SHARE}`, CREATE({ rightsDeclaration: "", operationId: "share-guide-0008" })],
+      ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)", `Đăng nhập creator_demo. POST ${SHARE}`, CREATE()]
+    ] },
+  { m: "GET", p: SHARE, role: "User (phụ huynh)",
+    what: "Danh sách bản chia sẻ của mình, lọc được theo truyện gốc.",
+    detail: [["Kết quả", ["openReviewItemId: yêu cầu duyệt đang mở.", "removalPending: đã xin gỡ, kiểm duyệt viên chưa xử lý.", "lastDecisionReason: lý do của lần trả về, từ chối hoặc gỡ gần nhất."]]],
+    tests: [
+      ["ok", "Xem danh sách", "200; 1 dòng storyId = 2006, sourceStoryId = 1, removalPending = false", `Đăng nhập parent_demo1. GET ${SHARE}`],
+      ["ok", "Lọc theo truyện gốc chưa chia sẻ", "200; items rỗng", `Đăng nhập parent_demo1. GET ${SHARE}?sourceStoryId=15`],
+      ["ok", "Phụ huynh khác không thấy", "200; items rỗng", `Đăng nhập parent_demo2. GET ${SHARE}`],
+      ["edge", "pageSize = 100", "200", `Đăng nhập parent_demo1. GET ${SHARE}?pageIndex=1&pageSize=100`],
+      ["neg", "pageSize = 101", "400 \"Phân trang không hợp lệ.\"", `Đăng nhập parent_demo1. GET ${SHARE}?pageIndex=1&pageSize=101`]
+    ] }
+  ]
+},
+{
+  id: "t3", title: "Task 3 — Soạn, gửi duyệt và công khai",
+  desc: "Bản chia sẻ dùng lại các API soạn của nhà sáng tạo. Truyện chỉ vào thư viện sau khi kiểm duyệt viên duyệt.",
+  flow: ["Lấy <REV_TOKEN>, sửa nội dung, xem thông tin riêng.", "Kiểm tra và chốt nội dung; chờ tạo tranh và giọng đọc (cần AI service).", "Xác nhận media, chọn bìa, gửi duyệt.", "Kiểm duyệt viên nhận, xem đủ, chấm checklist rồi duyệt.", "Phụ huynh xin gỡ, kiểm duyệt viên đồng ý."],
+  apis: [
+  { m: "GET", p: "/api/v1/creator/stories/{storyId}", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Đọc bản nháp để lấy revisionToken và selectedVersionId. Gọi lại sau mỗi lần sửa rồi nhập vào ô giá trị động.",
+    tests: [
+      ["ok", "Chủ bản chia sẻ đọc", "200; data.revisionToken → <REV_TOKEN>, data.selectedVersionId → <VERSION_ID>", `Đăng nhập parent_demo1. GET /api/v1/creator/stories/2006`],
+      ["neg", "Phụ huynh khác đọc", "404", `Đăng nhập parent_demo2. GET /api/v1/creator/stories/2006`]
+    ] },
+  { m: "POST", p: "/api/v1/creator/stories/{storyId}/manual/versions", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Lưu nội dung mới. Sau mỗi lần lưu, cập nhật <REV_TOKEN> và <VERSION_ID>.",
+    tests: [
+      ["ok", "Lưu nội dung còn số điện thoại", "201; có phiên bản mới", `Đăng nhập parent_demo1. POST /api/v1/creator/stories/2006/manual/versions`, VERSION("guide-version-01", "Một hôm, Bé An gặp chú thỏ. Gọi cho nhà mình: 0912345678.")]
+    ] },
+  { m: "GET", p: SHARE + "/{storyId}/personal-info", role: "User (phụ huynh)",
+    what: "Tìm email, số điện thoại (chặn gửi) và tên bé, tên phụ huynh (cảnh báo) trong phiên bản hiện hành.",
+    tests: [
+      ["ok", "Có số điện thoại và tên bé", "200; hasContactInfo = true, warnings có text = \"Bé An\"", `Đăng nhập parent_demo1. GET ${SHARE}/2006/personal-info`],
+      ["neg", "Bản chia sẻ của người khác", "404", `Đăng nhập parent_demo2. GET ${SHARE}/2006/personal-info`]
+    ] },
+  { m: "PUT", p: SHARE + "/{storyId}/description", role: "User (phụ huynh)",
+    what: "Sửa phần giới thiệu khi bản chia sẻ chưa công khai và không có yêu cầu đang mở.",
+    tests: [
+      ["neg", "Có email", "409, errors chứa PERSONAL_INFO_BLOCKED", `Đăng nhập parent_demo1. PUT ${SHARE}/2006/description với { "description": "Viết cho nhà mình: a@b.vn" }`],
+      ["neg", "Bỏ trống", "400", `Đăng nhập parent_demo1. PUT ${SHARE}/2006/description với { "description": " " }`],
+      ["neg", "Bản chia sẻ của người khác", "404", `Đăng nhập parent_demo2. PUT ${SHARE}/2006/description với { "description": "Thử" }`],
+      ["ok", "Lưu giới thiệu mới", "200 \"Đã lưu phần giới thiệu.\"", `Đăng nhập parent_demo1. PUT ${SHARE}/2006/description với { "description": "Chuyện chú thỏ thông minh trong khu rừng nhỏ." }`]
+    ] },
+  { m: "POST", p: "/api/v1/creator/stories/{storyId}/manual/versions (bỏ số điện thoại)", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Lưu lại nội dung chỉ còn tên bé, dùng cho các bước sau.",
+    tests: [["ok", "Lưu nội dung chỉ còn tên bé", "201; personal-info trả hasContactInfo = false và vẫn cảnh báo \"Bé An\"", `Đăng nhập parent_demo1. POST /api/v1/creator/stories/2006/manual/versions`, VERSION("guide-version-02", "Một hôm, Bé An gặp chú thỏ thông minh. Cả khu rừng cùng vui.")]] },
+  { m: "POST", p: "/api/v1/creator/stories/{storyId}/content/check", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Kiểm tra an toàn nội dung (cần AI service).",
+    tests: [["ok", "Kiểm tra phiên bản hiện hành", "200; nội dung lành trả vùng an toàn", `Đăng nhập parent_demo1. POST /api/v1/creator/stories/2006/content/check`, J({ versionId: "<VERSION_ID>" })]] },
+  { m: "POST", p: "/api/v1/creator/stories/{storyId}/manual/confirm-content", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Chốt nội dung và xếp hàng tạo tranh, giọng đọc.",
+    warn: "Chờ tới khi GET /api/v1/creator/stories/2006 trả status = MediaReview rồi mới làm bước sau.",
+    tests: [["ok", "Chốt nội dung", "202; status = MediaProcessing", `Đăng nhập parent_demo1. POST /api/v1/creator/stories/2006/manual/confirm-content`, J({ versionId: "<VERSION_ID>", revisionToken: "<REV_TOKEN>", mediaMode: "auto" })]] },
+  { m: "GET", p: "/api/v1/stories/{storyId}/media/package", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Xem gói tranh và giọng đọc. Lấy packageRevision và mã một ảnh minh họa.",
+    tests: [["ok", "Xem gói media", "200; data.packageRevision → <PACKAGE_REVISION>, mã ảnh → <ASSET_ID>", `Đăng nhập parent_demo1. GET /api/v1/stories/2006/media/package`]] },
+  { m: "POST", p: "/api/v1/stories/{storyId}/media/confirm", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Xác nhận đã xem tranh và nghe giọng đọc. Truyện chuyển sang Ready.",
+    tests: [["ok", "Xác nhận media", "200; status = Ready", `Đăng nhập parent_demo1. POST /api/v1/stories/2006/media/confirm`, J({ storyVersionId: "<VERSION_ID>", packageRevision: "<PACKAGE_REVISION>" })]] },
+  { m: "POST", p: SHARE + "/{storyId}/submit", role: "User (phụ huynh)",
+    what: "Gửi bản chia sẻ cho kiểm duyệt viên. Trừ một lượt tháng; gửi lại sau khi bị yêu cầu sửa thì không trừ.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["Không phải bản chia sẻ của mình → 404.", "Chưa đồng ý công khai → 400.", "Truyện chưa Ready hoặc chưa có bìa → 400.", "Email hoặc số điện thoại → 409 PERSONAL_INFO_BLOCKED.", "Còn tên mà chưa xác nhận → 409 PERSONAL_INFO_ACKNOWLEDGEMENT_REQUIRED.", "Không có mục duyệt đang mở, đã kiểm tra an toàn và còn lượt gửi."]],
+      ["Xử lý", ["Tạo mục PublicStoryReview trong hàng đợi. isPublished không đổi."]]
+    ],
+    body: SUBMIT(),
+    tests: [
+      ["neg", "Chưa đồng ý công khai", "400 \"Bạn cần đồng ý công khai truyện trước khi gửi duyệt.\"", `Đăng nhập parent_demo1. POST ${SHARE}/2006/submit`, SUBMIT({ consentToPublish: false })],
+      ["neg", "Phụ huynh khác gửi", "404", `Đăng nhập parent_demo2. POST ${SHARE}/2006/submit`, SUBMIT()],
+      ["neg", "Chưa có ảnh bìa", "400 \"Truyện cần có ảnh bìa trước khi gửi duyệt. Hãy chọn một tranh làm ảnh bìa rồi gửi lại.\"", `Đăng nhập parent_demo1. POST ${SHARE}/2006/submit`, SUBMIT()]
+    ] },
+  { m: "PUT", p: "/api/v1/stories/{storyId}/cover", role: "ContentCreator / User (chủ truyện)",
+    what: "Chọn một tranh của truyện làm bìa. <ASSET_ID> là mã ảnh trong gói media.",
+    tests: [["ok", "Chọn ảnh bìa", "204 (không có body)", `Đăng nhập parent_demo1. PUT /api/v1/stories/2006/cover`, J({ mediaAssetId: "<ASSET_ID>" })]] },
+  { m: "POST", p: SHARE + "/{storyId}/submit (đủ điều kiện)", role: "User (phụ huynh)",
+    what: "Gửi khi đã có bìa, nhãn, đồng ý và xác nhận tên.",
+    tests: [
+      ["neg", "Còn tên bé, chưa xác nhận", "409 \"Truyện có tên người trong gia đình bạn. Hãy xem lại và xác nhận trước khi gửi duyệt.\" (PERSONAL_INFO_ACKNOWLEDGEMENT_REQUIRED)", `Đăng nhập parent_demo1. POST ${SHARE}/2006/submit`, SUBMIT({ acknowledgePersonalInfo: false })],
+      ["ok", "Gửi duyệt", "200 \"Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong thư viện sau khi được duyệt.\"; data.itemId → <ITEM_ID>", `Đăng nhập parent_demo1. POST ${SHARE}/2006/submit`, SUBMIT()],
+      ["neg", "Gửi lần hai khi đang chờ", "409", `Đăng nhập parent_demo1. POST ${SHARE}/2006/submit`, SUBMIT()]
+    ] },
+  { m: "GET", p: "/api/v1/Story/community", role: "User (phụ huynh)",
+    what: "Thư viện cộng đồng. Kiểm trước và sau khi duyệt.",
+    tests: [["ok", "Đang chờ duyệt thì chưa có trong thư viện", "200; items không có id 2006", `Đăng nhập parent_demo2. GET /api/v1/Story/community?pageIndex=1&pageSize=100`]] },
+  { m: "POST", p: "/api/v1/ModerationQueue/{itemId}/claim", role: "Moderator",
+    what: "Kiểm duyệt viên nhận xử lý.",
+    tests: [
+      ["neg", "Phụ huynh tự nhận", "403 (body rỗng)", `Đăng nhập parent_demo1. POST /api/v1/ModerationQueue/<ITEM_ID>/claim`],
+      ["ok", "Kiểm duyệt viên nhận", "200 \"Đã nhận xử lý mục kiểm duyệt.\"", `Đăng nhập moderator_demo1. POST /api/v1/ModerationQueue/<ITEM_ID>/claim`]
+    ] },
+  { m: "POST", p: "/api/v1/PublicStoryReview/{itemId}/approve", role: "Moderator",
+    what: "Duyệt và công khai. Đây là đường duy nhất đưa bản chia sẻ lên thư viện.",
+    warn: ["Trước khi duyệt đúng", "Mở mục này ở trang kiểm duyệt, xem hết cảnh và nghe các đoạn giọng đọc.", "Chấm đủ checklist rồi mới gọi approve."],
+    tests: [
+      ["neg", "Phụ huynh tự duyệt", "403 (body rỗng)", `Đăng nhập parent_demo1. POST /api/v1/PublicStoryReview/<ITEM_ID>/approve với {}`],
+      ["neg", "Duyệt khi chưa xem đủ", "400", `Đăng nhập moderator_demo1. POST /api/v1/PublicStoryReview/<ITEM_ID>/approve với {}`],
+      ["ok", "Duyệt sau khi xem đủ", "200 \"Đã duyệt và công khai truyện.\"; storyPublished = true", `Đăng nhập moderator_demo1. POST /api/v1/PublicStoryReview/<ITEM_ID>/approve với {}`]
+    ] },
+  { m: "GET", p: "/api/v1/Story/community (sau khi duyệt)", role: "User (phụ huynh)",
+    what: "Truyện đã công khai, tên thật của phụ huynh được giấu.",
+    tests: [
+      ["ok", "Đã có trong thư viện", "200; có id 2006, authorName = \"Phụ huynh\"", `Đăng nhập parent_demo2. GET /api/v1/Story/community?pageIndex=1&pageSize=100`],
+      ["edge", "Tìm theo tên thật của phụ huynh", "200; không có id 2006", `Đăng nhập parent_demo2. GET /api/v1/Story/community?searchTerm=Hoa`]
+    ] }
+  ]
+},
+{
+  id: "t4", title: "Task 4 — Hạn mức gửi duyệt",
+  desc: "Mỗi phụ huynh có số lượt gửi duyệt riêng theo tháng; admin đổi trong cài đặt gói.",
+  flow: ["Xem lại hạn mức sau khi đã gửi một lần.", "Admin xem cài đặt."],
+  apis: [
+  { m: "GET", p: SHARE + "/quota (sau khi gửi)", role: "User (phụ huynh)",
+    what: "Lượt đã gửi ở Task 3 được trừ.",
+    tests: [["ok", "Còn một lượt", "200; monthlyAllowance = 2, remaining = 1", `Đăng nhập parent_demo1. GET ${SHARE}/quota`]] },
+  { m: "GET", p: "/api/v1/Payment/admin/settings", role: "Administrator",
+    what: "Cài đặt gói. Sửa bằng PUT cùng đường dẫn với toàn bộ data vừa đọc; bỏ trống parentMonthlySubmitCredits thì giữ giá trị cũ.",
+    tests: [
+      ["ok", "Admin xem cài đặt", "200; parentMonthlySubmitCredits = 2", `Đăng nhập admin_demo. GET /api/v1/Payment/admin/settings`],
+      ["neg", "Phụ huynh xem cài đặt", "403 (body rỗng)", `Đăng nhập parent_demo1. GET /api/v1/Payment/admin/settings`]
+    ] }
+  ]
+},
+{
+  id: "t5", title: "Task 5 — Thu nhập và chi trả",
+  desc: "Phụ huynh có truyện chia sẻ được tính lượt đọc hợp lệ và nhận tiền như nhà sáng tạo.",
+  flow: ["Xem thu nhập.", "Nhập thông tin nhận tiền.", "Admin xem thống kê."],
+  apis: [
+  { m: "GET", p: "/api/v1/CreatorStatistics/revenue", role: "ContentCreator / User (phụ huynh)",
+    what: "Thu nhập theo kỳ, chỉ gồm truyện của chính mình.",
+    tests: [
+      ["ok", "Phụ huynh xem thu nhập", "200; stories chỉ có storyId 2006", `Đăng nhập parent_demo1. GET /api/v1/CreatorStatistics/revenue?periodStart=2026-12-01&periodEnd=2026-12-31`],
+      ["neg", "Xem truyện của người khác", "403", `Đăng nhập parent_demo1. GET /api/v1/CreatorStatistics/revenue?periodStart=2026-12-01&periodEnd=2026-12-31&storyId=14`]
+    ] },
+  { m: "GET", p: "/api/v1/CreatorStatistics/content", role: "ContentCreator",
+    what: "Thống kê nội dung của studio, không mở cho phụ huynh.",
+    tests: [["neg", "Phụ huynh gọi", "403 (body rỗng)", `Đăng nhập parent_demo1. GET /api/v1/CreatorStatistics/content?periodStart=2026-12-01&periodEnd=2026-12-31`]] },
+  { m: "GET", p: "/api/v1/creator-payouts/me", role: "ContentCreator / User (phụ huynh)",
+    what: "Số dư, thông tin nhận tiền và lịch sử chi.",
+    tests: [["ok", "Chưa có thu nhập", "200; balanceVnd = 0, payoutAccount = null", `Đăng nhập parent_demo1. GET /api/v1/creator-payouts/me`]] },
+  { m: "PUT", p: "/api/v1/creator-payouts/me/account", role: "ContentCreator / User (phụ huynh)",
+    what: "Lưu thông tin nhận tiền. Chỉ dùng số tài khoản giả khi test.",
+    tests: [["ok", "Lưu thông tin nhận tiền", "200", `Đăng nhập parent_demo1. PUT /api/v1/creator-payouts/me/account với { "bankName": "Ngân hàng mẫu", "accountNumber": "000111222", "accountHolderName": "TRAN THI HOA" }`]] },
+  { m: "GET", p: "/api/v1/AdminStatistics/creators", role: "Administrator",
+    what: "Bảng tác giả có cả phụ huynh; số nhà sáng tạo đếm riêng.",
+    tests: [["ok", "Có dòng phụ huynh", "200; creators.items có creatorUserId 2, accountRole = User; parentAuthors = 1", `Đăng nhập admin_demo. GET /api/v1/AdminStatistics/creators?from=2026-12-01&to=2026-12-31`]] }
+  ]
+},
+{
+  id: "t6", title: "Task 6 — Không tự đánh giá",
+  desc: "Phụ huynh không chấm sao cho truyện của chính mình.",
+  flow: ["Truyện 2006 phải đang công khai (xong Task 3)."],
+  apis: [
+  { m: "PUT", p: "/api/v1/StoryRating/story/{storyId}/me", role: "User (phụ huynh)",
+    what: "Chấm sao cho một truyện trong thư viện.",
+    tests: [["neg", "Tự chấm truyện của mình", "403 \"Bạn không thể đánh giá truyện của chính mình.\"", `Đăng nhập parent_demo1. PUT /api/v1/StoryRating/story/2006/me với { "rating": 5, "comment": "Hay" }`]] },
+  { m: "GET", p: "/api/v1/StoryRating/story/{storyId}", role: "User (phụ huynh)",
+    what: "Danh sách đánh giá, kèm cờ canRate.",
+    tests: [["ok", "Chủ truyện không được chấm", "200; canRate = false", `Đăng nhập parent_demo1. GET /api/v1/StoryRating/story/2006`]] }
+  ]
+},
+{
+  id: "t7", title: "Task 7 — Xin gỡ và xóa tài khoản",
+  desc: "Xin gỡ cần kiểm duyệt viên xử lý. Xóa tài khoản gỡ mọi truyện chia sẻ và hỏi trước khi bỏ số dư.",
+  flow: ["Xin gỡ và xem danh sách.", "Kiểm duyệt viên đồng ý.", "Thêm số dư mẫu rồi xóa tài khoản. Làm cuối cùng vì parent_demo1 sẽ mất."],
+  apis: [
+  { m: "POST", p: "/api/v1/creator/stories/{storyId}/removal-requests", role: "ContentCreator / User (chủ bản chia sẻ)",
+    what: "Xin gỡ truyện đang công khai. Truyện vẫn hiện cho tới khi được xử lý.",
+    tests: [
+      ["neg", "Thiếu lý do", "400", `Đăng nhập parent_demo1. POST /api/v1/creator/stories/2006/removal-requests với { "reason": "" }`],
+      ["ok", "Xin gỡ", "200; data.itemId → <REMOVAL_ID>", `Đăng nhập parent_demo1. POST /api/v1/creator/stories/2006/removal-requests với { "reason": "Gia đình muốn sửa lại truyện." }`]
+    ] },
+  { m: "GET", p: SHARE + " (đang chờ gỡ)", role: "User (phụ huynh)",
+    what: "Danh sách báo đang chờ gỡ.",
+    tests: [["ok", "Đang chờ gỡ", "200; isPublished = true, removalPending = true", `Đăng nhập parent_demo1. GET ${SHARE}`]] },
+  { m: "POST", p: "/api/v1/moderation/public-story-removals/{itemId}/decision", role: "Moderator",
+    what: "Xử lý yêu cầu gỡ. Nhận mục trước (claim) để có rowVersion.",
+    warn: ["Nhận mục trước", "POST /api/v1/ModerationQueue/<REMOVAL_ID>/claim bằng moderator_demo1.", "Lấy data.rowVersion điền vào <ROW_VERSION>."],
+    tests: [["ok", "Đồng ý gỡ", "200; truyện 2006 không còn trong thư viện", `Đăng nhập moderator_demo1. POST /api/v1/moderation/public-story-removals/<REMOVAL_ID>/decision`, J({ approve: true, reason: "Đồng ý gỡ.", rowVersion: "<ROW_VERSION>" })]] },
+  { m: "GET", p: "/api/v1/Auth/me/delete-preview", role: "User",
+    what: "Những gì sẽ mất khi xóa tài khoản.",
+    tests: [["ok", "Xem trước khi xóa", "200; publishedStoryCount = 0, unpaidBalanceVnd = 0", `Đăng nhập parent_demo1. GET /api/v1/Auth/me/delete-preview`]] },
+  { m: "SQL", p: "(SQL) thêm số dư mẫu, chỉ trên DB test", role: "Người test (DB)",
+    what: "Tạo số dư để thử bước xác nhận bỏ số dư.",
+    tests: [["ok", "Thêm 70.000 đồng cho parent_demo1", "INSERT 0 1", `Chạy: INSERT INTO creator_balance_entries ("IsDeleted","CreatorUserId","AmountVnd","Type","CreatedAt") VALUES (false, 2, 70000, 'PeriodEarning', now());`]] },
+  { m: "DELETE", p: "/api/v1/Auth/me", role: "User",
+    what: "Xóa tài khoản. Gỡ truyện chia sẻ, đóng yêu cầu duyệt đang mở, xóa thông tin ngân hàng.",
+    tests: [
+      ["neg", "Còn số dư, chưa xác nhận", "400 \"Bạn còn số dư thu nhập chưa nhận. Hãy xác nhận bỏ số dư này để tiếp tục.\"", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(false)}`],
+      ["neg", "Đồng ý bỏ nhưng số dư đã khác số đã xem", "409, errors chứa FORFEIT_BALANCE_CHANGED", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(true, 50000)}`],
+      ["ok", "Xác nhận bỏ số dư", "200; đăng nhập lại parent_demo1 không được nữa", `Đăng nhập parent_demo1. DELETE /api/v1/Auth/me với ${DELETE_ME(true, 70000)}`]
+    ] }
+  ]
+}
+];
+
+const OVERRIDES = [];
+const SEEDAPI = [];
+const TESTDATA = [];
+const GENERIC = [
+  ["Gọi bằng token bé", "Token bé 1: lấy bằng ChildAccessCredential/easylogin/login với { \"secret\": \"demo-qr-child-01\" }, rồi gọi cùng URL."],
+  ["Không gửi token", "Bỏ header Authorization khi gọi."]
+];
+
+const VAR_DEFS = [
+  ["REV_TOKEN", "", "revisionToken của GET /creator/stories/2006 (đổi sau mỗi lần sửa)"],
+  ["VERSION_ID", "2006", "selectedVersionId của GET /creator/stories/2006"],
+  ["PACKAGE_REVISION", "", "data.packageRevision của GET /stories/2006/media/package"],
+  ["ASSET_ID", "", "Mã ảnh minh họa trong gói media"],
+  ["ITEM_ID", "34", "Mục duyệt vừa gửi (data.itemId)"],
+  ["REMOVAL_ID", "35", "Mục xin gỡ (data.itemId)"],
+  ["ROW_VERSION", "1", "data.rowVersion sau khi claim mục xin gỡ"]
+];
+
+const BASE_CONTROLLERS = ["Auth", "ModerationQueue", "PublicStoryReview", "CreatorStatistics", "AdminStatistics", "StoryRating", "Payment"];
+const CONTROLLER_ROUTES = [
+  ["/api/v1/parent/community-stories", "ParentCommunityStoriesController"],
+  ["/api/v1/creator/stories/{}/removal-requests", "CreatorPublicationController"],
+  ["/api/v1/moderation/public-story-removals", "CreatorPublicationController"],
+  ["/api/v1/creator/stories/{}/content/check", "CreatorModerationCheckController"],
+  ["/api/v1/creator/stories", "CreatorAuthoringController"],
+  ["/api/v1/creator-payouts", "CreatorPayoutController"],
+  ["/api/v1/stories/{}/cover", "StoryCoverController"],
+  ["/api/v1/stories/{}/media", "MediaGenerationController"],
+  ["/api/v1/Story/community", "StoryCommunityController"]
+].concat(BASE_CONTROLLERS.map(n => ["/api/v1/" + n, n + "Controller"]));
+// ======================= HẾT PHẦN DỮ LIỆU =======================
+
+function overrideBody(api, t) {
+  for (const [pathPart, namePart, body] of OVERRIDES) {
+    const pathOk = pathPart.startsWith("=") ? api.p === pathPart.slice(1) : api.p.includes(pathPart);
+    if (pathOk && t[1].includes(namePart)) return body;
+  }
+  return null;
+}
+function findBody(stepId, api, t) {
+  const ov = overrideBody(api, t);
+  if (ov) return ov;
+  const sa = seedFor(api);
+  return (sa && sa.body) || api.body || null;
+}
+// Tìm đối tượng JSON đầu tiên (cân ngoặc) trong một đoạn chữ.
+function firstJson(text) {
+  if (!text) return null;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{") continue;
+    let depth = 0, inStr = false;
+    for (let j = i; j < text.length; j++) {
+      const c = text[j];
+      if (inStr) { if (c === "\\") j++; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) { try { const obj = JSON.parse(text.slice(i, j + 1)); return obj; } catch (e) { break; } } }
+    }
+  }
+  return null;
+}
+// Dựng "request" đầy đủ cho một test case: tài khoản, method, url, body (nếu có).
+function buildRequest(api, t, data) {
+  const sa = seedFor(api);
+  let method = api.m, url = null;
+  const mm = data && data.match(/\b(GET|POST|PUT|DELETE) (\/api\/v1\/[^\s"`,;]+)/);
+  if (mm) { method = mm[1]; url = mm[2].replace(/[.)]+$/, ""); }
+  else if (sa && sa.url) { const u = sa.url.match(/^(GET|POST|PUT|DELETE) (.+)$/); if (u) { method = u[1]; url = u[2]; } }
+  if (!url) url = api.p;
+  const am = data && data.match(/[Đđ]ăng nhập ([A-Za-z0-9_]+)/);
+  let login = am ? am[1] : (sa ? sa.as : "");
+  if (/token bé/.test(t[1]) && !t[3]) login = "bé 1 (secret demo-qr-child-01)";
+  else if (/Không gửi token|Không cần token/.test(t[1] + " " + (data || ""))) login = "(không gửi token)";
+  let bodyText = t[4] || overrideBody(api, t);
+  if (!bodyText) {
+    const fromText = data && !mm ? null : null; // body trong chữ chỉ lấy khi test có dữ liệu riêng
+    const obj = firstJson(t[3] ? data : null);
+    if (obj) bodyText = JSON.stringify(obj, null, 2);
+  }
+  if (!bodyText) bodyText = (sa && sa.body) || api.body || null;
+  const noBodyMethod = method === "GET" || method === "DELETE";
+  let body;
+  if (bodyText && !noBodyMethod) { try { body = JSON.parse(bodyText); } catch (e) { body = bodyText; } }
+  const request = { login, method, url };
+  if (body !== undefined) request.body = body;
+  return { request, bodyText: body !== undefined ? (typeof body === "string" ? body : JSON.stringify(body, null, 2)) : null, hasRequest: !t[2].startsWith("CHƯA CÓ") && !api.p.startsWith("(") };
+}
+
+function seedFor(api) {
+  const key = api.m + " " + api.p;
+  let best = null, bestLen = -1;
+  for (const [k, v] of SEEDAPI) {
+    if (k.startsWith("=")) { if (key === k.slice(1)) return v; continue; }
+    if (key.includes(k) && k.length > bestLen) { best = v; bestLen = k.length; }
+  }
+  return best;
+}
+function dataFor(api, t) {
+  const name = t[1];
+  if (t[3]) return t[3];
+  for (const [pathPart, namePart, text] of TESTDATA) {
+    const pathOk = pathPart.startsWith("=") ? api.p === pathPart.slice(1) : (api.m + " " + api.p).includes(pathPart);
+    if (pathOk && name.includes(namePart)) return text;
+  }
+  for (const [namePart, text] of GENERIC) if (name.includes(namePart)) return text + ((seedFor(api) || {}).url ? " URL: " + seedFor(api).url : "");
+  const sa = seedFor(api);
+  if (!sa) return null;
+  return `Đăng nhập ${sa.as} (mật khẩu Demo@123). ${sa.url}. ${sa.note}`;
+}
+
+let VARS = {};
+try { VARS = JSON.parse(localStorage.getItem("parent-community-guide-vars") || "{}"); } catch (e) { VARS = {}; }
+VAR_DEFS.forEach(([k, d]) => { if (VARS[k] === undefined) VARS[k] = d; });
+function subst(text) {
+  if (text == null) return text;
+  return String(text)
+    .replace(/"<([A-Z_]+)>"/g, (m, k) => { const v = VARS[k]; if (v === undefined || v === "") return m; return /^-?\d+$/.test(v) ? v : JSON.stringify(v); })
+    .replace(/<([A-Z_]+)>/g, (m, k) => { const v = VARS[k]; return v === undefined || v === "" ? m : v; });
+}
+
+function controllerFor(api) {
+  const m = api.p.match(/\/api\/v1\/[^\s?]*/);
+  if (!m) return null;
+  const segs = m[0].toLowerCase().split("/").filter(Boolean);
+  let best = null, bestLen = -1;
+  for (const [tpl, name] of CONTROLLER_ROUTES) {
+    const t = tpl.toLowerCase().split("/").filter(Boolean);
+    if (t.length > segs.length || t.length <= bestLen) continue;
+    if (t.every((x, i) => x === "{}" || x === segs[i])) { best = name; bestLen = t.length; }
+  }
+  return best;
+}
+
+// ---------- DỰNG TRANG ----------
+const main = document.getElementById("main");
+const nav = document.getElementById("nav");
+let store = {};
+try { store = JSON.parse(localStorage.getItem("parent-community-guide-checks") || "{}"); } catch (e) { store = {}; }
+function save() { try { localStorage.setItem("parent-community-guide-checks", JSON.stringify(store)); } catch (e) {} }
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+// Tách đoạn ghi chú thành từng ý (theo câu, dấu chấm phẩy, dấu ·) để hiển thị hàng dọc.
+function noteList(text) {
+  const parts = String(text).split(/(?<=\.)\s+(?=[\p{Lu}\d(])|;\s+|\s+·\s+/u).map(x => x.trim()).filter(Boolean);
+  return `<ul>${parts.map(x => {
+    const call = x.match(/^(GET|POST|PUT|DELETE) (\/\S+?)\.?$/);
+    return `<li>${call ? `<span class="code">${esc(call[1] + " " + call[2])}</span>` : esc(x)}</li>`;
+  }).join("")}</ul>`;
+}
+const KIND = { ok: ["ok", "Đúng"], neg: ["neg", "Lỗi"], edge: ["edge", "Biên"], todo: ["neg", "Chưa có"] };
+
+let total = 0;
+nav.innerHTML = '<a href="#chung">Quy ước chung</a>';
+STEPS.forEach(step => {
+  nav.insertAdjacentHTML("beforeend", `<a href="#${step.id}">${esc(step.title.split(" — ")[0])}: ${esc(step.title.split(" — ")[1] || "")}</a>`);
+  const sec = document.createElement("section");
+  sec.className = "step"; sec.id = step.id;
+  let html = `<h2>${esc(step.title)}</h2><p class="step-desc">${esc(step.desc)}</p>`;
+  html += `<div class="box"><h3>Luồng chạy</h3><ol class="flow">${step.flow.map(f => `<li>${esc(f)}</li>`).join("")}</ol></div>`;
+  step.apis.forEach((api, ai) => {
+    const rows = api.tests.map((t, ti) => {
+      total++;
+      const key = `${step.id}.${ai}.${ti}`;
+      const k = KIND[t[0]];
+      const data = dataFor(api, t);
+      const req = buildRequest(api, t, data);
+      const reqText = JSON.stringify(req.request, null, 2);
+      const reqBtn = ` <button class="copy" data-copy="${COPY.push(reqText) - 1}">Copy request JSON</button>`;
+      const bodyBtnT = req.bodyText ? ` <button class="copy" data-copy="${COPY.push(req.bodyText) - 1}">Copy body</button>` : "";
+      const dataHtml = data ? `<div class="data"><b>Dữ liệu</b>${noteList(data)}</div>` : "";
+      const preHtml = req.hasRequest ? `<div class="reqbar">Đầu vào (JSON)${reqBtn}${bodyBtnT}</div><pre class="req" data-ci="${COPY.length - (req.bodyText ? 2 : 1)}">${esc(subst(reqText))}</pre>` : "";
+      return `<tr><td class="chk"><input type="checkbox" data-key="${key}" ${store[key] ? "checked" : ""}></td>` +
+             `<td><span class="tag ${k[0]}">${k[1]}</span>${esc(t[1])}${dataHtml}${preHtml}</td><td>${esc(t[2])}</td></tr>`;
+    }).join("");
+    const sa = seedFor(api);
+    const shownBody = (sa && sa.body) || api.body;
+    const bodyIdx = shownBody ? COPY.push(shownBody) - 1 : -1;
+    const bodyBtn = shownBody ? ` <button class="copy" data-copy="${bodyIdx}">Copy body</button>` : "";
+    const seedNote = sa ? `<div class="data"><b>Dữ liệu seed</b><div class="kv">` +
+      `<span>Đăng nhập</span><span><b>${esc(sa.as)}</b> · mật khẩu Demo@123</span>` +
+      `<span>Gọi</span><span><span class="code">${esc(sa.url)}</span></span>` +
+      `<span>Ghi chú</span>${noteList(sa.note)}</div></div>` : "";
+    const pathText = api.p.startsWith("(") ? "" : `${api.m} ${api.p}`;
+    const pathBtn = pathText ? ` <button class="copy" data-copy="${COPY.push(pathText) - 1}">Copy đường dẫn</button>` : "";
+    const ctl = controllerFor(api);
+    const ctlChip = ctl ? `<span class="ctl" title="Controller">${esc(ctl)}</span>` : `<span class="ctl" title="Controller">chưa có Controller</span>`;
+    const ctlLine = ctl ? `<p class="ctl-line">Controller: <b>${esc(ctl)}</b> · nhóm Swagger: <b>${esc(ctl.replace(/Controller$/, ""))}</b> · file <span class="code">src/Core/StoryPlatform.Api/Controllers/${esc(ctl)}.cs</span></p>` : "";
+    html += `<details class="api" data-search="${esc((api.m + " " + api.p + " " + (ctl || "") + " " + api.role).toLowerCase())}"><summary><span class="m ${api.m}">${api.m}</span><span class="path">${esc(api.p)}</span>${ctlChip}<span class="role">${esc(api.role)}</span></summary>` +
+      `<div class="api-body">${ctlLine}<p>${esc(api.what)}${pathBtn}</p>` +
+      (api.detail ? `<div class="detail">` + api.detail.map(([h, items]) =>
+        `<div class="detail-sec"><b>${esc(h)}</b><ul>${items.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>`).join("") + `</div>` : "") +
+      (api.warn ? `<div class="note"><b>⚠ Lưu ý:</b> ` + (Array.isArray(api.warn)
+        ? `${esc(api.warn[0])}<ol>${api.warn.slice(1).map(s => `<li>${esc(s)}</li>`).join("")}</ol>`
+        : esc(api.warn)) + `</div>` : "") +
+      seedNote +
+      (api.ui ? `<div class="detail"><div class="detail-sec"><b>Nội dung hiển thị trên màn hình (gợi ý cho frontend)</b><ul>${api.ui.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div></div>` : "") +
+      (api.resp ? `<p><b>Phản hồi mẫu</b> <button class="copy" data-copy="${COPY.push(api.resp) - 1}">Copy</button></p><pre data-ci="${COPY.length - 1}">${esc(subst(api.resp))}</pre>` : "") +
+      (shownBody ? `<p><b>Body ví dụ (trường hợp đúng)</b>${bodyBtn}</p><pre data-ci="${bodyIdx}">${esc(subst(shownBody))}</pre>` : "") +
+      `<p><b>Test case</b></p><table class="tests"><thead><tr><th class="chk"></th><th>Tình huống</th><th class="exp">Kết quả mong đợi</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  });
+  sec.innerHTML = html;
+  main.appendChild(sec);
+});
+
+const varsGrid = document.querySelector("#vars .vars-grid");
+VAR_DEFS.forEach(([k, d, label]) => {
+  const lab = document.createElement("label");
+  lab.innerHTML = `<span><b>&lt;${k}&gt;</b> · ${esc(label)}</span>`;
+  const input = document.createElement("input");
+  input.value = VARS[k]; input.placeholder = d || "(chưa có)"; input.spellcheck = false;
+  input.addEventListener("input", () => {
+    VARS[k] = input.value.trim();
+    try { localStorage.setItem("parent-community-guide-vars", JSON.stringify(VARS)); } catch (e) {}
+    document.querySelectorAll("pre[data-ci]").forEach(pre => { pre.textContent = subst(COPY[Number(pre.dataset.ci)]); });
+  });
+  lab.appendChild(input);
+  varsGrid.appendChild(lab);
+});
+
+const progress = document.createElement("div");
+progress.className = "progress";
+nav.appendChild(progress);
+function updateProgress() {
+  const done = Object.values(store).filter(Boolean).length;
+  progress.textContent = `Đã chạy ${done}/${total} test case`;
+}
+updateProgress();
+
+main.addEventListener("click", e => {
+  const btn = e.target.closest && e.target.closest("button.copy");
+  if (!btn) return;
+  e.preventDefault();
+  const text = subst(COPY[Number(btn.dataset.copy)]);
+  const done = () => { const old = btn.textContent; btn.textContent = "Đã copy"; setTimeout(() => { btn.textContent = old; }, 1200); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  } else { fallbackCopy(text, done); }
+});
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); done(); } catch (err) {}
+  document.body.removeChild(ta);
+}
+main.addEventListener("change", e => {
+  const key = e.target.dataset && e.target.dataset.key;
+  if (!key) return;
+  store[key] = e.target.checked; save(); updateProgress();
+});
+// Ô tìm API theo đường dẫn, method, Controller hoặc vai trò (đặt đầu thanh điều hướng, luôn nhìn thấy).
+const search = document.createElement("input");
+search.className = "search"; search.type = "search"; search.placeholder = "Tìm API: đường dẫn, Controller…";
+const found = document.createElement("div");
+found.className = "found";
+nav.prepend(found); nav.prepend(search);
+search.addEventListener("input", () => {
+  const q = search.value.trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll("section.step").forEach(sec => {
+    if (sec.id === "chung") return;
+    let any = false;
+    sec.querySelectorAll("details.api").forEach(d => {
+      const hit = !q || d.dataset.search.includes(q);
+      d.classList.toggle("hidden-by-search", !hit);
+      if (hit) { any = true; shown++; if (q) d.open = true; }
+    });
+    sec.classList.toggle("hidden-by-search", !any);
+  });
+  found.textContent = q ? `${shown} API khớp` : "";
+});
+document.getElementById("expand").onclick = () => document.querySelectorAll("details.api").forEach(d => d.open = true);
+document.getElementById("collapse").onclick = () => document.querySelectorAll("details.api").forEach(d => d.open = false);
+document.getElementById("reset").onclick = () => {
+  store = {}; save();
+  document.querySelectorAll("input[data-key]").forEach(c => c.checked = false);
+  updateProgress();
+};
+</script>
+</body>
+</html>

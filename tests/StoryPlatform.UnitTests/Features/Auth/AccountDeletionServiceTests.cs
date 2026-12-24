@@ -49,6 +49,7 @@ public class AccountDeletionServiceTests
     private readonly Mock<IParentStorySummaryService> _storySummaries = new();
     private readonly Mock<IParentReadAloudRecordingService> _readAloudRecordings = new();
     private readonly Mock<IParentStoryReflectionService> _storyReflections = new();
+    private readonly Mock<StoryPlatform.Application.Features.ParentCommunity.IParentCommunityAccountCleanup> _communityShares = new();
     private readonly AccountDeletionService _sut;
 
     public AccountDeletionServiceTests()
@@ -58,6 +59,8 @@ public class AccountDeletionServiceTests
         _unitOfWork.Setup(u => u.Repository<PaymentTransaction>()).Returns(_paymentRepo.Object);
         _unitOfWork.Setup(u => u.Repository<RefreshToken>()).Returns(_refreshRepo.Object);
         SetupOwnedProfiles();
+        _communityShares.Setup(s => s.GetSummaryAsync(It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(new StoryPlatform.Application.Features.ParentCommunity.ParentCommunityAccountSummary(0, 0));
+        _communityShares.Setup(s => s.CleanUpAsync(It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<long?>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _paymentRepo.Setup(r => r.FindAsync(It.IsAny<Expression<Func<PaymentTransaction, bool>>>(), null,
             It.IsAny<CancellationToken>())).ReturnsAsync(new List<PaymentTransaction>());
         _refreshRepo.Setup(r => r.FindAsync(It.IsAny<Expression<Func<RefreshToken, bool>>>(), null,
@@ -76,7 +79,7 @@ public class AccountDeletionServiceTests
         _passwordHasher.Setup(p => p.HashPassword(It.IsAny<string>())).Returns("random-hash");
         _sut = new AccountDeletionService(_unitOfWork.Object, _passwordHasher.Object, _eraser.Object,
             _childSessionRevoker.Object, _emailSender.Object, _auditLogWriter.Object, _storySummaries.Object, _readAloudRecordings.Object, _storyReflections.Object,
-            NullLogger<AccountDeletionService>.Instance);
+            _communityShares.Object, NullLogger<AccountDeletionService>.Instance);
     }
 
     [Fact]
@@ -98,6 +101,38 @@ public class AccountDeletionServiceTests
         _storyReflections.Verify(s => s.PurgeChildAsync(6, It.IsAny<CancellationToken>()), Times.Once);
 
         _unitOfWork.Verify(u => u.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>Hồ sơ bé tạo ngay trước khi lấy khóa: đã xóa thì cũng phải dọn ghi âm và ghi nhật ký.</summary>
+    [Fact]
+    public async Task DeleteAccountAsync_PurgesProfileThatAppearedBeforeTheLock()
+    {
+        SetupUser();
+        var first = new ChildProfile { Id = 5, OwnerUserId = 1, Nickname = "Bin", Status = ChildProfileStatus.Active };
+        SetupOwnedProfiles(first);
+        _communityShares.Setup(s => s.LockAsync(1, It.IsAny<CancellationToken>()))
+            .Callback(() => SetupOwnedProfiles(first, new ChildProfile { Id = 6, OwnerUserId = 1, Nickname = "Na", Status = ChildProfileStatus.Draft }))
+            .Returns(Task.CompletedTask);
+
+        await _sut.DeleteAccountAsync(1, new DeleteAccountRequestDto { CurrentPassword = "Pass@123", DeleteChildProfiles = true });
+
+        _storySummaries.Verify(s => s.PurgeChildAsync(6, It.IsAny<CancellationToken>()), Times.Once);
+        _auditLogWriter.Verify(a => a.LogAsync(1, "DELETE_CHILD_PROFILE_WITH_ACCOUNT", nameof(ChildProfile), 6,
+            It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>Phụ huynh chưa đồng ý xóa hồ sơ bé nào thì hồ sơ vừa xuất hiện không được xóa theo.</summary>
+    [Fact]
+    public async Task DeleteAccountAsync_NewProfileWithoutConsent_IsRejected()
+    {
+        var user = SetupUser();
+        _communityShares.Setup(s => s.LockAsync(1, It.IsAny<CancellationToken>()))
+            .Callback(() => SetupOwnedProfiles(new ChildProfile { Id = 6, OwnerUserId = 1, Nickname = "Na", Status = ChildProfileStatus.Active }))
+            .Returns(Task.CompletedTask);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.DeleteAccountAsync(1, new DeleteAccountRequestDto { CurrentPassword = "Pass@123" }));
+
+        Assert.False(user.IsDeleted);
     }
 
     [Fact]

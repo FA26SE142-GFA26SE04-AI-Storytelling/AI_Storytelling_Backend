@@ -253,21 +253,20 @@ public sealed class CreatorStoryTrashService(
 
     private async Task EnsureCreatorAccessAsync(int userId, AccessMode mode, CancellationToken ct)
     {
+        var user = await uow.Repository<UserAccount>().GetByIdAsync(userId, ct);
         var roleRepo = uow.Repository<Role>();
         if (roleRepo is not null && await roleRepo.ExistsAsync(_ => true, ct))
         {
             await _accessPolicy.EnsureAsync(
                 userId,
-                Permissions.Creator.Studio,
+                user?.Role == UserRole.User ? Permissions.Parent.CommunityPublish : Permissions.Creator.Studio,
                 mode: mode,
                 deniedMessage: "Chỉ Creator đang hoạt động mới quản lý được thùng rác truyện.",
                 cancellationToken: ct);
             return;
         }
 
-        var user = await uow.Repository<UserAccount>().GetByIdAsync(userId, ct);
-        if (user is null || user.IsDeleted || user.Role != UserRole.ContentCreator
-            || user.Status != AccountStatus.Active || (user.LockedUntil.HasValue && user.LockedUntil > DateTime.UtcNow))
+        if (!StoryPlatform.Application.Common.CommunityAuthorAccess.IsActiveAuthor(user, DateTime.UtcNow))
         {
             throw new ForbiddenException("Chỉ Creator đang hoạt động mới quản lý được thùng rác truyện.");
         }

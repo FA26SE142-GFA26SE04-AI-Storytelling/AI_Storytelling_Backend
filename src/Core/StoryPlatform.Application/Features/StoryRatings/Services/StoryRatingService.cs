@@ -51,7 +51,7 @@ public partial class StoryRatingService : IStoryRatingService
         var list = await BuildListAsync(story.Id, query, cancellationToken);
         var mine = await FindMineAsync(parent.Id, story.Id, cancellationToken);
         list.MyRating = mine == null ? null : MapMine(mine, parent);
-        list.CanRate = await HasChildReadAsync(parent.Id, story.Id, cancellationToken);
+        list.CanRate = story.AuthorUserId != parent.Id && await HasChildReadAsync(parent.Id, story.Id, cancellationToken);
         return list;
     }
 
@@ -60,6 +60,12 @@ public partial class StoryRatingService : IStoryRatingService
     {
         var parent = await RequireActorAsync(parentUserId, UserRole.User, cancellationToken);
         var story = await RequirePublicStoryAsync(storyId, cancellationToken);
+        // Phụ huynh có thể là tác giả của truyện chia sẻ: không tự chấm sao cho truyện của mình.
+        if (story.AuthorUserId == parent.Id)
+        {
+            throw new ForbiddenException("Bạn không thể đánh giá truyện của chính mình.");
+        }
+
         if (request.Rating is < StoryRatingRules.MinRating or > StoryRatingRules.MaxRating)
         {
             throw new BadRequestException("Số sao phải từ 1 đến 5.");

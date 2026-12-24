@@ -1743,6 +1743,56 @@ public class CreatorStatisticsServiceTests
             result.Creators.Single(row => row.CreatorUserId == CreatorId).EarningsVnd);
     }
 
+    // Phụ huynh miễn phí là tác giả; con của phụ huynh trả phí (gia đình khác) là người đọc.
+    private const int ShareId = 400;
+
+    [Fact]
+    public async Task ParentShare_EarnsFromOtherFamilies_ButNotFromOwnChild()
+    {
+        PublishedStory(ShareId, PaidParentId, "Truyện phụ huynh trả phí");
+        PublishedStory(ShareId + 1, FreeParentId, "Truyện phụ huynh miễn phí");
+        PaidRevenue(2, 49000, Morning);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(ShareId, PaidChildId, Morning);               // con của chính tác giả
+        Completed(ShareId + 1, SecondPaidChildId, Morning);     // gia đình khác
+
+        var result = await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal([(FreeParentId, 1), (CreatorId, 1)], result.Creators.Select(row => (row.CreatorUserId, row.ValidReads)));
+        Assert.True(result.Creators.Sum(row => row.EarningsVnd) <= result.CreatorFundVnd);
+        Assert.True(result.Creators.Single(row => row.CreatorUserId == FreeParentId).EarningsVnd > 0);
+    }
+
+    [Fact]
+    public async Task UnapprovedParentShare_EarnsNothing()
+    {
+        var share = PublishedStory(ShareId, FreeParentId, "Chưa duyệt");
+        share.IsPublished = false;
+        share.PublishedAt = null;
+        Completed(ShareId, PaidChildId, Morning);
+
+        Assert.Empty((await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).Creators);
+    }
+
+    [Fact]
+    public async Task AdminOverview_SeparatesParentAuthors_AndTotalsMatchDistributedMoney()
+    {
+        PublishedStory(ShareId, FreeParentId, "Bản chia sẻ");
+        ClosedPeriod(1, PeriodStart, PeriodEnd, 88_500);
+        _store.Seed(new CreatorBalanceEntry
+        {
+            CreatorUserId = FreeParentId, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 11_500, EarningPeriodId = 1
+        });
+
+        var overview = await RevenueSut(PeriodEnd.AddDays(9)).GetAdminOverviewAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal((2, 2, 1), (overview.TotalCreators, overview.ActiveCreators, overview.ParentAuthors));
+        Assert.Equal(100_000, overview.ClosedEarningsVnd);
+        Assert.Equal("User", overview.Creators.Single(row => row.CreatorUserId == FreeParentId).AccountRole);
+        // Phụ huynh không có bản chia sẻ thì không có dòng nào.
+        Assert.DoesNotContain(overview.Creators, row => row.CreatorUserId == PaidParentId);
+    }
+
     [Fact]
     public async Task AdminOverview_ReportsTotalsAndEachCreator()
     {

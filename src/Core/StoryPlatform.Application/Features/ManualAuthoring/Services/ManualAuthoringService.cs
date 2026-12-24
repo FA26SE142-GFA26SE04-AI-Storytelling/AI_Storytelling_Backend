@@ -43,6 +43,10 @@ public partial class ManualAuthoringService
     public Task<CreatorDraftDto> CreateDraftWithContextAsync(int userId, CreateCreatorDraftRequest request, ManualDraftContext? context, CancellationToken ct = default) =>
         CommandAsync(userId, 0, "create-manual", request.OperationId, context is null ? request : new { request, context }, async _ =>
         {
+            // Phụ huynh chỉ có truyện Scope Creator qua luồng chia sẻ, không tạo thẳng bản nháp Creator.
+            if (_policy.Scope == StoryScope.Creator && !await _uow.Repository<UserAccount>().ExistsAsync(
+                    x => x.Id == userId && x.Role == UserRole.ContentCreator, ct))
+                throw new ForbiddenException("Chỉ nhà sáng tạo nội dung được tạo bản nháp này.");
             var language = Limited(request.Language, 10, "Ngôn ngữ");
             string ageBand;
             if (request.Age is int age)

@@ -40,7 +40,7 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
         var story = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == storyId && !x.IsDeleted, cancellationToken: ct)
             ?? throw new NotFoundException("Story", storyId);
         if (user is null || user.IsDeleted || user.Status != AccountStatus.Active || user.LockedUntil > DateTime.UtcNow
-            || story.Scope == StoryScope.Creator && (user.Role != UserRole.ContentCreator || story.AuthorUserId != userId))
+            || story.Scope == StoryScope.Creator && (!StoryPlatform.Application.Common.CommunityAuthorAccess.IsActiveAuthor(user, DateTime.UtcNow) || story.AuthorUserId != userId))
             throw new ForbiddenException("AUTHORING_ACCESS_REQUIRED");
         StoryPlatform.Application.Common.CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         if (story.Scope == StoryScope.Creator && (story.IsPublished

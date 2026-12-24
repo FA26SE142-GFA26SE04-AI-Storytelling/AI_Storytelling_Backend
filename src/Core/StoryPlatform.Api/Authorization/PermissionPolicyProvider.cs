@@ -11,6 +11,8 @@ namespace StoryPlatform.Api.Authorization;
 public sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> options) : IAuthorizationPolicyProvider
 {
     public const string Prefix = "perm:";
+    /// <summary>Ngăn cách các mã trong policy "có một trong các permission".</summary>
+    public const char AnyOfSeparator = '|';
 
     private readonly DefaultAuthorizationPolicyProvider _fallback = new(options);
 
@@ -22,7 +24,7 @@ public sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> opti
         var policy = new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
             .RequireAssertion(context => !context.User.HasClaim("token_type", ServiceExtensions.ChildTokenType))
-            .AddRequirements(new PermissionRequirement(policyName[Prefix.Length..]))
+            .AddRequirements(new PermissionRequirement(policyName[Prefix.Length..].Split(AnyOfSeparator)))
             .Build();
         return Task.FromResult<AuthorizationPolicy?>(policy);
     }

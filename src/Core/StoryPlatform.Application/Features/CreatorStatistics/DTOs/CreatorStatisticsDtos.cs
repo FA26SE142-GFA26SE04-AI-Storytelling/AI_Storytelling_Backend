@@ -173,6 +173,8 @@ public class AdminCreatorStatisticsDto
     public int TotalCreators { get; set; }
     public int ActiveCreators { get; set; }
     public int PartnerCreators { get; set; }
+    /// <summary>Số phụ huynh có ít nhất một truyện chia sẻ; không tính vào ba số trên.</summary>
+    public int ParentAuthors { get; set; }
     /// <summary>Creator có ít nhất một truyện tạo trong kỳ hoặc một lượt xem trong kỳ.</summary>
     public int CreatorsWithActivity { get; set; }
 
@@ -203,6 +205,8 @@ public class AdminCreatorStatisticsRowDto
     public string Username { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
+    /// <summary>"ContentCreator" hoặc "User" (phụ huynh chia sẻ truyện).</summary>
+    public string AccountRole { get; set; } = nameof(UserRole.ContentCreator);
     /// <summary>Standard hoặc Partner.</summary>
     public string Tier { get; set; } = string.Empty;
     /// <summary>Số truyện Creator tạo trong kỳ.</summary>

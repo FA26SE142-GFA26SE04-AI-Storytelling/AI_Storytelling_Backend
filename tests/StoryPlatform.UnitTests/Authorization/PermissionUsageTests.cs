@@ -18,7 +18,9 @@ public class PermissionUsageTests
                     .SelectMany(method => method.GetCustomAttributes<AuthorizeAttribute>(false))));
 
     private static HashSet<string> UsedPermissions() =>
-        AllAuthorizeAttributes().OfType<HasPermissionAttribute>().Select(a => a.Permission).ToHashSet();
+        AllAuthorizeAttributes().OfType<HasPermissionAttribute>().Select(a => a.Permission)
+            .Concat(AllAuthorizeAttributes().OfType<HasAnyPermissionAttribute>().SelectMany(a => a.Permissions))
+            .ToHashSet();
 
     [Fact]
     public void No_controller_uses_role_lists()

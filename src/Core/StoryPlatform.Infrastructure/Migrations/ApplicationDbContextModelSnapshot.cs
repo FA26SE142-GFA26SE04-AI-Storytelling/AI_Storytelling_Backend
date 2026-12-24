@@ -4875,6 +4875,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("OutlineRegenerationLimit")
                         .HasColumnType("integer");
 
+                    b.Property<int>("ParentMonthlySubmitCredits")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(2);
+
                     b.Property<int>("PartnerMaxViolationRemovals")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -4993,6 +4998,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             MinimumPayoutVnd = 200000L,
                             MinimumReadSeconds = 60,
                             OutlineRegenerationLimit = 3,
+                            ParentMonthlySubmitCredits = 2,
                             PartnerMaxViolationRemovals = 0,
                             PartnerMinCompletionPercent = 60,
                             PartnerMinPublishedStories = 10,

@@ -30,7 +30,7 @@ namespace StoryPlatform.Application.Features.CreatorPayouts.Services;
 public class CreatorPayoutService : ICreatorPayoutService
 {
     /// <summary>Khoá chốt kỳ: số âm nhỏ nhất, không trùng khoá theo tài khoản (dương) hay theo hồ sơ trẻ (âm, gần 0).</summary>
-    private const int PeriodCloseLockId = int.MinValue;
+    internal const int PeriodCloseLockId = int.MinValue;
 
     private const string MissingAccountReminder =
         "Bạn chưa nhập thông tin nhận tiền. Hãy nhập ngân hàng, số tài khoản và tên chủ tài khoản để được chi trả.";
@@ -145,35 +145,53 @@ public class CreatorPayoutService : ICreatorPayoutService
             throw new BadRequestException("Tên chủ tài khoản từ 2 đến 100 ký tự.");
         }
 
-        var creator = await RequireCreatorAsync(creatorUserId, cancellationToken);
-        var accounts = _unitOfWork.Repository<CreatorPayoutAccount>();
-        var account = await FindAccountAsync(creator.Id, cancellationToken);
-        var before = account == null ? null : AuditState(account);
-        var now = DateTime.UtcNow;
-        var changed = account != null
-            && (!string.Equals(account.BankName, bankName, StringComparison.Ordinal)
-                || !string.Equals(account.AccountNumber, accountNumber, StringComparison.Ordinal)
-                || !string.Equals(account.AccountHolderName, holder, StringComparison.Ordinal));
-        if (account == null)
+        await RequireCreatorAsync(creatorUserId, cancellationToken);
+        UserAccount creator;
+        CreatorPayoutAccount? account;
+        object? before;
+        bool changed;
+        await _unitOfWork.BeginTransactionAsync(cancellationToken);
+        try
         {
-            account = new CreatorPayoutAccount { CreatorUserId = creator.Id, CreatedAt = now };
-            await accounts.AddAsync(account, cancellationToken);
-        }
-        else
-        {
-            accounts.Update(account);
-        }
+            await _unitOfWork.AcquireTransactionLockAsync(creatorUserId, cancellationToken);
+            // Đọc lại sau khi có khoá: tài khoản có thể vừa bị xoá cùng thông tin ngân hàng.
+            _unitOfWork.DiscardTrackedChanges();
+            creator = await RequireCreatorAsync(creatorUserId, cancellationToken);
+            var accounts = _unitOfWork.Repository<CreatorPayoutAccount>();
+            account = await FindAccountAsync(creator.Id, cancellationToken);
+            before = account == null ? null : AuditState(account);
+            var now = DateTime.UtcNow;
+            changed = account != null
+                && (!string.Equals(account.BankName, bankName, StringComparison.Ordinal)
+                    || !string.Equals(account.AccountNumber, accountNumber, StringComparison.Ordinal)
+                    || !string.Equals(account.AccountHolderName, holder, StringComparison.Ordinal));
+            if (account == null)
+            {
+                account = new CreatorPayoutAccount { CreatorUserId = creator.Id, CreatedAt = now };
+                await accounts.AddAsync(account, cancellationToken);
+            }
+            else
+            {
+                accounts.Update(account);
+            }
 
-        account.BankName = bankName;
-        account.AccountNumber = accountNumber;
-        account.AccountHolderName = holder;
-        account.UpdatedAt = now;
-        if (changed)
-        {
-            account.LastChangedAt = now;
-        }
+            account.BankName = bankName;
+            account.AccountNumber = accountNumber;
+            account.AccountHolderName = holder;
+            account.UpdatedAt = now;
+            if (changed)
+            {
+                account.LastChangedAt = now;
+            }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            await _unitOfWork.CommitTransactionAsync(cancellationToken);
+        }
+        catch
+        {
+            await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
 
         // Audit log ghi số tài khoản đã che, không ghi đủ số.
         await _auditLogWriter.LogAsync(
@@ -248,7 +266,7 @@ public class CreatorPayoutService : ICreatorPayoutService
         }
 
         var creators = (await _unitOfWork.Repository<UserAccount>().FindAsync(
-                user => dueIds.Contains(user.Id) && user.Role == UserRole.ContentCreator
+                user => dueIds.Contains(user.Id) && (user.Role == UserRole.ContentCreator || user.Role == UserRole.User)
                         && user.Status == AccountStatus.Active && !user.IsDeleted,
                 cancellationToken: cancellationToken))
             .ToDictionary(user => user.Id);
@@ -265,6 +283,7 @@ public class CreatorPayoutService : ICreatorPayoutService
                     CreatorUserId = creator.Id,
                     Username = creator.Username,
                     FullName = creator.FullName,
+                    AccountRole = creator.Role.ToString(),
                     BalanceVnd = balances[creator.Id],
                     HasPayoutAccount = account != null,
                     BankName = account?.BankName,
@@ -325,16 +344,16 @@ public class CreatorPayoutService : ICreatorPayoutService
             var creator = await RequireCreatorAsync(creatorUserId, cancellationToken);
             if (creator.Status != AccountStatus.Active)
             {
-                throw new ConflictException("Nhà sáng tạo đang bị vô hiệu hoá; số dư được giữ đến khi tài khoản được kích hoạt lại.");
+                throw new ConflictException($"{AuthorLabel(creator)} đang bị vô hiệu hoá; số dư được giữ đến khi tài khoản được kích hoạt lại.");
             }
 
             var account = await FindAccountAsync(creator.Id, cancellationToken)
-                          ?? throw new ConflictException("Nhà sáng tạo chưa nhập thông tin nhận tiền.");
+                          ?? throw new ConflictException($"{AuthorLabel(creator)} chưa nhập thông tin nhận tiền.");
             if (!string.Equals(account.BankName, expectedBankName, StringComparison.Ordinal)
                 || !string.Equals(account.AccountNumber, expectedAccountNumber, StringComparison.Ordinal)
                 || !string.Equals(account.AccountHolderName, expectedAccountHolderName, StringComparison.Ordinal))
             {
-                throw new ConflictException("Thông tin nhận tiền của nhà sáng tạo vừa thay đổi. Tải lại danh sách chi và kiểm tra tài khoản trước khi ghi nhận.");
+                throw new ConflictException($"Thông tin nhận tiền của {AuthorLabel(creator).ToLowerInvariant()} vừa thay đổi. Tải lại danh sách chi và kiểm tra tài khoản trước khi ghi nhận.");
             }
 
             var settings = await GetSettingsAsync(cancellationToken);
@@ -550,6 +569,12 @@ public class CreatorPayoutService : ICreatorPayoutService
 
             var earnings = await _statistics.GetPeriodEarningsAsync(periodStart, periodEnd, cancellationToken);
             var credited = earnings.Creators.Where(row => row.EarningsVnd > 0).ToList();
+            // Tài khoản đã xoá không còn ai nhận: phần này ở lại quỹ, không chia lại cho người khác.
+            var creditedIds = credited.Select(row => row.CreatorUserId).ToList();
+            var existingIds = (await _unitOfWork.Repository<UserAccount>().FindAsync(
+                    user => creditedIds.Contains(user.Id) && !user.IsDeleted, cancellationToken: cancellationToken))
+                .Select(user => user.Id).ToHashSet();
+            credited.RemoveAll(row => !existingIds.Contains(row.CreatorUserId));
             var period = new CreatorEarningPeriod
             {
                 PeriodMonth = new DateTime(periodStart.Year, periodStart.Month, 1, 0, 0, 0, DateTimeKind.Utc),
@@ -728,7 +753,7 @@ public class CreatorPayoutService : ICreatorPayoutService
         }
 
         var creators = (await _unitOfWork.Repository<UserAccount>().FindAsync(
-                user => missingIds.Contains(user.Id) && user.Role == UserRole.ContentCreator
+                user => missingIds.Contains(user.Id) && (user.Role == UserRole.ContentCreator || user.Role == UserRole.User)
                         && user.Status == AccountStatus.Active && !user.IsDeleted,
                 cancellationToken: cancellationToken))
             .Select(user => user.Id)
@@ -819,10 +844,13 @@ public class CreatorPayoutService : ICreatorPayoutService
             deniedMessage: "Chỉ quản trị viên đang hoạt động mới ghi nhận được chi trả cho nhà sáng tạo.",
             cancellationToken: cancellationToken);
 
+    private static string AuthorLabel(UserAccount author) => author.Role == UserRole.User ? "Tác giả" : "Nhà sáng tạo";
+
+    /// <summary>Người nhận tiền: nhà sáng tạo, hoặc phụ huynh có truyện chia sẻ được duyệt.</summary>
     private async Task<UserAccount> RequireCreatorAsync(int creatorUserId, CancellationToken cancellationToken)
     {
         var creator = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(creatorUserId, cancellationToken);
-        if (creator == null || creator.IsDeleted || creator.Role != UserRole.ContentCreator)
+        if (creator == null || creator.IsDeleted || creator.Role is not (UserRole.ContentCreator or UserRole.User))
         {
             throw new NotFoundException("Tài khoản nhà sáng tạo nội dung", creatorUserId);
         }

@@ -48,7 +48,7 @@ public sealed partial class MediaGenerationService
                 x.Status == GenerationJobStatus.Processing && x.LeaseExpiresAt > now &&
                 (image ? x.Kind == MediaTaskKind.GenerateChosenImage || x.Kind == MediaTaskKind.ValidateUploadedImage || x.Kind == MediaTaskKind.GenerateImage
                     : x.Kind == MediaTaskKind.GenerateChosenAudio || x.Kind == MediaTaskKind.ValidateUploadedAudio), ct);
-            if (running >= (image ? Math.Clamp(_options.MaxConcurrentImagesPerStory, 1, 8) : 1))
+            if (running >= (image ? Math.Clamp(_options.MaxConcurrentImagesPerStory, 1, 24) : 1))
             { await RollbackMediaAsync(ct); return MediaJobProcessResult.NoJob; }
             _unitOfWork.Repository<MediaAssetGenerationTask>().Update(task);
             task.Status = GenerationJobStatus.Processing; task.AttemptNo++; task.StartedAt = now;
@@ -100,11 +100,9 @@ public sealed partial class MediaGenerationService
                     throw new PermanentMediaGenerationException("MEDIA_UPLOAD_HASH_MISMATCH");
                 if (image)
                 {
-                    var alignment = await _alignmentEvaluator.EvaluateAsync(spec, binary, ct);
                     var safety = await _safetyEvaluator.EvaluateAsync(spec, binary, ct);
-                    if (!alignment.Passed) throw new PermanentMediaGenerationException("UPLOADED_IMAGE_ALIGNMENT_FAILED");
                     if (!safety.Passed) throw new PermanentMediaGenerationException("UPLOADED_IMAGE_SAFETY_FAILED");
-                    metadata["imageValidation"] = JsonNode.Parse(BuildValidationResultJson(alignment, safety));
+                    metadata["imageValidation"] = JsonNode.Parse(BuildValidationResultJson(null, safety));
                 }
                 else
                 {
@@ -153,11 +151,12 @@ public sealed partial class MediaGenerationService
                     // A deferred learning picture already got its own attempt back; the narration asset keeps its count.
                     if (generatedImage && asset is { AttemptCount: > 0 }) { asset.AttemptCount--; _unitOfWork.Repository<MediaAsset>().Update(asset); }
                 }
-                var retry = failure is not null && (generatedImage
+                var gaveUp = deferred && WaitedTooLong(fresh);
+                var retry = !gaveUp && failure is not null && (generatedImage
                     ? ShouldRetryGeneratedImage(failure, asset?.AttemptCount ?? fresh.AttemptNo, deferred)
                     : deferred || failure is TransientMediaGenerationException or TimeoutException or OperationCanceledException && fresh.AttemptNo < _assetMaxAttempts);
                 fresh.Status = failure is null ? GenerationJobStatus.Completed : retry ? GenerationJobStatus.Pending : GenerationJobStatus.Failed;
-                fresh.ErrorCode = failure is null ? null : PublicErrorCode(failure); fresh.LeaseExpiresAt = null;
+                fresh.ErrorCode = failure is null ? null : gaveUp ? ProviderWaitExceeded : PublicErrorCode(failure); fresh.LeaseExpiresAt = null;
                 fresh.NextAttemptAt = retry ? _clock.GetUtcNow().UtcDateTime.Add((failure as TransientMediaGenerationException)?.RetryAfter ?? TimeSpan.FromSeconds(60)) : null;
                 fresh.CompletedAt = retry ? null : _clock.GetUtcNow().UtcDateTime;
                 _unitOfWork.Repository<MediaAssetGenerationTask>().Update(fresh);

@@ -63,6 +63,12 @@ public sealed partial class ChildStorytellingService
         foreach (var part in parts)
         {
             var lookup = LookUp(part, name, names, context, bank);
+            // AI là chính: hai bạn cùng hợp thì đáp về cả hai, không hỏi lại là ai.
+            if (lookup.Choices is { } several && _conversationOptions.AiFirst)
+            {
+                found.AddRange(several.Values.Take(2).Where(item => !found.Contains(item)));
+                continue;
+            }
             if (lookup.Choices is { } unclear)
             {
                 _sessionMemory.SetFocus(context.Session.Id, context.Package.StoryVersionId, context.Package.PackageRevision,
@@ -87,7 +93,7 @@ public sealed partial class ChildStorytellingService
 
         return complete ? (answer, null) : (null, answer);
 
-        async Task<StorytellingInteractResponseDto> AskBackAsync(string text) =>
+        async Task<StorytellingInteractResponseDto?> AskBackAsync(string text) => _conversationOptions.AiFirst ? null :
             (await SpeakInfoAsync(intent, text, context, ct)) with { ListenAgain = true };
 
         async Task<StorytellingInteractResponseDto> ApprovedAsync(StorytellingPackageItemState item) =>
@@ -157,21 +163,48 @@ public sealed partial class ChildStorytellingService
     /// Nhớ nhân vật và câu vừa trả lời để hiểu "bạn ấy", "nói lại dễ hiểu hơn". Chỉ giữ tên nhân vật và mã câu đã duyệt trong
     /// bộ nhớ tạm, không giữ lời bé.
     /// </summary>
+    private const int MaxWordsBeforeTheDoer = 3;
+
     private void RememberFocus(
-        ReadingSession session, StorytellingPackageState package, string? transcript, StorytellingInteractResponseDto response)
+        ReadingSession session, StorytellingPackageState package, IReadOnlyList<StorySegment> segments, string? transcript,
+        StorytellingInteractResponseDto response)
     {
-        if (response.IsFallback || response.ListenAgain || response.Action != StorytellingActions.PlayApprovedResponse
-            || (response.ApprovedItemId is null && response.AnswerSource != "grounded_ai")) return;
         var question = StorytellingIntentResolver.NormalizeText(transcript);
+        if (response.IsFallback || response.ListenAgain || response.Action != StorytellingActions.PlayApprovedResponse
+            || (response.ApprovedItemId is null && response.AnswerSource != "grounded_ai"))
+        {
+            // Câu "Thỏ Trắng là ai" chưa trả lời được thì "bạn ấy" ở câu sau vẫn là Thỏ Trắng.
+            if (!response.ListenAgain && NamesIn(question, NamesOfStory()) is [var unanswered])
+                _sessionMemory.SetFocus(session.Id, package.StoryVersionId, package.PackageRevision, new StorytellingFocus(
+                    _sessionMemory.GetFocus(session.Id, package.StoryVersionId, package.PackageRevision)?.ItemId, unanswered, null));
+            return;
+        }
         var previous = _sessionMemory.GetFocus(session.Id, package.StoryVersionId, package.PackageRevision);
-        var names = package.Items.Where(item => StorytellingAudioCatalog.IsCharacterPart(item.PartKey) && item.MatchPhrases is { Count: > 0 })
-            .Select(item => item.MatchPhrases![0].Trim()).Where(name => name.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var names = NamesOfStory();
+        // Bé hỏi trống "nhân vật vừa làm gì" thì "bạn ấy" ở câu sau là người mà lời đáp vừa nói tới.
         var name = NamesIn(question, names) is [var asked] ? asked
-            : StorytellingChildQuestion.HasPronoun(question)
-                ? NamesIn(StorytellingIntentResolver.NormalizeText(response.ResponseText), names) is [var answered] ? answered : previous?.Name
-                : null;
+            : ToldAbout(StorytellingIntentResolver.NormalizeText(response.ResponseText))
+                ?? (StorytellingChildQuestion.PointsBack(question) ? previous?.Name : null);
         _sessionMemory.SetFocus(session.Id, package.StoryVersionId, package.PackageRevision,
             new StorytellingFocus(response.ApprovedItemId ?? previous?.ItemId, name, null));
+
+        // Nhiều tên thì người đứng ngay đầu lời đáp là người làm: "Gấu Nâu tặng Thỏ Trắng…".
+        string? ToldAbout(string reply) => NamesIn(reply, names) switch
+        {
+            [var only] => only,
+            { Count: > 1 } several => several.Select(known => (Name: known, At: reply.IndexOf(StorytellingIntentResolver.NormalizeText(known), StringComparison.Ordinal)))
+                .Where(known => known.At >= 0 && reply[..known.At].Count(letter => letter == ' ') <= MaxWordsBeforeTheDoer)
+                .OrderBy(known => known.At).ThenByDescending(known => known.Name.Length).Select(known => known.Name).FirstOrDefault(),
+            _ => null
+        };
+
+        // Truyện chưa có gói đã duyệt thì lấy tên ngay trong lời kể.
+        List<string> NamesOfStory()
+        {
+            var prepared = package.Items.Where(item => StorytellingAudioCatalog.IsCharacterPart(item.PartKey) && item.MatchPhrases is { Count: > 0 })
+                .Select(item => item.MatchPhrases![0].Trim()).Where(known => known.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            return prepared.Count > 0 ? prepared : [.. StorytellingStoryWords.NamesIn(segments.Select(segment => segment.TextContent))];
+        }
     }
 }

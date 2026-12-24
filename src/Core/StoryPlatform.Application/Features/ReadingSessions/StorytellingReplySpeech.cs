@@ -10,7 +10,7 @@ namespace StoryPlatform.Application.Features.ReadingSessions;
 /// </summary>
 public static partial class StorytellingReplySpeech
 {
-    private const int MaxParts = 3;
+    private const int MaxParts = 4;
     /// <summary>Câu quá ngắn thì đọc chung với câu bên cạnh cho tự nhiên.</summary>
     private const int MinPartLength = 15;
 

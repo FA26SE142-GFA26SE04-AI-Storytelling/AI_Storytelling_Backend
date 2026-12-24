@@ -27,6 +27,8 @@ public static class StorytellingResponseBankMatcher
     private static readonly IReadOnlySet<string> GenericWords = new HashSet<string>(StringComparer.Ordinal)
         { "bác", "chú", "cô", "ông", "bà", "cậu", "anh", "chị", "điều", "cái", "chiếc", "đôi", "việc", "nhân", "vật", "làm" };
 
+    private static readonly IReadOnlySet<string> FamilyWords = new HashSet<string>(StringComparer.Ordinal) { "bố", "mẹ", "ông", "bà" };
+
     private static readonly IReadOnlySet<string> VagueDeeds = new HashSet<string>(StringComparer.Ordinal) { "làm", "cảm", "thấy", "bác", "chú", "cô", "cậu", "chị", "anh" };
 
     public const double MinQuestionScore = 0.65;
@@ -123,6 +125,8 @@ public static class StorytellingResponseBankMatcher
         var normalizedPhrase = StorytellingIntentResolver.NormalizeText(phrase);
         var phraseTokens = ContentTokens(normalizedPhrase);
         if (phraseTokens.Count == 0 || (asked.Count > 0 && !phraseTokens.Any(asked.Contains))) return 0;
+        // Hỏi bố thì không đáp chuyện của mẹ, dù mọi chữ còn lại đều trùng.
+        if (queryTokens.Any(token => FamilyWords.Contains(token) && !phraseTokens.Contains(token))) return 0;
         // "Đôi cánh bị làm sao" không phải "đôi mắt trông thế nào": ít nhất nửa số chữ nói rõ điều được hỏi phải trùng.
         var specific = asked.Where(token => !GenericWords.Contains(token)).ToList();
         if (specific.Count > 0 && specific.Count(phraseTokens.Contains) * 2 < specific.Count) return 0;

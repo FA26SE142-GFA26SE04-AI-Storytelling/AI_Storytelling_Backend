@@ -91,7 +91,8 @@ public sealed class MediaProviderBoundaryTests
             uow,
             segmenter: new CapturingSegmenter(ctx => capturedSegmentJson.Add(ProviderMediaContextSerializer.Serialize(ctx))),
             planner: new CapturingBeatPlanner(ctx => capturedBeatJson.Add(ProviderMediaContextSerializer.Serialize(ctx))),
-            image: new CapturingImageProvider(ctx => capturedImageJson.Add(ProviderMediaContextSerializer.Serialize(ctx))));
+            image: new CapturingImageProvider(ctx => capturedImageJson.Add(ProviderMediaContextSerializer.Serialize(ctx))),
+            options: new() { IllustrationsPerSceneWithoutInteractions = 3 });
 
         var result = await service.RunPackageAsync();
 
@@ -111,6 +112,37 @@ public sealed class MediaProviderBoundaryTests
         }
     }
 
+    private sealed class PatientExtractor(Task segmentationStarted) : IMediaContextExtractor
+    {
+        public bool SawSegmentation { get; private set; }
+        public async Task<ExtractedMediaContext> ExtractAsync(MediaContextBuildRequest request, CancellationToken cancellationToken = default)
+        {
+            SawSegmentation = await Task.WhenAny(segmentationStarted, Task.Delay(TimeSpan.FromSeconds(2), cancellationToken)) == segmentationStarted;
+            return new ExtractedMediaContext("{}", "Kind Rabbit: white fur, red scarf", "Soft watercolor", null);
+        }
+    }
+
+    [Fact]
+    public async Task ProcessNext_NewStory_SplitsScenesWhileTheCharacterGuideIsStillBeingWritten()
+    {
+        var uow = MediaGenerationServiceTests.Seed();
+        var started = new TaskCompletionSource();
+        var extractor = new PatientExtractor(started.Task);
+        var calls = 0;
+        var pictures = new List<ProviderMediaContext>();
+        var service = MediaGenerationServiceTests.Create(uow, extractor: extractor,
+            segmenter: new CountingSegmenter(() => { calls++; started.TrySetResult(); }),
+            image: new CapturingImageProvider(pictures.Add));
+
+        var result = await service.RunPackageAsync();
+
+        Assert.True(result.Success);
+        Assert.True(extractor.SawSegmentation);
+        Assert.Equal(1, calls);
+        // Pictures still follow the finished guide.
+        Assert.All(pictures, x => Assert.Contains("red scarf", x.VisualDesign.Characters));
+    }
+
     [Fact]
     public async Task ProcessNext_BoundaryExceptionDuringBeatPlanning_DoesNotFallBackToWholeSceneBeat()
     {
@@ -128,7 +160,8 @@ public sealed class MediaProviderBoundaryTests
         var service = MediaGenerationServiceTests.Create(
             uow,
             finalizer: finalizer,
-            planner: new ThrowingBeatPlanner(new MediaProviderContextException(MediaProviderContextInvalidReason.OutputContractViolation)));
+            planner: new ThrowingBeatPlanner(new MediaProviderContextException(MediaProviderContextInvalidReason.OutputContractViolation)),
+            options: new() { IllustrationsPerSceneWithoutInteractions = 3 });
 
         var result = await service.ProcessNextAsync();
 

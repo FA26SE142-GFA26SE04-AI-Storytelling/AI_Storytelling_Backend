@@ -18,6 +18,7 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private DateTimeOffset _cooldownUntil;
     private int _quotaFailures;
+    private static readonly TimeSpan QuotaMemory = TimeSpan.FromMinutes(1);
 
     private void CheckAvailability()
     {
@@ -39,13 +40,13 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
         var wait = Stopwatch.StartNew();
         await _limiter.WaitAsync(ct);
         CheckAvailability();
-        var generation = imagePacer is null ? 0 : await imagePacer.WaitAsync(ct);
+        using var slot = imagePacer is null ? null : await imagePacer.WaitAsync(ct);
         logger?.LogInformation("Media provider wait Modality={Modality} DurationMs={DurationMs}", modality, wait.Elapsed.TotalMilliseconds);
         CheckAvailability();
         try
         {
             var result = await call(ct);
-            imagePacer?.OnSuccess(generation);
+            if (slot != null) imagePacer!.OnSuccess(slot.Generation);
             lock (_sync)
             {
                 _failures = 0;
@@ -61,14 +62,18 @@ internal sealed class MediaBranchProviderGate(MediaBranchOptions options, ILogge
             TimeSpan delay;
             lock (_sync)
             {
-                var baseSeconds = Math.Clamp(options.QuotaRetryBaseDelaySeconds, 1, 600);
-                var maxSeconds = Math.Clamp(options.QuotaRetryMaxDelaySeconds, baseSeconds, 3600);
-                var seconds = Math.Min(maxSeconds, baseSeconds * Math.Pow(2, Math.Min(_quotaFailures++, 8)));
-                delay = TimeSpan.FromSeconds(seconds + Random.Shared.NextDouble() * Math.Min(5, seconds * 0.25));
-                if (ex.RetryAfter is { } after && after > delay) delay = after;
-                var until = _clock.GetUtcNow().Add(delay);
-                if (until > _cooldownUntil) _cooldownUntil = until;
-                delay = _cooldownUntil - _clock.GetUtcNow();
+                var now = _clock.GetUtcNow();
+                // No call starts during a cooldown, so a refusal arriving in one was sent before it: same round, same rest.
+                if (_cooldownUntil <= now)
+                {
+                    if (now - _cooldownUntil >= QuotaMemory) _quotaFailures = 0;
+                    var baseSeconds = Math.Clamp(options.QuotaRetryBaseDelaySeconds, 1, 600);
+                    var maxSeconds = Math.Clamp(options.QuotaRetryMaxDelaySeconds, baseSeconds, 3600);
+                    var seconds = Math.Min(maxSeconds, baseSeconds * Math.Pow(2, Math.Min(_quotaFailures++, 8)));
+                    _cooldownUntil = now.AddSeconds(seconds + Random.Shared.NextDouble() * Math.Min(5, seconds * 0.25));
+                }
+                if (ex.RetryAfter is { } after && now + after > _cooldownUntil) _cooldownUntil = now + after;
+                delay = _cooldownUntil - now;
             }
             logger?.LogWarning("Media provider cooldown Modality={Modality} Code={Code} RetryDelayMs={RetryDelayMs} SharedSpacingMs={SharedSpacingMs} SharedPauseMs={SharedPauseMs}",
                 modality, ex.ErrorCode, delay.TotalMilliseconds, spacing?.TotalMilliseconds, Math.Max(0, imagePacer?.PauseRemaining.TotalMilliseconds ?? 0));
@@ -100,54 +105,165 @@ internal sealed class GatedImageProvider(IImageGenerationProvider inner, MediaBr
 /// <summary>
 /// Vẽ ảnh qua nhiều khu vực, mỗi khu vực có lượt và thời gian nghỉ riêng. Chỉ chuyển khu vực khi khu vực trước từ chối
 /// TRƯỚC khi vẽ (hết lượt hoặc đang nghỉ), nên một lượt gọi không bao giờ vẽ hai ảnh. Lỗi khác giữ nguyên cách xử lý cũ.
+/// Hỗ trợ làn Priority PayGo riêng (trên global), ưu tiên trước (Always) hoặc chỉ nâng cấp khi các vùng thường đều nghẽn (OnThrottle).
 /// </summary>
 internal sealed class RegionalImageProvider(
     IReadOnlyList<(string Location, IImageGenerationProvider Provider)> regions, ILogger? logger = null, bool roundRobin = true,
-    ImageRequestPacer? pacer = null) : IImageGenerationProvider
+    ImageRequestPacer? pacer = null,
+    (string Location, IImageGenerationProvider Provider)? priorityLane = null,
+    bool priorityFirst = false,
+    int priorityMaxCallsPerHour = 0,
+    TimeProvider? clock = null) : IImageGenerationProvider
 {
     private const string QuotaCode = "GEMINI_IMAGE_HTTP_429";
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly object _prioritySync = new();
+    private readonly List<DateTimeOffset> _priorityCalls = [];
+    private int _priorityDowngradeStreak;
+    private DateTimeOffset _priorityDowngradedUntil = DateTimeOffset.MinValue;
     private int _cursor;
     private int _resumeRegion = -1;
+
+    private bool TryReservePrioritySlot(out DateTimeOffset? reservedAt)
+    {
+        reservedAt = null;
+        if (priorityLane is null) return false;
+        if (priorityMaxCallsPerHour <= 0) return true;
+        lock (_prioritySync)
+        {
+            var now = _clock.GetUtcNow();
+            var cutoff = now.AddHours(-1);
+            _priorityCalls.RemoveAll(t => t <= cutoff);
+            if (_priorityCalls.Count >= priorityMaxCallsPerHour) return false;
+            _priorityCalls.Add(now);
+            reservedAt = now;
+            return true;
+        }
+    }
+
+    private void ReleasePrioritySlot(DateTimeOffset? reservedAt)
+    {
+        if (reservedAt is not { } timestamp) return;
+        lock (_prioritySync)
+        {
+            var index = _priorityCalls.IndexOf(timestamp);
+            if (index >= 0) _priorityCalls.RemoveAt(index);
+        }
+    }
+
+    private bool IsPriorityDowngraded()
+    {
+        if (regions.Count == 0) return false;
+        lock (_prioritySync) return _clock.GetUtcNow() < _priorityDowngradedUntil;
+    }
+
+    private void RecordPriorityTraffic(string? trafficType)
+    {
+        lock (_prioritySync)
+        {
+            if (string.Equals(trafficType, "ON_DEMAND", StringComparison.OrdinalIgnoreCase))
+            {
+                if (++_priorityDowngradeStreak >= 2)
+                    _priorityDowngradedUntil = _clock.GetUtcNow().AddSeconds(30);
+            }
+            else
+            {
+                _priorityDowngradeStreak = 0;
+                _priorityDowngradedUntil = DateTimeOffset.MinValue;
+            }
+        }
+    }
 
     public async Task<GeneratedMedia> GenerateAsync(SceneSpecification specification, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        pacer?.CheckAvailability();
         var refusals = new List<(TransientMediaGenerationException Error, long At)>();
-        var start = roundRobin && regions.Count > 1
-            ? (int)(((uint)Interlocked.Increment(ref _cursor) - 1) % (uint)regions.Count)
-            : 0;
-        var resume = Interlocked.Exchange(ref _resumeRegion, -1);
-        if (resume >= 0) start = resume;
-        for (var offset = 0; offset < regions.Count; offset++)
+        var priorityTried = false;
+
+        async Task<GeneratedMedia?> TryPriorityAsync()
         {
-            var (location, provider) = regions[(start + offset) % regions.Count];
+            if (priorityTried || !TryReservePrioritySlot(out var reservedAt)) return null;
+            priorityTried = true;
+            var (location, provider) = priorityLane!.Value;
             try
             {
                 var media = await provider.GenerateAsync(specification, cancellationToken);
+                RecordPriorityTraffic(media.GetMetadata("trafficType"));
                 logger?.LogInformation("Image region used Location={Location} Refused={Refused}", location, refusals.Count);
                 return media;
             }
             catch (TransientMediaGenerationException ex) when (!cancellationToken.IsCancellationRequested &&
                 ex.ErrorCode is QuotaCode or "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_CIRCUIT_OPEN")
             {
+                // Local cooldown/circuit rejections never issued an HTTP request, so refund the hourly slot.
+                if (ex.ErrorCode is "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_CIRCUIT_OPEN")
+                    ReleasePrioritySlot(reservedAt);
                 refusals.Add((ex, Stopwatch.GetTimestamp()));
-                if (pacer?.PauseRemaining > TimeSpan.Zero)
+                return null;
+            }
+        }
+
+        var standardPaused = pacer?.PauseRemaining is { } initialPause && initialPause > TimeSpan.Zero;
+        if (priorityFirst && (standardPaused || !IsPriorityDowngraded()))
+        {
+            var priorityMedia = await TryPriorityAsync();
+            if (priorityMedia is not null) return priorityMedia;
+        }
+
+        standardPaused = pacer?.PauseRemaining is { } currentPause && currentPause > TimeSpan.Zero;
+        if (standardPaused)
+        {
+            if (priorityLane is null)
+                pacer!.CheckAvailability();
+            refusals.Add((new TransientMediaGenerationException("MEDIA_PROVIDER_COOLDOWN", retryAfter: pacer!.PauseRemaining), Stopwatch.GetTimestamp()));
+        }
+        else if (regions.Count > 0)
+        {
+            var start = roundRobin && regions.Count > 1
+                ? (int)(((uint)Interlocked.Increment(ref _cursor) - 1) % (uint)regions.Count)
+                : 0;
+            var resume = Interlocked.Exchange(ref _resumeRegion, -1);
+            if (resume >= 0) start = resume;
+            for (var offset = 0; offset < regions.Count; offset++)
+            {
+                var (location, provider) = regions[(start + offset) % regions.Count];
+                try
                 {
-                    // Keep the first untried region for the recovery probe. A locally
-                    // blocked worker must not rotate the cursor during the pause.
-                    if (roundRobin && ex.ErrorCode == QuotaCode && offset + 1 < regions.Count)
-                        Interlocked.Exchange(ref _resumeRegion, (start + offset + 1) % regions.Count);
-                    break;
+                    var media = await provider.GenerateAsync(specification, cancellationToken);
+                    logger?.LogInformation("Image region used Location={Location} Refused={Refused}", location, refusals.Count);
+                    return media;
+                }
+                catch (TransientMediaGenerationException ex) when (!cancellationToken.IsCancellationRequested &&
+                    ex.ErrorCode is QuotaCode or "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_CIRCUIT_OPEN")
+                {
+                    refusals.Add((ex, Stopwatch.GetTimestamp()));
+                    if (pacer?.PauseRemaining > TimeSpan.Zero)
+                    {
+                        // Keep the first untried region for the recovery probe. A locally
+                        // blocked worker must not rotate the cursor during the pause.
+                        if (roundRobin && ex.ErrorCode == QuotaCode && offset + 1 < regions.Count)
+                            Interlocked.Exchange(ref _resumeRegion, (start + offset + 1) % regions.Count);
+                        break;
+                    }
                 }
             }
         }
+
+        if (!priorityTried)
+        {
+            var priorityMedia = await TryPriorityAsync();
+            if (priorityMedia is not null) return priorityMedia;
+        }
+
+        if (refusals.Count == 0)
+            throw new TransientMediaGenerationException("MEDIA_PROVIDER_COOLDOWN", retryAfter: TimeSpan.FromSeconds(10));
+
         // Wait for both the shared pause and the earliest regional retry deadline.
         var now = Stopwatch.GetTimestamp();
         var soonest = refusals.Select(x => (x.Error, Remaining: x.Error.RetryAfter - Stopwatch.GetElapsedTime(x.At, now)))
             .MinBy(x => x.Remaining ?? TimeSpan.MaxValue);
         var retry = soonest.Remaining < TimeSpan.Zero ? TimeSpan.Zero : soonest.Remaining;
-        if (pacer?.PauseRemaining is { } pause && pause > (retry ?? TimeSpan.Zero)) retry = pause;
+        if (priorityLane is null && pacer?.PauseRemaining is { } pause && pause > (retry ?? TimeSpan.Zero)) retry = pause;
         throw new TransientMediaGenerationException(
             refusals.Any(x => x.Error.ErrorCode == QuotaCode) ? QuotaCode : soonest.Error.ErrorCode,
             soonest.Error, retry);

@@ -39,10 +39,10 @@ public static class AiErrorCategory
         bool Starts(string prefix) => code.StartsWith(prefix, StringComparison.Ordinal);
         bool Has(string part) => code.Contains(part, StringComparison.Ordinal);
 
-        if (GenerationFailureClassifier.NeedsAttribution(code) || Starts("BLOCKED_") || Ends("_BLOCKED")
+        if (GenerationFailureClassifier.NeedsAttribution(code) || Starts("BLOCKED_") || Ends("_BLOCKED", "_REFUSED")
             || code is "AI_OUTPUT_REJECTED" or "MEDIA_PROVIDER_PRIVACY_REVIEW_REQUIRED")
             return BlockedContent;
-        if (Ends("_429", "_RATE_LIMITED") || code is "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" or "AI_RETRY_COOLDOWN")
+        if (Ends("_429", "_RATE_LIMITED") || code is "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" or "MEDIA_PROVIDER_WAIT_EXCEEDED" or "AI_RETRY_COOLDOWN")
             return "providerBusy";
         if (Has("TIMEOUT") || Ends("_HTTP_408", "_HTTP_499", "_HTTP_504")) return "timeout";
         if (code is "AI_OPERATION_INTERRUPTED" or "INPUT_CHECK_LEASE_EXPIRED" or "CONTENT_ARTIFACT_HANDOFF_FAILED")

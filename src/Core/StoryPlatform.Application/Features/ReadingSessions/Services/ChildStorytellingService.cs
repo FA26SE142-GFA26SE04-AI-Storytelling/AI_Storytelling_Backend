@@ -43,6 +43,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     private readonly IStorytellingGroundedAnswerComposer? _groundedAnswerComposer;
     private readonly IStorytellingClaimVerifier? _claimVerifier;
     private readonly IWakePhraseRecognizer? _wakePhraseRecognizer;
+    private readonly IStorytellingRetellAssessor? _retellAssessor;
     private readonly ITtsProvider? _ttsProvider;
     private readonly IStorytellingSpeechSynthesizer? _groundedSpeechSynthesizer;
     private readonly IAudioQualityGate? _audioQualityGate;
@@ -67,7 +68,8 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         IAudioQualityGate? audioQualityGate = null,
         IStorytellingSpeechSynthesizer? groundedSpeechSynthesizer = null,
         StorytellingSessionMemory? sessionMemory = null,
-        IWakePhraseRecognizer? wakePhraseRecognizer = null)
+        IWakePhraseRecognizer? wakePhraseRecognizer = null,
+        IStorytellingRetellAssessor? retellAssessor = null)
     {
         // Không có cấu hình thì coi như tắt: hội thoại chỉ chạy khi môi trường bật rõ ràng.
         _conversationOptions = options ?? new StorytellingConversationOptions();
@@ -84,6 +86,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         _groundedAnswerComposer = groundedAnswerComposer;
         _claimVerifier = claimVerifier;
         _wakePhraseRecognizer = wakePhraseRecognizer;
+        _retellAssessor = retellAssessor;
         _ttsProvider = ttsProvider;
         _groundedSpeechSynthesizer = groundedSpeechSynthesizer;
         _audioQualityGate = audioQualityGate;
@@ -106,7 +109,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             request.PlaybackTimeMs,
             request.CurrentPlaybackRate,
             request.HeardTextRatio,
-            (_, heardVocab) =>
+            (_, heardVocab, _) =>
             {
                 if (StorytellingIntentResolver.ContainsFutureSpoilerCue(request.TargetText))
                     return Task.FromResult((StorytellingIntents.FutureSpoiler, (string?)request.TargetText));
@@ -128,6 +131,8 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     {
         var startedAt = request.StartedAtTimestamp ?? Stopwatch.GetTimestamp();
         string? transcript = null;
+        var spoken = new HeardTurn();
+        using var hearings = new Hearings(ct);
         EnsureEnabled();
         if (request.Audio.Length > ReadAloudPolicy.MaxAudioBytes)
         {
@@ -149,12 +154,15 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             request.PlaybackTimeMs,
             request.CurrentPlaybackRate,
             request.HeardTextRatio,
-            async (cancellationToken, heardVocab) =>
+            async (cancellationToken, heardVocab, at) =>
             {
                 // Hết giờ sau lời mời mà bé không nói gì: kể tiếp, không báo "chưa nghe rõ" (ST-TC-29).
                 var silence = StorytellingInitiators.Normalize(request.Initiator ?? string.Empty) == StorytellingInitiators.Storyteller
                     ? StorytellingIntents.Skip : StorytellingIntents.Unknown;
                 if (request.Audio.Length == 0) return (silence, null);
+
+                if (_conversationOptions.AiFirst)
+                    return await UnderstandSpeechAsync(childProfileId, request, hearings, spoken, heardVocab, at, silence, cancellationToken);
 
                 await RequireVoicePermissionAsync(childProfileId, request.Initiator, cancellationToken);
                 (string Intent, string? TargetText) resolved = (StorytellingIntents.Unknown, null);
@@ -166,9 +174,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                     // Bé chưa biết người kể đang chờ nên gọi tên lần nữa.
                     var said = string.Join(' ', words.Select(word => word.Text));
                     if (StorytellingWakeWord.Match(said) is { Addressed: true, HasQuestion: false }
-                        || request.CalledByName && StorytellingWakeWord.ConfirmsCall(said))
+                        || request.CalledByName && (StorytellingWakeWord.ConfirmsCall(said) || StorytellingWakeWord.IsOnlyACall(words)))
                         return (StorytellingIntents.FixedReply, StorytellingFixedReplies.Listening.Key);
                     if (request.CalledByName) words = StorytellingWakeWord.StripCall(words);
+                    words = StorytellingPageRequest.NamePages(words, at);
                     var vocabTerms = heardVocab.Select(v => v.Term).ToArray();
                     resolved = StorytellingIntentResolver.ResolveFromSpeech(words, vocabTerms, out transcript);
                 }
@@ -177,14 +186,25 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                     // Không nghe được thì thử bộ nghe tên gọi bên dưới.
                 }
 
-                if (resolved.Intent != StorytellingIntents.Unknown || StorytellingIntentResolver.IsStoryQuestionText(transcript)
-                    || StorytellingInitiators.Normalize(request.Initiator ?? string.Empty) != StorytellingInitiators.Child)
+                var childAsks = StorytellingInitiators.Normalize(request.Initiator ?? string.Empty) == StorytellingInitiators.Child;
+                // Không có lời mời nào để "đồng ý": bé mới nói nửa câu, mời bé nói tiếp.
+                if (childAsks && StorytellingIntentResolver.IsUnfinishedRequest(transcript))
+                    return (StorytellingIntents.FixedReply, StorytellingFixedReplies.Listening.Key);
+                if (resolved.Intent != StorytellingIntents.Unknown || StorytellingIntentResolver.IsStoryQuestionText(transcript) || !childAsks)
                     return resolved;
-                if (await HearPlaybackCommandAsync(childProfileId, request, cancellationToken) is not { } command) return resolved;
+                if (await HearPlaybackCommandAsync(childProfileId, request, at, unclear: transcript is null, cancellationToken) is not { } command)
+                    return resolved;
                 transcript = null;
                 return command;
             },
-            ct, startedAt, () => transcript, request.PagesPerScene, request.CurrentPage);
+            ct, startedAt, () => _conversationOptions.AiFirst ? spoken.Transcript : transcript, request.PagesPerScene, request.CurrentPage,
+            _conversationOptions.AiFirst ? spoken : null,
+            async sessionOfTurn =>
+            {
+                if (!_conversationOptions.AiFirst || request.Audio.Length == 0) return;
+                await RequireVoicePermissionAsync(childProfileId, request.Initiator, ct);
+                StartHearing(hearings, sessionOfTurn, request.Audio);
+            });
     }
 
     /// <summary>
@@ -192,7 +212,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     /// nghe lại bằng bộ nghe tên gọi, vốn nghe câu ngắn tốt hơn. Chỉ nhận lệnh phát; chữ nghe được không đưa cho AI và không lưu.
     /// </summary>
     private async Task<(string Intent, string? TargetText)?> HearPlaybackCommandAsync(
-        int childProfileId, StorytellingVoiceInteractRequest request, CancellationToken ct)
+        int childProfileId, StorytellingVoiceInteractRequest request, StorytellingPagePosition at, bool unclear, CancellationToken ct)
     {
         if (_wakePhraseRecognizer is null or { SharesQuestionModel: true }) return null;
         try
@@ -201,12 +221,25 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             await RequireVoicePermissionAsync(childProfileId, request.Initiator, ct);
             if (StorytellingWakeWord.Match(heard) is { Addressed: true, HasQuestion: false })
                 return (StorytellingIntents.FixedReply, StorytellingFixedReplies.Listening.Key);
-            return StorytellingIntentResolver.ResolvePlaybackCommand(StorytellingWakeWord.StripCall(heard.FirstOrDefault()));
+            var command = StorytellingIntentResolver.ResolvePlaybackCommand(
+                StorytellingPageRequest.NamePages(StorytellingWakeWord.StripCall(heard.FirstOrDefault()), at));
+            return command is null && unclear && request.CalledByName && StorytellingWakeWord.IsCallWithoutRequest(heard)
+                ? (StorytellingIntents.FixedReply, StorytellingFixedReplies.Listening.Key) : command;
         }
         catch (SpeechRecognitionUnavailableException)
         {
             return null;
         }
+    }
+
+    /// <summary>Gói hội thoại của phiên (<see cref="StorytellingConversationOptions.PackageFor"/>); null = truyện không có hội thoại.</summary>
+    private async Task<StorytellingPackageState?> LoadConversationPackageAsync(
+        ReadingSession session, int versionId, CancellationToken ct, ParentStoryPackage? parentPackage = null)
+    {
+        parentPackage ??= await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
+        var approved = _storytellingPackages is null ? null
+            : await _storytellingPackages.LoadApprovedForVersionAsync(session.StoryId, versionId, ct);
+        return _conversationOptions.PackageFor(approved, parentPackage, session.StoryId, versionId);
     }
 
     /// <summary>Chế độ "Chỉ nghe" (như giờ ngủ): người kể không được mời bé trò chuyện; bé tự hỏi thì vẫn được (ST-TC-30).</summary>
@@ -229,12 +262,14 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         int playbackTimeMs,
         double? currentPlaybackRate,
         double? heardTextRatio,
-        Func<CancellationToken, IReadOnlyList<StoryVocabulary>, Task<(string Intent, string? TargetText)>> resolveIntent,
+        Func<CancellationToken, IReadOnlyList<StoryVocabulary>, StorytellingPagePosition, Task<(string Intent, string? TargetText)>> resolveIntent,
         CancellationToken ct,
         long? voiceStartedAt = null,
         Func<string?>? readTranscript = null,
         IReadOnlyList<int>? pagesPerScene = null,
-        int? currentPage = null)
+        int? currentPage = null,
+        HeardTurn? heard = null,
+        Func<int, Task>? beginHearing = null)
     {
         EnsureEnabled();
         var startedAt = voiceStartedAt ?? Stopwatch.GetTimestamp();
@@ -251,7 +286,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         var safeTimeMs = Math.Max(0, playbackTimeMs);
         var currentRate = Math.Clamp(currentPlaybackRate ?? 1.0, MinPlaybackRate, MaxPlaybackRate);
 
-        var session = await RequireActiveSessionAsync(childProfileId, sessionId, ct);
+        var session = await RequireActiveSessionAsync(childProfileId, sessionId, ct, allowFinished: true);
         var settings = await LoadStorytellingSettingsAsync(childProfileId, ct);
         if (!settings.ConversationEnabled)
         {
@@ -280,13 +315,9 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         var currentSegment = catalog.Segments.FirstOrDefault(seg => seg.Id == segmentId && seg.StorySceneId == currentScene.Id)
                              ?? throw new NotFoundException("Đoạn truyện", segmentId);
 
-        var approvedPackage = _storytellingPackages is null ? null
-            : await _storytellingPackages.LoadApprovedForVersionAsync(session.StoryId, versionId, ct);
-        // Truyện chưa có gói hội thoại đã duyệt thì không có hội thoại: không phát câu mẫu chưa ai duyệt cho bé.
-        if (approvedPackage is null) throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
-        // Gói gia đình chỉ có hội thoại khi phụ huynh chọn thành phần này và gói ghi đúng bản hội thoại đã xác nhận.
-        if (manifest is not null && !manifest.AllowsConversation(approvedPackage?.PackageRevision))
-            throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+        // Không có gói đã duyệt và AI trực tiếp không bật thì không có hội thoại: không phát câu mẫu chưa ai duyệt cho bé.
+        var approvedPackage = await LoadConversationPackageAsync(session, versionId, ct, parentPackage)
+                              ?? throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
         if (packageRevision != approvedPackage?.PackageRevision)
         {
             _sessionMemory.ClearSession(session.Id);
@@ -315,16 +346,31 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             return lateTurnResponse;
         }
 
-        var trace = new IntentTrace();
+        var trace = new IntentTrace { Heard = heard };
         try
         {
+            // Nghe ngay trong lúc còn đọc phần truyện đã nghe, không đợi đọc xong mới nghe.
+            if (beginHearing is not null) await beginHearing(session.Id);
             var response = await ResolveClaimedTurnAsync(
                 session, versionId, parentPackage, manifest, catalog, currentScene, currentSegment,
                 approvedPackage, safeTurnId, StorytellingInitiators.Normalize(initiator), currentRate, heardTextRatio, defaultResume, resolveIntent, trace, startedAt, readTranscript, pagesPerScene, currentPage, ct);
-            if (readTranscript is not null) response = ClarifyFallback(response, trace, session.Id, readTranscript());
+            if (readTranscript is not null)
+            {
+                response = await AcknowledgeRetellingAsync(response, trace, readTranscript(), ct);
+                response = _conversationOptions.AiFirst && response is { IsFallback: true, ResolvedIntent: StorytellingIntents.Unknown } && readTranscript() is null
+                    ? await SayMissedAsync(response, ct)
+                    : ClarifyFallback(response, trace, session.Id, readTranscript());
+            }
+            if (session.Status == SessionStatus.Completed) response = await RephraseAfterStoryAsync(response, ct);
+            else if (trace.HeardItAll && StorytellingAfterStory.RephraseWhenAllHeard(response, trace.FinishedNow) is { } nothingLeft)
+                response = response with
+                {
+                    ResponseText = nothingLeft, ResponseAudioUrl = await SpeakInfoAsync(nothingLeft, ct), ReplyKey = null,
+                    ApprovedItemId = null, IsApprovedResponse = false
+                };
             response = await SpeakSharedFallbackAsync(response, ct);
             trace.UnansweredKind = UnansweredKind(response, readTranscript?.Invoke());
-            await RequireActiveSessionAsync(childProfileId, sessionId, ct);
+            await RequireActiveSessionAsync(childProfileId, sessionId, ct, allowFinished: true);
             ct.ThrowIfCancellationRequested();
             await LogTurnAsync(session.Id, safeClientEventId, StorytellingInitiators.Normalize(initiator), cueId,
                 inputMode, currentScene.Id, currentSegment.Id, safeTimeMs, response, trace, startedAt, ct);
@@ -332,15 +378,18 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             {
                 await UpdateSessionMemoryAfterTurnAsync(
                     session, versionId, approvedPackage.PackageRevision, response, trace, readTranscript, ct);
-                if (response.Action != StorytellingActions.Stop) RememberFocus(session, approvedPackage, readTranscript?.Invoke(), response);
+                if (response.Action != StorytellingActions.Stop) RememberFocus(session, approvedPackage, catalog.Segments, readTranscript?.Invoke(), response);
             }
+            if (trace.AlsoDo is { } command) response = await WithCommandAsync(response, command, ct);
             // A duplicate must not replay a response picked under consent that may since have been withdrawn.
             var replay = trace.Source is "ai" or "grounded_ai"
                 ? new StorytellingInteractResponseDto(safeTurnId, StorytellingIntents.Skip,
                     StorytellingActions.Continue, null, null, null, false, true, response.Resume)
                 : response;
             _turnGuard.RecordResolution(session.Id, safeClientEventId, safeTurnId, replay);
-            return response;
+            return heard?.Transcript is { } shown && StorytellingUnsafeWords.Find(shown) is null
+                   && StorytellingUtterancePrivacy.Sanitize(shown, null) is not null
+                ? response with { HeardText = shown } : response;
         }
         catch
         {
@@ -395,6 +444,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             aiLatencyMs = trace.AiLatencyMs,
             verifyLatencyMs = trace.VerifyLatencyMs,
             ttsLatencyMs = trace.TtsLatencyMs,
+            askedParts = trace.AskedParts,
+            answeredParts = trace.AnsweredParts,
+            alsoDid = trace.AlsoDo?.ResolvedIntent,
+            twoHearings = trace.Heard is null ? (bool?)null : trace.Heard.Other is not null,
             latencyMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds
         });
         await _unitOfWork.Repository<TelemetryLog>().AddAsync(new TelemetryLog
@@ -470,7 +523,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         double currentRate,
         double? heardTextRatio,
         StorytellingResumePointDto defaultResume,
-        Func<CancellationToken, IReadOnlyList<StoryVocabulary>, Task<(string Intent, string? TargetText)>> resolveIntent,
+        Func<CancellationToken, IReadOnlyList<StoryVocabulary>, StorytellingPagePosition, Task<(string Intent, string? TargetText)>> resolveIntent,
         IntentTrace trace,
         long startedAt,
         Func<string?>? readTranscript,
@@ -480,7 +533,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     {
         var telemetry = await _unitOfWork.Repository<TelemetryLog>().FindAsync(
             log => log.ReadingSessionId == session.Id && !log.IsDeleted, cancellationToken: ct);
-        var heardContext = StorytellingHeardContextResolver.Build(telemetry);
+        var heardThisTime = StorytellingHeardContextResolver.Build(telemetry);
+        var heardContext = session.Status == SessionStatus.Completed
+                           || await HasHeardWholeStoryAsync(session, versionId, catalog, telemetry, heardThisTime, ct)
+            ? StorytellingHeardContext.WholeStory(catalog.Scenes, catalog.Segments)
+            : heardThisTime;
         var currentSceneAccessible = heardContext.IsSceneAccessible(currentScene.SceneIndex);
         var heardSegments = heardContext.FilterHeardSegments(catalog.Scenes, catalog.Segments, currentScene);
         var futureSegments = catalog.Segments.Except(heardSegments).ToList();
@@ -495,6 +552,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         var futureText = string.Join('\n', futureSegments.Select(UnheardTextOf));
         var normalizedHeard = StorytellingIntentResolver.NormalizeText(heardText);
         var normalizedFuture = StorytellingIntentResolver.NormalizeText(futureText);
+        trace.NormalizedHeard = normalizedHeard;
+        trace.HeardItAll = normalizedHeard.Length > 0 && normalizedFuture.Length == 0;
+        trace.FinishedNow = trace.HeardItAll && heardThisTime.HasReachedTheEnd(catalog.Scenes, catalog.Segments)
+                            && currentScene.SceneIndex == catalog.Scenes.Max(scene => scene.SceneIndex);
         var partialScene = partialHeard.Length == 0 ? null : new StorytellingPartialScene(
             currentScene.SceneIndex, currentSegment.Id, normalizedHeard,
             StorytellingIntentResolver.NormalizeText(string.Join('\n', heardSegments
@@ -520,16 +581,94 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                            && ContainsNormalizedTerm(normalizedFuture, word.Term))
             .ToList();
 
-        var (intent, targetText) = await resolveIntent(ct, heardVocab);
-        if (intent == StorytellingIntents.Repeat && StorytellingPageRequest.Parse(targetText) is { Count: > 0 } requestedPages)
-        {
-            return await ResolvePageReplayAsync(safeTurnId, requestedPages, pagesPerScene, catalog.Scenes, currentScene,
-                sceneFullyHeard ? null : currentPage, currentSceneAccessible, heardContext, defaultResume, approvedPackage, ct);
-        }
+        // Mới sang trang mà chưa nghe trọn câu nào thì "đoạn vừa nghe" là đoạn liền trước.
+        var pageLimit = sceneFullyHeard ? null : currentPage;
+        var position = PositionOf(session, catalog, currentScene, currentSegment, heardTextRatio, heardContext, heardThisTime, telemetry,
+            pagesPerScene, currentPage, pageLimit, currentSceneAccessible);
+        if (approvedPackage is not null)
+            position = position with { Asked = _sessionMemory.GetSection(session.Id, approvedPackage.StoryVersionId, approvedPackage.PackageRevision) };
+        var (intent, targetText) = await resolveIntent(ct, heardVocab, position);
+        var sceneNow = currentScene;
+        async Task<StorytellingInteractResponseDto?> ReplayAsync(string asked, string? target) =>
+            asked == StorytellingIntents.Repeat && StorytellingPageRequest.Parse(target) is { Count: > 0 } requestedPages
+                ? await ResolvePageReplayAsync(safeTurnId, requestedPages, pagesPerScene, catalog.Scenes, sceneNow,
+                    pageLimit, currentSceneAccessible, heardContext, defaultResume, approvedPackage, ct) : null;
+        if (await ReplayAsync(intent, targetText) is { } replay) return replay;
+        if (trace.Heard?.Command is { } also)
+            trace.AlsoDo = await ReplayAsync(also.Intent, also.TargetText) ?? PlaybackResponse(safeTurnId, also.Intent, currentRate, defaultResume);
         var topicContext = approvedPackage is null ? null : new TopicContext(
             session, safeTurnId, initiator, catalog.Scenes, currentScene, currentSegment, currentSceneAccessible, heardContext,
             catalog.Segments, heardSegments, partialHeard, partialScene, normalizedHeard, normalizedFuture, approvedPackage,
             defaultResume, pagesPerScene, currentPage, trace, startedAt);
+        var spoken = readTranscript?.Invoke();
+        var normalizedQuestion = StorytellingIntentResolver.NormalizeText(spoken ?? targetText);
+        var detail = StorytellingTopicMatcher.WithoutSection(normalizedQuestion);
+        var scoped = detail != normalizedQuestion && intent is (StorytellingIntents.Unknown or StorytellingIntents.Explain
+            or StorytellingIntents.CharacterInfo or StorytellingIntents.WordMeaning);
+        IReadOnlyList<RequestedSection>? sections = null;
+        if (scoped && approvedPackage is not null && topicContext is not null)
+        {
+            (var requested, var stop) = await RequestedScenesAsync(normalizedQuestion, intent, topicContext, ct);
+            if (stop is not null) return stop;
+            RememberSection(topicContext, requested[^1].Page > 0 ? requested[^1].Page : currentPage ?? 0);
+            if (requested[0].Page > 0) sections = requested;
+            var scene = requested.FirstOrDefault(item => item.Scene.Id == currentScene.Id)?.Scene ?? requested[^1].Scene;
+            var index = scene.SceneIndex;
+            var requestedIds = requested.Select(item => item.Scene.Id).ToHashSet();
+            if (!heardContext.IsSceneAccessible(index))
+                return await ResolveFallbackAsync(safeTurnId, StorytellingIntents.FutureSpoiler, defaultResume,
+                    approvedPackage, currentScene.Id, StorytellingAudioCatalog.FallbackFuture, ct);
+            if (index != currentScene.SceneIndex)
+            {
+                partialHeard = string.Empty;
+                partialScene = null;
+            }
+            currentScene = scene;
+            heardSegments = heardSegments.Where(segment => requestedIds.Contains(segment.StorySceneId)).ToList();
+            if (heardSegments.Count == 0 && partialHeard.Length == 0)
+                return Reply(StorytellingFixedReplies.SectionUnfinished, safeTurnId, defaultResume, intent, isFallback: true);
+            var ids = catalog.Segments.Where(segment => requestedIds.Contains(segment.StorySceneId)).Select(segment => segment.Id).ToHashSet();
+            sceneFullyHeard = heardSegments.Count == ids.Count;
+            normalizedHeard = StorytellingIntentResolver.NormalizeText(string.Join(' ', heardSegments.Select(segment => segment.TextContent).Append(partialHeard)));
+            if (partialScene is not null)
+                partialScene = new StorytellingPartialScene(index, currentSegment.Id, normalizedHeard, normalizedHeard,
+                    StorytellingIntentResolver.NormalizeText(string.Join(' ', futureSegments.Where(segment => ids.Contains(segment.Id)).Select(UnheardTextOf))));
+            heardVocab = heardVocab.Where(word => ContainsNormalizedTerm(normalizedHeard, word.Term)).ToList();
+            approvedPackage = approvedPackage with
+            {
+                Items = approvedPackage.Items.Where(item => requestedIds.Contains(item.SceneId)).ToList(),
+                Facts = approvedPackage.Facts?.Where(fact => fact.EvidenceSegmentIds is { Count: > 0 }
+                    && fact.EvidenceSegmentIds.All(ids.Contains)).ToList()
+            };
+            (intent, targetText) = StorytellingIntentResolver.ResolveContentQuestion(
+                StorytellingIntentResolver.NormalizeText(detail), heardVocab.Select(word => word.Term).ToList());
+        }
+        // "Em thích bạn Miu", "hay quá": AI là chính thì đáp đúng điều bé kể; câu vui có sẵn chỉ dùng khi AI không đáp được.
+        var sharesJoy = _conversationOptions.AiFirst && intent == StorytellingIntents.FixedReply
+                        && targetText == StorytellingFixedReplies.FeelHappy.Key;
+        // "Hôm nay là ngày gì" khi truyện có kể hôm nay là ngày gì: hỏi về truyện, không phải hỏi chuyện ngoài.
+        var asksStoryDay = _conversationOptions.AiFirst && intent == StorytellingIntents.FixedReply
+                           && targetText == StorytellingFixedReplies.OffTopic.Key
+                           && StorytellingChildQuestion.AsksOfTheStoryDay(normalizedQuestion, normalizedHeard);
+        if (sharesJoy || asksStoryDay) (intent, targetText) = (StorytellingIntents.Unknown, spoken);
+        // "Truyện tên gì và vì sao Thỏ khóc": câu có sẵn chỉ đáp được một ý, để AI đáp cả hai.
+        IReadOnlyList<string>? aboutStory = null;
+        if (_conversationOptions.AiFirst && topicContext is not null && spoken is not null
+            && intent is StorytellingIntents.StoryTitle or StorytellingIntents.StoryProgress or StorytellingIntents.StoryCharacters
+                or StorytellingIntents.StoryContent or StorytellingIntents.Unknown or StorytellingIntents.WordMeaning
+                or StorytellingIntents.Explain or StorytellingIntents.CharacterInfo or StorytellingIntents.Recap
+            && StorytellingSpokenRequest.AsksSeveralThings(normalizedQuestion))
+        {
+            var info = new List<string?>();
+            var asked = StorytellingSpokenRequest.Parts(normalizedQuestion);
+            if (asked.Any(StorytellingTopicMatcher.AsksTitle)) info.Add(await StoryInfoAsync(StorytellingIntents.StoryTitle, topicContext, ct));
+            if (asked.Any(StorytellingTopicMatcher.AsksProgress)) info.Add(await StoryInfoAsync(StorytellingIntents.StoryProgress, topicContext, ct));
+            if (asked.Any(StorytellingTopicMatcher.AsksCharacters)) info.Add(await StoryInfoAsync(StorytellingIntents.StoryCharacters, topicContext, ct));
+            aboutStory = info.OfType<string>().ToArray();
+            if (intent is StorytellingIntents.StoryTitle or StorytellingIntents.StoryProgress or StorytellingIntents.StoryCharacters
+                or StorytellingIntents.StoryContent)
+                (intent, targetText) = (StorytellingIntents.Unknown, spoken);
+        }
         if (topicContext is not null && await ResolveTopicAsync(intent, targetText, topicContext, ct) is { } topicReply)
             return topicReply;
         // Không có sẵn danh sách nhân vật, tên truyện…: hỏi như câu hỏi nội dung bình thường.
@@ -563,6 +702,38 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         var bank = new BankContext(
             currentScene.SceneIndex, heardScenes.Select(scene => scene.SceneIndex).ToHashSet(), normalizedHeard, partialScene);
 
+        // AI là chính: AI hiểu và trả lời trước; quy tắc và câu có sẵn bên dưới chỉ dùng khi AI không trả lời được. Nghĩa của từ mà
+        // tác giả đã soạn thì đọc luôn; chữ không an toàn vẫn theo câu đã duyệt. "Nếu… thì sao" thì AI chỉ kể lại việc thật, không nghĩ thêm.
+        var aiTried = false;
+        if (_conversationOptions.AiFirst && approvedPackage is not null && currentSceneAccessible
+            && intent is (StorytellingIntents.Unknown or StorytellingIntents.WordMeaning or StorytellingIntents.Explain
+                or StorytellingIntents.CharacterInfo or StorytellingIntents.Recap)
+            && (heardSegments.Count > 0 || partialHeard.Length > 0)
+            && readTranscript?.Invoke() is { } said && !string.IsNullOrWhiteSpace(said)
+            && StorytellingIntentResolver.NormalizeText(said) is var plain && StorytellingChildQuestion.IsWhatIf(plain) is var supposes
+            && (supposes ? StorytellingChildQuestion.DeedSupposed(plain) : said) is { } toAnswer
+            && StorytellingUnsafeWords.Find(said) is null
+            && !AsksPreparedWord(intent, targetText, heardVocab))
+        {
+            aiTried = true;
+            var byAi = await TryResolveGroundedFactsAsync(
+                session, approvedPackage, catalog.Scenes, currentScene.Id, initiator, heardSegments, partialScene, partialHeard,
+                normalizedHeard, normalizedFuture, toAnswer,
+                await ResolveFallbackAsync(safeTurnId, intent, defaultResume, approvedPackage, currentScene.Id, StorytellingAudioCatalog.FallbackNoAnswer, ct),
+                trace, startedAt, ct, scoped: scoped, sections: sections, aboutStory: aboutStory,
+                at: StorytellingPageRequest.MayBeMove(said) && !StorytellingIntentResolver.IsStoryQuestionText(said) ? position : null,
+                closing: supposes ? StorytellingFixedReplies.OnlySupposedText : null);
+            if (trace.GoToPage is { } wanted)
+                return await ResolvePageReplayAsync(safeTurnId, [wanted], pagesPerScene, catalog.Scenes, sceneNow,
+                    pageLimit, currentSceneAccessible, heardContext, defaultResume, approvedPackage, ct);
+            if (!byAi.IsFallback || trace.Source == "grounded_unheard") return byAi;
+        }
+        if (sharesJoy)
+        {
+            trace.Source = FixedReplySource;
+            return Reply(StorytellingFixedReplies.FeelHappy, safeTurnId, defaultResume);
+        }
+
         var question = currentSceneAccessible && topicContext is not null
                        && intent is StorytellingIntents.Unknown or StorytellingIntents.WordMeaning or StorytellingIntents.Explain
                            or StorytellingIntents.CharacterInfo
@@ -578,8 +749,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                 return await SpeakInfoAsync(StorytellingIntents.Explain, StorytellingFixedReplies.ImagineText, topicContext, ct);
             }
 
-            (var understood, known) = await ResolveApprovedQuestionAsync(question, topicContext, bank, ct);
-            if (understood is not null) return understood;
+            if (!scoped)
+            {
+                (var understood, known) = await ResolveApprovedQuestionAsync(question, topicContext, bank, ct);
+                if (understood is not null) return understood;
+            }
         }
 
         var response = await BuildGroundedResponseAsync(
@@ -617,9 +791,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             || heardSegments.Count > 0 || partialHeard.Length > 0;
         if (hasGroundingContext)
         {
-            response = await TryResolveGroundedFactsAsync(
-                session, approvedPackage, catalog.Scenes, currentScene.Id, initiator, heardSegments, partialScene,
-                partialHeard, normalizedHeard, normalizedFuture, transcript, response, trace, startedAt, ct);
+            if (!aiTried)
+                response = await TryResolveGroundedFactsAsync(
+                    session, approvedPackage, catalog.Scenes, currentScene.Id, initiator, heardSegments, partialScene,
+                    partialHeard, normalizedHeard, normalizedFuture, transcript, response, trace, startedAt, ct, scoped: scoped, sections: sections);
             // Dữ kiện không đủ để soạn lời đáp thì câu đã duyệt trong kho vẫn có thể trả lời được.
             // Không thử tiếp khi bé hỏi phần chưa nghe, đã hết giờ, hết lượt AI hoặc bị thu hồi quyền.
             if (!response.IsFallback || trace.Source is not ("keyword" or "grounded_insufficient"
@@ -629,7 +804,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
 
         var groundedSource = trace.Source;
         var turnBudget = hasGroundingContext && groundedSource != "keyword" ? GroundedTurnBudget : TurnBudget;
-        var summarySceneId = groundedSource is "grounded_insufficient" or "grounded_out_of_story" or "grounded_rejected"
+        var summarySceneId = scoped || groundedSource is "grounded_insufficient" or "grounded_out_of_story" or "grounded_rejected"
             ? (int?)null
             : (sceneFullyHeard ? currentScene.Id : previousSceneId);
         var answer = await TryResolveAiIntentAsync(session, approvedPackage, bank, heardVocab,
@@ -641,8 +816,8 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     }
 
     /// <summary>
-    /// "Nghe lại đoạn 1 đoạn 2": số đoạn là số trang bé thấy trên màn. Chỉ mở lại trang đã tới (đã mở trong phiên, hoặc đứng
-    /// trước trang đang đọc); trang chưa tới thì không nhảy để không lộ phần sau.
+    /// "Nghe lại đoạn 1 đoạn 2": số đoạn là số trang bé thấy trên màn. Chỉ mở lại trang đã tới (đã mở trong phiên, đứng trước
+    /// trang đang đọc, hoặc truyện đã nghe hết); trang chưa tới thì không nhảy để không lộ phần sau.
     /// </summary>
     private async Task<StorytellingInteractResponseDto> ResolvePageReplayAsync(
         string turnId, IReadOnlyList<int> requested, IReadOnlyList<int>? pagesPerScene, IReadOnlyCollection<StoryScene> scenes,
@@ -656,12 +831,8 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             return NoSuchPage(turnId, StorytellingIntents.Repeat, sceneOfPage.Count, resume);
         }
 
-        // Cảnh có nhiều tranh: trang sau của chính cảnh đang kể vẫn là phần chưa nghe.
         var reached = existing
-            .Where(page => heardContext.IsSceneAccessible(sceneOfPage[page - 1])
-                           || (currentSceneAccessible && sceneOfPage[page - 1] <= currentScene.SceneIndex))
-            .Where(page => sceneOfPage[page - 1] != currentScene.SceneIndex || page <= (lastPageOfCurrentScene ?? int.MaxValue))
-            .ToList();
+            .Where(page => IsReached(page, sceneOfPage, currentScene, lastPageOfCurrentScene, currentSceneAccessible, heardContext)).ToList();
         if (reached.Count == 0)
         {
             return await ResolveFallbackAsync(turnId, StorytellingIntents.FutureSpoiler, resume, package,
@@ -694,46 +865,9 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         StorytellingPackageState? approvedPackage,
         CancellationToken ct)
     {
+        if (PlaybackResponse(turnId, intent, currentRate, defaultResume) is { } playback) return playback;
         switch (intent)
         {
-            case StorytellingIntents.Repeat:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.ReplaySegment,
-                    "Mình cùng nghe lại đoạn này nhé.", null, null, false, false,
-                    defaultResume with { PlaybackTimeMs = 0 });
-
-            case StorytellingIntents.SlowDown:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.SetPlaybackRate,
-                    "Mình sẽ kể chậm lại một chút để em nghe rõ hơn nhé.", null,
-                    Math.Round(Math.Clamp(currentRate - RateStep, MinPlaybackRate, MaxPlaybackRate), 2),
-                    false, false, defaultResume);
-
-            case StorytellingIntents.SpeedUp:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.SetPlaybackRate,
-                    "Mình sẽ kể nhanh hơn một chút nhé.", null,
-                    Math.Round(Math.Clamp(currentRate + RateStep, MinPlaybackRate, MaxPlaybackRate), 2),
-                    false, false, defaultResume);
-
-            case StorytellingIntents.Pause:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.Pause,
-                    "Mình tạm dừng ở đây nhé, khi nào muốn nghe tiếp em bấm nút loa nha.",
-                    null, null, false, false, defaultResume);
-
-            case StorytellingIntents.Resume:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.Resume, null, null, null, false, false, defaultResume);
-
-            case StorytellingIntents.Stop:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.Stop, null, null, null, false, false, defaultResume);
-
-            case StorytellingIntents.Skip:
-                return new StorytellingInteractResponseDto(
-                    turnId, intent, StorytellingActions.Continue, null, null, null, false, false, defaultResume);
-
             case StorytellingIntents.Agree:
             {
                 var approved = await ResolveApprovedItemAsync(approvedPackage, currentSceneId, StorytellingAudioCatalog.Agree, ct);
@@ -833,6 +967,18 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                 return await ResolveFallbackAsync(turnId, StorytellingIntents.Unknown, defaultResume, approvedPackage,
                     currentSceneId, StorytellingAudioCatalog.Fallback, ct);
         }
+    }
+
+    /// <summary>Bé hỏi đúng một từ mà tác giả đã soạn nghĩa.</summary>
+    private static bool AsksPreparedWord(string intent, string? targetText, IReadOnlyList<StoryVocabulary> heardVocab)
+    {
+        var target = StorytellingIntentResolver.NormalizeText(targetText);
+        return target.Length > 0 && intent switch
+        {
+            StorytellingIntents.WordMeaning => heardVocab.Any(word => MatchesVocabulary(target, word.Term)),
+            StorytellingIntents.Explain => heardVocab.Any(word => IsDirectVocabularyQuery(target, word.Term)),
+            _ => false
+        };
     }
 
     private async Task<StorytellingInteractResponseDto> ResolveWordMeaningAsync(
@@ -994,7 +1140,9 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         return signer(rawUrl);
     }
 
-    private async Task<ReadingSession> RequireActiveSessionAsync(int childProfileId, int sessionId, CancellationToken ct)
+    /// <param name="allowFinished">Nhận cả phiên vừa đọc xong, để bé kể lại và hỏi thêm trong <see cref="StorytellingAfterStory.Window"/>.</param>
+    private async Task<ReadingSession> RequireActiveSessionAsync(
+        int childProfileId, int sessionId, CancellationToken ct, bool allowFinished = false)
     {
         var session = await _unitOfWork.Repository<ReadingSession>().FirstOrDefaultAsync(
             value => value.Id == sessionId, cancellationToken: ct);
@@ -1003,8 +1151,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             throw new NotFoundException("Phiên đọc", sessionId);
         }
 
+        var justFinished = allowFinished && session.Status == SessionStatus.Completed
+                           && session.CompletedAt > DateTime.UtcNow - StorytellingAfterStory.Window;
         if (session.Status == SessionStatus.ForceExited || session.ForceExitRequestedAt != null
-            || !ChildReadingPolicy.IsActive(session.Status))
+            || !(ChildReadingPolicy.IsActive(session.Status) || justFinished))
         {
             throw new ForbiddenException(ReadingSessionInterruptPolicy.ChildMessage);
         }

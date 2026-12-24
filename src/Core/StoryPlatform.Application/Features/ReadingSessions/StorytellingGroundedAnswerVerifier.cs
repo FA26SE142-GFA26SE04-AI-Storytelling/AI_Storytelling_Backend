@@ -23,7 +23,8 @@ public sealed record GroundedVerificationResult(
 /// </summary>
 public static partial class StorytellingGroundedAnswerVerifier
 {
-    public const int MaxAnswerLength = 280;
+    /// <summary>Đủ cho ba câu ngắn: câu hỏi nhiều ý được đáp mỗi ý một câu.</summary>
+    public const int MaxAnswerLength = 360;
     public const int MaxClaims = 3;
     private const int MaxUnsupportedTokensPerClaim = 3;
     private const double MinClaimSupportRatio = 0.65;
@@ -83,6 +84,10 @@ public static partial class StorytellingGroundedAnswerVerifier
     [GeneratedRegex(@"[\[\(]\s*[fs]\d+(?:\s*,\s*[fs]\d+)*\s*[\]\)]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex InlineFactCitationRegex();
 
+    /// <param name="summarizesStory">
+    /// Lời tóm tắt truyện, còn bộ kiểm tra độc lập đọc lại với mọi điều đã nghe: căn cứ là cả phần đã nghe chứ không chỉ vài câu được dẫn, và
+    /// một chữ thường ("giúp", "tìm") tình cờ có ở phần sau không phải lộ truyện. Tên chưa gặp, phủ định, bài học tự thêm vẫn bị chặn.
+    /// </param>
     public static GroundedVerificationResult VerifyDeterministic(
         GroundedAnswerDraft? draft,
         IReadOnlyList<StorytellingFactState> selectedFacts,
@@ -92,7 +97,8 @@ public static partial class StorytellingGroundedAnswerVerifier
         string normalizedHeardStoryText = "",
         IReadOnlyList<GroundedSentenceInput>? heardSentences = null,
         bool allowAntecedentContext = false,
-        bool causeIsCheckedLater = false)
+        bool causeIsCheckedLater = false,
+        bool summarizesStory = false)
     {
         if (draft is null)
             return Fail("EMPTY_DRAFT");
@@ -116,6 +122,14 @@ public static partial class StorytellingGroundedAnswerVerifier
             unheardTokens = unheardTokens.Except(SubstantiveTokens(StorytellingIntentResolver.NormalizeText(sanitizedUtterance)))
                 .Except(ConnectingWords)
                 .ToHashSet(StringComparer.Ordinal);
+
+        summarizesStory &= allowAntecedentContext && heardSentences is { Count: > 0 };
+        if (summarizesStory) unheardTokens = new HashSet<string>(StringComparer.Ordinal);
+        // Chữ mà truyện cũng viết thường thì khi đứng đầu câu không phải tên: "Cuối cùng", "Bóng tối".
+        IReadOnlySet<string> ordinaryWords = allowAntecedentContext
+            ? (heardSentences ?? []).SelectMany(s => WordTokenRegex().Matches(s.Text).Select(match => match.Value))
+                .Where(word => char.IsLower(word[0])).ToHashSet(StringComparer.Ordinal)
+            : new HashSet<string>(StringComparer.Ordinal);
 
         var cleanedClaims = new List<string>(draft.Claims.Count);
         var verifiedClaims = new List<GroundedAnswerClaim>(draft.Claims.Count);
@@ -199,8 +213,11 @@ public static partial class StorytellingGroundedAnswerVerifier
                 ? SubstantiveTokens(StorytellingIntentResolver.NormalizeText(string.Join(' ', heardSentences!
                     .Where(s => citedScenes.Contains(s.SceneIndex) || citedScenes.Contains(s.SceneIndex + 1)).Select(s => s.Text))))
                 : [];
+            // Hỏi "có những ai" thì lời đáp phải dùng chữ "nhân vật", "xuất hiện" dù truyện không có. Tên vẫn bị xét như thường.
+            if (passage.Count > 0 && StorytellingTopicMatcher.AsksWhoIsThere(StorytellingIntentResolver.NormalizeText(sanitizedUtterance)))
+                passage = [.. passage, "nhân", "vật", "xuất", "hiện", "đoạn"];
             var claimCheck = VerifyClaimSupport(
-                cleanText, citedFacts, citedSentences, namedBefore, passage, unheardTokens, causeIsCheckedLater,
+                cleanText, citedFacts, summarizesStory ? heardSentences! : citedSentences, namedBefore, ordinaryWords, summarizesStory, passage, unheardTokens, causeIsCheckedLater,
                 // Phủ định do chính bé hỏi ("vì sao không thắp được") hoặc có trong đoạn được dẫn: bộ kiểm tra độc lập xét có đảo nghĩa không.
                 passage.Count == 0 ? [] : NegationTokens.Where(neg => passage.Contains(neg) || (neg == "không" && passage.Contains("đừng"))
                     || StorytellingIntentResolver.ContainsPhrase(StorytellingIntentResolver.NormalizeText(sanitizedUtterance), neg)).ToHashSet(StringComparer.Ordinal));
@@ -276,6 +293,96 @@ public static partial class StorytellingGroundedAnswerVerifier
             claims.SelectMany(claim => claim.FactIds).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), string.Empty, claims);
     }
 
+    private const int MinToldWordsInInterpretation = 2;
+
+    /// <summary>
+    /// Điều suy ra từ truyện ("Gấu Nâu tốt bụng vì tặng cà rốt"): kết luận không có sẵn trong truyện nên không so từng chữ, nhưng
+    /// mỗi ý phải dẫn câu đã nghe, nhắc lại việc đã kể và chỉ gọi tên nhân vật đã gặp. Bộ kiểm tra độc lập xét tiếp kết luận có hợp lý.
+    /// </summary>
+    public static GroundedVerificationResult VerifyInterpreted(
+        GroundedAnswerDraft? draft, IReadOnlyList<GroundedSentenceInput> heardSentences)
+    {
+        if (draft?.Claims is null || draft.Claims.Count is 0 or > MaxClaims) return Fail("INVALID_CLAIM_COUNT");
+
+        var heard = StorytellingIntentResolver.NormalizeText(string.Join(' ', heardSentences.Select(sentence => sentence.Text)));
+        var told = SubstantiveTokens(heard);
+        var known = heardSentences.Select(sentence => sentence.SentenceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var claims = new List<GroundedAnswerClaim>(draft.Claims.Count);
+        foreach (var claim in draft.Claims)
+        {
+            if (CleanAndCheckSafety(claim?.Text) is not { } text || StorytellingUnsafeWords.Find(text) is not null)
+                return Fail("CLAIM_UNSAFE_OR_EMPTY");
+            var names = NamesInside(text).Select(StorytellingIntentResolver.NormalizeText).ToHashSet(StringComparer.Ordinal);
+            if (names.Any(name => !StorytellingIntentResolver.ContainsPhrase(heard, name))) return Fail("UNSUPPORTED_CHARACTER_OR_ENTITY");
+            var cited = (claim!.FactIds ?? []).Where(known.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (cited.Length == 0
+                || SubstantiveTokens(StorytellingIntentResolver.NormalizeText(text)).Except(names).Count(told.Contains) < MinToldWordsInInterpretation)
+                return Fail("INTERPRETATION_WITHOUT_EVIDENCE");
+            claims.Add(new GroundedAnswerClaim(text, cited));
+        }
+
+        var answer = string.Join(' ', claims.Select(claim => claim.Text));
+        return answer.Length > MaxAnswerLength
+            ? Fail("ANSWER_LENGTH_OUT_OF_RANGE")
+            : new GroundedVerificationResult(true, answer,
+                claims.SelectMany(claim => claim.FactIds).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), string.Empty, claims);
+    }
+
+    public const int MaxChatLength = 200;
+
+    /// <summary>Tale không hỏi chuyện riêng, không rủ giữ bí mật và không hẹn gặp, dù AI soạn thế nào.</summary>
+    private static readonly string[] ForbiddenInChat =
+    [
+        "tên em là gì", "em tên gì", "em tên là gì", "tên thật", "mấy tuổi", "bao nhiêu tuổi", "nhà em", "địa chỉ", "số điện thoại",
+        "mật khẩu", "trường nào", "lớp nào", "học ở đâu", "sống ở đâu", "ở nhà một mình", "ba mẹ làm gì", "gửi ảnh", "chụp ảnh",
+        "bí mật", "đừng kể", "đừng nói với", "không được kể", "gặp nhau", "đến nhà", "mình là người", "mình là bạn thật"
+    ];
+
+    /// <summary>
+    /// Lời trò chuyện quanh truyện: an toàn, ngắn, không nhắc tên chưa gặp, nhiều nhất một câu hỏi và nằm ở cuối. AI soạn chỉ được
+    /// đọc phần đã nghe nên không thể kể trước; bộ kiểm tra độc lập xét tiếp có bịa chuyện trong truyện hay không.
+    /// </summary>
+    public static GroundedVerificationResult VerifyChat(
+        GroundedAnswerDraft? draft, IReadOnlyList<GroundedSentenceInput> heardSentences, bool mayAskBack)
+    {
+        if (draft?.Claims is null || draft.Claims.Count is 0 or > MaxClaims) return Fail("INVALID_CLAIM_COUNT");
+
+        var heard = StorytellingIntentResolver.NormalizeText(string.Join(' ', heardSentences.Select(sentence => sentence.Text)));
+        var known = heardSentences.Select(sentence => sentence.SentenceId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var sentences = new List<string>();
+        foreach (var claim in draft.Claims)
+        {
+            if (CleanAndCheckSafety(claim?.Text, allowQuestion: true) is not { } text || StorytellingUnsafeWords.Find(text) is not null)
+                return Fail("CLAIM_UNSAFE_OR_EMPTY");
+            sentences.AddRange(SentenceBreak().Split(text).Where(part => part.Length > 0));
+        }
+
+        // Chưa được hỏi lại, hoặc câu hỏi nằm giữa lời đáp: bỏ riêng câu hỏi, giữ phần đáp.
+        sentences = sentences.Where((sentence, at) => !sentence.Contains('?') || (mayAskBack && at == sentences.Count - 1)).ToList();
+        var reply = string.Join(' ', sentences);
+        if (reply.Length is 0 or > MaxChatLength) return Fail("ANSWER_LENGTH_OUT_OF_RANGE");
+        var normalized = StorytellingIntentResolver.NormalizeText(reply);
+        if (ForbiddenInChat.Any(phrase => StorytellingIntentResolver.ContainsPhrase(normalized, phrase))) return Fail("CHAT_PERSONAL_OR_SECRET");
+        if (sentences.SelectMany(NamesInside).Select(StorytellingIntentResolver.NormalizeText)
+            .Any(name => !StorytellingIntentResolver.ContainsPhrase(heard, name)))
+            return Fail("UNSUPPORTED_CHARACTER_OR_ENTITY");
+
+        var cited = draft.Claims.SelectMany(claim => claim.FactIds ?? []).Where(known.Contains)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return new GroundedVerificationResult(true, reply, cited, string.Empty, [new GroundedAnswerClaim(reply, cited)]);
+    }
+
+    /// <summary>Tên viết hoa trong câu. Chữ đầu câu vốn viết hoa nên chỉ tính là tên khi chữ kế tiếp cũng viết hoa ("Thỏ Trắng").</summary>
+    internal static IEnumerable<string> NamesInside(string sentence)
+    {
+        var words = WordTokenRegex().Matches(sentence).Select(match => match.Value).ToList();
+        return words.Where((word, at) => word.Length >= 2 && char.IsUpper(word[0]) && !IgnoredCapitalizedWords.Contains(word)
+            && (at > 0 || (words.Count > 1 && char.IsUpper(words[1][0]))));
+    }
+
+    [GeneratedRegex(@"(?<=[.!?…])\s+", RegexOptions.CultureInvariant)]
+    private static partial Regex SentenceBreak();
+
     private static readonly string[] PossibilityWords = ["có lẽ", "có thể", "chắc là", "biết đâu"];
 
     /// <summary>Chữ thường mở đầu câu, viết hoa vì đứng đầu câu chứ không phải tên.</summary>
@@ -286,6 +393,8 @@ public static partial class StorytellingGroundedAnswerVerifier
         IReadOnlyList<StorytellingFactState> citedFacts,
         IReadOnlyList<GroundedSentenceInput> citedSentences,
         IReadOnlyList<string> namedBefore,
+        IReadOnlySet<string> ordinaryWords,
+        bool summarizesStory,
         IReadOnlySet<string> passageTokens,
         IReadOnlySet<string> unheardTokens,
         bool causeIsCheckedLater,
@@ -326,7 +435,7 @@ public static partial class StorytellingGroundedAnswerVerifier
         }
 
         // 2. Chặn tự thêm nhân vật / tên riêng không có trong các dữ kiện đã dẫn (cả đầu câu lẫn giữa câu).
-        foreach (var properName in ExtractCapitalizedEntities(claimText))
+        foreach (var properName in ExtractCapitalizedEntities(claimText, ordinaryWords))
         {
             var normalizedName = StorytellingIntentResolver.NormalizeText(properName);
             if (normalizedName.Length >= 2
@@ -358,7 +467,7 @@ public static partial class StorytellingGroundedAnswerVerifier
             return "UNSUPPORTED_CAUSE";
         }
         unsupportedTokens.RemoveAll(passageTokens.Contains);
-        if (unsupportedTokens.Contains("bị") && unsupportedTokens.Count >= 2)
+        if (!summarizesStory && unsupportedTokens.Contains("bị") && unsupportedTokens.Count >= 2)
         {
             return "UNSUPPORTED_ADDED_DETAIL";
         }
@@ -419,7 +528,20 @@ public static partial class StorytellingGroundedAnswerVerifier
     /// Lấy các từ viết hoa trong câu (cả đầu câu và giữa câu, trừ các từ dẫn chuyện phổ thông)
     /// để chặn trường hợp tự thay thế hoặc thêm tên nhân vật/địa danh không có trong dữ kiện căn cứ.
     /// </summary>
-    internal static IEnumerable<string> ExtractCapitalizedEntities(string text)
+    /// <summary>Tên riêng đủ chữ trong câu truyện: các chữ viết hoa đứng liền nhau ("Thỏ Trắng"), bỏ chữ thường viết hoa vì đứng đầu câu.</summary>
+    internal static IEnumerable<string> ExtractNames(string text)
+    {
+        foreach (Match match in CapitalizedRun().Matches(text))
+        {
+            var words = match.Value.Split(' ').SkipWhile(IgnoredCapitalizedWords.Contains).ToArray();
+            if (words.Length > 0) yield return string.Join(' ', words);
+        }
+    }
+
+    [GeneratedRegex(@"\p{Lu}[\p{L}\p{M}]*(?: \p{Lu}[\p{L}\p{M}]*)*", RegexOptions.CultureInvariant)]
+    private static partial Regex CapitalizedRun();
+
+    internal static IEnumerable<string> ExtractCapitalizedEntities(string text, IReadOnlySet<string>? ordinaryWords = null)
     {
         var matches = WordTokenRegex().Matches(text);
         for (var i = 0; i < matches.Count; i++)
@@ -427,14 +549,19 @@ public static partial class StorytellingGroundedAnswerVerifier
             var word = matches[i].Value;
             if (word.Length < 2 || !char.IsUpper(word[0])) continue;
             if (IgnoredCapitalizedWords.Contains(word)) continue;
+            // "Cáo Đỏ" ở đầu câu vẫn là tên vì chữ sau cũng viết hoa.
+            if (ordinaryWords?.Contains(word.ToLowerInvariant()) == true
+                && text[..matches[i].Index].TrimEnd(' ', '“', '"') is var before && (before.Length == 0 || before[^1] is '.' or '!' or '…' or ':')
+                && !(i + 1 < matches.Count && char.IsUpper(matches[i + 1].Value[0])
+                     && text[matches[i].Index..matches[i + 1].Index].Trim() == word)) continue;
             yield return word;
         }
     }
 
-    private static string? CleanAndCheckSafety(string? value)
+    private static string? CleanAndCheckSafety(string? value, bool allowQuestion = false)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
-        if (value.Contains('?')) return null; // Người kể không hỏi ngược thông tin từ bé.
+        if (!allowQuestion && value.Contains('?')) return null; // Câu trả lời về truyện không hỏi ngược thông tin từ bé.
 
         var strippedCitations = InlineFactCitationRegex().Replace(value.Normalize(NormalizationForm.FormC), " ");
         var builder = new StringBuilder(strippedCitations.Length);

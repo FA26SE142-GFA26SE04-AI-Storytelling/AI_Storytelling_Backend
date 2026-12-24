@@ -43,15 +43,23 @@ public sealed record SceneSpecification(
     string? PromptFeedback = null,
     string? BeatText = null,
     string? BeatVisualFocus = null,
-    bool IsCharacterPortrait = false)
+    bool IsCharacterPortrait = false,
+    // Ảnh thẻ nhỏ của tương tác (gồm cả chân dung), không phải tranh truyện.
+    bool IsListeningImage = false)
 {
+    /// <summary>Các ảnh cần vẽ chung trên một tấm lưới vuông (4 hoặc 9 ô). Null là vẽ một ảnh như bình thường.</summary>
+    public IReadOnlyList<SceneSpecification>? Panels { get; init; }
+
+    /// <summary>Không gom vào tấm chung; dùng cho lượt cuối vì lượt đó không còn được kiểm tra khớp nội dung.</summary>
+    public bool DrawAlone { get; init; }
+
     /// <summary>
     /// Returns a new SceneSpecification with prompt feedback appended for failure-aware regeneration.
     /// Pass null to indicate first attempt (no feedback).
     /// </summary>
     public SceneSpecification WithFeedback(string? feedback) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
-            MediaContext, MustShow, MustNotContradict, feedback, BeatText, BeatVisualFocus, IsCharacterPortrait);
+            MediaContext, MustShow, MustNotContradict, feedback, BeatText, BeatVisualFocus, IsCharacterPortrait, IsListeningImage);
 
     public SceneSpecification ForBeat(string beatText, string visualFocus) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
@@ -60,13 +68,19 @@ public sealed record SceneSpecification(
     // Ảnh lựa chọn Đoán tranh dùng bối cảnh scene và mô tả hình của option.
     public SceneSpecification ForListeningOption(string imageDescription) =>
         new(StoryVersionId, StorySceneId, SceneIndex, SceneText, VisualDescription,
-            MediaContext, new[] { imageDescription }, MustNotContradict, null, imageDescription, imageDescription);
+            MediaContext, new[] { imageDescription }, MustNotContradict, null, imageDescription, imageDescription, IsListeningImage: true);
 
     // Ảnh đáp án là một nhân vật (Ai đã nói, Sơ đồ quan hệ, Chữ cái): chỉ vẽ đúng nhân vật đó, không dùng nội dung cảnh
     // để ảnh không lẫn nhân vật khác; ngoại hình và phong cách vẫn theo MediaContext của truyện.
     public SceneSpecification ForCharacterPortrait(string imageDescription) =>
         new(StoryVersionId, StorySceneId, SceneIndex, imageDescription, null,
-            MediaContext, new[] { imageDescription }, MustNotContradict, null, null, null, true);
+            MediaContext, new[] { imageDescription }, MustNotContradict, null, null, null, IsCharacterPortrait: true, IsListeningImage: true);
+}
+
+public static class GeneratedImageMetadata
+{
+    /// <summary>Ảnh có khóa này phải được kiểm tra khớp nội dung dù loại ảnh đó bình thường chỉ kiểm tra an toàn.</summary>
+    public const string MatchCheck = "matchCheck";
 }
 
 public enum MediaEvaluationDecision { Pass = 1, Fail = 2, Uncertain = 3 }
@@ -102,6 +116,8 @@ public sealed record MediaGenerationProgress(
     public DateTime? ConfirmedAt { get; init; }
     public IReadOnlyList<MediaGenerationIssue> Issues { get; init; } = [];
     public IReadOnlyList<ListeningMediaIssue> ListeningIssues { get; init; } = [];
+    /// <summary>Ảnh và âm thanh của tương tác lúc nghe; không nằm trong số tranh / giọng đọc của truyện nhưng gói vẫn phải chờ.</summary>
+    public ListeningMediaProgress Listening { get; init; } = new(0, 0, 0, 0);
     /// <summary>Tuổi còn thiếu bộ tương tác nghe riêng; gói media không thể hoàn tất cho tới khi có đủ.</summary>
     public IReadOnlyList<int> MissingListeningAges { get; init; } = [];
     public string? FailureMessage { get; init; }
@@ -119,7 +135,13 @@ public sealed record MediaGenerationIssue(int SceneId, int SceneIndex, int Asset
     int TargetId, int ItemNumber, string Status, string ErrorCode, int AttemptCount, DateTime? NextRetryAt);
 
 public sealed record ListeningMediaIssue(int InteractionId, string InteractionType, int? SceneIndex,
-    int AssetId, int? OptionId, string? AudioPartKey, string Status, string ErrorCode, string Message);
+    int AssetId, int? OptionId, string? AudioPartKey, string Status, string ErrorCode, string Message)
+{
+    /// <summary>Người tạo bỏ được tương tác này để hoàn tất gói (mỗi tuổi phải còn ít nhất một tương tác).</summary>
+    public bool CanSkip { get; init; }
+}
+
+public sealed record ListeningMediaProgress(int RequiredImages, int ReadyImages, int RequiredAudio, int ReadyAudio);
 
 public sealed record MediaReadinessResult(
     bool IsReady,
@@ -229,5 +251,9 @@ public sealed record MediaBranchProgress(string Status, int RequiredCount, int R
     public int QueuedCount { get; init; }
     public int RunningCount { get; init; }
     public int FailedCount { get; init; }
+    /// <summary>Số ảnh đang chờ vì nhà cung cấp quá tải, chờ từ lúc nào và lúc nào thì thôi tự thử.</summary>
+    public int WaitingCount { get; init; }
+    public DateTime? WaitingSince { get; init; }
+    public DateTime? StopsWaitingAt { get; init; }
 }
 public sealed record MediaReplacementItem(int CandidateAssetId, int PreviousAssetId, string Type, int TargetId, string Status);

@@ -468,8 +468,10 @@ public class ChildReadingServiceTests
         Assert.Equal(hasCue, content.Scenes.Single().StorytellingCue is not null);
     }
 
-    [Fact]
-    public async Task StorytellingConversationOn_WithoutApprovedPackage_StaysOff()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StorytellingConversationOn_WithoutApprovedPackage_IsOpenOnlyWhenAiLeads(bool aiFirst)
     {
         var session = _h.AddSession();
         var scene = _h.AddScene(0, "Thỏ con ra vườn.");
@@ -478,13 +480,14 @@ public class ChildReadingServiceTests
         packages.Setup(service => service.LoadApprovedForVersionAsync(session.StoryId, ReadingHarness.Version, It.IsAny<CancellationToken>()))
             .ReturnsAsync((StorytellingPackageState?)null);
         var service = new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object,
-            storytellingConversation: new StorytellingConversationOptions { Enabled = true },
+            storytellingConversation: new StorytellingConversationOptions { Enabled = true, AiFirst = aiFirst },
             storytellingPackages: packages.Object);
 
         var content = await service.GetContentAsync(ReadingHarness.Child, session.Id);
 
-        Assert.False(content.StorytellingConversationEnabled);
-        Assert.Null(content.StorytellingPackageRevision);
+        Assert.Equal(aiFirst, content.StorytellingConversationEnabled);
+        Assert.Equal(aiFirst ? 0 : null, content.StorytellingPackageRevision);
+        Assert.Null(content.Scenes.Single().StorytellingCue);
     }
 
     [Fact]

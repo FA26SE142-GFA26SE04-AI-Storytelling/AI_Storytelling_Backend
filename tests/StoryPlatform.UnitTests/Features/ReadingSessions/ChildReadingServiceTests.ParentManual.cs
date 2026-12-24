@@ -213,7 +213,7 @@ public sealed class ChildReadingParentManualTests
             return this;
         }
 
-        public ChildReadingService ReadingService(bool storytellingEnabled = true) =>
+        public ChildReadingService ReadingService(bool storytellingEnabled = true, bool aiFirst = false) =>
             new(
                 Store.Uow.Object,
                 Eligibility.Object,
@@ -221,16 +221,16 @@ public sealed class ChildReadingParentManualTests
                 Rewards.Object,
                 planBenefits: PlanBenefits.Object,
                 planUsage: PlanUsage.Object,
-                storytellingConversation: new StorytellingConversationOptions { Enabled = storytellingEnabled },
+                storytellingConversation: new StorytellingConversationOptions { Enabled = storytellingEnabled, AiFirst = aiFirst },
                 storytellingPackages: StorytellingPackages.Object,
                 manualReading: ManualReading.Object);
 
-        public ChildStorytellingService StorytellingService() =>
+        public ChildStorytellingService StorytellingService(bool aiFirst = false) =>
             new(
                 Store.Uow.Object,
                 Mock.Of<ISpeechRecognizer>(),
                 new StorytellingTurnGuard(),
-                options: new StorytellingConversationOptions { Enabled = true },
+                options: new StorytellingConversationOptions { Enabled = true, AiFirst = aiFirst },
                 storytellingPackages: StorytellingPackages.Object);
     }
 
@@ -378,6 +378,49 @@ public sealed class ChildReadingParentManualTests
         var disabledContent = await sut.GetContentAsync(3, started.SessionId);
         Assert.False(disabledContent.StorytellingConversationEnabled);
         Assert.All(disabledContent.Scenes, s => Assert.Null(s.StorytellingCue));
+    }
+
+    [Theory]
+    [InlineData(false, false, true, null, null)]
+    [InlineData(false, true, true, null, null)]
+    [InlineData(true, false, true, 2, null)]
+    [InlineData(false, true, true, 2, null)]
+    [InlineData(true, true, true, null, 0)]
+    [InlineData(true, true, false, null, null)]
+    [InlineData(true, true, false, 2, 2)]
+    [InlineData(true, true, true, 1, 0)]
+    public async Task FamilyPackage_TaleAvailabilityMatchesReadingContentAndWakeCheck(
+        bool narration, bool conversation, bool aiFirst, int? pinnedRevision, int? expectedRevision)
+    {
+        var f = new Fixture(singleChild: false);
+        var policy = f.Store.Items<SafetyPolicy>().Single(x => x.ChildProfileId == 3);
+        policy.VoiceAnswersEnabled = true;
+        policy.VoiceConsentAt = DateTime.UtcNow;
+        policy.StorytellingSettings = new StorytellingSettings(VoiceInputMode: StorytellingVoiceInputMode.HandsFree).ToJson();
+        var familyPackage = f.Store.Items<ParentStoryPackage>().Single();
+        familyPackage.ComponentsJson = JsonSerializer.Serialize(
+            new ParentPackageComponents(Narration: narration, Conversation: conversation), ParentPackageContext.Json);
+        familyPackage.ManifestJson = JsonSerializer.Serialize(
+            ChildListeningCatalog.ManifestOf(familyPackage)! with { StorytellingRevision = pinnedRevision }, ParentPackageContext.Json);
+        await f.InitFamilyPackageContextAsync();
+        if (pinnedRevision.HasValue)
+            f.StorytellingPackages.Setup(x => x.LoadApprovedForVersionAsync(f.Story.Id, f.Version1.Id, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new StorytellingPackageState(1, f.Story.Id, f.Version1.Id, 2, true, 1, DateTime.UtcNow, []));
+
+        var reading = f.ReadingService(aiFirst: aiFirst);
+        var started = await reading.StartAsync(3, SessionKey, new StartReadingRequestDto { FamilyConfirmationId = f.Grant.Id });
+        var content = await reading.GetContentAsync(3, started.SessionId);
+
+        Assert.Equal(expectedRevision.HasValue, content.StorytellingConversationEnabled);
+        Assert.Equal(expectedRevision, content.StorytellingPackageRevision);
+        var storytelling = f.StorytellingService(aiFirst);
+        if (expectedRevision.HasValue)
+            Assert.False((await storytelling.CheckWakeWordAsync(3, started.SessionId, [])).Addressed);
+        else
+        {
+            var error = await Assert.ThrowsAsync<ForbiddenException>(() => storytelling.CheckWakeWordAsync(3, started.SessionId, []));
+            Assert.Equal(StorytellingConversationOptions.DisabledMessage, error.Message);
+        }
     }
 
     [Fact]

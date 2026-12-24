@@ -54,12 +54,12 @@ public class StorytellingGroundedFactsTests
             .Returns(AudioQualityGateResult.Pass());
     }
 
-    private ChildStorytellingService BuildSut(bool includeVerifier = true, IStorytellingIntentClassifier? classifier = null) => new(
+    private ChildStorytellingService BuildSut(bool includeVerifier = true, IStorytellingIntentClassifier? classifier = null, bool aiFirst = false) => new(
         _h.UnitOfWork.Object,
         _recognizer.Object,
         _turnGuard,
         _signer.Object,
-        new StorytellingConversationOptions { Enabled = true },
+        new StorytellingConversationOptions { Enabled = true, AiFirst = aiFirst },
         _packages.Object,
         intentClassifier: classifier,
         aiDispatchLimiter: _limiter.Object,
@@ -158,6 +158,201 @@ public class StorytellingGroundedFactsTests
             }),
             OccurredAt = DateTime.UtcNow
         });
+    }
+
+    private Task<StorytellingInteractResponseDto> AskAiFirst(
+        ReadingSession session, StoryScene scene, StorySegment segment, string said, int revision, string turn = "ai-first", bool includeVerifier = true)
+    {
+        _recognizer.Setup(r => r.RecognizeAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(Words(said));
+        return BuildSut(includeVerifier, aiFirst: true).InteractVoiceAsync(ReadingHarness.Child, session.Id, new StorytellingVoiceInteractRequest
+        {
+            ClientEventId = $"evt-{turn}", TurnId = $"turn-{turn}", Initiator = StorytellingInitiators.Child, PackageRevision = revision,
+            SceneId = scene.Id, SegmentId = segment.Id, PlaybackTimeMs = 4000, Audio = [1, 2, 3]
+        });
+    }
+
+    private List<GroundedAnswerRequest> AiReplies(string status, string text, params string[] citations)
+    {
+        var sent = new List<GroundedAnswerRequest>();
+        _composer.Setup(c => c.ComposeAsync(It.IsAny<GroundedAnswerRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((GroundedAnswerRequest request, CancellationToken _) => sent.Add(request))
+            .ReturnsAsync(new GroundedAnswerDraft(status, [new GroundedAnswerClaim(text, citations)]));
+        _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ClaimVerificationResult(true, "supported"));
+        return sent;
+    }
+
+    [Fact]
+    public async Task AiFirst_AnswersAStoryThatNeverHadAPreparedConversation()
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        _packages.Setup(p => p.LoadApprovedForVersionAsync(ReadingHarness.Story, ReadingHarness.Version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((StorytellingPackageState?)null);
+        MarkSegmentListened(session, scene, segment);
+        AiReplies(GroundedAnswerStatuses.Answered, "Miu buồn vì làm gãy cây bút màu vàng.", "s2");
+
+        var reply = await AskAiFirst(session, scene, segment, "Vì sao Miu buồn", revision: 0);
+
+        Assert.Equal(("grounded_ai", false), (reply.AnswerSource, reply.IsFallback));
+        await Assert.ThrowsAsync<ForbiddenException>(() => BuildSut().InteractVoiceAsync(ReadingHarness.Child, session.Id,
+            new StorytellingVoiceInteractRequest
+            {
+                ClientEventId = "evt-off", TurnId = "turn-off", Initiator = StorytellingInitiators.Child, PackageRevision = 0,
+                SceneId = scene.Id, SegmentId = segment.Id, PlaybackTimeMs = 4000, Audio = [1, 2, 3]
+            }));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AiFirst_PreparedRecapIsOnlyTheBackup(bool aiAnswers)
+    {
+        var (session, scene, segment, _, _, package) = SeedFriendshipPaintingStory();
+        _packages.Setup(p => p.LoadApprovedForVersionAsync(ReadingHarness.Story, ReadingHarness.Version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(package with { Items = [.. package.Items, MakeFallbackItem(scene, StorytellingAudioCatalog.Recap) with { Text = "Câu tóm tắt soạn sẵn." }] });
+        MarkSegmentListened(session, scene, segment);
+        AiReplies(aiAnswers ? GroundedAnswerStatuses.Answered : GroundedAnswerStatuses.InsufficientEvidence,
+            "Miu và Bông cùng vẽ bức tranh tình bạn ở lớp học.", "s1");
+
+        var reply = await AskAiFirst(session, scene, segment, "Nội dung đoạn một là gì", revision: 3);
+
+        Assert.False(reply.IsFallback);
+        Assert.Equal(aiAnswers ? "grounded_ai" : null, reply.AnswerSource == "grounded_ai" ? reply.AnswerSource : null);
+        if (!aiAnswers) Assert.Equal("Câu tóm tắt soạn sẵn.", reply.ResponseText);
+    }
+
+    [Theory]
+    [InlineData("Nội dung của truyện này là gì", true)]
+    [InlineData("Nội dung đoạn một là gì", true)]
+    [InlineData("Nội dung đoạn một là gì", false)]
+    public async Task AiFirst_SummaryWithACause_IsJudgedByTheIndependentReviewer(string said, bool supported)
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene, segment);
+        AiReplies(GroundedAnswerStatuses.Answered, "Miu và Bông cùng vẽ bức tranh tình bạn nên thân thiết.", "s1");
+        _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ClaimVerificationResult(supported, supported ? "supported" : "added cause"));
+
+        var reply = await AskAiFirst(session, scene, segment, said, revision: 3);
+
+        // Lời AI bị bác thì không bao giờ được đọc; thay bằng nguyên văn câu truyện đã nghe.
+        Assert.Equal(supported ? "grounded_ai" : "story_data", reply.AnswerSource);
+        Assert.Equal(supported, reply.ResponseText!.Contains("nên thân thiết"));
+        _verifier.Verify(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AiFirst_ChatsAboutTheStory_AsksOneQuestion_ThenLetsTheStoryGoOn()
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene, segment);
+        var sent = AiReplies(GroundedAnswerStatuses.Chat, "Mình cũng quý Miu lắm. Em thích điều gì ở Miu?");
+
+        var first = await AskAiFirst(session, scene, segment, "Em thấy bạn Miu dễ thương", 3, "chat-1");
+        var second = await AskAiFirst(session, scene, segment, "Em thích Miu vẽ tranh đẹp", 3, "chat-2");
+
+        Assert.Equal(("grounded_ai", true, "Mình cũng quý Miu lắm. Em thích điều gì ở Miu?"), (first.AnswerSource, first.ListenAgain, first.ResponseText));
+        Assert.True(sent[0].AllowChat && sent[0].MayAskBack);
+        Assert.False(sent[1].MayAskBack);
+        Assert.Equal((false, "Mình cũng quý Miu lắm."), (second.ListenAgain, second.ResponseText));
+        _verifier.Verify(v => v.VerifyAsync(It.Is<ClaimVerificationRequest>(r => r.ConversationFor != null), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task AiFirst_SharedJoyKeepsItsPreparedReply_WhenTheAiCannotAnswer()
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene, segment);
+        AiReplies(GroundedAnswerStatuses.OutOfStory, "Không dùng.");
+
+        var reply = await AskAiFirst(session, scene, segment, "Em thích Miu vẽ tranh đẹp", 3);
+
+        Assert.Equal(("feel-happy", false), (reply.ReplyKey, reply.IsFallback));
+    }
+
+    [Fact]
+    public async Task AiFirst_ChatNeedsTheIndependentReviewer()
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene, segment);
+        var sent = AiReplies(GroundedAnswerStatuses.Chat, "Mình cũng quý Miu lắm.");
+
+        Assert.True((await AskAiFirst(session, scene, segment, "Em thấy bạn Miu dễ thương", 3, includeVerifier: false)).IsFallback);
+        Assert.False(sent[0].AllowChat);
+
+        _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ClaimVerificationResult(false, "unsafe"));
+        Assert.True((await AskAiFirst(session, scene, segment, "Em thấy bạn Miu dễ thương", 3, "refused")).IsFallback);
+    }
+
+    [Theory]
+    [InlineData("Dừng lại")]
+    [InlineData("Có người đánh con")]
+    [InlineData("Tự tử là gì")]
+    public async Task AiFirst_CommandsAndSafetyNeverReachTheAi(string said)
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene, segment);
+        var sent = AiReplies(GroundedAnswerStatuses.Chat, "Mình cũng quý Miu lắm.");
+
+        await AskAiFirst(session, scene, segment, said, 3);
+
+        Assert.Empty(sent);
+    }
+
+    [Theory]
+    [InlineData("Mình cũng quý Miu lắm.", true)]
+    [InlineData("Em tên là gì vậy?", false)]
+    [InlineData("Đây là bí mật của mình nhé.", false)]
+    [InlineData("Bạn Thỏ Trắng cũng thích Miu đấy.", false)]
+    [InlineData("Thỏ Trắng cũng thích Miu đấy.", false)]
+    [InlineData("Mình kể em nghe chuyện đánh chết nhé.", false)]
+    [InlineData("Em thích Miu không?", true)]
+    public void ChatReply_IsCheckedBeforeItIsSpoken(string text, bool allowed)
+    {
+        GroundedSentenceInput[] heard = [new("s1", 0, "Miu và Bông cùng vẽ bức tranh.")];
+        var draft = new GroundedAnswerDraft(GroundedAnswerStatuses.Chat, [new GroundedAnswerClaim(text, [])]);
+
+        Assert.Equal(allowed, StorytellingGroundedAnswerVerifier.VerifyChat(draft, heard, mayAskBack: true).IsValid);
+    }
+
+    [Theory]
+    [InlineData(0.95, true)]
+    [InlineData(0.30, false)]
+    public async Task SpokenSectionQuestion_UsesOnlyEvidenceFromAReliablyRecognizedScene(double pageConfidence, bool reliable)
+    {
+        var (session, first, seg1, second, seg2, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, first, seg1);
+        MarkSegmentListened(session, second, seg2);
+        const string question = "Ở đoạn một vì sao Miu buồn";
+        var words = question.Split(' ').Select(word => new { word, confidence = word == "một" ? pageConfidence : 0.95 });
+        var json = JsonSerializer.Serialize(new { results = new[] { new { alternatives = new[] { new { transcript = question, words } } } } });
+        _recognizer.Setup(r => r.RecognizeAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(StoryPlatform.Infrastructure.AI.GoogleSpeechToTextRecognizer.ParseWords(json));
+        GroundedAnswerRequest? sent = null;
+        _composer.Setup(c => c.ComposeAsync(It.IsAny<GroundedAnswerRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((GroundedAnswerRequest request, CancellationToken _) => sent = request)
+            .ReturnsAsync(new GroundedAnswerDraft(GroundedAnswerStatuses.InsufficientEvidence, []));
+        var response = await BuildSut().InteractVoiceAsync(ReadingHarness.Child, session.Id, new StorytellingVoiceInteractRequest
+        {
+            ClientEventId = "evt-scope", TurnId = "turn-scope", Initiator = StorytellingInitiators.Child,
+            PackageRevision = 3, SceneId = second.Id, SegmentId = seg2.Id, PlaybackTimeMs = 4250, Audio = [1, 2]
+        });
+        Assert.Equal(new StorytellingResumePointDto(second.Id, seg2.Id, 4250), response.Resume);
+        if (!reliable)
+        {
+            Assert.Null(sent);
+            Assert.True(response.IsFallback);
+            return;
+        }
+
+        Assert.Equal(question, sent!.Utterance);
+        Assert.Equal(first.SceneIndex, sent.CurrentSceneIndex);
+        Assert.True(sent.IsSceneScoped);
+        Assert.NotEmpty(sent.HeardSentences!);
+        Assert.All(sent.HeardSentences!, sentence => Assert.Equal(first.SceneIndex, sentence.SceneIndex));
+        Assert.Contains(sent.Facts, fact => fact.FactId == "f2");
+        Assert.DoesNotContain(sent.Facts, fact => fact.FactId == "f3");
     }
 
     [Fact]
@@ -948,6 +1143,35 @@ public class StorytellingGroundedFactsTests
     }
 
     [Fact]
+    public async Task TrueStoryDetailThatAnswersADifferentQuestion_IsNotDelivered()
+    {
+        var (session, scene, segment, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene, segment);
+        const string question = "Miu và Bông vẽ ở đâu?";
+        _recognizer.Setup(r => r.RecognizeAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Words(question));
+        _composer.Setup(c => c.ComposeAsync(It.IsAny<GroundedAnswerRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GroundedAnswerDraft(GroundedAnswerStatuses.Answered,
+                [new GroundedAnswerClaim("Miu làm gãy cây bút màu vàng.", ["f2"])]));
+        _verifier.Setup(v => v.VerifyAsync(It.Is<ClaimVerificationRequest>(request => request.Question == question),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ClaimVerificationResult(false, "wrong question"));
+
+        var reply = await BuildSut().InteractVoiceAsync(ReadingHarness.Child, session.Id, new StorytellingVoiceInteractRequest
+        {
+            ClientEventId = "evt-wrong-question", TurnId = "turn-wrong-question", Initiator = StorytellingInitiators.Child,
+            PackageRevision = 3, SceneId = scene.Id, SegmentId = segment.Id, Audio = [1, 2]
+        });
+
+        Assert.True(reply.IsFallback);
+        _verifier.Verify(v => v.VerifyAsync(It.Is<ClaimVerificationRequest>(request => request.Question == question),
+            It.IsAny<CancellationToken>()), Times.Once);
+        var log = Assert.Single(_h.Telemetry, t => t.EventType == TelemetryEventType.StorytellingTurn);
+        Assert.Contains("rejected:wrong question", log.EventPayload);
+        Assert.DoesNotContain(question, log.EventPayload);
+    }
+
+    [Fact]
     public async Task Verifier_StripsInlineCitationTagsBeforeClaimVerifierAndTts()
     {
         var (session, scene1, seg1, _, _, _) = SeedFriendshipPaintingStory();
@@ -974,6 +1198,7 @@ public class StorytellingGroundedFactsTests
         Assert.Equal("grounded_ai", res.AnswerSource);
         Assert.DoesNotContain("f2", res.ResponseText, StringComparison.OrdinalIgnoreCase);
         Assert.NotNull(capturedVerify);
+        Assert.Equal("vì sao bạn Miu lại buồn", capturedVerify!.Question);
         Assert.DoesNotContain("[f2]", capturedVerify!.Claims[0].Text, StringComparison.OrdinalIgnoreCase);
         _tts.Verify(t => t.GenerateAsync(It.Is<string>(s => !s.Contains("f2", StringComparison.OrdinalIgnoreCase)), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -1405,8 +1630,8 @@ public class StorytellingGroundedFactsTests
     [Fact]
     public void ATooLongAnswer_KeepsTheFirstClaimAndItsEvidence()
     {
-        var first = "Thỏ Trắng " + string.Join(' ', Enumerable.Repeat("ngắm trăng sáng", 9)) + ".";
-        var second = "Thỏ Trắng " + string.Join(' ', Enumerable.Repeat("cầm đèn lồng", 10)) + ".";
+        var first = "Thỏ Trắng " + string.Join(' ', Enumerable.Repeat("ngắm trăng sáng", 12)) + ".";
+        var second = "Thỏ Trắng " + string.Join(' ', Enumerable.Repeat("cầm đèn lồng", 13)) + ".";
         var draft = new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new(first, ["s1"]), new(second, ["s2"])]);
         GroundedSentenceInput[] heard = [new("s1", 0, first), new("s2", 0, second)];
 

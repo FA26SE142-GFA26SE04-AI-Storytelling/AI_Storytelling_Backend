@@ -171,12 +171,30 @@ public sealed class StorytellingWakeWordTests
     [InlineData("Bạn kể chuyện ơi vì sao bạn thỏ buồn", "vì sao bạn thỏ buồn")]
     [InlineData("kể lại đi", "kể lại đi")]
     [InlineData("vì sao bạn thỏ gọi mẹ ơi", "vì sao bạn thỏ gọi mẹ ơi")]
+    [InlineData("kể chuyện đời vì sao bạn thỏ buồn", "vì sao bạn thỏ buồn")]
+    [InlineData("Bạn kể truyện trời nghe lại đoạn một", "nghe lại đoạn một")]
+    [InlineData("kể chuyện đời xưa đi", "kể chuyện đời xưa đi")]
+    [InlineData("kể chuyện trời mưa đi", "kể chuyện trời mưa đi")]
+    [InlineData("kể chuyện khác đi", "kể chuyện khác đi")]
     public void StripCall_RemovesOnlyALeadingCall(string heard, string expected)
     {
         var words = heard.Split(' ').Select(word => new RecognizedWord(word, 0.9)).ToArray();
 
         Assert.Equal(expected, string.Join(' ', StorytellingWakeWord.StripCall(words).Select(word => word.Text)));
     }
+
+    [Theory]
+    [InlineData("kể chuyện đời nội dung truyện là gì", "nội dung truyện là gì")]
+    [InlineData("kể chuyện đời xưa đi", "kể chuyện đời xưa đi")]
+    public void StripCall_RemovesAMisheardCallFromTheWakeTranscript(string heard, string expected) =>
+        Assert.Equal(expected, StorytellingWakeWord.StripCall(heard));
+
+    [Theory]
+    [InlineData("kể chuyện đời nội dung truyện là gì", true)]
+    [InlineData("kể chuyện đời em bán hàng ngoài chợ", false)]
+    [InlineData("kể chuyện đời xưa đi", false)]
+    public void MisheardPlainCall_WakesOnlyWithARequestForTheStoryteller(string heard, bool addressed) =>
+        Assert.Equal(addressed, StorytellingWakeWord.Match(heard).Addressed);
 
     [Fact]
     public void StripCall_RemovesTheVietnameseCallFromTheWakeTranscript() =>

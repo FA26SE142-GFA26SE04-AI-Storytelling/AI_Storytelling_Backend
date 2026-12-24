@@ -27,9 +27,9 @@ public sealed partial class ParentStoryPackageService
                 p.CheckResultJson = JsonSerializer.Serialize(check with { Acknowledgement = acknowledgement }, Json);
             }
             var manifest = await BuildManifestAsync(p, ct);
+            // Phụ huynh không còn bước soạn hội thoại: có gói đã xác nhận từ trước thì ghi lại đúng bản đó, chưa có cũng không chặn giao truyện.
             if (Components(p).Conversation)
-                manifest = manifest with { StorytellingRevision = await ApprovedStorytellingRevisionAsync(p, ct)
-                    ?? throw new ConflictException("PACKAGE_CONVERSATION_NOT_READY") };
+                manifest = manifest with { StorytellingRevision = await ApprovedStorytellingRevisionAsync(p, ct) };
             p.ManifestJson = JsonSerializer.Serialize(manifest, Json);
             await ParentStoryPackageReader.ValidateManifestAsync(uow, p, ct);
             p.Status = "Confirmed";

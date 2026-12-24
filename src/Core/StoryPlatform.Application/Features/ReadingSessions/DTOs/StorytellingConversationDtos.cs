@@ -1,3 +1,7 @@
+using StoryPlatform.Application.Features.MediaGeneration.Models;
+using StoryPlatform.Application.Features.ParentAuthoring;
+using StoryPlatform.Domain.Entities;
+
 namespace StoryPlatform.Application.Features.ReadingSessions;
 
 /// <summary>
@@ -10,6 +14,32 @@ public sealed class StorytellingConversationOptions
     public const string DisabledMessage = "Tính năng trò chuyện cùng người kể chưa được bật.";
 
     public bool Enabled { get; set; }
+
+    /// <summary>
+    /// AI là chính: mọi câu hỏi về truyện do AI hiểu và trả lời trước, truyện không cần gói hội thoại soạn sẵn. Hệ thống tự đặt
+    /// khi AI trực tiếp được phép chạy (<c>LiveGenerativeAiEnabled</c>), không đọc từ cấu hình để không bật nhầm ở bản cho trẻ em.
+    /// </summary>
+    public bool AiFirst { get; set; }
+
+    /// <summary>
+    /// Gói dùng cho phiên đọc. Gói gia đình chỉ có hội thoại khi phụ huynh đã chọn giọng đọc và hội thoại.
+    /// Ưu tiên bản đã xác nhận được gói gia đình ghi nhận; AI trực tiếp có thể dùng bản 0 không có câu soạn sẵn.
+    /// </summary>
+    public StorytellingPackageState? PackageFor(
+        StorytellingPackageState? approved, ParentStoryPackage? familyPackage, int storyId, int storyVersionId)
+    {
+        if (familyPackage is not null &&
+            ParentStoryPackageService.Components(familyPackage) is not { Narration: true, Conversation: true })
+            return null;
+
+        if (approved is not null && ChildListeningCatalog.ManifestOf(familyPackage)?.AllowsConversation(approved.PackageRevision) != false)
+            return approved;
+
+        return AiFirst
+            ? new StorytellingPackageState(StorytellingAudioCatalog.SchemaVersion, storyId, storyVersionId,
+                PackageRevision: 0, IsConfirmed: false, ConfirmedByUserId: null, ConfirmedAt: null, Items: [], Facts: [])
+            : null;
+    }
 
     /// <summary>Tiếng gọi màn đọc bảo bé nói ở chế độ rảnh tay; máy chủ chọn theo bộ nghe đang dùng.</summary>
     public string WakePhrase { get; set; } = StorytellingWakeWord.NamePhrase;
@@ -179,8 +209,22 @@ public sealed class StorytellingVoiceInteractRequest
 public sealed record StorytellingWakeCheckDto(
     bool Addressed, bool HasQuestion, string? PromptText, string? PromptAudioUrl, bool Unsure = false);
 
+public sealed class StorytellingRetellRequest
+{
+    public byte[] Audio { get; init; } = [];
+    public string? ContentType { get; init; }
+    /// <summary>Các đoạn bé đã kể ở lần ghi trước trong cùng màn, để kể tiếp không phải kể lại từ đầu.</summary>
+    public IReadOnlyList<int> ToldSceneIds { get; init; } = [];
+}
+
+/// <param name="Level">Mức nhớ truyện (<see cref="StorytellingRetellLevels"/>); null khi chưa nghe rõ hoặc bé kể chuyện cần người lớn giúp.</param>
+/// <param name="ReplyKey">Câu định sẵn có bản thu ở màn đọc; khi có thì AudioUrl trống.</param>
+public sealed record StorytellingRetellDto(
+    string? Level, string Text, string? AudioUrl, string? ReplyKey, IReadOnlyList<int> ToldSceneIds, int SceneCount);
+
 public sealed record StorytellingResumePointDto(int SceneId, int SegmentId, int PlaybackTimeMs);
 
+/// <param name="HeardText">Câu hỏi Tale nghe được, chỉ để hiện trên màn của lượt đó; không lưu.</param>
 /// <param name="ListenAgain">Nói xong lời đáp thì nghe bé thêm một lần, chưa kể tiếp.</param>
 public sealed record StorytellingInteractResponseDto(
     string TurnId,
@@ -198,4 +242,5 @@ public sealed record StorytellingInteractResponseDto(
     IReadOnlyList<string>? CitedFactIds = null,
     IReadOnlyList<int>? ReplayPages = null,
     string? ReplyKey = null,
-    bool ListenAgain = false);
+    bool ListenAgain = false,
+    string? HeardText = null);

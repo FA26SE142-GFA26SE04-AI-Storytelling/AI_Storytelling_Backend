@@ -45,10 +45,10 @@ public static class ListeningAgeSets
     }
 
     internal static IReadOnlyList<int> MissingAges(Story story, string? content,
-        IReadOnlyList<ListeningInteraction> interactions) =>
+        IReadOnlyList<ListeningInteraction> interactions, IReadOnlySet<(int Age, ListeningInteractionType Type)> skipped) =>
         RequiredPlans(story, content)
             .Where(plan => story.Source == StorySource.Ai
-                ? plan.Items.Any(item => !HasType(interactions, plan.TargetAge, item.Type))
+                ? plan.Items.Any(item => !HasType(interactions, plan.TargetAge, item.Type) && !skipped.Contains((plan.TargetAge, item.Type)))
                 : !interactions.Any(item => item.TargetAge == plan.TargetAge))
             .Select(plan => plan.TargetAge).ToArray();
 

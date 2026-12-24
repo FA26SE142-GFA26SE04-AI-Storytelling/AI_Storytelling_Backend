@@ -157,7 +157,9 @@ public sealed partial class ContentGenerationService
         var versionId = state.Version.Id;
         var saved = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(
             x => x.ParentStoryPackageId == null && x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: cancellationToken);
-        var missing = ListeningArtifacts(state).Where(x => !ListeningAgeSets.HasType(saved, x.TargetAge!.Value, x.ListeningType!.Value)).ToArray();
+        var skippedTypes = await ListeningSkips.LoadAsync(_unitOfWork, versionId, cancellationToken);
+        var missing = ListeningArtifacts(state).Where(x => !ListeningAgeSets.HasType(saved, x.TargetAge!.Value, x.ListeningType!.Value) &&
+            !skippedTypes.Contains((x.TargetAge.Value, x.ListeningType.Value))).ToArray();
         // Vùng neo của các loại trong một tuổi không chồng nhau; vẫn kiểm lại cả bộ ngay khi tuổi đó đủ loại.
         if (missing.All(x => x.TargetAge != scope.TargetAge) &&
             !(await _listeningGenerator.InspectAsync(scope, cancellationToken)).Valid)

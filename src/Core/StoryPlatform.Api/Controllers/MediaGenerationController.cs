@@ -115,6 +115,20 @@ public sealed class MediaGenerationController : ControllerBase
         return Ok(ApiResponse<MediaGenerationProgress>.Ok(result, "Đã đưa tác vụ media vào hàng đợi xử lý lại."));
     }
 
+    [HttpPost("listening-interactions/{interactionId:int}/skip")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [ProducesResponseType(typeof(ApiResponse<MediaGenerationProgress>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ApiResponse<MediaGenerationProgress>>> SkipListeningInteraction(
+        int storyId, int interactionId, CancellationToken cancellationToken)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        return Ok(ApiResponse<MediaGenerationProgress>.Ok(
+            await _service.SkipListeningInteractionAsync(userId, storyId, interactionId, cancellationToken), "Đã bỏ tương tác. Phần còn lại của gói vẫn giữ nguyên."));
+    }
+
     [HttpPost("replacements/{candidateAssetId:int}/keep-current")]
     [ProducesResponseType(typeof(ApiResponse<MediaGenerationProgress>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]

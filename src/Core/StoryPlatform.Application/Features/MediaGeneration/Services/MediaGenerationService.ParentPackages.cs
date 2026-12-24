@@ -239,7 +239,7 @@ public sealed partial class MediaGenerationService
         {
             if (asset.ParentStoryPackageId == p.Id) return asset;
             var binary = await _mediaStorage.ReadAsync(asset.Url!, ct);
-            if ((await _alignmentEvaluator.EvaluateAsync(spec, binary, ct)).Passed && (await _safetyEvaluator.EvaluateAsync(spec, binary, ct)).Passed) return asset;
+            if ((await _safetyEvaluator.EvaluateAsync(spec, binary, ct)).Passed) return asset;
         }
         return null;
     }

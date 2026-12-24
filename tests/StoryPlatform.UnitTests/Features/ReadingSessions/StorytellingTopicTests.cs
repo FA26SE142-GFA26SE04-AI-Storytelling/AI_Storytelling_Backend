@@ -156,6 +156,9 @@ public sealed class StorytellingTopicTests
     [InlineData("câu chuyện kể về điều gì", "STORY_CONTENT")]
     [InlineData("truyện này nội dung là gì", "STORY_CONTENT")]
     [InlineData("từ đầu tới giờ truyện kể gì", "STORY_CONTENT")]
+    [InlineData("vậy nội dung của câu chuyện này là gì", "STORY_CONTENT")]
+    [InlineData("kể chuyện đời vậy nội dung của câu chuyện này là gì", "STORY_CONTENT")]
+    [InlineData("rồi câu chuyện này kể cái gì vậy", "STORY_CONTENT")]
     [InlineData("nãy giờ kể gì rồi", "RECAP")]
     [InlineData("đoạn vừa rồi kể gì", "RECAP")]
     [InlineData("truyện này tên là gì", "STORY_TITLE")]
@@ -165,7 +168,7 @@ public sealed class StorytellingTopicTests
     [InlineData("truyện dài không", "STORY_PROGRESS")]
     [InlineData("trong truyện có những ai", "STORY_CHARACTERS")]
     [InlineData("có mấy bạn trong truyện", "STORY_CHARACTERS")]
-    [InlineData("đoạn 2 có những ai", "UNKNOWN")]
+    [InlineData("đoạn 2 có những ai", StorytellingIntents.SectionContent)]
     [InlineData("tinh anh là sao", "WORD_MEANING")]
     [InlineData("san hô là cái gì", "WORD_MEANING")]
     [InlineData("con không hiểu", "EXPLAIN")]
@@ -264,6 +267,24 @@ public sealed class StorytellingTopicTests
     }
 
     [Fact]
+    public async Task SpecificQuestion_UsesNamedPageEvenWhenAnotherHeardSceneHasTheSameQuestion()
+    {
+        var story = Seed(Item(0, "st:qa1", "Rùa giúp Cua.", "Vì sao Cua buồn?"),
+            Item(1, "st:qa1", "Cua nhớ nhà.", "Vì sao Cua buồn?"));
+        _h.Telemetry.Add(new TelemetryLog { ReadingSessionId = story.Session.Id, EventType = TelemetryEventType.TtsCompleted,
+            EventPayload = """{"page":2,"segmentOrder":0,"playedFullSegment":true}""" });
+        Assert.Equal("s0-qa1", (await Ask(story, "Ở đoạn 1 vì sao Cua buồn?")).ApprovedItemId);
+        Assert.Equal("s1-qa1", (await Ask(story, "Vì sao Cua buồn ở đoạn này?")).ApprovedItemId);
+        Assert.Equal(StorytellingIntents.FutureSpoiler, (await Ask(story, "Ở đoạn 3 vì sao Cua buồn?")).ResolvedIntent);
+        Assert.Equal("s0-qa1", (await Ask(story, "Vì sao Cua buồn ở trang thứ hai?", page: 3, pagesPerScene: [2, 1, 1, 1])).ApprovedItemId);
+        Assert.Contains("4 đoạn", (await Ask(story, "Ở đoạn 0 vì sao Cua buồn?")).ResponseText);
+        // Nêu hai đoạn thì trả lời luôn, không hỏi lại "đoạn nào trước".
+        var both = await Ask(story, "Ở đoạn 1 và 2 vì sao Cua buồn?");
+        Assert.False(both.ListenAgain);
+        Assert.NotNull(both.ApprovedItemId);
+    }
+
+    [Fact]
     public async Task SectionContent_UsesTheApprovedRecapOfThatSection_AndNeverSpoils()
     {
         var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Cua Càng Đỏ bắt đầu dọn biển."),
@@ -318,9 +339,9 @@ public sealed class StorytellingTopicTests
     [InlineData("hành động của rùa biển ở đoạn 1 là gì", "s0-qa3")]
     [InlineData("cảm xúc ở đoạn 1 là gì", "s0-qa4")]
     [InlineData("bài học ở đoạn 1 là gì", "s0-explain")]
-    // Không có câu nào nói về nhân vật được hỏi: đọc tóm tắt, không lấy việc làm của nhân vật khác.
-    [InlineData("hoạt động của cá mập ở đoạn 1 là gì", "s0-recap")]
-    public async Task SectionContent_AnswersTheAspectTheChildNames(string question, string expectedItem)
+    // Không có câu nào nói về nhân vật được hỏi: không đọc tóm tắt thay, cũng không lấy việc làm của nhân vật khác.
+    [InlineData("hoạt động của cá mập ở đoạn 1 là gì", null)]
+    public async Task SectionContent_AnswersTheAspectTheChildNames(string question, string? expectedItem)
     {
         var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Cua dọn biển."), Item(0, StorytellingAudioCatalog.Explain, "Chăm chỉ thì vui."),
             Item(0, "st:qa1", "Ở bãi biển.", "Cua Càng Đỏ ở đâu?"),
@@ -330,6 +351,81 @@ public sealed class StorytellingTopicTests
             Item(1, "st:qa1", "Việc của cảnh sau.", "Cua Càng Đỏ làm gì?", "Cua có hành động gì?", "Cua đã làm gì?"));
 
         Assert.Equal(expectedItem, (await Ask(story, question)).ApprovedItemId);
+    }
+
+    /// <summary>Không có câu soạn sẵn về việc làm thì đọc câu của chính truyện nói việc đó, không đọc lại bản tóm tắt.</summary>
+    [Fact]
+    public async Task SectionContent_WithoutAPreparedLine_NeverPassesTheRecapOffAsTheAnswer()
+    {
+        var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Tóm tắt đoạn một."), Item(0, StorytellingAudioCatalog.Explain, "Chăm chỉ thì vui."));
+        story.Segments[0].TextContent = "Nắng vàng rực rỡ. Hôm ấy Cua Càng Đỏ nhặt rác trên bãi biển. Thế là Rùa Biển vui lắm.";
+
+        Assert.Equal("Tóm tắt đoạn một.", (await Ask(story, "nội dung đoạn 1 là gì")).ResponseText);
+        Assert.Contains("Cua Càng Đỏ nhặt rác trên bãi biển.", (await Ask(story, "hoạt động ở đoạn 1 là gì")).ResponseText);
+        Assert.Equal("Thế là Rùa Biển vui lắm.", (await Ask(story, "cảm xúc của nhân vật ở đoạn 1 thế nào")).ResponseText);
+        Assert.Equal("Hôm ấy Cua Càng Đỏ nhặt rác trên bãi biển.", (await Ask(story, "cua càng đỏ làm gì ở đoạn 1")).ResponseText);
+        var unknown = await Ask(story, "cá mập làm gì ở đoạn 1");
+        Assert.True(unknown.IsFallback);
+        Assert.DoesNotContain("Tóm tắt", unknown.ResponseText);
+    }
+
+    [Fact]
+    public async Task SectionContent_WithSeveralParts_AnswersEachPart_AndSaysWhatIsLeftOut()
+    {
+        var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Cua dọn biển."),
+            Item(0, "st:qa2", "Cua nhặt rác.", "Cua Càng Đỏ làm gì để giúp Rùa Biển?", "Hành động của Cua Càng Đỏ là gì?"));
+
+        Assert.Equal("Cua dọn biển. Cua nhặt rác.", (await Ask(story, "đoạn 1 kể gì và cua càng đỏ làm gì")).ResponseText);
+        Assert.Equal("Cua nhặt rác.", (await Ask(story, "ở đoạn 1 cua càng đỏ làm gì")).ResponseText);
+        Assert.Equal($"Cua nhặt rác. {StorytellingFixedReplies.LeftOutText}", (await Ask(story, "cua càng đỏ làm gì ở đoạn 1 và tại sao")).ResponseText);
+    }
+
+    [Fact]
+    public async Task WhoIsInASection_ListsOnlyThatSection()
+    {
+        var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Cua dọn biển."), Item(0, "st:char1", "Cua là…", "Cua Càng Đỏ"),
+            Item(1, "st:char1", "Rùa là…", "Rùa Biển"), Item(2, "st:char1", "Cá là…", "Cá Mập"));
+        story.Segments[0].TextContent = "Cua Càng Đỏ dọn bãi biển.";
+
+        Assert.Equal("Đoạn 1 có Cua Càng Đỏ.", (await Ask(story, "đoạn 1 có những ai")).ResponseText);
+        Assert.Equal("Cua dọn biển. Đoạn 1 có Cua Càng Đỏ.", (await Ask(story, "đoạn 1 kể gì và ai xuất hiện")).ResponseText);
+        Assert.Equal(StorytellingIntents.FutureSpoiler, (await Ask(story, "đoạn 3 có những ai")).ResolvedIntent);
+    }
+
+    /// <summary>Có truyện viết liền tên cảnh vào câu đầu; đoạn sau có thể gọi nhân vật bằng tên ngắn hơn.</summary>
+    [Fact]
+    public void OwnSentences_LeaveAGluedHeadingForLast_AndKnowTheShorterName()
+    {
+        string[] told = ["Gặp Bạn Thỏ Trắng Nhím Nâu gặp Thỏ Trắng.", "Thỏ Trắng mặc váy hồng.", "Chú cún nhỏ chạy theo.", "Cả hai đi tới lớp cùng Nhím Nâu."];
+
+        Assert.Equal([told[1], told[3]], StorytellingSectionAspects.OwnSentences("hoạt động là gì", told, 2));
+        Assert.Equal([told[2]], StorytellingSectionAspects.OwnSentences("cún bông vàng làm gì", told, 2));
+        Assert.Empty(StorytellingSectionAspects.OwnSentences("cá mập làm gì", told, 2));
+        // Thỏ cười với Nhím không phải là cảm xúc của Nhím.
+        Assert.Empty(StorytellingSectionAspects.OwnSentences("nhím nâu cảm thấy thế nào", ["Thỏ Trắng cười tươi rạng rỡ với Nhím Nâu."], 2));
+    }
+
+    [Fact]
+    public async Task ComparingTwoSections_TellsBoth_NotOnlyOne()
+    {
+        var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Cua dọn biển."), Item(1, StorytellingAudioCatalog.Recap, "Rùa tới giúp."));
+        _h.Telemetry.Add(new TelemetryLog { ReadingSessionId = story.Session.Id, EventType = TelemetryEventType.TtsCompleted,
+            EventPayload = """{"page":2,"segmentOrder":0,"playedFullSegment":true}""" });
+
+        foreach (var question in new[] { "đoạn này có gì khác đoạn trước", "đoạn 2 và đoạn 1 khác nhau thế nào" })
+            Assert.Equal("Đoạn 2: Rùa tới giúp. Đoạn 1: Cua dọn biển.", (await Ask(story, question)).ResponseText);
+    }
+
+    /// <summary>Nhảy từ trang 1 sang trang 4: các trang chưa mở vẫn được giữ kín, dù nằm trước trang đang xem.</summary>
+    [Fact]
+    public async Task SkippedPages_AreNotTold_EvenThoughALaterPageIsOpen()
+    {
+        var story = Seed(Item(0, StorytellingAudioCatalog.Recap, "Một."), Item(2, StorytellingAudioCatalog.Recap, "Ba."), Item(3, StorytellingAudioCatalog.Recap, "Bốn."));
+        _h.Telemetry.Add(new TelemetryLog { ReadingSessionId = story.Session.Id, EventType = TelemetryEventType.PageViewed, EventPayload = """{"page":4}""" });
+
+        foreach (var question in new[] { "nội dung đoạn 3 là gì", "hoạt động ở đoạn 3 là gì", "đoạn 3 kể gì và cua làm gì" })
+            Assert.Equal(StorytellingIntents.FutureSpoiler, (await Ask(story, question)).ResolvedIntent);
+        Assert.DoesNotContain("Bốn", (await Ask(story, "nội dung đoạn 4 là gì")).ResponseText);
     }
 
     [Fact]

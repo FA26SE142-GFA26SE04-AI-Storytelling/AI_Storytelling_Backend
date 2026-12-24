@@ -23,9 +23,12 @@ internal static partial class StorytellingUtterancePrivacy
         RegexOptions.CultureInvariant)]
     private static partial Regex SelfDisclosure();
 
-    public static string? Sanitize(string utterance, string? nickname)
+    /// <summary>Đủ cho một lượt nói dài nhất màn đọc ghi (15 giây).</summary>
+    public const int MaxLength = 400;
+
+    public static string? Sanitize(string utterance, string? nickname, int maxLength = MaxLength)
     {
-        if (string.IsNullOrWhiteSpace(utterance) || utterance.Length > 240) return null;
+        if (string.IsNullOrWhiteSpace(utterance) || utterance.Length > maxLength) return null;
         var words = Words().Matches(utterance);
         var normalized = words.Select(word => Fold(word.Value)).ToArray();
         if (normalized.Length == 0 || SelfDisclosure().IsMatch(string.Join(' ', normalized))) return null;

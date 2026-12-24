@@ -325,12 +325,17 @@ public sealed partial class MediaGenerationServiceTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Gap_ProcessBranch_EvaluatorNotConfigured_FailsPermanently(bool alignment)
+    public async Task Gap_ProcessBranch_OnlyMissingSafetyEvaluatorBlocksIllustration(bool alignment)
     {
         var evaluator = new SplitEvaluator(
             alignment ? new(MediaEvaluationDecision.Fail, "MEDIA_EVALUATOR_NOT_CONFIGURED") : new(MediaEvaluationDecision.Pass),
             alignment ? new(MediaEvaluationDecision.Pass) : new(MediaEvaluationDecision.Fail, "MEDIA_EVALUATOR_NOT_CONFIGURED"));
         var result = await ImageTaskAsync((_, _) => { }, evaluator);
+        if (alignment)
+        {
+            Assert.True(result.Success);
+            return;
+        }
         Assert.False(result.Success);
         Assert.True(result.IsPermanentFailure);
         Assert.Equal("MEDIA_EVALUATOR_NOT_CONFIGURED", result.ErrorCode);
@@ -339,13 +344,18 @@ public sealed partial class MediaGenerationServiceTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Gap_ProcessBranch_ImageRejectedByCheck_FailsIllustration(bool alignment)
+    public async Task Gap_ProcessBranch_OnlySafetyRejectionBlocksIllustration(bool alignment)
     {
         var evaluator = new SplitEvaluator(
             alignment ? new(MediaEvaluationDecision.Fail, "wrong scene") : new(MediaEvaluationDecision.Pass),
             alignment ? new(MediaEvaluationDecision.Pass) : new(MediaEvaluationDecision.Fail, "unsafe detail"));
         var store = Seed();
         var result = await Create(store, evaluator: evaluator).RunPackageAsync();
+        if (alignment)
+        {
+            Assert.True(result.Success);
+            return;
+        }
         Assert.False(result.Success);
         Assert.Equal("ILLUSTRATION_RETRY_EXHAUSTED", result.ErrorCode);
         Assert.DoesNotContain(store.Items<MediaAsset>(), x => x.Type == MediaType.Illustration && x.Status == MediaStatus.Ready);

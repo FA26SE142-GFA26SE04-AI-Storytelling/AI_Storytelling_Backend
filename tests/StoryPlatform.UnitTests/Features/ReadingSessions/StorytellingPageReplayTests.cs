@@ -291,4 +291,270 @@ public class StorytellingPageReplayTests
         Assert.Null((await Ask(story, page: 2)).ReplayPages);
         _wake.VerifyNoOtherCalls();
     }
+
+    [Theory]
+    // Bé đang ở đoạn 3, chưa nghe hết câu nào của đoạn này: đoạn vừa nghe là đoạn 2.
+    [InlineData("nghe lại đoạn trước", "2")]
+    [InlineData("em muốn nghe đoạn trước", "2")]
+    [InlineData("quay lại đoạn trước đó đi", "2")]
+    [InlineData("cho em nghe đoạn vừa rồi", "2")]
+    [InlineData("nghe lại đoạn vừa nghe", "2")]
+    [InlineData("nghe lại các đoạn trước", "1,2")]
+    [InlineData("kể lại những đoạn vừa nghe", "1,2")]
+    [InlineData("nghe lại hai đoạn trước", "1,2")]
+    [InlineData("nghe lại 1 đoạn trước", "2")]
+    public async Task EarlierPagesWithoutANumber_AreReplayed(string phrase, string pages)
+    {
+        var story = Seed(viewedPage: 3);
+        Hears(phrase);
+
+        var result = await Ask(story, page: 3, currentPage: 3);
+
+        Assert.Equal(StorytellingActions.ReplaySegment, result.Action);
+        Assert.Equal(pages, string.Join(',', result.ReplayPages ?? []));
+    }
+
+    [Fact]
+    public async Task EarlierPage_IsAlsoUnderstoodByTheSecondHearing_AndNeverGoesBelowTheFirstPage()
+    {
+        var story = Seed(viewedPage: 3);
+        Hears("nghe", 0.3);
+        WakeHears("Tale ơi, nghe lại đoạn trước.");
+        Assert.Equal([2], (await Ask(story, page: 3, currentPage: 3)).ReplayPages);
+        Assert.Equal([1], (await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+    }
+
+    [Theory]
+    [InlineData("nội dung đoạn trước là gì", "nội dung đoạn 2 là gì")]
+    [InlineData("đoạn vừa nghe kể về gì", "đoạn 2 kể về gì")]
+    [InlineData("đoạn vừa kể gì", "đoạn 2 kể gì")]
+    [InlineData("nội dung các đoạn vừa nghe là gì", "nội dung câu chuyện này là gì")]
+    [InlineData("nhắc lại nội dung những đoạn trước", "nhắc lại nội dung câu chuyện này")]
+    [InlineData("đoạn trước khi thỏ ngủ có gì", "đoạn trước khi thỏ ngủ có gì")]
+    [InlineData("nội dung đoạn 1 là gì", "nội dung đoạn 1 là gì")]
+    [InlineData("vì sao thỏ khóc", "vì sao thỏ khóc")]
+    public void EarlierPages_AreNamedByNumber(string said, string understood) =>
+        Assert.Equal(understood, StorytellingPageRequest.NamePages(said, new StorytellingPagePosition(3, 2)));
+
+    [Theory]
+    [InlineData("nội dung đoạn trước là gì", "SECTION_CONTENT")]
+    [InlineData("nội dung đoạn vừa rồi là gì", "SECTION_CONTENT")]
+    [InlineData("đoạn vừa nghe kể về gì", "SECTION_CONTENT")]
+    [InlineData("nội dung các đoạn vừa nghe là gì", "STORY_CONTENT")]
+    [InlineData("các đoạn trước nói về gì", "STORY_CONTENT")]
+    public async Task ContentOfEarlierPages_IsAStoryQuestion_NotAWordMeaning(string phrase, string intent)
+    {
+        var story = Seed(viewedPage: 3);
+        Hears(phrase);
+        Assert.Equal(intent, (await Ask(story, page: 3, currentPage: 3)).ResolvedIntent);
+    }
+
+    [Fact]
+    public void MisheardName_FollowedByAnEarlierPage_StillCallsTale() =>
+        Assert.Equal(new StorytellingWakeMatch(true, true), StorytellingWakeWord.Match("trai ơi quay lại đoạn trước"));
+
+    [Theory]
+    [InlineData("trời ơi", 0.9, "", "listening")] // chỉ là tiếng gọi bị nghe sai
+    [InlineData("tơ", 0.3, "Tale ơi bé", "listening")] // bộ nghe tên thấy tiếng gọi và không có yêu cầu nào
+    [InlineData("em muốn nghe", 0.9, "", "listening")] // bé ngừng giữa câu, không phải đồng ý
+    [InlineData("em muốn hỏi", 0.9, "", "listening")]
+    [InlineData("mẹ ơi", 0.9, "", null)]
+    [InlineData("tơ", 0.3, "Tale ơi, vì sao bạn cua buồn?", null)]
+    public async Task CallWithoutARequest_InvitesTheQuestion_InsteadOfSayingItWasUnclear(
+        string heard, double confidence, string second, string? reply)
+    {
+        var story = Seed(viewedPage: 2);
+        Hears(heard, confidence);
+        WakeHears(second);
+
+        var result = await Ask(story, page: 2);
+
+        Assert.Equal(reply, result.ReplyKey);
+        if (reply is not null) Assert.True(result.ListenAgain);
+    }
+
+    // ---------- Chuyển tới đoạn bất kỳ, và truyện đã nghe hết ----------
+
+    /// <summary>Bé đứng ở đoạn 2, đã mở tới đoạn 4.</summary>
+    [Theory]
+    [InlineData("chuyển tới đoạn số 4")]
+    [InlineData("chuyển đến đoạn 4 đi")]
+    [InlineData("chuyển qua đoạn 4 giúp em")]
+    [InlineData("em muốn chuyển tới đoạn bốn")]
+    [InlineData("chuyển tới đoạn 4 được không")]
+    [InlineData("đi tới trang 4")]
+    [InlineData("tới đoạn 4 nhé")]
+    [InlineData("nhảy tới đoạn 4")]
+    [InlineData("tua tới đoạn 4")]
+    [InlineData("cho em xem đoạn 4")]
+    [InlineData("đoạn 4 đi")]
+    [InlineData("chuyển tới đoạn cuối")]
+    [InlineData("nghe đoạn cuối cùng")]
+    [InlineData("kể lại đoạn cuối của câu chuyện")]
+    [InlineData("nghe lại cái khúc cuối ấy")]
+    [InlineData("qua khúc số bốn với")]
+    public async Task AnyWayOfAskingToMove_OpensAPageAlreadyReached(string phrase)
+    {
+        var story = Seed(viewedPage: 4);
+        Hears(phrase);
+        WakeHears(phrase);
+
+        var result = await Ask(story, page: 2, currentPage: 2);
+
+        Assert.Equal(StorytellingActions.ReplaySegment, result.Action);
+        Assert.Equal([4], result.ReplayPages);
+    }
+
+    [Theory]
+    [InlineData("đến đoạn 4 bạn cua khóc")] // bé đang kể
+    [InlineData("tới đoạn 4 chưa")] // hỏi tiến độ
+    [InlineData("em không muốn chuyển tới đoạn 4")]
+    [InlineData("đoạn 4 kể gì")]
+    [InlineData("vì sao tới đoạn 4 bạn cua khóc")]
+    public async Task TalkingAboutAPage_IsNotARequestToMove(string phrase)
+    {
+        var story = Seed(viewedPage: 4);
+        Hears(phrase);
+        WakeHears(phrase);
+
+        Assert.Null((await Ask(story, page: 2, currentPage: 2)).ReplayPages);
+    }
+
+    [Theory]
+    [InlineData("chuyển tới đoạn 4")]
+    [InlineData("chuyển tới đoạn cuối")]
+    [InlineData("cho em biết đoạn cuối có gì")]
+    public async Task PageNeverReached_StaysClosed_HoweverItIsAsked(string phrase)
+    {
+        var story = Seed(viewedPage: 2);
+        Hears(phrase);
+        WakeHears(phrase);
+
+        var result = await Ask(story, page: 2, currentPage: 2);
+
+        Assert.Equal((StorytellingIntents.FutureSpoiler, StorytellingActions.Fallback), (result.ResolvedIntent, result.Action));
+        Assert.Null(result.ReplayPages);
+    }
+
+    /// <summary>Nghe hết truyện ở lần đọc trước, hôm nay mở lại từ đoạn 1.</summary>
+    [Fact]
+    public async Task StoryFinishedBefore_OpensEveryPage_WhenItIsReadAgain()
+    {
+        var story = Seed(viewedPage: 1);
+        FinishedBefore(story);
+
+        Hears("chuyển tới đoạn 4");
+        Assert.Equal([4], (await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+        Hears("nghe đoạn 3");
+        Assert.Equal([3], (await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+        Hears("chuyển sang đoạn tiếp theo");
+        Assert.Equal([2], (await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+    }
+
+    [Theory]
+    [InlineData("other child")]
+    [InlineData("other story")]
+    [InlineData("other version")] // nội dung đã đổi thì phần mới chưa nghe
+    [InlineData("deleted")]
+    [InlineData("abandoned")]
+    public async Task OnlyTheSameChildFinishingTheSameVersion_Counts(string why)
+    {
+        var story = Seed(viewedPage: 1);
+        var before = FinishedBefore(story);
+        switch (why)
+        {
+            case "other child": before.ChildProfileId = ReadingHarness.OtherChild; break;
+            case "other story": before.StoryId++; break;
+            case "other version": before.StoryVersionId++; break;
+            case "deleted": before.IsDeleted = true; break;
+            default: before.Status = SessionStatus.Abandoned; break;
+        }
+
+        Hears("chuyển tới đoạn 4");
+        Assert.Null((await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+    }
+
+    /// <summary>Nghe tới hết đoạn cuối nhưng chưa bấm "Bé đã đọc xong": vẫn là đã nghe hết, kể cả nghe làm nhiều lần.</summary>
+    [Fact]
+    public async Task HearingTheLastPageToTheEnd_AlsoCountsAsFinished()
+    {
+        var story = Seed(viewedPage: 1);
+        var before = FinishedBefore(story);
+        before.Status = SessionStatus.Abandoned;
+        foreach (var page in new[] { 2, 3 }) Log(before, TelemetryEventType.PageViewed, $$"""{"page":{{page}}}""");
+        Hears("chuyển tới đoạn 4");
+        Assert.Null((await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+
+        Log(before, TelemetryEventType.TtsCompleted, """{"page":4,"segmentOrder":0,"playedFullSegment":false}""");
+        Assert.Null((await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+
+        Log(before, TelemetryEventType.TtsCompleted, """{"page":4,"segmentOrder":0,"playedFullSegment":true}""");
+        Assert.Equal([4], (await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+    }
+
+    /// <summary>Đã nghe hết ở lần trước thì "đoạn vừa nghe" vẫn là đoạn vừa nghe của lần này.</summary>
+    [Fact]
+    public async Task StoryFinishedBefore_StillKnowsWhatWasJustHeardThisTime()
+    {
+        var story = Seed(viewedPage: 3);
+        FinishedBefore(story);
+        Hears("nghe lại đoạn vừa nghe");
+        Assert.Equal([2], (await Ask(story, page: 3, currentPage: 3)).ReplayPages);
+    }
+
+    /// <summary>Đang ở đoạn 4, xin nghe lại đoạn 2 rồi đoạn 1: "chỗ lúc nãy" là đoạn 4 đang nghe dở, không phải đoạn 2.</summary>
+    [Theory]
+    [InlineData("quay lại chỗ lúc nãy")]
+    [InlineData("quay lại đoạn đang nghe dở")]
+    [InlineData("về đoạn lúc nãy đi")]
+    [InlineData("chuyển tới chỗ cũ")]
+    public async Task GoingBackToWhereTheChildLeftOff_NeedsNoNumber(string phrase)
+    {
+        var story = Seed(viewedPage: 4);
+        Log(story.Session, TelemetryEventType.StorytellingTurn, $$"""{"action":"REPLAY_SEGMENT","sceneId":{{story.Scenes[3].Id}}}""");
+        Log(story.Session, TelemetryEventType.StorytellingTurn, $$"""{"action":"REPLAY_SEGMENT","sceneId":{{story.Scenes[1].Id}}}""");
+        Hears(phrase);
+        WakeHears(phrase);
+
+        Assert.Equal([4], (await Ask(story, page: 1, currentPage: 1)).ReplayPages);
+    }
+
+    [Theory]
+    [InlineData("nội dung đoạn cuối là gì", "nội dung đoạn 6 là gì")]
+    [InlineData("đoạn sau có gì", "đoạn 4 có gì")]
+    [InlineData("chuyển sang đoạn kế tiếp", "chuyển sang đoạn 4")]
+    [InlineData("đoạn sau khi thỏ ngủ có gì", "đoạn sau khi thỏ ngủ có gì")]
+    [InlineData("quay lại chỗ lúc nãy", "quay lại đoạn 5")]
+    [InlineData("đoạn lúc nãy kể gì", "đoạn lúc nãy kể gì")]
+    [InlineData("quay lại chỗ thỏ ngủ", "quay lại chỗ thỏ ngủ")]
+    public void LaterPages_AreNamedByNumber(string said, string understood) =>
+        Assert.Equal(understood, StorytellingPageRequest.NamePages(said, new StorytellingPagePosition(3, 2, Last: 6, Next: 4, LeftOff: 5)));
+
+    [Theory]
+    [InlineData("chuyển sang đoạn tiếp theo")]
+    [InlineData("quay lại chỗ lúc nãy")]
+    public void NothingToNameThen_KeepsTheWords(string said) =>
+        Assert.Equal(said, StorytellingPageRequest.NamePages(said, new StorytellingPagePosition(3, 2, Last: 6)));
+
+    [Fact]
+    public void MovingAndAsking_AreBothHeard() =>
+        Assert.Equal(("chuyển tới đoạn 4", "cho em biết vì sao thỏ khóc"),
+            StorytellingSpokenRequest.Split("chuyển tới đoạn 4 rồi cho em biết vì sao thỏ khóc"));
+
+    [Fact]
+    public void ComparingTwoPages_IsStillOneQuestion() =>
+        Assert.Null(StorytellingSpokenRequest.Split("đoạn 3 và đoạn 5 khác nhau như thế nào"));
+
+    private ReadingSession FinishedBefore((ReadingSession Session, StoryScene[] Scenes, StorySegment[] Segments) story)
+    {
+        var before = _h.AddSession(SessionStatus.Completed);
+        before.StoryId = story.Session.StoryId;
+        before.CompletedAt = DateTime.UtcNow.AddDays(-3);
+        return before;
+    }
+
+    private void Log(ReadingSession session, TelemetryEventType type, string payload) => _h.Telemetry.Add(new TelemetryLog
+    {
+        Id = _h.Telemetry.Count + 1, ReadingSessionId = session.Id, EventType = type, EventPayload = payload, OccurredAt = DateTime.UtcNow
+    });
 }

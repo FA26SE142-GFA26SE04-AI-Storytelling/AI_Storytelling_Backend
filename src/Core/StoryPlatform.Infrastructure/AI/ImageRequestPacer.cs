@@ -2,8 +2,12 @@ using StoryPlatform.Application.Features.MediaGeneration;
 
 namespace StoryPlatform.Infrastructure.AI;
 
-/// <summary>One start schedule for all image regions in this process. No lock is held while drawing.</summary>
-internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, TimeProvider? clock = null)
+/// <summary>
+/// Share start times across regions. During quota recovery allow just one new probe at a time.
+/// All workers pause only after every region has refused with no picture drawn in between.
+/// </summary>
+internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, TimeProvider? clock = null,
+    TimeSpan? probeAnswer = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly object _sync = new();
@@ -13,12 +17,16 @@ internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, 
     private DateTimeOffset _next;
     private DateTimeOffset _lastQuota;
     private DateTimeOffset _pauseUntil;
-    private string? _lastRefusal;
-    private readonly TimeSpan _backoff = TimeSpan.FromSeconds(Math.Min(
-        Math.Clamp(images.QuotaRetryMaxDelaySeconds, 1, 3600),
-        2 * Math.Clamp(images.QuotaRetryBaseDelaySeconds, 1, 600)));
+    private readonly HashSet<string> _refused = [];
+    private int _pauses;
+    private readonly TimeSpan _backoff = Pause(images, 2);
+    private readonly TimeSpan _firstBackoff = Pause(images, 1);
     private int _pressure;
     private long _generation;
+
+    private static TimeSpan Pause(MediaBranchOptions images, int factor) => TimeSpan.FromSeconds(Math.Min(
+        Math.Clamp(images.QuotaRetryMaxDelaySeconds, 1, 3600),
+        factor * Math.Clamp(images.QuotaRetryBaseDelaySeconds, 1, 600)));
 
     public TimeSpan PauseRemaining
     {
@@ -39,15 +47,40 @@ internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, 
         _ => _regional * 2
     };
 
-    public async Task<long> WaitAsync(CancellationToken ct)
+    internal sealed class Slot(long generation, SemaphoreSlim? recoveryTurn) : IDisposable
     {
-        // Only one timer is needed even if several workers are queued.
-        await _turn.WaitAsync(ct);
-        try { return await WaitForSlotAsync(ct); }
-        finally { _turn.Release(); }
+        private SemaphoreSlim? _recoveryTurn = recoveryTurn;
+        public bool Recovering { get; } = recoveryTurn != null;
+        public long Generation { get; } = generation;
+        public void Dispose() => EndProbe();
+        public void EndProbe() => Interlocked.Exchange(ref _recoveryTurn, null)?.Release();
     }
 
-    private async Task<long> WaitForSlotAsync(CancellationToken ct)
+    public async Task<Slot> WaitAsync(CancellationToken ct)
+    {
+        await _turn.WaitAsync(ct);
+        try
+        {
+            var slot = await WaitForSlotAsync(ct);
+            if (!slot.Recovering) _turn.Release();
+            else _ = EndProbeAsync(slot);
+            return slot;
+        }
+        catch
+        {
+            _turn.Release();
+            throw;
+        }
+    }
+
+    // Google từ chối trong vòng một giây; quá lâu hơn nghĩa là đang vẽ, nên lượt kế tiếp không phải chờ vẽ xong.
+    private async Task EndProbeAsync(Slot slot)
+    {
+        await Task.Delay(probeAnswer ?? TimeSpan.FromSeconds(2));
+        slot.EndProbe();
+    }
+
+    private async Task<Slot> WaitForSlotAsync(CancellationToken ct)
     {
         while (true)
         {
@@ -63,7 +96,7 @@ internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, 
                 {
                     if (now - _lastQuota >= TimeSpan.FromMinutes(1)) _pressure = 0;
                     _next = now + Spacing;
-                    return _generation;
+                    return new Slot(_generation, _pressure > 0 ? _turn : null);
                 }
             }
             // Recheck after waking: an in-flight request may have received a 429.
@@ -77,11 +110,18 @@ internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, 
         {
             _generation++;
             var now = _clock.GetUtcNow();
-            // A single overloaded region can still fail over. Multiple refusals with no
-            // intervening success pause all workers instead of probing every endpoint.
-            if (_lastRefusal is not null && _lastRefusal != region && now - _lastQuota < _backoff && now >= _pauseUntil)
-                _pauseUntil = now + _backoff;
-            _lastRefusal = region;
+            // An overloaded region can still fail over while another one is untried. Only a refusal
+            // from every region pauses all workers; a repeat without a picture pauses longer.
+            if (now >= _pauseUntil)
+            {
+                if (now - _lastQuota >= _backoff) _refused.Clear();
+                _refused.Add(region);
+                if (regions > 1 && _refused.Count >= regions)
+                {
+                    _pauseUntil = now + (_pauses++ == 0 ? _firstBackoff : _backoff);
+                    _refused.Clear();
+                }
+            }
             _lastQuota = now;
             _pressure = Math.Min(2, _pressure + 1);
             var resume = _lastQuota + Spacing;
@@ -95,7 +135,8 @@ internal sealed class ImageRequestPacer(MediaBranchOptions images, int regions, 
         lock (_sync)
         {
             if (_generation != generation) return;
-            _lastRefusal = null;
+            _refused.Clear();
+            _pauses = 0;
             if (_pressure > 0) _pressure--;
         }
     }

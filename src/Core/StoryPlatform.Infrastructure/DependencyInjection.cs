@@ -84,16 +84,28 @@ public static class DependencyInjection
         services.AddSingleton(TimeProvider.System);
         services.Configure<OpenAiOptions>(configuration.GetSection(OpenAiOptions.SectionName));
         services.Configure<StorytellingIntentOptions>(configuration.GetSection(StorytellingIntentOptions.SectionName));
+        services.AddSingleton<StorytellingVertexRoutes>();
+        services.AddTransient<StorytellingVertexRouteHandler>();
         services.AddHttpClient<IStorytellingIntentClassifier, GeminiStorytellingIntentClassifier>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         services.AddHttpClient<IStorytellingGroundedAnswerComposer, GeminiStorytellingGroundedAnswerComposer>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
         services.AddHttpClient<IStorytellingClaimVerifier, GeminiStorytellingClaimVerifier>()
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
             .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
-        services.AddSingleton<IStorytellingAiDispatchLimiter, PostgresStorytellingAiDispatchLimiter>();
+        services.AddHttpClient<IStorytellingRetellAssessor, GeminiStorytellingRetellAssessor>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .AddHttpMessageHandler<StorytellingVertexRouteHandler>()
+            .AddHttpMessageHandler<VertexAuthDelegatingHandler>();
+        services.AddSingleton<IStorytellingAiDispatchLimiter>(sp => new PostgresStorytellingAiDispatchLimiter(
+            sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<StoryPlatform.Application.Features.ReadingSessions.StorytellingConversationOptions>().AiFirst
+                ? PostgresStorytellingAiDispatchLimiter.AiFirstMaxRequests : PostgresStorytellingAiDispatchLimiter.DefaultMaxRequests));
         services.AddSingleton<IClientAttemptLimiter, InMemoryClientAttemptLimiter>();
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.Configure<ResendOptions>(configuration.GetSection(ResendOptions.SectionName));
@@ -182,6 +194,9 @@ public static class DependencyInjection
         // Không có bộ nghe nhận gợi ý từ (chirp) thì "Tale" gần như không bao giờ được nghe đúng: chỉ bé gọi bằng chữ Việt thường gặp.
         var liveGenerativeAiEnabled = configuration.GetValue<bool>(
             $"{StorytellingIntentOptions.SectionName}:{nameof(StorytellingIntentOptions.LiveGenerativeAiEnabled)}");
+        // Luôn suy ra từ các công tắc an toàn, không nhận giá trị ghi thẳng trong cấu hình.
+        storytellingConversationOptions.AiFirst = liveGenerativeAiEnabled && mediaOptions.EnableAiIntentFallback
+            && configuration.GetValue<bool>($"{StorytellingIntentOptions.SectionName}:{nameof(StorytellingIntentOptions.ZeroDataRetentionConfirmed)}");
         var wakeModel = configuration.GetSection(SpeechToTextOptions.SectionName).Get<SpeechToTextOptions>()?.WakeModel
                         ?? new SpeechToTextOptions().WakeModel;
         if (!liveGenerativeAiEnabled || !wakeModel.StartsWith("chirp", StringComparison.OrdinalIgnoreCase))
@@ -281,19 +296,67 @@ public static class DependencyInjection
         // Application-layer interfaces → Infrastructure implementations
         services.AddSingleton<IImageGenerationProvider>(sp =>
         {
+            var lanes = CreateImageLanes(sp);
+            if (!imageOptions.UseSheets) return lanes;
+            var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("MediaProviderTiming");
+            var useVertex = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VertexOptions>>().Value.UseVertex;
+            var fast = useVertex && !string.IsNullOrWhiteSpace(imageOptions.FastModel)
+                ? new GatedImageProvider(sp.GetRequiredService<GeminiImageGenerationProvider>().Fast(),
+                    new MediaBranchProviderGate(WithRate(mediaOptions.Images, new RateLimitConfig { RequestsPerMinute = 60, BurstSize = 3 }), logger, "Image:fast"))
+                : null;
+            return new ImageSheetProvider(lanes, TimeSpan.FromMilliseconds(Math.Clamp(imageOptions.SheetGatherMilliseconds, 50, 3000)), fast, logger);
+        });
+        static MediaBranchOptions WithRate(MediaBranchOptions images, RateLimitConfig rate) => new()
+        {
+            Concurrency = images.Concurrency,
+            ProviderTimeoutSeconds = images.ProviderTimeoutSeconds,
+            QuotaRetryBaseDelaySeconds = images.QuotaRetryBaseDelaySeconds,
+            QuotaRetryMaxDelaySeconds = images.QuotaRetryMaxDelaySeconds,
+            MaxProviderWaitMinutes = images.MaxProviderWaitMinutes,
+            CircuitBreaker = images.CircuitBreaker,
+            RateLimit = rate
+        };
+        IImageGenerationProvider CreateImageLanes(IServiceProvider sp)
+        {
             var provider = sp.GetRequiredService<GeminiImageGenerationProvider>();
             var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger("MediaProviderTiming");
             var vertex = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VertexOptions>>().Value;
             var locations = RegionalImageProvider.Locations(vertex.Location, vertex.UseVertex ? imageOptions.FallbackLocations : []);
-            var pacer = new ImageRequestPacer(mediaOptions.Images, locations.Count);
+            var priorityMode = vertex.UseVertex ? imageOptions.ResolvedPriorityMode() : "Off";
+            if (priorityMode is "Always" or "OnThrottle")
+            {
+                var nonGlobal = locations.Where(l => !string.Equals(l, "global", StringComparison.OrdinalIgnoreCase)).ToArray();
+                var standardLocations = priorityMode == "Always" && nonGlobal.Length > 0
+                    ? nonGlobal
+                    : locations;
+                var pacer = new ImageRequestPacer(mediaOptions.Images, Math.Max(1, standardLocations.Count));
+                IImageGenerationProvider GateStandard(IImageGenerationProvider inner, string modality) =>
+                    new GatedImageProvider(inner, new MediaBranchProviderGate(mediaOptions.Images, logger, modality, imagePacer: pacer));
+                var standardRegions = standardLocations.Select(location =>
+                    (location, GateStandard(provider.At(location, usePriority: false), $"Image:{location}"))).ToArray();
+                var priorityOptions = WithRate(mediaOptions.Images,
+                    mediaOptions.Images.PriorityRateLimit ?? new RateLimitConfig { RequestsPerMinute = 60, BurstSize = 5 });
+                var priorityGate = new MediaBranchProviderGate(priorityOptions, logger, "Image:global:priority", imagePacer: null);
+                var priorityLane = ("global:priority", (IImageGenerationProvider)new GatedImageProvider(provider.At("global", usePriority: true), priorityGate));
+                return new RegionalImageProvider(
+                    standardRegions,
+                    logger,
+                    roundRobin: true,
+                    pacer: pacer,
+                    priorityLane: priorityLane,
+                    priorityFirst: priorityMode == "Always",
+                    priorityMaxCallsPerHour: imageOptions.PriorityMaxCallsPerHour);
+            }
+
+            var standardPacer = new ImageRequestPacer(mediaOptions.Images, locations.Count);
             IImageGenerationProvider Gate(IImageGenerationProvider inner, string modality) =>
-                new GatedImageProvider(inner, new MediaBranchProviderGate(mediaOptions.Images, logger, modality, imagePacer: pacer));
+                new GatedImageProvider(inner, new MediaBranchProviderGate(mediaOptions.Images, logger, modality, imagePacer: standardPacer));
             return locations.Count < 2
                 ? Gate(provider, "Image")
                 : new RegionalImageProvider(locations.Select((location, index) =>
                     (location, Gate(index == 0 ? provider : provider.At(location), $"Image:{location}"))).ToArray(),
-                    logger, roundRobin: !imageOptions.UsePriorityPayGo, pacer: pacer);
-        });
+                    logger, roundRobin: true, pacer: standardPacer);
+        }
         services.AddSingleton<GoogleCloudTtsProvider>();
         ITtsProvider ResolveRawTtsProvider(IServiceProvider sp) =>
             ttsOptions.Provider.Trim().ToUpperInvariant() switch

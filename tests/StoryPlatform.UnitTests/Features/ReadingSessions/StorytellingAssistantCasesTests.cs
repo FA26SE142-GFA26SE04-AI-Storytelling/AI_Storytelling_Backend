@@ -450,6 +450,15 @@ public sealed class StorytellingAssistantCasesTests
     public void ALessonAskedAsWhatTheStoryTeaches_IsALessonQuestion() =>
         Assert.Contains(StorytellingAnswerFocus.Lesson, StorytellingAnswerFocus.Of("câu chuyện dạy con điều gì"));
 
+    [Fact]
+    public void ADeedTheChildAlreadyKnows_IsNotWhatIsAsked()
+    {
+        // Hành động đã biết thì điều được hỏi là kết quả, ý nghĩa của nó.
+        Assert.Equal([StorytellingAnswerFocus.Consequence], StorytellingAnswerFocus.Of("hành động của nhân vật có ảnh hưởng gì đến những người xung quanh"));
+        Assert.Equal([StorytellingAnswerFocus.Reason], StorytellingAnswerFocus.Of("tại sao hành động đó lại quan trọng đối với câu chuyện"));
+        Assert.Equal([StorytellingAnswerFocus.Action], StorytellingAnswerFocus.Of("hành động của thỏ trắng ở đoạn 2 là gì"));
+    }
+
     [Theory]
     [InlineData("vì sao thỏ trắng hết tủi thân", true)]
     [InlineData("vì sao thỏ trắng không bay được", true)]

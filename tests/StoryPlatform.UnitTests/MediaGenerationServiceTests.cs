@@ -40,7 +40,7 @@ public sealed partial class MediaGenerationServiceTests
                 return new IllustrationBeatSelection[] { new(1, 0, request.SceneText.Length, request.SceneText.Trim()) };
             });
         var service = Create(store, planner: planner.Object,
-            options: new() { IllustrationPlanningConcurrency = concurrency });
+            options: new() { IllustrationPlanningConcurrency = concurrency, IllustrationsPerSceneWithoutInteractions = 3 });
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var preparation = service.ProcessNextAsync(deadline.Token);
         try
@@ -62,7 +62,8 @@ public sealed partial class MediaGenerationServiceTests
     [Theory]
     [InlineData(true, 1, 0, 1)]
     [InlineData(true, 2, 2, 2)]
-    [InlineData(false, 1, 2, 3)]
+    [InlineData(false, 1, 0, 1)]
+    [InlineData(false, 3, 2, 3)]
     public async Task InteractionImageLimitControlsPlannerAndWholeSceneCoverage(
         bool interactions, int limit, int calls, int expectedMaximum)
     {
@@ -78,8 +79,13 @@ public sealed partial class MediaGenerationServiceTests
                 requests.Add(request);
                 return new IllustrationBeatSelection[] { new(1, 0, request.SceneText.Length, "Whole scene") };
             });
+        // Loại truyện kia đặt số khác hẳn, để biết mỗi loại chỉ đọc đúng cài đặt của mình.
+        var other = limit == 1 ? 3 : 1;
         Assert.True((await Create(store, planner: planner.Object, options: new()
-            { IllustrationsPerSceneWithInteractions = limit }).RunPackageAsync()).Success);
+            {
+                IllustrationsPerSceneWithInteractions = interactions ? limit : other,
+                IllustrationsPerSceneWithoutInteractions = interactions ? other : limit
+            }).RunPackageAsync()).Success);
         Assert.Equal(calls, requests.Count);
         Assert.All(requests, request => Assert.Equal(expectedMaximum, request.MaxBeats));
         Assert.All(store.Items<StoryScene>(), scene =>
@@ -742,7 +748,7 @@ public sealed partial class MediaGenerationServiceTests
         var tts = new RecordingTtsProvider();
         var service = Create(uow, tts: tts, planner: new FixedBeatPlanner([
             new(1, 0, 13, "The fox jumps"),
-            new(2, 14, 24, "The fox waves")]));
+            new(2, 14, 24, "The fox waves")]), options: new() { IllustrationsPerSceneWithoutInteractions = 3 });
 
         var result = await service.RunPackageAsync();
 
@@ -799,7 +805,7 @@ public sealed partial class MediaGenerationServiceTests
             TextRangeEnd = text.Length
         });
         var service = Create(uow, planner: new FixedBeatPlanner([
-            new(1, 0, 13, "Jumping"), new(2, 14, 20, "Waving"), new(3, 21, text.Length, "Smiling")]));
+            new(1, 0, 13, "Jumping"), new(2, 14, 20, "Waving"), new(3, 21, text.Length, "Smiling")]), options: new() { IllustrationsPerSceneWithoutInteractions = 3 });
 
         Assert.True((await service.RunPackageAsync()).Success);
         Assert.Equal(3, uow.Items<IllustrationBeat>().Count);
@@ -823,7 +829,7 @@ public sealed partial class MediaGenerationServiceTests
             TextRangeEnd = text.Length
         });
         var service = Create(uow, image: new FailSecondImageProvider(), planner: new FixedBeatPlanner([
-            new(1, 0, 13, "Jumping"), new(2, 14, text.Length, "Waving")]));
+            new(1, 0, 13, "Jumping"), new(2, 14, text.Length, "Waving")]), options: new() { IllustrationsPerSceneWithoutInteractions = 3 });
 
         Assert.False((await service.RunPackageAsync()).Success);
         Assert.Equal(StoryStatus.MediaProcessing, uow.Items<Story>().Single().Status);
@@ -2194,7 +2200,8 @@ public sealed partial class MediaGenerationServiceTests
         Microsoft.Extensions.Logging.ILogger<MediaGenerationService>? logger = null, MediaGenerationOptions? options = null,
         ISceneSegmentationProvider? segmenter = null,
         StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? tokenQuota = null,
-        IPictureObjectLocator? locator = null, IAudioWordAligner? aligner = null, INarrationDirector? director = null)
+        IPictureObjectLocator? locator = null, IAudioWordAligner? aligner = null, INarrationDirector? director = null,
+        IMediaContextExtractor? extractor = null)
     {
         var evaluatorImpl = evaluator ?? new PassingEvaluator();
         var clock = new MediaTestPump.Clock();
@@ -2219,7 +2226,8 @@ public sealed partial class MediaGenerationServiceTests
             readiness ?? new MediaReadinessService(uow),
             options ?? new MediaGenerationOptions { AssetMaxAttempts = 3, JobLeaseMinutes = 5 },
             logger ?? NullLogger<MediaGenerationService>.Instance, supervision ?? new Mock<IChildProfileAccessGuard>().Object, clock, new CreatorMediaUploadValidator(),
-            tokenQuota: tokenQuota, pictureObjectLocator: locator, audioWordAligner: aligner, narrationDirector: director);
+            tokenQuota: tokenQuota, pictureObjectLocator: locator, audioWordAligner: aligner, narrationDirector: director,
+            contextExtractor: extractor);
         MediaTestPump.Register(service, uow, clock);
         return service;
     }

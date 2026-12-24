@@ -41,6 +41,7 @@ public class ChildReadingService : IChildReadingService
     private readonly IReadingTimeGate? _readingTime;
     private readonly TimeProvider _clock;
     private readonly ISubscriptionService? _subscriptions;
+    private readonly StorytellingConversationOptions _storytellingConversation;
     private readonly bool _storytellingConversationEnabled;
     private readonly string _storytellingWakePhrase;
     private readonly IStorytellingPackageService? _storytellingPackages;
@@ -69,7 +70,8 @@ public class ChildReadingService : IChildReadingService
     {
         _sessionMemory = sessionMemory;
         _manualReading = manualReading;
-        _storytellingConversationEnabled = storytellingConversation?.Enabled == true;
+        _storytellingConversation = storytellingConversation ?? new StorytellingConversationOptions();
+        _storytellingConversationEnabled = _storytellingConversation.Enabled;
         _storytellingWakePhrase = storytellingConversation?.WakePhrase ?? StorytellingWakeWord.NamePhrase;
         _storytellingPackages = storytellingPackages;
         _clock = clock ?? TimeProvider.System;
@@ -524,16 +526,12 @@ public class ChildReadingService : IChildReadingService
         var storytellingPreferences = StorytellingPreferences.Parse(profile.StorytellingPreferences);
         var conversationOn = _storytellingConversationEnabled && storytellingSettings.ConversationEnabled;
         StorytellingPackageState? approvedStorytelling =
-            conversationOn && _storytellingPackages is not null
-                ? await _storytellingPackages.LoadApprovedForVersionAsync(session.StoryId, versionId, ct)
+            conversationOn
+                ? _storytellingConversation.PackageFor(
+                    _storytellingPackages is null ? null : await _storytellingPackages.LoadApprovedForVersionAsync(session.StoryId, versionId, ct),
+                    parentPackage, session.StoryId, versionId)
                 : null;
-        // Gói gia đình chỉ có hội thoại khi phụ huynh chọn thành phần này và gói ghi đúng bản hội thoại đã xác nhận.
-        if (manifest is not null && !manifest.AllowsConversation(approvedStorytelling?.PackageRevision))
-        {
-            conversationOn = false;
-            approvedStorytelling = null;
-        }
-        // Mọi câu người kể nói với bé phải nằm trong gói đã được người duyệt: truyện chưa có gói đã xác nhận thì không có hội thoại.
+        // AI trực tiếp không bật thì mọi câu người kể nói với bé phải nằm trong gói đã được người duyệt; chưa có gói thì không có hội thoại.
         if (approvedStorytelling is null) conversationOn = false;
 
         // Gói gia đình chỉ gồm các phần phụ huynh đã chọn và xác nhận, không có lời nhắn.

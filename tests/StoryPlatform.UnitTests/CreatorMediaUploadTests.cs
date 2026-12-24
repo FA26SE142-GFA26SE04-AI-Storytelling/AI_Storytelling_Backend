@@ -496,12 +496,18 @@ public sealed class CreatorMediaUploadTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Chosen_AI_image_quality_failure_is_retried_until_a_checked_image_passes(bool safetyFailure)
+    public async Task Chosen_AI_image_retries_only_for_safety_rejection(bool safetyFailure)
     {
         var f=new Fixture(); await f.Initialize(new QualityEvaluator(safetyFailure,1));
         var beat=f.Package.Scenes[0].Illustrations[0].BeatId;
         await f.Media.SelectCreatorMediaAsync(1,1,beat,true,f.Command("quality-retry"),null,null);
         var first=await f.Media.ProcessBranchNextAsync(MediaType.Illustration);
+        if (!safetyFailure)
+        {
+            Assert.True(first.Success);
+            Assert.Equal(1, f.Storage.Writes);
+            return;
+        }
         Assert.False(first.Success);
         var task=Assert.Single(f.Store.Items<MediaAssetGenerationTask>());
         Assert.Equal(GenerationJobStatus.Pending,task.Status); Assert.NotNull(task.NextAttemptAt);
@@ -517,7 +523,7 @@ public sealed class CreatorMediaUploadTests
     [InlineData(true)]
     public async Task Chosen_AI_quality_retries_are_bounded_but_rejected_upload_is_not_regenerated(bool upload)
     {
-        var f=new Fixture(); await f.Initialize(new QualityEvaluator(false,int.MaxValue));
+        var f=new Fixture(); await f.Initialize(new QualityEvaluator(true,int.MaxValue));
         var beat=f.Package.Scenes[0].Illustrations[0].BeatId;
         if(upload) await f.Upload(beat,true,"bad-upload");
         else await f.Media.SelectCreatorMediaAsync(1,1,beat,true,f.Command("always-fails"),null,null);

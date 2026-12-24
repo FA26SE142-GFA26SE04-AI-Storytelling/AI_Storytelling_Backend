@@ -13,6 +13,7 @@ public sealed partial class ChildStorytellingService
     /// <summary>
     /// Rảnh tay: cho biết đoạn vừa nghe có gọi "Tale ơi" không, truyện vẫn kể trong lúc chờ. Đoạn nói có thể là của người
     /// khác trong phòng nên không trả chữ nghe được về trình duyệt và không lưu chữ nào: nhật ký chỉ có kết quả nghe tên.
+    /// Riêng câu gọi Tale kèm câu hỏi thì chữ ở lại bộ nhớ vài giây cho lượt hỏi ngay sau đó (<see cref="StorytellingSessionMemory.RememberHearing"/>).
     /// </summary>
     public async Task<StorytellingWakeCheckDto> CheckWakeWordAsync(
         int childProfileId, int sessionId, byte[] audio, bool afterReplay = false, CancellationToken ct = default)
@@ -24,9 +25,8 @@ public sealed partial class ChildStorytellingService
         var session = await RequireActiveSessionAsync(childProfileId, sessionId, ct);
         await RequireHandsFreeAsync(childProfileId, session, ct);
         var versionId = session.StoryVersionId ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
-        var package = _storytellingPackages is null ? null
-            : await _storytellingPackages.LoadApprovedForVersionAsync(session.StoryId, versionId, ct);
-        if (package is null) throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+        var package = await LoadConversationPackageAsync(session, versionId, ct)
+                      ?? throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
         if (audio.Length == 0 || _wakePhraseRecognizer is null) return NotAddressed;
 
         IReadOnlyList<string> heard;
@@ -58,7 +58,12 @@ public sealed partial class ChildStorytellingService
         };
         await TraceWakeCheckAsync(sessionId, outcome, audio.Length, startedAt, ct);
         if (!match.Addressed) return NotAddressed with { Unsure = match.Unsure };
-        if (match.HasQuestion) return new StorytellingWakeCheckDto(true, true, null, null);
+        if (match.HasQuestion)
+        {
+            // Màn đọc gửi lại đúng đoạn ghi này thành lượt hỏi: không nghe lại lần nữa để bé đỡ phải chờ.
+            if (_conversationOptions.AiFirst) _sessionMemory.RememberHearing(session.Id, audio, heard);
+            return new StorytellingWakeCheckDto(true, true, null, null);
+        }
 
         // Gói duyệt trước khi có tính năng này thì chưa có câu "Tale nghe đây": màn đọc dùng tiếng báo.
         var prompt = package.Items.FirstOrDefault(item => item.PartKey == StorytellingAudioCatalog.Wake

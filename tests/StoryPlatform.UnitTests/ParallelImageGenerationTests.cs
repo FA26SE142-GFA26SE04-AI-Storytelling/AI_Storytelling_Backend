@@ -365,11 +365,13 @@ public sealed partial class MediaGenerationServiceTests
     public async Task ParallelEvaluationWaitsForBothAndNeverUploadsAnUnsafeImage(bool safe)
     {
         var store = Seed();
+        SeedPicturePrediction(store);
         var evaluators = new BlockingEvaluators(safe);
         var storage = new RecordingMediaStorage();
         var service = Create(store, evaluator: evaluators, storage: storage,
             options: new MediaGenerationOptions { ParallelImageEvaluation = true });
         await service.ProcessNextAsync();
+        DeferSceneIllustrations(store);
         var work = service.ProcessBranchNextAsync(MediaType.Illustration);
         try
         {
@@ -423,8 +425,12 @@ public sealed partial class MediaGenerationServiceTests
     {
         var media = new MediaGenerationOptions();
         var content = new StoryPlatform.Application.Features.ContentGeneration.ContentGenerationOptions();
-        Assert.Equal(3, media.Images.Concurrency);
-        Assert.Equal(3, media.MaxConcurrentImagesPerStory);
+        // A whole story waits together so its pictures can share sheets.
+        Assert.Equal(24, media.Images.Concurrency);
+        Assert.Equal(24, media.MaxConcurrentImagesPerStory);
+        // They also come back together, each with two checks.
+        Assert.InRange(media.RateLimit.BurstSize, 2 * 17, 60);
+        Assert.Equal(1, media.IllustrationsPerSceneWithoutInteractions);
         Assert.Equal(5, content.ListeningConcurrencyPerStory);
     }
 

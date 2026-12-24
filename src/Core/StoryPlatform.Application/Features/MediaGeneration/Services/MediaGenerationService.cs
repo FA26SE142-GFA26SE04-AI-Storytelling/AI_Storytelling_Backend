@@ -173,6 +173,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             ConfirmedAt = version.MediaState.MediaConfirmedAt,
             Issues = readiness.IsReady ? [] : await GetMediaIssuesAsync(job, version.MediaState.MediaPackageRevision, cancellationToken),
             ListeningIssues = listeningIssues,
+            Listening = await GetListeningProgressAsync(versionId, cancellationToken),
             MissingListeningAges = missingListeningAges,
             FailureMessage = listeningIssues.FirstOrDefault()?.Message,
             Images = await BranchProgressAsync(job, MediaType.Illustration, readiness.RequiredIllustrations, readiness.ReadyIllustrations, cancellationToken),
@@ -659,9 +660,11 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         // Truyện tự viết của phụ huynh: mỗi đoạn (cảnh) đúng một ảnh; luồng AI không đổi.
         var singleBeat = state.Story.Source == StorySource.Manual && StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(state.Story);
         var carry = await FindCarrySourceAsync(state.Story, state.Version, cancellationToken);
+        // Bản sửa giữ ranh giới cảnh cũ nên không gọi AI chia cảnh sớm.
+        var earlyScenes = carry is null ? await StartSegmentationAsync(state, request, cancellationToken) : null;
         var mediaContext = await GetOrCreateContextAsync(state, request, cancellationToken, carry);
         var segmentationStart = Stopwatch.GetTimestamp();
-        var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken, carry);
+        var scenes = await GetOrCreateScenesAsync(state, claimedToken, mediaContext, cancellationToken, earlyScenes, carry);
         var segmentationElapsed = Stopwatch.GetElapsedTime(segmentationStart);
         await BindListeningInteractionsAsync(state, claimedToken, mediaContext, scenes, cancellationToken);
         if (carry is not null)
@@ -751,14 +754,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         {
             StoryVersionId = state.Version.Id,
             Revision = 1,
-            ContextJson = _contextBuilder.Build(new MediaContextBuildRequest(
-                state.Version.Id, state.Version.Title, state.Version.Content!, state.Version.Lesson,
-                state.Story.Source == StorySource.Ai ? state.Version.OutlineOpening : null,
-                state.Story.Source == StorySource.Ai ? state.Version.OutlineDevelopment : null,
-                state.Story.Source == StorySource.Ai ? state.Version.OutlineEnding : null,
-                request?.AcceptedInputJson, request?.ContextSnapshotJson,
-                guide?.CharacterList, guide?.VisualStyleGuidance, authored.Characters, authored.Setting)
-                )
+            ContextJson = BuildContextJson(state, request, authored, guide)
         };
         await AssertHandoffFreshAsync(state.Job.Id, state.Job.ConcurrencyToken, state.Version.Id, cancellationToken);
         await _unitOfWork.Repository<MediaContext>().AddAsync(context, cancellationToken);
@@ -767,8 +763,35 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         return context;
     }
 
+    private string BuildContextJson(MediaState state, StoryGenerationRequest? request, AuthoredElements authored, ExtractedMediaContext? guide) =>
+        _contextBuilder.Build(new MediaContextBuildRequest(
+            state.Version.Id, state.Version.Title, state.Version.Content!, state.Version.Lesson,
+            state.Story.Source == StorySource.Ai ? state.Version.OutlineOpening : null,
+            state.Story.Source == StorySource.Ai ? state.Version.OutlineDevelopment : null,
+            state.Story.Source == StorySource.Ai ? state.Version.OutlineEnding : null,
+            request?.AcceptedInputJson, request?.ContextSnapshotJson,
+            guide?.CharacterList, guide?.VisualStyleGuidance, authored.Characters, authored.Setting));
+
+    // Chia cảnh chỉ cần nội dung truyện, không cần bản hướng dẫn hình dáng nhân vật, nên chạy cùng lúc với bước viết bản đó.
+    private async Task<Task<IReadOnlyList<SceneSelection>>?> StartSegmentationAsync(
+        MediaState state, StoryGenerationRequest? request, CancellationToken cancellationToken)
+    {
+        if (_contextExtractor is null ||
+            await _unitOfWork.Repository<MediaContext>().ExistsAsync(x => x.StoryVersionId == state.Version.Id, cancellationToken) ||
+            await _unitOfWork.Repository<StoryScene>().ExistsAsync(x => x.StoryVersionId == state.Version.Id, cancellationToken))
+            return null;
+        await AssertHandoffFreshAsync(state.Job.Id, state.Job.ConcurrencyToken, state.Version.Id, cancellationToken);
+        var context = BuildContextJson(state, request, AuthoredElementsOf(request?.AcceptedInputJson), guide: null);
+        var started = _segmenter.SegmentAsync(new SceneSegmentationRequest(
+            state.Version.Content!, _blockParser.Parse(state.Version.Content!), _contextProjector.Project(context)), cancellationToken);
+        // Nếu bước kia hỏng trước, lỗi của lượt này không ai chờ nên cần được ghi nhận ở đây.
+        _ = started.ContinueWith(x => _ = x.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        return started;
+    }
+
     private async Task<IReadOnlyList<StoryScene>> GetOrCreateScenesAsync(
-        MediaState state, string claimedToken, MediaContext mediaContext, CancellationToken cancellationToken, CarrySource? carry = null)
+        MediaState state, string claimedToken, MediaContext mediaContext, CancellationToken cancellationToken,
+        Task<IReadOnlyList<SceneSelection>>? started = null, CarrySource? carry = null)
     {
         var existing = await _unitOfWork.Repository<StoryScene>().FindAsync(
             x => x.StoryVersionId == state.Version.Id, cancellationToken: cancellationToken);
@@ -781,8 +804,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         await AssertFreshAsync(state.Job.Id, claimedToken, state.Version.Id, mediaContext.Id, cancellationToken);
         await UpdateStageAsync(state.Job.Id, claimedToken, JobStage.MediaSegmenting, cancellationToken);
         var blocks = _blockParser.Parse(state.Version.Content!);
-        var selections = (carry is null ? null : CarriedSceneSelections(carry, blocks)) ?? await _segmenter.SegmentAsync(
-            new SceneSegmentationRequest(state.Version.Content!, blocks, _contextProjector.Project(mediaContext.ContextJson)), cancellationToken);
+        var selections = (carry is null ? null : CarriedSceneSelections(carry, blocks)) ?? await (started ?? _segmenter.SegmentAsync(
+            new SceneSegmentationRequest(state.Version.Content!, blocks, _contextProjector.Project(mediaContext.ContextJson)), cancellationToken));
         selections = await EnforceInteractionBoundariesAsync(state.Version.Id, blocks, selections, cancellationToken);
         var validated = _coverageValidator.ValidateAndAssemble(state.Version.Content!, blocks, selections);
         await AssertFreshAsync(state.Job.Id, claimedToken, state.Version.Id, mediaContext.Id, cancellationToken);
@@ -846,7 +869,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             x => x.StoryVersionId == versionId && !x.IsDeleted && x.ParentStoryPackageId == null,
             cancellationToken);
         // singleBeat (truyện tự viết của phụ huynh): mỗi cảnh một ảnh bao trùm cả cảnh, không nhờ AI chia beat.
-        var maxBeats = singleBeat ? 1 : hasInteractions ? Math.Clamp(_options.IllustrationsPerSceneWithInteractions, 1, 3) : 3;
+        var maxBeats = singleBeat ? 1 : Math.Clamp(hasInteractions
+            ? _options.IllustrationsPerSceneWithInteractions : _options.IllustrationsPerSceneWithoutInteractions, 1, 3);
         var plans = new Dictionary<int, IReadOnlyList<IllustrationBeatSelection>>();
         if (!quick && maxBeats > 1 && pending.Any(x => x.LegacyAsset is null))
         {
@@ -963,7 +987,8 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             await StartAssetAttemptAsync(jobId, claimedToken, mediaContext.Id, asset, cancellationToken);
 
             // Build specification with corrective feedback from previous attempts.
-            var specification = BuildSpecificationWithFeedback(ApplyModeratorFeedback(baseSpecification, asset.RegenerationFeedback), failureHistory);
+            var specification = BuildSpecificationWithFeedback(ApplyModeratorFeedback(baseSpecification, asset.RegenerationFeedback), failureHistory)
+                with { DrawAlone = attempt + 1 >= _assetMaxAttempts };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Images.ProviderTimeoutSeconds, 1, 600)));
             var illustration = await MeasureMediaStageAsync("ImageGeneration", jobId, asset,
@@ -979,8 +1004,17 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             Task<MediaEvaluationResult> Safety() => EvaluateImageWithRetryAsync("ImageSafety", jobId, asset,
                 token => _safetyEvaluator.EvaluateAsync(specification, illustration, token), evaluationTimeout.Token, cancellationToken);
             var evaluationTimer = System.Diagnostics.Stopwatch.StartNew();
-            MediaEvaluationResult alignment, safety;
-            if (_options.ParallelImageEvaluation)
+            MediaEvaluationResult? alignment = null;
+            MediaEvaluationResult safety;
+            // Tranh truyện và chân dung vốn chỉ kiểm tra an toàn. Khi vẽ chung tấm hoặc bằng model nhanh thì phải khớp cả nội dung,
+            // trừ lượt cuối: lúc đó giữ cách cũ, để người duyệt quyết định thay vì làm hỏng cả gói.
+            var checkAlignment = asset.Type != MediaType.Illustration && !specification.IsCharacterPortrait ||
+                illustration.GetMetadata(GeneratedImageMetadata.MatchCheck) is not null && attempt + 1 < _assetMaxAttempts;
+            if (!checkAlignment)
+            {
+                safety = await Safety();
+            }
+            else if (_options.ParallelImageEvaluation)
             {
                 var alignmentTask = Alignment();
                 var safetyTask = Safety();
@@ -995,13 +1029,13 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
             }
             evaluationTimeout.Token.ThrowIfCancellationRequested();
             _logger.LogInformation("Media evaluation completed Story={StoryId} Task={TaskId} Asset={AssetId} Parallel={Parallel} DurationMs={DurationMs} AlignmentPassed={AlignmentPassed} SafetyPassed={SafetyPassed}",
-                storyId, _claimedImageTask?.Id, asset.Id, _options.ParallelImageEvaluation,
-                evaluationTimer.Elapsed.TotalMilliseconds, alignment.Passed, safety.Passed);
+                storyId, _claimedImageTask?.Id, asset.Id, checkAlignment && _options.ParallelImageEvaluation,
+                evaluationTimer.Elapsed.TotalMilliseconds, alignment?.Passed, safety.Passed);
 
             var evalResult = BuildValidationResultJson(alignment, safety);
             asset.ValidationResultJson = evalResult;
 
-            if (!alignment.Passed)
+            if (alignment is { Passed: false })
             {
                 if (alignment.Reason == "MEDIA_EVALUATOR_NOT_CONFIGURED")
                     throw new PermanentMediaGenerationException("MEDIA_EVALUATOR_NOT_CONFIGURED");
@@ -1058,7 +1092,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         {
             try
             {
-                return await MeasureMediaStageAsync(stage, jobId, asset, () => evaluate(budget));
+                return await MeasureMediaStageAsync(stage, jobId, asset, () => EvaluateWithSecondCallAsync(stage, asset, evaluate, budget));
             }
             catch (Exception ex) when (attempt < attempts && !budget.IsCancellationRequested &&
                 EvaluationRetryDelay(ex) is { } delay)
@@ -1071,6 +1105,35 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
                 { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(ex); }
             }
         }
+    }
+
+    // A check usually answers in a few seconds but now and then hangs for tens of seconds. A slow one gets
+    // an identical second call and the first complete answer, pass or fail, counts.
+    private async Task<MediaEvaluationResult> EvaluateWithSecondCallAsync(string stage, MediaAsset asset,
+        Func<CancellationToken, Task<MediaEvaluationResult>> evaluate, CancellationToken budget)
+    {
+        var wait = _options.ImageEvaluationSecondCallMilliseconds;
+        if (wait <= 0) return await evaluate(budget);
+        using var calls = CancellationTokenSource.CreateLinkedTokenSource(budget);
+        var first = evaluate(calls.Token);
+        if (await Task.WhenAny(first, Task.Delay(wait, calls.Token)) == first || budget.IsCancellationRequested)
+        {
+            calls.Cancel();
+            return await first;
+        }
+        _logger.LogInformation("Media evaluation second call Stage={Stage} Asset={AssetId} AfterMs={AfterMs}", stage, asset.Id, wait);
+        var second = evaluate(calls.Token);
+        var winner = await Task.WhenAny(first, second);
+        var other = winner == first ? second : first;
+        if (!winner.IsCompletedSuccessfully)
+        {
+            await ((Task)other).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            // Both failed: report the first call, as if there had been no second one.
+            return await (other.IsCompletedSuccessfully ? other : first);
+        }
+        calls.Cancel();
+        await ((Task)other).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        return await winner;
     }
 
     // Only a hung request or a short transient provider error is repeated here. An open circuit
@@ -1360,12 +1423,12 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         return baseSpec.WithFeedback(string.IsNullOrWhiteSpace(baseSpec.PromptFeedback) ? corrections : baseSpec.PromptFeedback + "\n" + corrections);
     }
 
-    private string BuildValidationResultJson(MediaEvaluationResult alignment, MediaEvaluationResult safety)
+    private string BuildValidationResultJson(MediaEvaluationResult? alignment, MediaEvaluationResult safety)
     {
         return JsonSerializer.Serialize(new
         {
-            alignmentScore = alignment.Decision.ToString(),
-            alignmentReason = alignment.Reason,
+            alignmentScore = alignment?.Decision.ToString(),
+            alignmentReason = alignment?.Reason,
             safetyScore = safety.Decision.ToString(),
             safetyReason = safety.Reason,
             evaluatedAt = _clock.GetUtcNow().UtcDateTime

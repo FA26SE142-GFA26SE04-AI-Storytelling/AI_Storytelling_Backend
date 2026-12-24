@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 
 namespace StoryPlatform.Application.Features.ReadingSessions.Services;
@@ -8,15 +9,15 @@ public sealed record StorytellingFocus(string? ItemId, string? Name, IReadOnlyDi
 
 /// <summary>
 /// Trí nhớ hội thoại tạm thời trong RAM cho từng phiên đọc:
-/// chỉ giữ tối đa 2 lượt hỏi–đáp gần nhất (đã lọc PII), không ghi xuống DB hay telemetry,
+/// chỉ giữ tối đa 6 lượt hỏi–đáp gần nhất (đã lọc PII), không ghi xuống DB hay telemetry,
 /// và tự hết hạn hoặc bị xóa khi kết thúc phiên, đổi bản truyện/gói hoặc thu hồi quyền.
 /// </summary>
 public sealed class StorytellingSessionMemory : IDisposable
 {
-    public const int MaxTurnsPerSession = 2;
+    public const int MaxTurnsPerSession = 6;
     private const int MaxSessions = 4096;
-    private const int MaxUtteranceLength = 240;
-    private const int MaxReplyLength = 280;
+    private const int MaxUtteranceLength = StorytellingUtterancePrivacy.MaxLength;
+    private const int MaxReplyLength = 440;
     private static readonly TimeSpan SessionTtl = TimeSpan.FromMinutes(30);
 
     private sealed record SessionMemoryEntry(
@@ -28,6 +29,9 @@ public sealed class StorytellingSessionMemory : IDisposable
 
     private readonly ConcurrentDictionary<int, SessionMemoryEntry> _sessions = new();
     private readonly ConcurrentDictionary<int, (int VersionId, int Revision, StorytellingFocus Focus, DateTime ExpiresAtUtc)> _focuses = new();
+    private readonly ConcurrentDictionary<int, (int VersionId, int Revision, int Page, DateTime ExpiresAtUtc)> _sections = new();
+    private readonly ConcurrentDictionary<int, (byte[] AudioHash, IReadOnlyList<string> Heard, DateTime ExpiresAtUtc)> _hearings = new();
+    private static readonly TimeSpan HearingTtl = TimeSpan.FromSeconds(30);
     private readonly TimeProvider _clock;
     private readonly ITimer _expiryTimer;
 
@@ -36,6 +40,8 @@ public sealed class StorytellingSessionMemory : IDisposable
         _clock = clock ?? TimeProvider.System;
         var sessions = _sessions;
         var focuses = _focuses;
+        var sections = _sections;
+        var hearings = _hearings;
         var time = _clock;
         var interval = TimeSpan.FromSeconds(1);
         _expiryTimer = time.CreateTimer(_ =>
@@ -47,6 +53,12 @@ public sealed class StorytellingSessionMemory : IDisposable
             foreach (var pair in focuses)
                 if (pair.Value.ExpiresAtUtc <= now)
                     focuses.TryRemove(pair.Key, out var _);
+            foreach (var pair in sections)
+                if (pair.Value.ExpiresAtUtc <= now)
+                    sections.TryRemove(pair);
+            foreach (var pair in hearings)
+                if (pair.Value.ExpiresAtUtc <= now)
+                    hearings.TryRemove(pair);
         }, null, interval, interval);
     }
 
@@ -115,10 +127,32 @@ public sealed class StorytellingSessionMemory : IDisposable
     public void SetFocus(int sessionId, int storyVersionId, int packageRevision, StorytellingFocus focus) =>
         _focuses[sessionId] = (storyVersionId, packageRevision, focus, _clock.GetUtcNow().UtcDateTime.Add(SessionTtl));
 
+    /// <summary>Số trang vừa được hỏi, 0 khi chưa hỏi đoạn nào. Không phải lời bé nên không cần quyền dùng AI.</summary>
+    public int GetSection(int sessionId, int storyVersionId, int packageRevision) =>
+        _sections.TryGetValue(sessionId, out var entry) && entry.VersionId == storyVersionId && entry.Revision == packageRevision
+        && entry.ExpiresAtUtc > _clock.GetUtcNow().UtcDateTime ? entry.Page : 0;
+
+    public void SetSection(int sessionId, int storyVersionId, int packageRevision, int page) =>
+        _sections[sessionId] = (storyVersionId, packageRevision, page, _clock.GetUtcNow().UtcDateTime.Add(SessionTtl));
+
+    /// <summary>
+    /// Giữ chữ của câu vừa được xác nhận là gọi Tale trong chốc lát, để lượt hỏi gửi lên ngay sau đó khỏi nghe lại cùng đoạn ghi.
+    /// Mỗi phiên một câu, dùng một lần, chỉ ở trong bộ nhớ.
+    /// </summary>
+    public void RememberHearing(int sessionId, byte[] audio, IReadOnlyList<string> heard) =>
+        _hearings[sessionId] = (SHA256.HashData(audio), heard, _clock.GetUtcNow().UtcDateTime.Add(HearingTtl));
+
+    /// <summary>Null khi đoạn ghi khác, đã dùng hoặc đã hết hạn.</summary>
+    public IReadOnlyList<string>? TakeHearing(int sessionId, byte[] audio) =>
+        _hearings.TryRemove(sessionId, out var entry) && entry.ExpiresAtUtc > _clock.GetUtcNow().UtcDateTime
+        && entry.AudioHash.AsSpan().SequenceEqual(SHA256.HashData(audio)) ? entry.Heard : null;
+
     public void ClearSession(int sessionId)
     {
+        _hearings.TryRemove(sessionId, out _);
         _sessions.TryRemove(sessionId, out _);
         _focuses.TryRemove(sessionId, out _);
+        _sections.TryRemove(sessionId, out _);
     }
 
     public void ClearChild(int childProfileId)
@@ -148,6 +182,8 @@ public sealed class StorytellingSessionMemory : IDisposable
         _expiryTimer.Dispose();
         _sessions.Clear();
         _focuses.Clear();
+        _sections.Clear();
+        _hearings.Clear();
     }
 
     private static string Clamp(string? value, int maxLen)

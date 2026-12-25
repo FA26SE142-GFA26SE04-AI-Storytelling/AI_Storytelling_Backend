@@ -26,7 +26,7 @@ public sealed class StoryCoverResolver : IStoryCoverResolver
     }
 
     public Task<Func<string?, string?>> ResolveAsync(IEnumerable<string?> covers, CancellationToken cancellationToken = default) =>
-        ResolveAsync(covers, asset => MediaPreview.ValidKey(asset.Url, asset.PreviewUrl) ?? asset.Url!,
+        ResolveAsync(covers, asset => MediaPreview.DisplayPath(asset)!,
             paths => _signer.SignForAsync(paths, StableExpiry(), cancellationToken), cancellationToken);
 
     public Task<Func<string?, string?>> ResolveOriginalAsync(IEnumerable<string?> covers, CancellationToken cancellationToken = default) =>

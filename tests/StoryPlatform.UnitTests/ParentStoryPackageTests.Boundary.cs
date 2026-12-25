@@ -443,6 +443,90 @@ public sealed partial class ParentStoryPackageTests
         VerifyReads(storage, Times.Once());
     }
 
+    /// <summary>Kho có cả ảnh gốc (PNG) và bản nhẹ (WebP) của tranh đầu tiên.</summary>
+    private static Mock<IMediaStorage> PreviewStorage(MediaAsset asset, Action? whileReadingPreview = null)
+    {
+        asset.PreviewUrl = asset.Url + ".preview.webp";
+        var storage = AssetStorage();
+        storage.Setup(x => x.ReadAsync(asset.PreviewUrl, It.IsAny<CancellationToken>()))
+            .Callback(() => whileReadingPreview?.Invoke())
+            .ReturnsAsync(new GeneratedMedia([7, 8], "image/webp"));
+        return storage;
+    }
+
+    [Fact]
+    public async Task Asset_download_prefers_the_preview()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (_, grant, assets) = await DeliveredAssets(f, 1);
+        var storage = PreviewStorage(assets[0]);
+
+        var file = Assert.IsType<FileContentResult>(await AssetController(f, storage).Get(grant.Id, assets[0].Id, default));
+
+        Assert.Equal("image/webp", file.ContentType);
+        Assert.Equal(new byte[] { 7, 8 }, file.FileContents);
+        VerifyReads(storage, Times.Once());
+    }
+
+    [Fact]
+    public async Task Asset_download_falls_back_to_the_original()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (_, grant, assets) = await DeliveredAssets(f, 1);
+        var storage = PreviewStorage(assets[0], () => throw new IOException("missing"));
+
+        var file = Assert.IsType<FileContentResult>(await AssetController(f, storage).Get(grant.Id, assets[0].Id, default));
+
+        Assert.Equal("image/png", file.ContentType);
+        VerifyReads(storage, Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Cancelled_download_does_not_read_the_original()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (_, grant, assets) = await DeliveredAssets(f, 1);
+        using var request = new CancellationTokenSource();
+        var storage = PreviewStorage(assets[0], () => { request.Cancel(); throw new OperationCanceledException(request.Token); });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AssetController(f, storage).Get(grant.Id, assets[0].Id, request.Token));
+        VerifyReads(storage, Times.Once());
+    }
+
+    [Fact]
+    public async Task Preview_download_is_refused_when_access_is_revoked_while_reading()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (_, grant, assets) = await DeliveredAssets(f, 1);
+        var storage = PreviewStorage(assets[0], () => grant.RevokedAt = DateTime.UtcNow);
+
+        await Assert.ThrowsAsync<NotFoundException>(() => AssetController(f, storage).Get(grant.Id, assets[0].Id, default));
+        VerifyReads(storage, Times.Once());
+    }
+
+    [Fact]
+    public async Task Parent_preview_keeps_the_original()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (p, _, assets) = await DeliveredAssets(f, 1);
+        var storage = PreviewStorage(assets[0]);
+        var controller = new ParentPackageAssetsController(f.Packages, f.Store.Uow.Object, storage.Object)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "1")], "test"))
+                }
+            }
+        };
+
+        var file = Assert.IsType<FileContentResult>(await controller.Get(f.StoryId, p.Id, assets[0].Id, default));
+
+        Assert.Equal("image/png", file.ContentType);
+        storage.Verify(x => x.ReadAsync(assets[0].PreviewUrl!, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static ChildReadingService FamilyReading(Fixture f) => new(f.Store.Uow.Object, Mock.Of<IChildRoadmapEligibility>(),
         Mock.Of<IChildRoadmapProgressRecorder>(), Mock.Of<IChildRewardService>());
 

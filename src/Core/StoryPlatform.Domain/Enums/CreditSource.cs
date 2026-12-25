@@ -13,7 +13,7 @@ public enum CreditSource
     AdminAdjust = 5,
     /// <summary>Hạn mức tháng miễn phí của Content Creator; hết hạn cuối tháng (giờ Việt Nam).</summary>
     CreatorMonthly = 6,
-    /// <summary>Lượt mua từ Gói Creator; không hết hạn.</summary>
+    /// <summary>Lượt mua từ Gói Creator cũ (mua một lần); không hết hạn.</summary>
     CreatorPack = 7,
     /// <summary>Lượt tài trợ tạm thời trong phạm vi một Event (EV-12).</summary>
     EventGrant = 8,

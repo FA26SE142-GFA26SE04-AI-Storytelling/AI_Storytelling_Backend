@@ -14,24 +14,58 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.BackgroundServices;
 
-// Spec: docs/superpowers/specs/2026-12-25-cover-webp-preview-design.md (mục 5.2).
+// Spec: docs/superpowers/specs/2026-12-25-cover-webp-preview-design.md (mục 5.2),
+// docs/superpowers/specs/2026-12-25-reader-webp-pictures-design.md (mục 5.1).
 public sealed class CoverPreviewWorkerTests
 {
     private static readonly byte[] Png = WebpPreviewEncoderTests.NoisePng();
 
     [Fact]
-    public async Task Creates_preview_for_cover_only()
+    public async Task Creates_previews_for_covers_and_pictures_in_use()
     {
         await using var h = await Harness.CreateAsync();
         await h.AddAsync(1, "1/cover.png");
         await h.AddAsync(2, "1/inside.png", cover: null);
+        await h.AddAsync(3, "1/question.png", cover: null, ListeningImage);
 
-        Assert.Equal(1, await h.RunAsync());
+        Assert.Equal(3, await h.RunAsync());
 
         Assert.Equal("1/cover.png.preview.webp", await h.PreviewOfAsync(1));
-        Assert.Null(await h.PreviewOfAsync(2));
+        Assert.Equal("1/inside.png.preview.webp", await h.PreviewOfAsync(2));
+        Assert.Equal("1/question.png.preview.webp", await h.PreviewOfAsync(3));
+        Assert.Equal(["1/cover.png", "1/question.png", "1/inside.png"], h.Storage.Reads);
+        Assert.Contains(("1/cover.png.preview.webp", "image/webp"), h.Storage.Uploads);
+    }
+
+    [Fact]
+    public async Task Cover_that_is_no_longer_current_still_gets_a_preview()
+    {
+        await using var h = await Harness.CreateAsync();
+        await h.AddAsync(1, "1/old-cover.png", asset => asset.IsCurrent = false);
+
+        Assert.Equal(1, await h.RunAsync());
+    }
+
+    [Fact]
+    public async Task Covers_come_before_other_pictures()
+    {
+        await using var h = await Harness.CreateAsync(batchSize: 1);
+        await h.AddAsync(1, "1/cover.png");
+        await h.AddAsync(2, "1/inside.png", cover: null);
+
+        await h.RunAsync();
+
         Assert.Equal(["1/cover.png"], h.Storage.Reads);
-        Assert.Equal([("1/cover.png.preview.webp", "image/webp")], h.Storage.Uploads);
+    }
+
+    [Fact]
+    public async Task Outdated_preview_is_made_again()
+    {
+        await using var h = await Harness.CreateAsync();
+        await h.AddAsync(1, "1/new.png", cover: null, asset => asset.PreviewUrl = "1/old.png.preview.webp");
+
+        Assert.Equal(1, await h.RunAsync());
+        Assert.Equal("1/new.png.preview.webp", await h.PreviewOfAsync(1));
     }
 
     [Fact]
@@ -42,7 +76,8 @@ public sealed class CoverPreviewWorkerTests
         await h.AddAsync(2, "1/b.png", asset => asset.IsDeleted = true);
         await h.AddAsync(3, "https://example.com/c.png");
         await h.AddAsync(4, "/api/v1/media/d.png");
-        await h.AddAsync(5, "1/e.png", cover: "https://example.com/e.png");
+        await h.AddAsync(5, "1/e.png", cover: null, asset => asset.IsCurrent = false);
+        await h.AddAsync(6, "1/word.wav", cover: null, asset => (asset.Type, asset.StoryVocabularyId) = (MediaType.VocabularyAudio, 1));
 
         Assert.Equal(0, await h.RunAsync());
         Assert.Empty(h.Storage.Reads);
@@ -153,9 +188,12 @@ public sealed class CoverPreviewWorkerTests
         Assert.Empty(h.Storage.Reads);
     }
 
+    private static void ListeningImage(MediaAsset asset) =>
+        (asset.Type, asset.ListeningInteractionOptionId) = (MediaType.ListeningImage, 1);
+
     private sealed class Harness : IAsyncDisposable
     {
-        private readonly SqliteConnection _connection = new("Data Source=:memory:");
+        private readonly SqliteConnection _connection = new("Data Source=:memory:;Foreign Keys=False");
         private readonly ServiceProvider _provider;
 
         public RecordingStorage Storage { get; } = new();

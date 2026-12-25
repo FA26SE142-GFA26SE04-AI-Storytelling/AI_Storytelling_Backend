@@ -806,7 +806,7 @@ public partial class ChildListeningService : IChildListeningService
             ListeningMediaRequirements.IsUsable(x));
         if (picture is null) return;
         result.RevealHotspot = new HotspotDto { X = box.X, Y = box.Y, W = box.W, H = box.H };
-        result.RevealImageUrl = picture.Url;
+        result.RevealImageUrl = MediaStorage.MediaPreview.DisplayPath(picture);
     }
 
     private static ListeningAttemptResultDto OrderingResult(ListeningContext context,

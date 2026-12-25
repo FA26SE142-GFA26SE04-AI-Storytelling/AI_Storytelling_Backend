@@ -173,8 +173,8 @@ public class PaymentReconciliationService : IPaymentReconciliationService
     }
 
     /// <summary>
-    /// Gói Đọc / Gói Sáng tạo: phải có chu kỳ gắn giao dịch (Gói Đọc có 0 lượt nên không kiểm theo lượt).
-    /// Add-on, Gói Creator, gói cũ: phải có lô lượt hoặc phần cộng thêm gắn giao dịch, trừ khi giao dịch không bán gì
+    /// Gói tháng: phải có chu kỳ gắn giao dịch (Gói Đọc có 0 lượt nên không kiểm theo lượt).
+    /// Add-on, Gói Creator mua một lần, gói cũ: phải có lô lượt hoặc phần cộng thêm gắn giao dịch, trừ khi giao dịch không bán gì
     /// (không lượt AI, không lượt gửi duyệt, không phần cộng thêm).
     /// </summary>
     private static bool IsApplied(
@@ -186,7 +186,7 @@ public class PaymentReconciliationService : IPaymentReconciliationService
             return false;
         }
 
-        if (plan.PlanType is PlanType.Reading or PlanType.Creative)
+        if (PlanRules.IsMonthly(plan.PlanType))
         {
             return withSubscription.Contains(transaction.Id);
         }
@@ -200,7 +200,7 @@ public class PaymentReconciliationService : IPaymentReconciliationService
         else if (plan.PlanType == PlanType.AddOn)
         {
             sold += (transaction.AddOnChildProfiles ?? 0) + (transaction.AddOnLibraryStories ?? 0)
-                    + (transaction.AddOnWritingAssistPerDay ?? 0);
+                    + (transaction.AddOnWritingAssistPerDay ?? 0) + (transaction.SubmitCredits ?? 0);
         }
 
         return sold <= 0 || withLot.Contains(transaction.Id) || withAddOn.Contains(transaction.Id);

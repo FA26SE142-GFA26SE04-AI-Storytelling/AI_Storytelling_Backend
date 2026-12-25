@@ -563,7 +563,7 @@ public class RevenueStatsTabTests
     {
         var result = await _sut.GetRevenueAsync(Query());
 
-        Assert.Equal(new[] { "Reading", "Creative", "AddOn", "CreatorPack" }, result.ByPlanType.Select(row => row.Key));
+        Assert.Equal(new[] { "Reading", "Creative", "AddOn", "CreatorMonthly", "CreatorPack" }, result.ByPlanType.Select(row => row.Key));
         Assert.All(result.ByPlanType, row => Assert.Equal(0m, row.Value));
     }
 

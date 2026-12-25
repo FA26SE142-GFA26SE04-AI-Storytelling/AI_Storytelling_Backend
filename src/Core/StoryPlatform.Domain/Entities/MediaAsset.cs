@@ -63,7 +63,7 @@ public class MediaAsset : BaseEntity
 
     public int? SceneIndex { get; set; }
     public string? Url { get; set; }
-    /// <summary>Bản WebP nhẹ của <see cref="Url"/>, dùng cho ảnh bìa trong danh sách; null khi chưa có.</summary>
+    /// <summary>Bản WebP nhẹ của <see cref="Url"/>, dùng cho ảnh bìa và tranh trong màn đọc; null khi chưa có.</summary>
     public string? PreviewUrl { get; set; }
     public string? WordTimings { get; set; }
     /// <summary>Audio hiện tại đã nghe lại mà không căn được chữ: không gọi Google nghe lại nữa. Audio mới thì tính lại.</summary>

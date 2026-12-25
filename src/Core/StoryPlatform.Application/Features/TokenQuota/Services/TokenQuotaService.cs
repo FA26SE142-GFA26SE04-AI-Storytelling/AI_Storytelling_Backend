@@ -635,6 +635,24 @@ public partial class TokenQuotaService : ITokenQuotaService
         var lots = await GetUsableLotsAsync(userId, now, cancellationToken);
         int Remaining(CreditSource source) => lots.Where(lot => lot.Source == source).Sum(lot => lot.Remaining);
 
+        var (plan, nextPlan) = await GetCurrentAndNextPlanAsync(userId, now, cancellationToken);
+
+        return new MyQuotaDto
+        {
+            Plan = plan,
+            NextPlan = nextPlan,
+            TrialCredits = Remaining(CreditSource.Trial),
+            CycleCredits = Remaining(CreditSource.Cycle),
+            AddOnCredits = Remaining(CreditSource.AddOn),
+            OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust) + Remaining(CreditSource.RefundGrace),
+            TotalRemaining = lots.Sum(lot => lot.Remaining)
+        };
+    }
+
+    /// <summary>Gói tháng đang dùng và gói đã trả tiền bắt đầu kế tiếp, dùng chung cho phụ huynh và Creator.</summary>
+    private async Task<(QuotaPlanDto? Plan, QuotaPlanDto? NextPlan)> GetCurrentAndNextPlanAsync(
+        int userId, DateTime now, CancellationToken cancellationToken)
+    {
         var subscriptions = await _unitOfWork.Repository<UserSubscription>().FindAsync(
             item => item.UserId == userId
                     && (item.Status == SubscriptionStatus.Active || item.Status == SubscriptionStatus.Scheduled),
@@ -645,17 +663,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             .Where(item => item.Status == SubscriptionStatus.Scheduled && item.EndAt > now)
             .OrderBy(item => item.StartAt)
             .FirstOrDefault();
-
-        return new MyQuotaDto
-        {
-            Plan = MapPlan(current),
-            NextPlan = MapPlan(next),
-            TrialCredits = Remaining(CreditSource.Trial),
-            CycleCredits = Remaining(CreditSource.Cycle),
-            AddOnCredits = Remaining(CreditSource.AddOn),
-            OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust) + Remaining(CreditSource.RefundGrace),
-            TotalRemaining = lots.Sum(lot => lot.Remaining)
-        };
+        return (MapPlan(current), MapPlan(next));
     }
 
     public async Task<bool> GrantAsync(
@@ -667,7 +675,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             return false;
         }
 
-        // Một giao dịch cấp tối đa một lô cho mỗi loại lượt (Gói Creator cấp cả lượt AI lẫn lượt gửi duyệt).
+        // Một giao dịch cấp tối đa một lô cho mỗi loại lượt (gói của Creator cấp cả lượt AI lẫn lượt gửi duyệt).
         var repo = _unitOfWork.Repository<CreditLot>();
         if (paymentId.HasValue
             && await repo.ExistsAsync(lot => lot.PaymentId == paymentId && lot.CreditType == creditType, cancellationToken))

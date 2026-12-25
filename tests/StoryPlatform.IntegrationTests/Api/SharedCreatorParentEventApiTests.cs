@@ -228,7 +228,7 @@ public sealed class SharedCreatorParentEventApiTests(ApiFactory factory) : IClas
             db.ContentCategories.Add(cat);
             db.Set<SubscriptionPlan>().Add(new SubscriptionPlan
             {
-                Name = "Creator event pack", Audience = PlanAudience.Creator, PlanType = PlanType.CreatorPack,
+                Name = "Creator event pack", Audience = PlanAudience.Creator, PlanType = PlanType.CreatorMonthly,
                 PriceVnd = 100_000, AiCredits = 5, SubmitCredits = 2
             });
             await db.SaveChangesAsync();

@@ -133,7 +133,7 @@ public sealed class StartupSeedPostgresTests : IAsyncLifetime
     private bool Apply(string directory) => DatabaseSeedExtensions.ApplySeed(_connection, directory, NullLogger.Instance);
 
     private async Task AssertMigrationDefaultsAsync() =>
-        Assert.Equal("5|7|1", await ScalarAsync("""
+        Assert.Equal("11|7|1", await ScalarAsync("""
             SELECT (SELECT COUNT(*) FROM subscription_plans) || '|' || (SELECT COUNT(*) FROM badge_definitions)
                 || '|' || (SELECT COUNT(*) FROM plan_settings)
             """));

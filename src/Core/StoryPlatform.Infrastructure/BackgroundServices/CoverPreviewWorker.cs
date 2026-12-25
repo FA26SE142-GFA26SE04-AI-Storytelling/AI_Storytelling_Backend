@@ -22,7 +22,7 @@ public sealed class CoverPreviewWorkerOptions
     public int PauseSeconds { get; set; } = 2;
 }
 
-/// <summary>Tạo bản WebP nhẹ cho các ảnh minh họa đang làm ảnh bìa, từng ảnh một. Ảnh gốc không bị sửa.</summary>
+/// <summary>Tạo bản WebP nhẹ cho ảnh bìa và mọi tranh đang dùng trong truyện, từng ảnh một, bìa trước. Ảnh gốc không bị sửa.</summary>
 public sealed class CoverPreviewWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
@@ -55,7 +55,7 @@ public sealed class CoverPreviewWorker : BackgroundService
             try
             {
                 var created = await RunOnceAsync(stoppingToken);
-                if (created > 0) _logger.LogInformation("Created {Count} cover previews.", created);
+                if (created > 0) _logger.LogInformation("Created {Count} picture previews.", created);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -63,7 +63,7 @@ public sealed class CoverPreviewWorker : BackgroundService
             }
             catch (Exception exception)
             {
-                _logger.LogError(exception, "Cover preview iteration failed.");
+                _logger.LogError(exception, "Picture preview iteration failed.");
             }
 
             try
@@ -100,7 +100,7 @@ public sealed class CoverPreviewWorker : BackgroundService
                 var failures = _failures[url] = _failures.GetValueOrDefault(url) + 1;
                 // Thử lại ở các lượt sau, nhưng chỉ ghi log lần đầu để ảnh mất file không làm đầy log.
                 if (failures == 1)
-                    _logger.LogWarning("Cover preview failed for asset {AssetId} ({ExceptionType}); will retry.",
+                    _logger.LogWarning("Picture preview failed for asset {AssetId} ({ExceptionType}); will retry.",
                         assetIds[0], exception.GetType().Name);
             }
         }
@@ -114,21 +114,22 @@ public sealed class CoverPreviewWorker : BackgroundService
             .Select(story => story.CoverImageUrl)
             .Distinct()
             .ToListAsync(ct);
-        var ids = covers.Select(cover => StoryCover.TryParse(cover, out var id, out _) ? id : 0)
+        var coverIds = covers.Select(cover => StoryCover.TryParse(cover, out var id, out _) ? id : 0)
             .Where(id => id > 0).Distinct().ToList();
-        if (ids.Count == 0) return [];
 
         var assets = await db.MediaAssets.AsNoTracking()
-            .Where(asset => ids.Contains(asset.Id) && asset.Type == MediaType.Illustration
-                            && asset.Status == MediaStatus.Ready && asset.Url != null)
-            .Select(asset => new { asset.Id, asset.Url, asset.PreviewUrl })
+            .Where(asset => asset.Status == MediaStatus.Ready && asset.Url != null
+                            && (asset.PreviewUrl == null || asset.PreviewUrl != asset.Url + MediaPreview.Suffix)
+                            && ((asset.Type == MediaType.Illustration && (asset.IsCurrent || coverIds.Contains(asset.Id)))
+                                || (asset.Type == MediaType.ListeningImage && asset.IsCurrent)))
+            .Select(asset => new { asset.Id, asset.Url })
             .ToListAsync(ct);
         return assets
-            .Where(asset => IsStorageKey(asset.Url!) && !_keepOriginal.Contains(asset.Url!)
-                            && MediaPreview.ValidKey(asset.Url, asset.PreviewUrl) is null)
+            .Where(asset => IsStorageKey(asset.Url!) && !_keepOriginal.Contains(asset.Url!))
             .GroupBy(asset => asset.Url!, StringComparer.Ordinal)
-            // Ảnh từng lỗi xuống cuối để không chiếm chỗ của ảnh khác; còn lại làm ảnh mới trước.
+            // Ảnh từng lỗi xuống cuối để không chiếm chỗ của ảnh khác; còn lại làm bìa trước, rồi tới ảnh mới.
             .OrderBy(group => _failures.GetValueOrDefault(group.Key))
+            .ThenByDescending(group => group.Any(asset => coverIds.Contains(asset.Id)))
             .ThenByDescending(group => group.Max(asset => asset.Id))
             .Take(Math.Clamp(_options.BatchSize, 1, 500))
             .Select(group => (group.Key, group.Select(asset => asset.Id).ToList()))
@@ -143,7 +144,7 @@ public sealed class CoverPreviewWorker : BackgroundService
         if (webp is null)
         {
             _keepOriginal.Add(url);
-            _logger.LogInformation("Asset {AssetId} keeps its original image as cover.", assetIds[0]);
+            _logger.LogInformation("Asset {AssetId} keeps its original image.", assetIds[0]);
             return false;
         }
 

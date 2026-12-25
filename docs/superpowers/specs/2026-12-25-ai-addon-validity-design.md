@@ -108,7 +108,7 @@ Câu "Gói đã được áp cho tài khoản của bạn." dễ làm phụ huyn
 - Chuyển gói: `{tên gói} bắt đầu từ ngày {ngày}; …`
 - Gia hạn gói khác Gói Đọc khi đã hết lượt đọc (6.2): `Chu kỳ mới bắt đầu khi bé mở truyện thư viện tiếp theo; {n} lượt truyện AI của gói dùng được từ lúc đó.`
 
-Ngày là ngày trong hộp xác nhận, chốt lúc nhận được tiền. Đăng ký mới, nâng cấp, gói bổ sung, gia hạn Gói Đọc khi hết lượt đọc: giữ câu cũ. Creator dùng chung màn này nên cũng theo quy tắc trên.
+Ngày là ngày trong hộp xác nhận, chốt lúc mở màn thanh toán: quota tải lại sau đó có thể đã gồm chu kỳ vừa mua. Đăng ký mới, nâng cấp, gói bổ sung, gia hạn Gói Đọc khi hết lượt đọc: giữ câu cũ. Creator dùng chung màn này nên cũng theo quy tắc trên.
 
 ### 6.2c Hộp xác nhận mua gói của phụ huynh, mẫu D (người dùng duyệt 2026-12-25)
 
@@ -125,7 +125,7 @@ Thay cho hộp chữ chung (`confirmDialog`) khi phụ huynh mua gói tháng ho�
   - Gói bổ sung: hạn dùng. Không biết gói đang dùng: không có ô này, không hứa ngày.
 - Quyền lợi: mỗi phần một dòng. Cảnh báo giảm lượt đọc hoặc hồ sơ bé: dòng riêng, chỉ khi có.
 - Khung "Bạn đã hết lượt tạo truyện AI" (điều kiện như 6.1): `{Gia hạn|Chuyển gói} xong, {đến {ngày}|khi bé mở truyện thư viện tiếp theo} mới có {n} lượt mới.` Có gói bổ sung mua được thì có nút `Thêm {n} lượt dùng ngay · {giá}`: chuyển sang hộp xác nhận của gói bổ sung đó, chưa tạo giao dịch.
-- Nút chính ghi việc và số tiền, không dùng màu cảnh báo xóa. Chỉ nút chính mới tạo giao dịch; Để sau, Escape, bấm nền chỉ đóng hộp.
+- Nút chính ghi việc và số tiền, không dùng màu cảnh báo xóa. Chỉ nút chính mới tạo giao dịch; Để sau, Escape, bấm nền chỉ đóng hộp. Phím Tab chỉ chạy trong hộp; đóng hộp thì con trỏ về nút đã mở.
 
 ### 6.3 Gói bổ sung lượt AI
 

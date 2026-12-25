@@ -186,7 +186,7 @@ Một giao dịch chỉ được áp một lần: webhook gửi lại hoặc mar
 
 Worker `SubscriptionCycleWorker` chạy mỗi 15 phút (`Payments:SubscriptionCycleWorker:IntervalMinutes`):
 
-- Gói quá ngày kết thúc mà không gia hạn → về mức Miễn phí. Lượt chu kỳ và lượt Add-on của chu kỳ cũ hết hạn.
+- Gói quá ngày kết thúc mà không gia hạn → về mức Miễn phí. Lượt chu kỳ và phần mua thêm của chu kỳ cũ hết hạn; riêng lượt AI mua thêm của phụ huynh vẫn dùng được tới hết hạn riêng (90 ngày từ lúc Paid).
 - Chu kỳ đã gia hạn sớm đến ngày bắt đầu → kích hoạt; Gói Sáng tạo được cấp 4 lượt mới.
 - Gói còn không quá 3 ngày và chưa gia hạn → thông báo `SubscriptionExpiring` (type 32), mỗi chu kỳ một lần.
   Payload: `{ "subscriptionId": 12, "planName": "Gói Sáng tạo", "endAt": "2026-12-10T03:00:00Z" }`.

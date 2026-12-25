@@ -346,6 +346,8 @@ Nguồn: [Parent manual](PARENT_MANUAL_API_GUIDE.md), [Creator assistance](CREAT
 
 GET /child/manual-stories → chọn confirmationId hợp lệ → GET /child/manual-stories/{confirmationId}/package. Đọc version/segments ghim, không GET current Story thay thế. Child từ claim, không query/body tự khai.
 
+Ảnh của gói (GET /child/manual-stories/{confirmationId}/assets/{assetId}) có thể là WebP cùng kích thước với ảnh gốc, nên client đọc Content-Type thay vì đoán theo tên. Bản xem trước của phụ huynh nhận ảnh gốc.
+
 Grant thu hồi hoặc quyền/policy/context đổi có thể làm mất quyền. Preview Parent không phải reading session trẻ.
 
 ### C3. Rời chế độ trẻ và giới hạn
@@ -3087,7 +3089,7 @@ GET list/detail chỉ cho phụ huynh tác giả (`Parent.StoryAuthor`), chỉ t
 - Quyền: Roles User, ContentCreator.
 - Request: **path** storyId; **body** `{ mediaAssetId: int|null, x, y, w, h }` (x,y,w,h là vùng 0–1 so với cả tấm ảnh, hoặc bỏ cả bốn để hiển thị mặc định; thiếu một số trong bốn → 400).
 - Lưu trữ: `Story.CoverImageUrl = "scene:{mediaAssetId}#crop=x,y,w,h"` (tham chiếu, không lưu URL ký vì link hết hạn; xem `Application/Common/StoryCover`). Ảnh phải là tranh Ready, đang current, thuộc phiên bản hiện tại của truyện, nếu không → 400. Truyện Creator theo khóa chung `CreatorPublicationGuard`: đã công khai, đang có mục duyệt/gỡ mở, bị từ chối, đã lưu trữ → 409 `CREATOR_PUBLICATION_LOCKED`; đang công khai thì gửi `POST /creator/stories/{id}/removal-requests`. Ảnh bìa chỉ nằm trên Story nên không xét "phiên bản đã nộp bất biến": truyện đã được gỡ đổi bìa được mà không cần tạo phiên bản mới. Lưu phiên bản nội dung mới sẽ xóa ảnh bìa (tranh của phiên bản cũ không còn dùng).
-- Khi đọc: `StoryDto.coverImageUrl`, `CreatorDraftDto.coverImageUrl`, ảnh bìa trong danh sách truyện và lộ trình của bé được đổi thành link ảnh đã ký (hiệu lực 2–4 giờ) kèm `#crop=...` qua `IStoryCoverResolver`; tham chiếu hỏng → null. Link có thể trỏ tới bản WebP nhẹ (`….preview.webp`, cùng kích thước với ảnh gốc) do `CoverPreviewWorker` tạo sau khoảng 2 phút; chưa có thì là ảnh gốc. Link giữ nguyên trong mỗi khung 2 giờ, client không được lưu lại. Màn duyệt của Moderator luôn nhận ảnh gốc. Gợi ý ước nguyện chưa đổi tham chiếu này.
+- Khi đọc: `StoryDto.coverImageUrl`, `CreatorDraftDto.coverImageUrl`, ảnh bìa trong danh sách truyện và lộ trình của bé được đổi thành link ảnh đã ký (hiệu lực 2–4 giờ) kèm `#crop=...` qua `IStoryCoverResolver`; tham chiếu hỏng → null. Link có thể trỏ tới bản WebP nhẹ (`….preview.webp`, cùng kích thước với ảnh gốc) do `CoverPreviewWorker` tạo sau khoảng 2 phút; chưa có thì là ảnh gốc. Link giữ nguyên trong mỗi khung 2 giờ, client không được lưu lại. Tranh trong nội dung đọc của bé (tranh cảnh, tranh câu hỏi, tranh gợi ý sau khi trả lời) và tranh phụ huynh xem lại sau khi bé đọc cũng có thể là bản WebP này. Màn duyệt của Moderator luôn nhận ảnh gốc. Gợi ý ước nguyện chưa đổi tham chiếu này.
 - Response: HTTP 204.
 - Frontend: **GỌI_API** — [storyService.setCover](../../AI_Storytelling_Frontend/src/app/services/storyService.ts); nơi dùng: [CoverPickerDialog.tsx](../../AI_Storytelling_Frontend/src/app/features/created/CoverPickerDialog.tsx) (Truyện đã tạo của phụ huynh, Truyện của tôi của Creator).
 
@@ -10119,7 +10121,7 @@ Phiên phải đang đọc hoặc `Completed`. Mỗi phiên gửi ghi âm tối 
 | `DELETE /api/v1/ParentStorySummary/{childProfileId}/{summaryId}` | `ApiResponse<object?>` — xóa file khỏi kho lưu trữ, ẩn bản tóm tắt và các cờ; 404 khi không thuộc trẻ |
 
 `ParentStorySummaryItemDto`: `summaryId`, `sessionId`, `storyId`, `title`, `createdAt`, `recordingUrl` (signed URL hết hạn sau 15 phút; null khi không ghi âm — gọi lại danh sách để lấy link mới), `recordingSentAt`, `flagsSentAt`, `flags[]`.
-`ParentStorySummaryFlagDto`: `sceneId`, `sceneIndex`, `sceneText`, `illustrationUrl` (null khi cảnh chưa có ảnh).
+`ParentStorySummaryFlagDto`: `sceneId`, `sceneIndex`, `sceneText`, `illustrationUrl` (null khi cảnh chưa có ảnh; có thể là bản WebP nhẹ).
 
 ### Thông báo và dữ liệu
 

@@ -34,6 +34,10 @@ public sealed class CoverPreviewPostgresTests(AuthoringGuidePostgresFixture fixt
             };
             db.Add(asset);
             await db.SaveChangesAsync();
+            db.Add(new MediaAsset
+            {
+                StoryVersionId = asset.StoryVersionId, Type = MediaType.Illustration, Status = MediaStatus.Ready, Url = "1/inside.png"
+            });
             story.CoverImageUrl = $"scene:{asset.Id}#crop=0,0,1,0.5";
             await db.SaveChangesAsync();
         }
@@ -47,12 +51,14 @@ public sealed class CoverPreviewPostgresTests(AuthoringGuidePostgresFixture fixt
 
         await using var check = new ApplicationDbContext(database.Options);
         var before = await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == asset.Id);
-        await worker.RunOnceAsync(CancellationToken.None);
+        Assert.Equal(2, await worker.RunOnceAsync(CancellationToken.None));
         var after = await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == asset.Id);
 
         Assert.Equal("1/cover.png.preview.webp", after.PreviewUrl);
         before.PreviewUrl = after.PreviewUrl;
         Assert.Equivalent(before, after);
+        Assert.Equal("1/inside.png.preview.webp", (await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Url == "1/inside.png")).PreviewUrl);
+        Assert.Equal(0, await worker.RunOnceAsync(CancellationToken.None));
     }
 
     private sealed class NoiseStorage : IMediaStorage

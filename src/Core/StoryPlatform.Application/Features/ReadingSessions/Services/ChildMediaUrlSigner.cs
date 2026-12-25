@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging;
+using StoryPlatform.Application.Features.MediaStorage;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 
@@ -49,7 +50,9 @@ public sealed class ChildMediaUrlSigner : IChildMediaUrlSigner
 /// <summary>Ký toàn bộ link media trong các DTO trả cho bé.</summary>
 public static class ChildMediaUrlSigning
 {
-    public static async Task SignAsync(this IChildMediaUrlSigner? signer, ReadingContentDto content, CancellationToken ct)
+    /// <param name="displayPath">Đổi đường dẫn gốc sang bản nhẹ trước khi ký (xem <see cref="MediaPreview.DisplayPaths"/>).</param>
+    public static async Task SignAsync(this IChildMediaUrlSigner? signer, ReadingContentDto content, CancellationToken ct,
+        Func<string?, string?>? displayPath = null)
     {
         if (signer is null) return;
         var interactions = content.Scenes.Select(scene => scene.Interaction).OfType<ReadingInteractionDto>().ToList();
@@ -82,7 +85,9 @@ public static class ChildMediaUrlSigning
             .Concat(interactions.SelectMany(interaction => (interaction.Effects ?? []).Concat(interaction.Causes ?? [])).Select(card => card.AudioUrl))
             .Concat(interactions.Select(interaction => interaction.SceneImageUrl))
             .Concat(new[] { content.ReadAloudPractice?.AudioUrl, content.ReadAloudPractice?.PraiseAudioUrl, content.LessonAudioUrl });
-        var url = await signer.SignAsync(paths, ct);
+        var display = displayPath ?? (path => path);
+        var signed = await signer.SignAsync(paths.Select(display), ct);
+        string? url(string? path) => signed(display(path));
 
         foreach (var scene in content.Scenes)
         {

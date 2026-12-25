@@ -382,6 +382,24 @@ public class ChildReadingServiceTests
         Assert.Equal("cà rốt", content.Vocabulary.Single().Term);
     }
 
+    [Fact]
+    public async Task GetContentAsync_UsesPreviewsAndLeavesAssetsUntouched()
+    {
+        var session = _h.AddSession();
+        var picture = _h.AddIllustration(_h.AddScene(0, "Thỏ con ra vườn."), "1/a.png");
+        picture.PreviewUrl = "1/a.png.preview.webp";
+        _h.AddIllustration(_h.AddScene(1, "Thỏ chia cà rốt."), "1/b.png");
+        var signer = new Mock<IChildMediaUrlSigner>();
+        signer.Setup(x => x.SignAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IEnumerable<string?> _, CancellationToken _) => path => path is null ? null : "signed:" + path);
+        var service = new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object, mediaUrls: signer.Object);
+
+        var content = await service.GetContentAsync(ReadingHarness.Child, session.Id);
+
+        Assert.Equal(["signed:1/a.png.preview.webp", "signed:1/b.png"], content.Scenes.Select(x => x.IllustrationUrl));
+        Assert.Equal("1/a.png", picture.Url);
+    }
+
     [Theory]
     [InlineData(null, null, null)]
     [InlineData("", null, null)]

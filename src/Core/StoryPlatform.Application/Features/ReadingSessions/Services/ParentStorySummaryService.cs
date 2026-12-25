@@ -4,6 +4,7 @@ using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
@@ -155,7 +156,7 @@ public class ParentStorySummaryService : IParentStorySummaryService
                     && (!flag.IllustrationBeatId.HasValue || asset.IllustrationBeatId == flag.IllustrationBeatId)
                     && (manifest is null ? asset.ParentStoryPackageId == null
                         : manifest.MediaAssetIds.Contains(asset.Id) && manifest.SceneIds.Contains(flag.StorySceneId)))
-                    result[flag.Id] = asset.Url!;
+                    result[flag.Id] = MediaPreview.DisplayPath(asset)!;
 
             var legacy = group.Where(flag => flag.MediaAssetId == null && flag.IllustrationBeatId == null
                 && (manifest == null || manifest.SceneIds.Contains(flag.StorySceneId))).ToList();
@@ -164,7 +165,7 @@ public class ParentStorySummaryService : IParentStorySummaryService
                 session.ParentStoryPackageId, manifest?.MediaAssetIds, legacy.Select(flag => flag.StorySceneId).Distinct().ToList(), ct);
             foreach (var flag in legacy)
                 if (StorySummaryIllustrations.ForScene(assets, flag.StorySceneId) is { } asset)
-                    result[flag.Id] = asset.Url!;
+                    result[flag.Id] = MediaPreview.DisplayPath(asset)!;
         }
         return result;
     }

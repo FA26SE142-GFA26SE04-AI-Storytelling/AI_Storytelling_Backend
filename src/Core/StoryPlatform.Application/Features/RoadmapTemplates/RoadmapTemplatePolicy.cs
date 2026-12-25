@@ -11,8 +11,6 @@ public static class RoadmapTemplatePolicy
     public const int MaxNameLength = 200;
     public const int MaxDescriptionLength = 2000;
     public const int MaxOutcomeGoalLength = 500;
-    /// <summary>Dưới số truyện này mỗi kỹ năng chỉ cảnh báo "Dữ liệu đánh giá ít" (tối thiểu 5 lượt).</summary>
-    public const int MinStoriesPerSkillForEvidence = 5;
     public const int MinReadingLevel = 1;
     public const int MaxReadingLevel = 5;
     public const int MinDays = 1;
@@ -53,8 +51,6 @@ public static class RoadmapAge
 /// <summary>Chủ đề của bộ truyện mẫu (bảng nối reading_roadmap_categories).</summary>
 public static class RoadmapCategories
 {
-    public const int MaxPerRoadmap = 5;
-
     public static RoadmapCategoryDto ToDto(ContentCategory category) => new()
     {
         Id = category.Id,

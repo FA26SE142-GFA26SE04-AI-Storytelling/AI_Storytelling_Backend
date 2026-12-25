@@ -10,8 +10,10 @@ using StoryPlatform.Application.Features.ContentReports.Services;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.DTOs;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.ContentReports;
@@ -1581,7 +1583,7 @@ public class ContentReportReviewServiceTests
         var item = _h.AddReportItem(ContentReportReason.Inappropriate);
         _h.Stories.Single(x => x.Id == PublicStory).IsPublished = true;
         var sut = new ContentReportReviewService(_h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object,
-            _consequences.Object, minorRevisionOptions: new MinorRevisionOptions { DeadlineDays = 7 });
+            _consequences.Object, settings: new StubSystemSettings((SystemSettingKeys.MinorRevisionDeadlineDays, 7)));
 
         await sut.DecideStoryAsync(Moderator, item.Id, RequestEdit(Minor()));
 

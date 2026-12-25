@@ -457,4 +457,36 @@ public class PaymentReconciliationServiceTests
     }
 
     private SubscriptionPlan Plan(int id) => _store.Items<SubscriptionPlan>().Single(plan => plan.Id == id);
+
+    // ---------- Bộ gói tháng 2026-12-25 ----------
+
+    [Fact]
+    public async Task Detect_CreatorMonthlyWithoutSubscription_CreatesOpenException_EvenWhenLotExists()
+    {
+        _store.Seed(new SubscriptionPlan { Id = 7, Name = "Gói Creator", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 129000, AiCredits = 3, SubmitCredits = 10 });
+        var transaction = SeedTransaction(7);
+        _store.Seed(new CreditLot { UserId = ParentId, CreditType = CreditType.AI, Source = CreditSource.Cycle, Total = 3, Remaining = 3, PaymentId = transaction.Id });
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Equal(transaction.Id, Assert.Single(Exceptions).PaymentId);
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    public async Task Detect_AddOnSellingOnlySubmitCredits_ChecksTheLot(bool applied, int expected)
+    {
+        _store.Seed(new SubscriptionPlan { Id = 11, Name = "Thêm lượt gửi duyệt", PlanType = PlanType.AddOn, Audience = PlanAudience.Creator, PriceVnd = 19000, SubmitCredits = 5 });
+        var transaction = SeedTransaction(11);
+        transaction.SubmitCredits = 5;
+        if (applied)
+        {
+            _store.Seed(new CreditLot { UserId = ParentId, CreditType = CreditType.Submit, Source = CreditSource.AddOn, Total = 5, Remaining = 5, PaymentId = transaction.Id });
+        }
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Equal(expected, Exceptions.Count);
+    }
 }

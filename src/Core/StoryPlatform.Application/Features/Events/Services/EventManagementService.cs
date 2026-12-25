@@ -12,6 +12,9 @@ using StoryPlatform.Application.Abstractions.Realtime;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Application.Features.Events.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -22,16 +25,19 @@ public partial class EventManagementService : IEventManagementService
     private readonly IUnitOfWork _uow;
     private readonly IAuditLogWriter _audit;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public EventManagementService(
         IUnitOfWork uow,
         IAuditLogWriter audit,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        ISystemSettingsProvider? settings = null)
     {
         _uow = uow;
         _audit = audit;
         _activityPublisher = activityPublisher;
+        _settings = settings ?? new SystemSettingsProvider(uow);
     }
 
     public async Task<IReadOnlyList<EventSummaryDto>> ListEventsAsync(bool includeDrafts, CancellationToken ct = default, int? moderatorId = null)
@@ -105,6 +111,7 @@ public partial class EventManagementService : IEventManagementService
                 VotingStartAt = request.VotingStartAt,
                 VotingEndAt = request.VotingEndAt,
                 CreatorVotingScheduleJson = request.CreatorVotingSchedule is { } reverse ? JsonSerializer.Serialize(reverse) : null,
+                AppealWindowHours = await _settings.GetIntAsync(SystemSettingKeys.EventAppealWindowHours, ct),
                 BudgetVnd = request.BudgetVnd,
                 CreatedByUserId = actorUserId,
                 AssignedModeratorId = actorUserId
@@ -593,7 +600,7 @@ public partial class EventManagementService : IEventManagementService
         {
             if (!EventExecution.PublishedResultsAt(ev, eventAwards).HasValue)
                 throw new ConflictException("Admin cần công bố kết quả trước khi đóng sự kiện.");
-            if (ev.ResultsPublishedAt is { } publishedAt && DateTime.UtcNow < publishedAt.AddHours(EventAppealWindow.Hours))
+            if (EventAppealWindow.ResultsDeadline(ev) is { } resultsDeadline && DateTime.UtcNow < resultsDeadline)
                 throw new ConflictException("Cần chờ hết hạn khiếu nại trước khi đóng sự kiện.");
         }
         else if (eventAwards.Count > 0 && !ev.ResultsFinalizedAt.HasValue && !eventAwards.Any(a => a.Status is
@@ -612,7 +619,7 @@ public partial class EventManagementService : IEventManagementService
             throw new ConflictException("Còn đơn khiếu nại đang mở; cần xử lý hết trước khi đóng sự kiện.");
 
         if (!ev.ResultsFinalizedAt.HasValue)
-            await EventAppealWindow.EnsureNoOpenWindowAsync(_uow, eventId, DateTime.UtcNow, ct);
+            await EventAppealWindow.EnsureNoOpenWindowAsync(_uow, ev, DateTime.UtcNow, ct);
 
         var pendingAwards = await _uow.Repository<EventAward>().ExistsAsync(
             a => a.EventId == eventId && a.ParticipationId != null &&
@@ -754,9 +761,9 @@ public partial class EventManagementService : IEventManagementService
             EventModeratorAccess.OwnerId(ev) == currentUserId ||
             (currentUserId.HasValue && assistantIds!.Contains(currentUserId.Value)));
         var appealWindowEndsAt = ev.ConfigVersion == EventConfigVersion.ActivityBased
-            ? (ev.ResultsPublishedAt?.AddHours(EventAppealWindow.Hours))
+            ? EventAppealWindow.ResultsDeadline(ev)
             : (canOperate && !ev.ResultsFinalizedAt.HasValue
-                ? await EventAppealWindow.GetLatestOpenDeadlineAsync(_uow, ev.Id, DateTime.UtcNow, ct)
+                ? await EventAppealWindow.GetLatestOpenDeadlineAsync(_uow, ev, DateTime.UtcNow, ct)
                 : null);
         var awardDtos = canOperate
             ? await EventAwardEnricher.MapForOperatorsAsync(_uow, ev.Id, awards, activityMap, ct)

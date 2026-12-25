@@ -7,8 +7,10 @@ using StoryPlatform.Application.Features.Events.Services;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using StoryPlatform.UnitTests.Features.TokenQuota;
 using Xunit;
 
@@ -129,17 +131,21 @@ public sealed class ActivityBasedEventTests
     }
 
     [Fact]
-    public async Task RewardPlanCatalog_ListsOnlySelectableActiveCreatorPacks()
+    public async Task RewardPlanCatalog_ListsOnlySelectableActiveCreatorMonthlyPlans()
     {
         _uow.Seed(new SubscriptionPlan { Id = 1, Name = "Creator Standard", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack, AiCredits = 5, SubmitCredits = 2 });
+            PlanType = PlanType.CreatorMonthly, AiCredits = 5, SubmitCredits = 2 });
         _uow.Seed(new SubscriptionPlan { Id = 2, Name = "Inactive", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack, IsActive = false });
+            PlanType = PlanType.CreatorMonthly, IsActive = false });
         _uow.Seed(new SubscriptionPlan { Id = 3, Name = "Reading", Audience = PlanAudience.User });
         _uow.Seed(new SubscriptionPlan { Id = 4, Name = "Ambiguous", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack });
+            PlanType = PlanType.CreatorMonthly });
         _uow.Seed(new SubscriptionPlan { Id = 5, Name = "ambiguous", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack });
+            PlanType = PlanType.CreatorMonthly });
+
+        // Gói Creator mua một lần và gói mua thêm không làm giải được, kể cả khi còn bật.
+        _uow.Seed(new SubscriptionPlan { Id = 6, Name = "Gói cũ", Audience = PlanAudience.Creator, PlanType = PlanType.CreatorPack });
+        _uow.Seed(new SubscriptionPlan { Id = 7, Name = "Thêm lượt AI", Audience = PlanAudience.Creator, PlanType = PlanType.AddOn });
 
         var service = new EventManagementService(_uow, _audit.Object);
         var plan = Assert.Single(await service.ListCreatorRewardPlansAsync());
@@ -363,8 +369,10 @@ public sealed class ActivityBasedEventTests
         _uow.Seed(new EventAward { Id = 40, EventId = 1, TrackId = cTrack.Id, RankOrTier = "Giải Nhất", RewardType = EventRewardType.PhysicalGift, RewardName = "Quà", UnitValueVnd = 100_000L });
         _uow.Seed(new EventAward { Id = 41, EventId = 1, TrackId = pTrack.Id, RankOrTier = "Quà Đọc", RewardType = EventRewardType.PlatformCredits, RewardName = "Credit", CreditGrantAmount = 1 });
 
-        var svc = new EventManagementService(_uow, _audit.Object);
+        var svc = new EventManagementService(_uow, _audit.Object,
+            settings: new StubSystemSettings((SystemSettingKeys.EventAppealWindowHours, 36)));
         var cloned = await svc.CloneLegacyDraftToActivityBasedAsync(9, 1);
+        Assert.Equal(36, _uow.Items<Event>().Single(x => x.Id == cloned.Draft.Id).AppealWindowHours);
 
         Assert.Equal(EventConfigVersion.ActivityBased, cloned.Draft.ConfigVersion);
         Assert.Equal(EventStatus.Draft, cloned.Draft.Status);

@@ -61,7 +61,7 @@ public sealed class EventResultsQueryService : IEventResultsQueryService
                     a.Status != EventAwardStatus.AwardProposed).OrderBy(a => a.Id).ToList()
                 : new List<EventAward>();
 
-            var appealDeadline = ev.ResultsPublishedAt?.AddHours(EventAppealWindow.Hours);
+            var appealDeadline = EventAppealWindow.ResultsDeadline(ev);
             var holdsActiveAward = myAwardEntities.Any(a => a.Status is
                 EventAwardStatus.AppealHold or EventAwardStatus.AwaitingClaim or
                 EventAwardStatus.Claimed or EventAwardStatus.FulfillmentProcessing or EventAwardStatus.Fulfilled);

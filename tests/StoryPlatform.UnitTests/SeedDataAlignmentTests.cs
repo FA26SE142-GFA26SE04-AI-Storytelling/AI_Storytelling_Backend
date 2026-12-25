@@ -327,9 +327,10 @@ public sealed class SeedDataAlignmentTests
             .UseNpgsql("Host=localhost;Database=metadata_only;Username=unused;Password=unused").Options);
         var model = db.GetService<IDesignTimeModel>().Model.GetRelationalModel();
         var inserts = ReadInserts();
-        // Seeded once at application startup by AuthoringGuideCatalogSeeder, not by SQL seed files.
+        // Seeded at application startup by AuthoringGuideCatalogSeeder, PermissionCatalogSeeder and SystemSettingSeeder, not by SQL seed files.
         string[] seededByCode = ["authoring_guide_catalog_versions", "authoring_guide_catalogs",
-            "authoring_guide_items", "authoring_guide_placeholders", "roles", "permissions", "role_permissions"];
+            "authoring_guide_items", "authoring_guide_placeholders", "roles", "permissions", "role_permissions",
+            "system_settings", "system_setting_histories"];
         // Khóa Data Protection do ứng dụng tự sinh lúc chạy; seed khóa vào SQL sẽ đưa khóa vào mã nguồn.
         // Suggestions are created only on a creator request and count towards the finding limit.
         string[] generatedAtRuntime = ["data_protection_keys", "moderation_finding_suggestions"];

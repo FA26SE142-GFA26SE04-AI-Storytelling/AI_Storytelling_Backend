@@ -9,6 +9,7 @@ using StoryPlatform.Application.Features.CreatorTiers.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.DTOs;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -191,7 +192,7 @@ public partial class TokenQuotaService : ITokenQuotaService
     /// Trả lượt đang giữ của truyện về đúng lô đã trừ (lỗi kỹ thuật, bị guardrail chặn, từ chối dàn ý). Lượt đã trừ chính
     /// thức không bị trả. Nơi gọi phải đang mở transaction: hàm khoá theo tài khoản như lúc giữ lượt rồi lưu.
     /// </summary>
-    /// <param name="extendExpired">Lỗi không do người dùng: lô gốc đã hết hạn thì lượt trả lại dùng được thêm <see cref="RefundGracePeriod"/>.</param>
+    /// <param name="extendExpired">Lỗi không do người dùng: lô gốc đã hết hạn thì lượt trả lại dùng được thêm số ngày Admin cấu hình (AiRetry_RefundGraceDays).</param>
     public static async Task ReleaseStoryCreditAsync(
         IUnitOfWork unitOfWork, int storyId, CancellationToken cancellationToken, bool extendExpired = false) =>
         await RefundUsagesAsync(
@@ -224,10 +225,11 @@ public partial class TokenQuotaService : ITokenQuotaService
             if (lot != null && extendExpired && IsExpired(lot, now) && CanExtend(lot))
             {
                 // Lô riêng thay vì gia hạn lô gốc: các lượt thừa đã hết hạn của lô gốc không được sống lại.
+                var graceDays = await SettingAsync(unitOfWork, SystemSettingKeys.AiRetryRefundGraceDays, cancellationToken);
                 await lots.AddAsync(new CreditLot
                 {
                     UserId = lot.UserId, CreditType = lot.CreditType, Source = CreditSource.RefundGrace,
-                    Total = usage.Amount, Remaining = usage.Amount, ExpiresAt = now + RefundGracePeriod
+                    Total = usage.Amount, Remaining = usage.Amount, ExpiresAt = now.AddDays(graceDays)
                 }, cancellationToken);
             }
             else if (lot != null)
@@ -633,6 +635,24 @@ public partial class TokenQuotaService : ITokenQuotaService
         var lots = await GetUsableLotsAsync(userId, now, cancellationToken);
         int Remaining(CreditSource source) => lots.Where(lot => lot.Source == source).Sum(lot => lot.Remaining);
 
+        var (plan, nextPlan) = await GetCurrentAndNextPlanAsync(userId, now, cancellationToken);
+
+        return new MyQuotaDto
+        {
+            Plan = plan,
+            NextPlan = nextPlan,
+            TrialCredits = Remaining(CreditSource.Trial),
+            CycleCredits = Remaining(CreditSource.Cycle),
+            AddOnCredits = Remaining(CreditSource.AddOn),
+            OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust) + Remaining(CreditSource.RefundGrace),
+            TotalRemaining = lots.Sum(lot => lot.Remaining)
+        };
+    }
+
+    /// <summary>Gói tháng đang dùng và gói đã trả tiền bắt đầu kế tiếp, dùng chung cho phụ huynh và Creator.</summary>
+    private async Task<(QuotaPlanDto? Plan, QuotaPlanDto? NextPlan)> GetCurrentAndNextPlanAsync(
+        int userId, DateTime now, CancellationToken cancellationToken)
+    {
         var subscriptions = await _unitOfWork.Repository<UserSubscription>().FindAsync(
             item => item.UserId == userId
                     && (item.Status == SubscriptionStatus.Active || item.Status == SubscriptionStatus.Scheduled),
@@ -643,17 +663,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             .Where(item => item.Status == SubscriptionStatus.Scheduled && item.EndAt > now)
             .OrderBy(item => item.StartAt)
             .FirstOrDefault();
-
-        return new MyQuotaDto
-        {
-            Plan = MapPlan(current),
-            NextPlan = MapPlan(next),
-            TrialCredits = Remaining(CreditSource.Trial),
-            CycleCredits = Remaining(CreditSource.Cycle),
-            AddOnCredits = Remaining(CreditSource.AddOn),
-            OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust) + Remaining(CreditSource.RefundGrace),
-            TotalRemaining = lots.Sum(lot => lot.Remaining)
-        };
+        return (MapPlan(current), MapPlan(next));
     }
 
     public async Task<bool> GrantAsync(
@@ -665,7 +675,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             return false;
         }
 
-        // Một giao dịch cấp tối đa một lô cho mỗi loại lượt (Gói Creator cấp cả lượt AI lẫn lượt gửi duyệt).
+        // Một giao dịch cấp tối đa một lô cho mỗi loại lượt (gói của Creator cấp cả lượt AI lẫn lượt gửi duyệt).
         var repo = _unitOfWork.Repository<CreditLot>();
         if (paymentId.HasValue
             && await repo.ExistsAsync(lot => lot.PaymentId == paymentId && lot.CreditType == creditType, cancellationToken))

@@ -31,7 +31,7 @@ public static class AccessConditions
     public const string NotOwnContent = "NotOwnContent";
 
     /// <summary>
-    /// Phạm vi <see cref="AccessScope.Assigned"/>: chỉ thao tác trên mục đang do chính mình nhận và còn hạn 2 giờ.
+    /// Phạm vi <see cref="AccessScope.Assigned"/>: chỉ thao tác trên mục đang do chính mình nhận và còn trong thời gian giữ.
     /// Mỗi service xử lý mục tự kiểm điều này vì mỗi nơi trả mã lỗi riêng mà client đang dùng.
     /// </summary>
     public const string ClaimedBySelf = "ClaimedBySelf";
@@ -64,7 +64,7 @@ public static class AccessConditions
     {
         [ActiveAccount] = "Tài khoản đang hoạt động",
         [NotOwnContent] = "Không xử lý nội dung do chính mình tạo hoặc nộp",
-        [ClaimedBySelf] = "Chỉ trên mục do chính mình nhận, còn hạn 2 giờ",
+        [ClaimedBySelf] = "Chỉ trên mục do chính mình nhận, còn trong thời gian giữ",
         [AdminFallback] = "Chỉ nhận mục đã được chuyển lên, hoặc khi không còn kiểm duyệt viên hợp lệ",
         [NoActiveModerator] = "Chỉ sửa khi không còn kiểm duyệt viên hoạt động (xem thì luôn được)",
         [OwnChildProfile] = "Chỉ hồ sơ trẻ và truyện của chính mình",

@@ -884,4 +884,144 @@ public class SubscriptionServiceTests
         Assert.Equal(SubscriptionStatus.Active, next.Status);
         Assert.Equal(((int?)current.Id, oldEnd), (addOn.SubscriptionId, addOn.ExpiresAt));
     }
+
+    // ---------- Bộ gói tháng 2026-12-25 ----------
+
+    private const int FamilyPlanId = 6;
+    private const int CreatorMonthlyPlanId = 7;
+    private const int SubmitPlanId = 8;
+    private const int CreatorAddOnPlanId = 11;
+
+    private void SeedMonthlyLineup()
+    {
+        _store.Seed(new SubscriptionPlan { Id = FamilyPlanId, Name = "Gói Đọc Gia đình", PlanType = PlanType.Reading, PriceVnd = 89000 });
+        _store.Seed(new SubscriptionPlan { Id = CreatorMonthlyPlanId, Name = "Gói Creator", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 129000, AiCredits = 3, SubmitCredits = 10 });
+        _store.Seed(new SubscriptionPlan { Id = SubmitPlanId, Name = "Gói Gửi duyệt", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 49000, SubmitCredits = 20 });
+        _store.Seed(new SubscriptionPlan { Id = CreatorAddOnPlanId, Name = "Thêm lượt gửi duyệt", PlanType = PlanType.AddOn, Audience = PlanAudience.Creator, PriceVnd = 19000, SubmitCredits = 5 });
+    }
+
+    private IEnumerable<string> LotRows() => Lots
+        .OrderBy(lot => lot.CreditType)
+        .Select(lot => $"{lot.CreditType}:{lot.Source}:{lot.Remaining}:{lot.ExpiresAt:yyyy-MM-dd}");
+
+    [Fact]
+    public async Task Apply_CreatorMonthly_StartsCycleAndGrantsBothCredits_Once()
+    {
+        SeedMonthlyLineup();
+        var transaction = PaidTransaction(CreatorMonthlyPlanId);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(CreatorMonthlyPlanId), Now);
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(CreatorMonthlyPlanId), Now);
+
+        var cycle = Assert.Single(Subscriptions);
+        Assert.Equal((SubscriptionStatus.Active, Now.AddMonths(1)), (cycle.Status, cycle.EndAt));
+        Assert.Equal(["AI:Cycle:3:2026-12-10", "Submit:Cycle:10:2026-12-10"], LotRows());
+    }
+
+    [Fact]
+    public async Task Apply_SubmitPlan_GrantsOnlySubmitCredits()
+    {
+        SeedMonthlyLineup();
+
+        await _sut.ApplyPaidTransactionAsync(PaidTransaction(SubmitPlanId), Plan(SubmitPlanId), Now);
+
+        Assert.Equal(["Submit:Cycle:20:2026-12-10"], LotRows());
+    }
+
+    [Fact]
+    public async Task Advance_ScheduledCreatorMonthly_GrantsBothCreditsFromTheTransaction()
+    {
+        SeedMonthlyLineup();
+        var current = SeedSubscription(CreatorMonthlyPlanId, SubscriptionStatus.Active, Now.AddMonths(-1), Now.AddDays(2));
+        var renewal = PaidTransaction(CreatorMonthlyPlanId);
+        (renewal.AiCredits, renewal.SubmitCredits) = (3, 10);
+        await _sut.ApplyPaidTransactionAsync(renewal, Plan(CreatorMonthlyPlanId), Now);
+        Assert.Empty(Lots);
+        (Plan(CreatorMonthlyPlanId).AiCredits, Plan(CreatorMonthlyPlanId).SubmitCredits) = (9, 99);
+
+        await _sut.SweepAsync(current.EndAt.AddMinutes(1));
+
+        Assert.Equal(["AI:Cycle:3:2026-12-12", "Submit:Cycle:10:2026-12-12"], LotRows());
+        Assert.Equal(SubscriptionStatus.Expired, current.Status);
+    }
+
+    [Theory]
+    [InlineData(ReadingPlanId, FamilyPlanId)]
+    [InlineData(FamilyPlanId, CreativePlanId)]
+    [InlineData(SubmitPlanId, CreatorMonthlyPlanId)]
+    public async Task Apply_Upgrade_StartsImmediately(int currentPlanId, int newPlanId)
+    {
+        SeedMonthlyLineup();
+        var current = SeedSubscription(currentPlanId, SubscriptionStatus.Active, Now.AddDays(-10), Now.AddDays(20));
+        var transaction = PaidTransaction(newPlanId);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(newPlanId), Now);
+
+        Assert.Equal(SubscriptionStatus.Superseded, current.Status);
+        var started = Subscriptions.Single(item => item.PaymentId == transaction.Id);
+        Assert.Equal((SubscriptionStatus.Active, Now, Now.AddMonths(1)), (started.Status, started.StartAt, started.EndAt));
+    }
+
+    [Theory]
+    [InlineData(FamilyPlanId, ReadingPlanId)]
+    [InlineData(CreativePlanId, FamilyPlanId)]
+    [InlineData(CreatorMonthlyPlanId, SubmitPlanId)]
+    [InlineData(CreatorMonthlyPlanId, CreatorMonthlyPlanId)]
+    public async Task Apply_DowngradeOrRenewal_SchedulesAfterCurrentCycle(int currentPlanId, int newPlanId)
+    {
+        SeedMonthlyLineup();
+        var current = SeedSubscription(currentPlanId, SubscriptionStatus.Active, Now.AddDays(-10), Now.AddDays(20));
+        var transaction = PaidTransaction(newPlanId);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(newPlanId), Now);
+
+        Assert.Equal(SubscriptionStatus.Active, current.Status);
+        var next = Subscriptions.Single(item => item.PaymentId == transaction.Id);
+        Assert.Equal((SubscriptionStatus.Scheduled, current.EndAt), (next.Status, next.StartAt));
+        Assert.Empty(Lots);
+    }
+
+    [Fact]
+    public async Task Apply_CreatorUpgrade_KeepsOldCycleLot_AndMovesAddOnSubmitLot()
+    {
+        SeedMonthlyLineup();
+        var oldEnd = Now.AddDays(20);
+        SeedSubscription(SubmitPlanId, SubscriptionStatus.Active, Now.AddDays(-10), oldEnd);
+        var cycleLot = SeedLot(CreditSource.Cycle, 12, oldEnd);
+        var addOnLot = SeedLot(CreditSource.AddOn, 5, oldEnd);
+        cycleLot.CreditType = addOnLot.CreditType = CreditType.Submit;
+
+        await _sut.ApplyPaidTransactionAsync(PaidTransaction(CreatorMonthlyPlanId), Plan(CreatorMonthlyPlanId), Now);
+
+        Assert.Equal((12, (DateTime?)oldEnd), (cycleLot.Remaining, cycleLot.ExpiresAt));
+        Assert.Equal((5, (DateTime?)Now.AddMonths(1)), (addOnLot.Remaining, addOnLot.ExpiresAt));
+    }
+
+    [Fact]
+    public async Task Apply_CreatorAddOn_GrantsSubmitLotExpiringWithTheCycle_Once()
+    {
+        SeedMonthlyLineup();
+        SeedSubscription(SubmitPlanId, SubscriptionStatus.Active, Now.AddDays(-10), Now.AddDays(20));
+        var transaction = PaidTransaction(CreatorAddOnPlanId);
+        transaction.SubmitCredits = 5;
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(CreatorAddOnPlanId), Now);
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(CreatorAddOnPlanId), Now);
+
+        Assert.Equal(["Submit:AddOn:5:2026-11-30"], LotRows());
+        Assert.Empty(AddOns);
+    }
+
+    [Fact]
+    public async Task Sweep_CreatorMonthlyEndingSoon_SendsReminder()
+    {
+        SeedMonthlyLineup();
+        SeedSubscription(CreatorMonthlyPlanId, SubscriptionStatus.Active, Now.AddDays(-28), Now.AddDays(2));
+
+        await _sut.SweepAsync(Now);
+
+        _notifications.Verify(service => service.CreateAsync(
+            UserId, NotificationType.SubscriptionExpiring, It.Is<string?>(payload => payload!.Contains("Creator")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
 }

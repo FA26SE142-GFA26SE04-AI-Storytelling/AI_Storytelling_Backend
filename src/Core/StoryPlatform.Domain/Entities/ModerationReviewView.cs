@@ -3,7 +3,7 @@ using System;
 namespace StoryPlatform.Domain.Entities;
 
 /// <summary>
-/// Quyền đọc tạm 2 giờ do Moderator bấm "Xem để rà soát" ở tab ngoài hàng đợi.
+/// Quyền đọc tạm (thời hạn do Admin cấu hình) cấp khi Moderator bấm "Xem để rà soát" ở tab ngoài hàng đợi.
 /// Lý do và lượt mở vẫn ghi ở audit_logs.
 /// </summary>
 public class ModerationReviewView : BaseEntity

@@ -103,6 +103,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<TokenQuotaConfig> TokenQuotaConfigs => Set<TokenQuotaConfig>();
     public DbSet<SubscriptionPlan> SubscriptionPlans => Set<SubscriptionPlan>();
     public DbSet<PlanSettings> PlanSettings => Set<PlanSettings>();
+    public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
+    public DbSet<SystemSettingHistory> SystemSettingHistories => Set<SystemSettingHistory>();
     public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
     public DbSet<UserSubscription> UserSubscriptions => Set<UserSubscription>();
     public DbSet<CreditLot> CreditLots => Set<CreditLot>();

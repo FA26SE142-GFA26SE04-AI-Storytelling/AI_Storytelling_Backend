@@ -339,7 +339,7 @@ public partial class EventRewardService
                 }
 
                 var now = DateTime.UtcNow;
-                var inWindow = ev.ResultsPublishedAt.HasValue && now < ev.ResultsPublishedAt.Value.AddHours(EventAppealWindow.Hours);
+                var inWindow = EventAppealWindow.ResultsDeadline(ev) is { } resultsDeadline && now < resultsDeadline;
                 var hasOpenAppeals = await _uow.Repository<EventAppeal>().ExistsAsync(
                     a => a.EventId == ev.Id && (a.Status == EventAppealStatus.Open || a.Status == EventAppealStatus.UnderReview || a.Status == EventAppealStatus.Escalated), ct);
                 if (!inWindow && !hasOpenAppeals)

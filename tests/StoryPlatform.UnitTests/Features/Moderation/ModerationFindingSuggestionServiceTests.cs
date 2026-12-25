@@ -7,9 +7,11 @@ using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Contracts.AI.Requests;
 using StoryPlatform.Contracts.AI.Responses;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Moderation;
@@ -627,12 +629,25 @@ public sealed class ModerationFindingSuggestionCreateTests : SuggestionHarnessBa
     [Fact]
     public async Task Create_RespectsConfiguredMaxAttempts()
     {
-        var one = new ModerationFindingSuggestionService(H.UnitOfWork.Object, Ai.Object, H.Audit.Object, new AiFixOptions { MaxAttemptsPerFinding = 1 });
+        var one = new ModerationFindingSuggestionService(H.UnitOfWork.Object, Ai.Object, H.Audit.Object,
+            settings: new StubSystemSettings((SystemSettingKeys.AiFixMaxAttemptsPerFinding, 1)));
         await one.CreateAsync(Creator, StoryId, FindingId);
 
         var ex = await Assert.ThrowsAsync<ConflictException>(() => one.CreateAsync(Creator, StoryId, FindingId));
 
         Assert.Equal("AI_FIX_ATTEMPTS_EXHAUSTED", ex.ErrorCode);
+        Assert.Equal(1, (await one.ListAsync(Creator, StoryId, FindingId)).AttemptsMax);
+    }
+
+    [Fact]
+    public async Task Create_UsesConfiguredTimeBudget()
+    {
+        var sut = new ModerationFindingSuggestionService(H.UnitOfWork.Object, Ai.Object, H.Audit.Object,
+            settings: new StubSystemSettings((SystemSettingKeys.AiFixExecutionBudgetSeconds, 30)));
+
+        await sut.CreateAsync(Creator, StoryId, FindingId);
+
+        Ai.Verify(x => x.RewriteFragmentAsync(It.Is<RewriteFragmentRequest>(r => r.ExecutionBudgetSeconds == 30), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

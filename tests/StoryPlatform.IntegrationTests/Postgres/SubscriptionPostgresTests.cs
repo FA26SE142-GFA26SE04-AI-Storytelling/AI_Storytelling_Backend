@@ -75,8 +75,11 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                 (lot.UserId, lot.CreditType, lot.Source, lot.Total, lot.Remaining, lot.ExpiresAt, lot.PaymentId));
             Assert.Equal(3, await db.TokenQuotaConfigs.CountAsync()); // bảng cũ giữ nguyên dữ liệu
             Assert.Equal(
-                ["2:Reading:User:49000:0:0:True", "3:Creative:User:99000:4:0:True",
-                    "4:AddOn:User:29000:2:0:True", "5:CreatorPack:Creator:99000:6:20:True"],
+                ["2:Reading:User:49000:0:0:True", "3:Creative:User:129000:3:0:True",
+                    "4:AddOn:User:39000:1:0:True", "5:CreatorPack:Creator:99000:6:20:False",
+                    "6:Reading:User:89000:0:0:True", "7:CreatorMonthly:Creator:129000:3:10:True",
+                    "8:CreatorMonthly:Creator:49000:0:20:True", "9:AddOn:User:19000:0:0:True",
+                    "10:AddOn:Creator:39000:1:0:True", "11:AddOn:Creator:19000:0:5:True"],
                 (await db.SubscriptionPlans.OrderBy(plan => plan.Id).ToListAsync())
                     .Select(plan => $"{plan.Id}:{plan.PlanType}:{plan.Audience}:{plan.PriceVnd}:{plan.AiCredits}:{plan.SubmitCredits}:{plan.IsActive}"));
 
@@ -84,7 +87,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             var added = new SubscriptionPlan { Name = "Gói thử", PlanType = PlanType.Reading, PriceVnd = 1000 };
             db.SubscriptionPlans.Add(added);
             await db.SaveChangesAsync();
-            Assert.Equal(6, added.Id);
+            Assert.Equal(12, added.Id);
         }
         finally
         {
@@ -226,6 +229,148 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             """).SingleAsync());
     }
 
+    private const string LineupMigration = "AddMonthlyPlanLineup";
+
+    /// <summary>Đưa database tới ngay trước AddMonthlyPlanLineup.</summary>
+    private static async Task<IMigrator> MigrateToBeforeLineupAsync(ApplicationDbContext db)
+    {
+        var migrations = db.Database.GetMigrations().ToList();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(migrations[migrations.FindIndex(id => id.EndsWith("_" + LineupMigration)) - 1]);
+        return migrator;
+    }
+
+    // SQL thuần: chạy được cả khi schema đang ở bản trước migration.
+    private static Task<List<string>> PlanRowsAsync(ApplicationDbContext db) => db.Database.SqlQueryRaw<string>("""
+        SELECT CONCAT_WS('|', "Id", "Name", "PlanType", "Audience", "PriceVnd", "AiCredits", "SubmitCredits", "IsActive",
+            "MaxChildProfiles", COALESCE("WeeklyNewLibraryStories"::text, '-'), "WritingAssistPerDay", "AddOnLibraryStories") AS "Value"
+        FROM subscription_plans WHERE NOT "IsDeleted" ORDER BY "Id"
+        """).ToListAsync();
+
+    private static Task<string> FreeCreditsAsync(ApplicationDbContext db) => db.Database.SqlQueryRaw<string>("""
+        SELECT CONCAT_WS('/', "CreatorMonthlyAiCredits", "CreatorMonthlySubmitCredits",
+            "PartnerMonthlyAiCredits", "PartnerMonthlySubmitCredits") AS "Value"
+        FROM plan_settings WHERE "Id" = 1
+        """).SingleAsync();
+
+    private static async Task<int> InsertPaymentAsync(
+        ApplicationDbContext db, int planId, int payerId, string code, string status, int amount, int ai, int submit) =>
+        (await db.Database.SqlQuery<int>($"""
+            INSERT INTO payment_transactions ("PlanId", "PayerUserId", "TransactionCode", "Amount", "AiCredits", "SubmitCredits", "Status", "ExpiresAt", "CreatedAt", "IsDeleted")
+            VALUES ({planId}, {payerId}, {code}, {amount}, {ai}, {submit}, {status}, NOW(), NOW(), FALSE)
+            RETURNING "Id" AS "Value"
+            """).ToListAsync()).Single();
+
+    [PostgresFact]
+    public async Task Migration_MonthlyLineup_UpdatesOldDefaultsAndAddsPlans()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeLineupAsync(db);
+        Assert.Equal("2/5/6/10", await FreeCreditsAsync(db));
+
+        await migrator.MigrateAsync(LineupMigration);
+
+        Assert.Equal(
+            [
+                "2|Gói Đọc|Reading|User|49000|0|0|t|4|-|5|0",
+                "3|Gói Sáng tạo|Creative|User|129000|3|0|t|4|100|20|0",
+                "4|Thêm truyện AI|AddOn|User|39000|1|0|t|0|-|0|0",
+                "5|Gói Creator (mua một lần)|CreatorPack|Creator|99000|6|20|f|0|-|0|0",
+                "6|Gói Đọc Gia đình|Reading|User|89000|0|0|t|6|120|5|0",
+                "7|Gói Creator|CreatorMonthly|Creator|129000|3|10|t|0|-|0|0",
+                "8|Gói Gửi duyệt|CreatorMonthly|Creator|49000|0|20|t|0|-|0|0",
+                "9|Thêm lượt đọc|AddOn|User|19000|0|0|t|0|-|0|20",
+                "10|Thêm lượt AI|AddOn|Creator|39000|1|0|t|0|-|0|0",
+                "11|Thêm lượt gửi duyệt|AddOn|Creator|19000|0|5|t|0|-|0|0"
+            ],
+            await PlanRowsAsync(db));
+        Assert.Equal("1/5/3/10", await FreeCreditsAsync(db));
+        var family = await db.SubscriptionPlans.SingleAsync(plan => plan.Id == 6);
+        Assert.Equal((true, (int?)60), (family.CanCopyRoadmapTemplates, family.ReadAloudPerMonth));
+    }
+
+    [PostgresFact]
+    public async Task Migration_MonthlyLineup_KeepsAdminValues()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeLineupAsync(db);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE subscription_plans SET "PriceVnd" = 109000 WHERE "Id" = 3;
+            UPDATE subscription_plans SET "Name" = 'Gói thêm lượt', "AiCredits" = 3 WHERE "Id" = 4;
+            UPDATE subscription_plans SET "PriceVnd" = 150000 WHERE "Id" = 5;
+            UPDATE plan_settings SET "CreatorMonthlyAiCredits" = 4 WHERE "Id" = 1;
+            """);
+
+        await migrator.MigrateAsync(LineupMigration);
+
+        var rows = await PlanRowsAsync(db);
+        Assert.Contains("3|Gói Sáng tạo|Creative|User|109000|4|0|t|4|100|20|0", rows);
+        Assert.Contains("4|Gói thêm lượt|AddOn|User|29000|3|0|t|0|-|0|0", rows);
+        Assert.Contains("5|Gói Creator (mua một lần)|CreatorPack|Creator|150000|6|20|f|0|-|0|0", rows);
+        Assert.Equal("4/5/3/10", await FreeCreditsAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Migration_MonthlyLineup_SkipsExistingNames()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeLineupAsync(db);
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO subscription_plans ("Id", "Name", "PlanType", "Audience", "PriceVnd", "AiCredits", "SubmitCredits", "IsActive",
+                "MaxChildProfiles", "CanCopyRoadmapTemplates", "WritingAssistPerDay", "CreatedAt", "IsDeleted")
+            VALUES (50, 'gói đọc gia đình', 'Reading', 'User', 79000, 0, 0, TRUE, 5, TRUE, 5, NOW(), FALSE);
+            """);
+
+        await migrator.MigrateAsync(LineupMigration);
+
+        var rows = await PlanRowsAsync(db);
+        Assert.Equal("50|gói đọc gia đình|Reading|User|79000|0|0|t|5|-|5|0",
+            Assert.Single(rows, row => row.Contains("gia đình", StringComparison.OrdinalIgnoreCase)));
+        Assert.Equal([51, 52, 53, 54, 55], rows.Select(row => int.Parse(row.Split('|')[0])).Where(id => id > 50));
+    }
+
+    [PostgresFact]
+    public async Task Migration_MonthlyLineup_KeepsTransactionsAndLots()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeLineupAsync(db);
+        var paymentId = await InsertPaymentAsync(db, 5, database.ParentUserId, "SEPAYOLDPACK001", "Pending", 99000, 6, 20);
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO credit_lots ("UserId", "CreditType", "Source", "Total", "Remaining", "ExpiresAt", "CreatedAt", "IsDeleted")
+            VALUES ({database.ParentUserId}, 'AI', 'CreatorPack', 6, 5, NULL, NOW(), FALSE)
+            """);
+
+        await migrator.MigrateAsync(LineupMigration);
+
+        var payment = await db.PaymentTransactions.SingleAsync(item => item.Id == paymentId);
+        Assert.Equal((5, 99000, (int?)6, (int?)20, PaymentStatus.Pending, (int?)null),
+            (payment.PlanId, payment.Amount, payment.AiCredits, payment.SubmitCredits, payment.Status, payment.AddOnFundPercent));
+        var lot = await db.CreditLots.SingleAsync();
+        Assert.Equal((CreditSource.CreatorPack, 5, (DateTime?)null), (lot.Source, lot.Remaining, lot.ExpiresAt));
+    }
+
+    [PostgresFact]
+    public async Task Migration_MonthlyLineup_DownWorksWithSoldPlans()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeLineupAsync(db);
+        var before = await PlanRowsAsync(db);
+        await migrator.MigrateAsync(LineupMigration);
+        await InsertPaymentAsync(db, 7, database.ParentUserId, "SEPAYSOLDPLAN01", "Paid", 129000, 3, 10);
+
+        await MigrateToBeforeLineupAsync(db);
+
+        Assert.Equal(
+            [.. before, "7|Gói Creator (gói tháng)|CreatorPack|Creator|129000|3|10|f|0|-|0|0"],
+            await PlanRowsAsync(db));
+        Assert.Equal("2/5/6/10", await FreeCreditsAsync(db));
+    }
+
     [PostgresFact]
     public async Task WebhookAndMarkPaidRacingOnOneTransaction_ApplyThePlanOnce()
     {
@@ -255,7 +400,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         var subscription = await db.UserSubscriptions.SingleAsync();
         Assert.Equal((SubscriptionStatus.Active, transaction.Id), (subscription.Status, subscription.PaymentId));
         var lot = await db.CreditLots.SingleAsync();
-        Assert.Equal((CreditSource.Cycle, 4, (int?)transaction.Id), (lot.Source, lot.Remaining, lot.PaymentId));
+        Assert.Equal((CreditSource.Cycle, 3, (int?)transaction.Id), (lot.Source, lot.Remaining, lot.PaymentId));
     }
 
     [PostgresFact]
@@ -707,6 +852,43 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         await using var uow2 = new UnitOfWork(context2);
         var quota = await new TokenQuotaService(uow2).GetCreatorQuotaAsync(creatorId);
         Assert.Equal((8, 25), (quota.AiCredits.TotalRemaining, quota.SubmitCredits.TotalRemaining));
+    }
+
+    [PostgresFact]
+    public async Task CreatorMonthlyRacingWebhookAndMarkPaid_CreatesOneCycleAndTwoLots()
+    {
+        const int creatorMonthlyPlanId = 7;
+        await using var database = await fixture.CreateDatabaseAsync();
+        PaymentTransaction transaction;
+        await using (var seed = new ApplicationDbContext(database.Options))
+        {
+            var creator = NewParent("pg_monthly_creator");
+            creator.Role = UserRole.ContentCreator;
+            seed.Users.Add(creator);
+            await seed.SaveChangesAsync();
+            transaction = new PaymentTransaction
+            {
+                PlanId = creatorMonthlyPlanId, PayerUserId = creator.Id, TransactionCode = "SEPAYMONTH00001", Amount = 129000,
+                AiCredits = 3, SubmitCredits = 10, Status = PaymentStatus.Paid, PaidAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddMinutes(15)
+            };
+            seed.PaymentTransactions.Add(transaction);
+            await seed.SaveChangesAsync();
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, 3).Select(async _ =>
+        {
+            await using var context = new ApplicationDbContext(database.Options);
+            await using var uow = new UnitOfWork(context);
+            var plan = await context.SubscriptionPlans.SingleAsync(item => item.Id == creatorMonthlyPlanId);
+            await NewSubscriptionService(uow).ApplyPaidTransactionAsync(transaction, plan, DateTime.UtcNow);
+        }));
+
+        await using var db = new ApplicationDbContext(database.Options);
+        var cycle = await db.UserSubscriptions.SingleAsync();
+        var lots = await db.CreditLots.OrderBy(lot => lot.CreditType).ToListAsync();
+        Assert.Equal(["AI:Cycle:3", "Submit:Cycle:10"], lots.Select(lot => $"{lot.CreditType}:{lot.Source}:{lot.Remaining}"));
+        Assert.All(lots, lot => Assert.Equal(cycle.EndAt, lot.ExpiresAt));
     }
 
     private static SubscriptionService NewSubscriptionService(UnitOfWork uow) =>

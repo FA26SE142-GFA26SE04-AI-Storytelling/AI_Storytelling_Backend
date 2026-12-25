@@ -2673,6 +2673,39 @@ Table subscription_plans {
   WritingAssistPerDay int [not null]
 }
 
+Table system_setting_histories {
+  ChangedAt timestamptz [not null]
+  ChangedByUserId int
+  CreatedAt timestamptz [not null]
+  Id int [pk, not null, increment]
+  IsDeleted boolean [not null]
+  NewValue int [not null]
+  OldValue int
+  Reason varchar(500)
+  SystemSettingId int [not null]
+  UpdatedAt timestamptz
+  Version int [not null]
+  Indexes {
+    ChangedByUserId
+    (SystemSettingId, Version) [unique]
+  }
+}
+
+Table system_settings {
+  CreatedAt timestamptz [not null]
+  Id int [pk, not null, increment]
+  IsDeleted boolean [not null]
+  Key varchar(100) [not null]
+  UpdatedAt timestamptz
+  UpdatedByUserId int
+  Value int [not null]
+  Version int [not null]
+  Indexes {
+    Key [unique]
+    UpdatedByUserId
+  }
+}
+
 Table telemetry_logs {
   CreatedAt timestamptz [not null]
   EventPayload text
@@ -3001,6 +3034,9 @@ Ref: story_versions.RestoredFromVersionId > story_versions.Id
 Ref: story_versions.StoryId > stories.Id
 Ref: story_vocabulary.ParentStoryPackageId > parent_story_packages.Id
 Ref: story_vocabulary.StoryVersionId > story_versions.Id
+Ref: system_setting_histories.ChangedByUserId > user_accounts.Id
+Ref: system_setting_histories.SystemSettingId > system_settings.Id
+Ref: system_settings.UpdatedByUserId > user_accounts.Id
 Ref: telemetry_logs.ReadingSessionId > reading_sessions.Id
 Ref: token_quota_configs.UserId > user_accounts.Id
 Ref: user_accounts.RoleId > roles.Id

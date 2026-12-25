@@ -137,6 +137,9 @@ public static class DependencyInjection
         services.TryAddSingleton(new GrayZoneOptions());
         services.TryAddSingleton(new MinorRevisionOptions());
         services.TryAddSingleton(new AiFixOptions());
+        services.AddScoped<Features.SystemSettings.Interfaces.ISystemSettingsProvider, Features.SystemSettings.Services.SystemSettingsProvider>();
+        services.AddScoped<Features.SystemSettings.Services.SystemSettingSeeder>();
+        services.AddScoped<Features.SystemSettings.Interfaces.ISystemSettingAdminService, Features.SystemSettings.Services.SystemSettingAdminService>();
         services.AddScoped<IGrayZoneEvaluator, GrayZoneEvaluator>();
         services.AddScoped<Features.Moderation.Rubrics.ModerationRubricService>();
         services.AddScoped<Features.Moderation.Rubrics.IModerationRubricSource>(sp => sp.GetRequiredService<Features.Moderation.Rubrics.ModerationRubricService>());

@@ -83,6 +83,7 @@ public static class PermissionCatalog
         P(Permissions.Admin.PermissionManage, AdminGroup, "Phân quyền cho role nhân viên"),
         P(Permissions.Admin.EventApprove, AdminGroup, "Phê duyệt sự kiện và danh sách giải, phân công Moderator, xóa bản nháp sự kiện"),
         P(Permissions.Admin.BadgeApprove, AdminGroup, "Duyệt, từ chối và ngừng huy hiệu cho trẻ"),
+        P(Permissions.Admin.SystemSettingManage, AdminGroup, "Xem và sửa cấu hình hệ thống"),
     ];
 
     public static PermissionDefinition? Find(string code) => All.FirstOrDefault(p => p.Code == code);

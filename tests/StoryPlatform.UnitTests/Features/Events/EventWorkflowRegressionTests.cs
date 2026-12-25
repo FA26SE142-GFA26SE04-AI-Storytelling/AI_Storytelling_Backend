@@ -7,6 +7,7 @@ using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Application.Features.Events.Services;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -325,6 +326,23 @@ public class EventWorkflowRegressionTests
     }
 
     [Fact]
+    public async Task CreatorPackagePrize_FrozenBeforeThePlanChange_GrantsFrozenCreditsThatNeverExpire()
+    {
+        store.Seed(new UserAccount { Id = 50, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        store.Seed(new Event { Id = 1, Status = EventStatus.Closed });
+        store.Seed(new EventTrack { Id = 2, EventId = 1, TrackType = EventTrackType.Creator });
+        store.Seed(new EventParticipation { Id = 3, EventId = 1, TrackId = 2, UserId = 50 });
+        store.Seed(new EventAward { Id = 4, EventId = 1, TrackId = 2, ParticipationId = 3, RewardName = "Gói Creator",
+            Status = EventAwardStatus.AwaitingClaim, RewardType = EventRewardType.CreatorPackage,
+            CreditGrantAmount = 6, SubmitCreditGrantAmount = 20 });
+
+        await new EventRewardService(store, audit).ClaimRewardAsync(50, 4, new());
+
+        Assert.Equal(new[] { "AI:6:", "Submit:20:" }, store.Items<CreditLot>()
+            .Where(lot => lot.Source == CreditSource.EventReward).Select(lot => $"{lot.CreditType}:{lot.Remaining}:{lot.ExpiresAt}"));
+    }
+
+    [Fact]
     public async Task PrizeClaimLocksTheEventBeforeGrantingAndCannotGrantTwice()
     {
         store.Seed(new EventParticipation { Id = 3, UserId = 50 });
@@ -531,6 +549,38 @@ public class EventWorkflowRegressionTests
             new EventParticipationService(store, audit).CreateAppealAsync(50, 1,
                 new CreateAppealRequestDto { ParticipationId = 3, ReasonText = "Kiểm tra lại kết quả." }));
         Assert.Contains("48 giờ", error.Message);
+    }
+
+    [Theory]
+    [InlineData(72, 49, true)]
+    [InlineData(24, 25, false)]
+    public async Task CreateAppeal_UsesTheEventsOwnWindow(int windowHours, int hoursSinceVerification, bool allowed)
+    {
+        store.Seed(new Event { Id = 1, Status = EventStatus.Published, AppealWindowHours = windowHours });
+        store.Seed(new EventParticipation { Id = 3, EventId = 1, UserId = 50,
+            Status = EventParticipationStatus.VerificationFailed, VerifiedAt = now.AddHours(-hoursSinceVerification) });
+        // Giá trị cấu hình hiện tại không được ảnh hưởng tới sự kiện đã tạo.
+        store.Seed(new SystemSetting { Key = SystemSettingKeys.EventAppealWindowHours, Value = 48 });
+        var service = new EventParticipationService(store, audit);
+        var request = new CreateAppealRequestDto { ParticipationId = 3, ReasonText = "Kiểm tra lại kết quả." };
+
+        if (allowed)
+            Assert.NotNull(await service.CreateAppealAsync(50, 1, request));
+        else
+            Assert.Contains($"{windowHours} giờ", (await Assert.ThrowsAsync<ConflictException>(() => service.CreateAppealAsync(50, 1, request))).Message);
+        Assert.Equal(now.AddHours(windowHours - hoursSinceVerification), Assert.Single(await service.ListMyParticipationsAsync(50)).AppealDeadlineAt);
+    }
+
+    [Fact]
+    public async Task ApproveAwards_WaitsForTheEventsOwnWindow()
+    {
+        store.Seed(new Event { Id = 1, Status = EventStatus.Published, ScoringMode = EventScoringMode.MissionCompletion, AppealWindowHours = 72 });
+        store.Seed(new EventTrack { Id = 2, EventId = 1, TrackType = EventTrackType.Parent, ExecutionEndAt = now.AddDays(-3) });
+        store.Seed(new EventParticipation { Id = 3, EventId = 1, UserId = 50, TrackId = 2,
+            Status = EventParticipationStatus.VerificationFailed, VerifiedAt = now.AddHours(-49) });
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => new EventRewardService(store, audit).ApproveAwardsAsync(9, 1));
+        Assert.Contains("hạn khiếu nại", error.Message);
     }
 
     [Fact]

@@ -12,9 +12,9 @@ public class RevenueStatisticsService : IRevenueStatisticsService
 {
     // Tỷ lệ quỹ Creator được phân bổ theo thời gian chu kỳ gói; Admin có thể cấu hình tỷ lệ.
 
-    // Luôn hiện đủ các loại gói đang bán, kể cả khi kỳ không có giao dịch.
+    // Luôn hiện đủ các loại gói đang bán và Gói Creator mua một lần cũ, kể cả khi kỳ không có giao dịch.
     private static readonly PlanType[] ReportedPlanTypes =
-        [PlanType.Reading, PlanType.Creative, PlanType.AddOn, PlanType.CreatorPack];
+        [PlanType.Reading, PlanType.Creative, PlanType.AddOn, PlanType.CreatorMonthly, PlanType.CreatorPack];
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IPlanSettingsProvider? _planSettings;

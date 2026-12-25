@@ -20,6 +20,8 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.Property(x => x.ConfigVersion).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.Format).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.Property(x => x.ScoringMode).HasConversion<string>().HasMaxLength(32).IsRequired();
+        builder.Property(x => x.AppealWindowHours)
+            .HasDefaultValue(Event.DefaultAppealWindowHours).HasSentinel(Event.DefaultAppealWindowHours);
 
         builder.HasOne(x => x.MainCategory).WithMany().HasForeignKey(x => x.MainCategoryId).OnDelete(DeleteBehavior.Restrict);
         builder.HasIndex(x => x.Slug).IsUnique().HasFilter("NOT \"IsDeleted\"");

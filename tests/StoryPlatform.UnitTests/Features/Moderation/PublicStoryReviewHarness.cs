@@ -86,6 +86,7 @@ public sealed class PublicStoryReviewHarness
         Back(StoryCategories);
         Back(ContentCategories);
         Back(CreditLots);
+        Back(new List<UserSubscription>());
         Back(CreditUsages);
         Back(new List<StoryGenerationRequest>());
         Back(new List<EventSubmission>());

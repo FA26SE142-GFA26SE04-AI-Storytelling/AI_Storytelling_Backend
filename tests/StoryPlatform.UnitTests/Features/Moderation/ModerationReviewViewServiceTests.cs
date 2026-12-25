@@ -5,8 +5,10 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Moderation;
@@ -48,6 +50,18 @@ public class ModerationReviewViewServiceTests
                 It.IsAny<Expression<Func<ModerationReviewView, bool>>>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync((ModerationReviewView?)null);
         _sut = new ModerationReviewViewService(_unitOfWorkMock.Object, _auditLogWriterMock.Object);
+    }
+
+    [Fact]
+    public async Task GrantAsync_UsesConfiguredLifetime()
+    {
+        ReturnStory(published: true);
+        var sut = new ModerationReviewViewService(_unitOfWorkMock.Object, _auditLogWriterMock.Object,
+            settings: new StubSystemSettings((SystemSettingKeys.ModerationReviewViewHours, 5)));
+
+        var view = await sut.GrantAsync(11, new GrantReviewViewRequestDto { StoryId = 10, SourceTab = "published_content" });
+
+        Assert.Equal(view.GrantedAt.AddHours(5), view.ExpiresAt);
     }
 
     [Fact]

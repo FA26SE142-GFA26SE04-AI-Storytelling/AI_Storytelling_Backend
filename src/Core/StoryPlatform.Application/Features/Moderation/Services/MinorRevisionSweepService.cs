@@ -7,6 +7,9 @@ using StoryPlatform.Application.Features.Events.Services;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -20,17 +23,19 @@ public sealed class MinorRevisionSweepService(
     IUnitOfWork uow,
     INotificationService notifications,
     IAuditLogWriter audit,
-    MinorRevisionOptions options,
     IRealtimeActivityPublisher? activityPublisher = null,
     ILogger<MinorRevisionSweepService>? logger = null,
-    INotificationRealtimePublisher? notificationPublisher = null) : IMinorRevisionSweepService
+    INotificationRealtimePublisher? notificationPublisher = null,
+    ISystemSettingsProvider? settings = null) : IMinorRevisionSweepService
 {
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
+
     /// <summary>Kết quả xử lý một mục: Cleared = đã chốt dọn hạn (commit) nhưng không tính là đã nhắc/gỡ.</summary>
     private enum SweepOutcome { Skipped, Done, Cleared }
 
     public async Task<int> SendRemindersAsync(DateTime utcNow, CancellationToken ct = default)
     {
-        var days = options.EffectiveReminderDaysBefore;
+        var days = await ReminderDaysAsync(ct);
         if (days <= 0) return 0;
         var windowEnd = utcNow.AddDays(days);
         var candidates = (await uow.Repository<ModerationItem>().FindAsync(
@@ -41,8 +46,13 @@ public sealed class MinorRevisionSweepService(
                 cancellationToken: ct))
             .OrderBy(x => x.RevisionDueAt).ThenBy(x => x.Id)
             .Select(x => (x.Id, x.StoryId!.Value)).ToList();
-        return await ProcessEachAsync(candidates, (id, storyId, notices) => RemindOneAsync(id, storyId, utcNow, notices, ct), ct);
+        return await ProcessEachAsync(candidates, (id, storyId, notices) => RemindOneAsync(id, storyId, days, utcNow, notices, ct), ct);
     }
+
+    /// <summary>Luôn nhỏ hơn hạn sửa, kể cả khi hai cấu hình bị sửa cùng lúc thành cặp không hợp lệ.</summary>
+    private async Task<int> ReminderDaysAsync(CancellationToken ct) => Math.Min(
+        await _settings.GetIntAsync(SystemSettingKeys.MinorRevisionReminderDaysBefore, ct),
+        await _settings.GetIntAsync(SystemSettingKeys.MinorRevisionDeadlineDays, ct) - 1);
 
     public async Task<int> UnpublishExpiredAsync(DateTime utcNow, CancellationToken ct = default)
     {
@@ -108,13 +118,13 @@ public sealed class MinorRevisionSweepService(
     }
 
     private async Task<SweepOutcome> RemindOneAsync(
-        int itemId, int storyId, DateTime utcNow, List<(int UserId, NotificationDto Notice)> notices, CancellationToken ct)
+        int itemId, int storyId, int reminderDays, DateTime utcNow, List<(int UserId, NotificationDto Notice)> notices, CancellationToken ct)
     {
         var (item, story) = await LoadStillOpenAsync(itemId, storyId, ct);
         if (item is null || story is null
             || item.RevisionReminderSentAt != null
             || item.RevisionDueAt is not { } due || due <= utcNow
-            || due > utcNow.AddDays(options.EffectiveReminderDaysBefore))
+            || due > utcNow.AddDays(reminderDays))
             return SweepOutcome.Skipped;
         if (await HasApprovedResubmissionAsync(item, ct)) return ClearFinishedDueDate(item);
         if (await HasPendingResubmissionAsync(item.Id, ct)) return SweepOutcome.Skipped;

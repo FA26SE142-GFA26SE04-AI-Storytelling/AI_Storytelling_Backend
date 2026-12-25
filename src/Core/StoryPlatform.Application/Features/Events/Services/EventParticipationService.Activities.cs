@@ -64,7 +64,7 @@ public partial class EventParticipationService
         if (existing != null)
         {
             await _uow.CommitTransactionAsync(ct);
-            return MapActivityParticipation(existing, act.ActivityType, user.Role, null);
+            return MapActivityParticipation(existing, act.ActivityType, user.Role, null, ev);
         }
 
         var now = DateTime.UtcNow;
@@ -139,7 +139,7 @@ public partial class EventParticipationService
         await _audit.LogAsync(user.Id, "EventActivityRegistered", nameof(EventParticipation), participation.Id, null, new { ev.Id, act.ActivityType }, ct);
         await _uow.CommitTransactionAsync(ct);
         await PublishEventActivityAsync(ev.Id, "registered", user.Id, toAuthenticated: false, ct: ct);
-        return MapActivityParticipation(participation, act.ActivityType, user.Role, safetyWarning);
+        return MapActivityParticipation(participation, act.ActivityType, user.Role, safetyWarning, ev);
     }
 
     public async Task<EventSubmissionDto> SubmitActivityStoryAsync(
@@ -407,7 +407,7 @@ public partial class EventParticipationService
 
         return new EventMissionDashboardDto
         {
-            Participation = MapActivityParticipation(participation, act.ActivityType, UserRole.User, null),
+            Participation = MapActivityParticipation(participation, act.ActivityType, UserRole.User, null, ev),
             CompletionMode = rule.CompletionMode,
             RequiredTaskCount = rule.RequiredTaskCount,
             RequiredPoints = rule.RequiredPoints,
@@ -528,7 +528,7 @@ public partial class EventParticipationService
     }
 
     private static EventParticipationDto MapActivityParticipation(
-        EventParticipation p, EventActivityType actType, UserRole role, string? safetyWarning) => new()
+        EventParticipation p, EventActivityType actType, UserRole role, string? safetyWarning, Event? ev) => new()
         {
             Id = p.Id,
             EventId = p.EventId,
@@ -541,7 +541,7 @@ public partial class EventParticipationService
             Status = p.Status,
             MissionCompletedAt = p.MissionCompletedAt,
             VerifiedAt = p.VerifiedAt,
-            AppealDeadlineAt = EventAppealWindow.DeadlineFor(p),
+            AppealDeadlineAt = EventAppealWindow.DeadlineFor(p, ev),
             VerificationNotesJson = p.VerificationNotesJson,
             SafetyWarning = safetyWarning
         };

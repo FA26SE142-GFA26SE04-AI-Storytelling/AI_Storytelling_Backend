@@ -7,17 +7,15 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.TokenQuota.Services;
 
 /// <summary>
-/// Lượt của Content Creator (Luồng 2, 2f): hạn mức tháng miễn phí (2 lượt AI, 5 lượt gửi duyệt) và lượt mua từ
-/// Gói Creator. Hạn mức tháng hết hạn cuối tháng nên luôn được dùng trước lượt đã mua (lô sắp hết hạn dùng trước).
+/// Lượt của Content Creator (Luồng 2, 2f): hạn mức tháng miễn phí, lượt trong gói tháng, lượt mua thêm (hết hạn
+/// cùng gói) và lượt mua từ Gói Creator mua một lần trước đây (không hết hạn). Lô sắp hết hạn được dùng trước.
 /// </summary>
 public partial class TokenQuotaService
 {
-    // Hạn mức tháng theo bản chốt; Admin cấu hình được ở F-17 (chưa làm). Creator đối tác (6 và 10) để sau Defense 1.1.
-
     private const string CreatorOutOfAiCreditsMessage =
-        "Bạn đã hết lượt tạo truyện AI. Hãy chờ hạn mức tháng sau hoặc mua Gói nhà sáng tạo để tạo thêm.";
+        "Bạn đã hết lượt tạo truyện AI. Hãy chờ hạn mức tháng sau, đăng ký gói tháng hoặc mua thêm lượt.";
     private const string CreatorOutOfSubmitCreditsMessage =
-        "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau hoặc mua Gói nhà sáng tạo để gửi thêm truyện.";
+        "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau, đăng ký gói tháng hoặc mua thêm lượt.";
 
     private const string ParentOutOfSubmitCreditsMessage =
         "Bạn đã hết lượt gửi duyệt của tháng này. Hãy chờ hạn mức tháng sau.";
@@ -155,9 +153,12 @@ public partial class TokenQuotaService
         var submit = await GetUsableLotsAsync(creatorUserId, now, cancellationToken, CreditType.Submit);
         var settings = await SettingsAsync(cancellationToken);
         var partner = tier == CreatorTier.Partner;
+        var (plan, nextPlan) = await GetCurrentAndNextPlanAsync(creatorUserId, now, cancellationToken);
 
         return new CreatorQuotaDto
         {
+            Plan = plan,
+            NextPlan = nextPlan,
             AiCredits = Balance(ai, partner ? settings.PartnerMonthlyAiCredits : settings.CreatorMonthlyAiCredits),
             SubmitCredits = Balance(submit, partner ? settings.PartnerMonthlySubmitCredits : settings.CreatorMonthlySubmitCredits),
             MonthlyAllowanceResetsAt = CurrentCreatorMonthEnd(now)
@@ -225,7 +226,7 @@ public partial class TokenQuotaService
     /// <summary>
     /// Cấp hạn mức tháng cho Creator đang Active ở lần đầu cần dùng trong tháng (thay cho worker chạy ngày 1;
     /// kết quả với Creator như nhau). Không cộng dồn: lô tháng trước đã hết hạn cuối tháng. Trước khi cấp, Creator được
-    /// xét cấp đối tác cho tháng này (Luồng 5, 5g) để Creator vừa lên đối tác nhận ngay hạn mức 6 + 10. Trả cấp hiện tại.
+    /// xét cấp đối tác cho tháng này (Luồng 5, 5g) để Creator vừa lên đối tác nhận ngay hạn mức đối tác. Trả cấp hiện tại.
     /// </summary>
     private async Task<CreatorTier> EnsureCreatorMonthlyGrantedAsync(int creatorUserId, DateTime now, CancellationToken cancellationToken)
     {
@@ -315,14 +316,18 @@ public partial class TokenQuotaService
     {
         int Remaining(CreditSource source) => lots.Where(lot => lot.Source == source).Sum(lot => lot.Remaining);
         var monthly = Remaining(CreditSource.CreatorMonthly);
+        var inPlan = Remaining(CreditSource.Cycle);
+        var addOn = Remaining(CreditSource.AddOn);
         var purchased = Remaining(CreditSource.CreatorPack);
         var total = lots.Sum(lot => lot.Remaining);
         return new CreatorCreditBalanceDto
         {
             MonthlyAllowance = monthlyAllowance,
             MonthlyRemaining = monthly,
+            PlanRemaining = inPlan,
+            AddOnRemaining = addOn,
             PurchasedRemaining = purchased,
-            OtherRemaining = total - monthly - purchased,
+            OtherRemaining = total - monthly - inPlan - addOn - purchased,
             TotalRemaining = total
         };
     }

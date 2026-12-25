@@ -6,8 +6,10 @@ using StoryPlatform.Infrastructure.Persistence;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Moderation;
@@ -43,6 +45,20 @@ public class ModerationSweepServiceTests
         Assert.Equal(ModerationItemStatus.Claimed, recent.Status);
         Assert.Equal(ModerationItemStatus.Approved, finished.Status);
         Assert.Equal(ModerationItemStatus.Claimed, noTimestamp.Status);
+    }
+
+    [Theory]
+    [InlineData(4, 0)]
+    [InlineData(3, 1)]
+    public async Task ReleaseExpiredClaimsAsync_UsesConfiguredTimeout(int hours, int released)
+    {
+        var item = ClaimedItem(1, 11);
+        item.ClaimedAt = DateTime.UtcNow.AddMinutes(-190);
+        ReturnItems(item);
+        var sut = new ModerationSweepService(_unitOfWorkMock.Object, _notificationServiceMock.Object,
+            new StubSystemSettings((SystemSettingKeys.ModerationClaimTimeoutHours, hours)));
+
+        Assert.Equal(released, await sut.ReleaseExpiredClaimsAsync());
     }
 
     [Fact]

@@ -74,6 +74,15 @@
   "AdminStatisticsController.Revenue#GET revenue": [
     "Administrator"
   ],
+  "AdminSystemSettingsController.History#GET {key}/history": [
+    "Administrator"
+  ],
+  "AdminSystemSettingsController.List#GET ": [
+    "Administrator"
+  ],
+  "AdminSystemSettingsController.Update#PUT {key}": [
+    "Administrator"
+  ],
   "AiGenerationCapacityController.GetCapacity#GET capacity": [
     "ContentCreator",
     "User"

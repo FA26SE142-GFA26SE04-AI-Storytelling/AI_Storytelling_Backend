@@ -1874,4 +1874,20 @@ public class CreatorStatisticsServiceTests
     {
         await Assert.ThrowsAsync<BadRequestException>(() => _sut.GetAdminOverviewAsync(PeriodEnd, PeriodStart));
     }
+
+    [Theory]
+    [InlineData(PlanType.CreatorMonthly, PlanAudience.Creator, 0)]
+    [InlineData(PlanType.Reading, PlanAudience.User, 1)]
+    public async Task ValidRead_HomeCountsOnlyWithAParentPlan(PlanType type, PlanAudience audience, int expected)
+    {
+        _store.Seed(new SubscriptionPlan { Id = 7, Name = "Gói thử", PlanType = type, Audience = audience, PriceVnd = 129000 });
+        _store.Seed(new UserSubscription
+        {
+            UserId = FreeParentId, PlanId = 7, PaymentId = 9900, Status = SubscriptionStatus.Active,
+            StartAt = BeforePeriod, EndAt = PeriodEnd.AddDays(30)
+        });
+        Completed(StoryId, FreeChildId, Morning);
+
+        Assert.Equal(expected, await ValidReadsAsync());
+    }
 }

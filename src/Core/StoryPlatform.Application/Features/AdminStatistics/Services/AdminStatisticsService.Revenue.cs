@@ -10,7 +10,7 @@ namespace StoryPlatform.Application.Features.AdminStatistics.Services;
 public partial class AdminStatisticsService
 {
     private static readonly PlanType[] SellingPlanTypes =
-        [PlanType.Reading, PlanType.Creative, PlanType.AddOn, PlanType.CreatorPack];
+        [PlanType.Reading, PlanType.Creative, PlanType.AddOn, PlanType.CreatorMonthly, PlanType.CreatorPack];
 
     public async Task<RevenueStatsTabDto> GetRevenueAsync(
         RevenueStatsQuery query, CancellationToken cancellationToken = default)

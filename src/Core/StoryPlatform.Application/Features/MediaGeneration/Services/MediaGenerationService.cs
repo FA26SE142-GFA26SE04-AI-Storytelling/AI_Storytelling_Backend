@@ -57,7 +57,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
     private readonly StoryPlatform.Application.Abstractions.AI.IAccountAiActivityService _aiActivity;
 
     private readonly IPlanSettingsProvider? _planSettings;
-    private readonly StoryPlatform.Application.Features.Moderation.AiFixOptions _aiFix;
+    private readonly StoryPlatform.Application.Features.SystemSettings.Interfaces.ISystemSettingsProvider _settings;
     private readonly StoryPlatform.Application.Features.TokenQuota.Interfaces.ITokenQuotaService? _tokenQuota;
 
     public MediaGenerationService(
@@ -86,13 +86,13 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         IPictureObjectLocator? pictureObjectLocator = null, IAudioWordAligner? audioWordAligner = null,
         INarrationDirector? narrationDirector = null,
         IMediaContextExtractor? contextExtractor = null,
-        StoryPlatform.Application.Features.Moderation.AiFixOptions? aiFixOptions = null)
+        StoryPlatform.Application.Features.SystemSettings.Interfaces.ISystemSettingsProvider? settings = null)
     {
         _contextExtractor = contextExtractor;
         _audioWordAligner = audioWordAligner;
         _narrationDirector = narrationDirector;
         _planSettings = planSettings;
-        _aiFix = aiFixOptions ?? new();
+        _settings = settings ?? new StoryPlatform.Application.Features.SystemSettings.Services.SystemSettingsProvider(unitOfWork);
         _tokenQuota = tokenQuota;
         _unitOfWork = unitOfWork;
         _options = options;

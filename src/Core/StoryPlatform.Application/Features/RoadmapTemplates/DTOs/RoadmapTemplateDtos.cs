@@ -9,7 +9,7 @@ public class SaveRoadmapRequestDto
     public string? Description { get; set; }
     /// <summary>Tùy chọn; nếu gửi phải khớp nhóm tuổi của TargetAge.</summary>
     public string? AgeBand { get; set; }
-    /// <summary>Danh sách chủ đề của bộ: 1 đến RoadmapCategories.MaxPerRoadmap chủ đề đang hoạt động.</summary>
+    /// <summary>Danh sách chủ đề của bộ: từ 1 đến số tối đa Admin cấu hình (Roadmap_MaxCategories), đều đang hoạt động.</summary>
     public List<int> CategoryIds { get; set; } = new();
     public int ReadingLevelMin { get; set; }
     public int ReadingLevelMax { get; set; }

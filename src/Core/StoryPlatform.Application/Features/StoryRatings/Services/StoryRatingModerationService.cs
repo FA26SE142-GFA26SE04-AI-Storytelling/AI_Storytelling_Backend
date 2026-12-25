@@ -13,6 +13,9 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.StoryRatings.Services;
 
@@ -29,18 +32,21 @@ public class StoryRatingModerationService : IStoryRatingModerationService
     private readonly IAuditLogWriter _audit;
     private readonly IAccessPolicy _accessPolicy;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public StoryRatingModerationService(
         IUnitOfWork unitOfWork, INotificationService notifications, IAuditLogWriter audit,
         IAccessPolicy? accessPolicy = null,
-        IRealtimeActivityPublisher? activityPublisher = null)
+        IRealtimeActivityPublisher? activityPublisher = null,
+        ISystemSettingsProvider? settings = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _notifications = notifications;
         _audit = audit;
         _activityPublisher = activityPublisher;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     private sealed record Context(UserAccount Actor, ModerationItem Item, StoryRating Rating, Story Story);
@@ -394,10 +400,10 @@ public class StoryRatingModerationService : IStoryRatingModerationService
             throw new ForbiddenException("Bạn chỉ được xử lý mục đang do chính mình nhận.");
         }
 
-        if (item.ClaimedAt == null || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= DateTime.UtcNow)
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+        if (ModerationQueuePolicy.IsClaimExpired(item, claimHours, DateTime.UtcNow))
         {
-            throw new ConflictException(
-                "Mục đã quá 2 giờ kể từ lúc nhận và sẽ được trả về hàng đợi. Vui lòng nhận lại.");
+            throw new ConflictException(ModerationQueuePolicy.ClaimExpiredMessage(claimHours));
         }
 
         var rating = await _unitOfWork.Repository<StoryRating>().GetByIdAsync(item.StoryRatingId.Value, cancellationToken);

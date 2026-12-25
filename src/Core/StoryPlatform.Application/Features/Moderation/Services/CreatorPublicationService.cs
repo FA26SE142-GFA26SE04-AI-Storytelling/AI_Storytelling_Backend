@@ -18,6 +18,9 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
@@ -26,8 +29,10 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     INotificationRealtimePublisher? publisher = null, ILogger<CreatorPublicationService>? logger = null,
     IEventIntegrationHooks? eventHooks = null, IAccessPolicy? accessPolicy = null,
     IRealtimeActivityPublisher? activityPublisher = null, TimeProvider? clock = null,
-    IMediaStorage? mediaStorage = null, IStoryCoverResolver? covers = null) : ICreatorPublicationService
+    IMediaStorage? mediaStorage = null, IStoryCoverResolver? covers = null,
+    ISystemSettingsProvider? settings = null) : ICreatorPublicationService
 {
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     /// <summary>Cùng thời hạn link xem trước media của creator (MediaGenerationService.PreviewUrlAsync).</summary>
     private static readonly TimeSpan FindingMediaUrlLifetime = TimeSpan.FromMinutes(10);
@@ -411,8 +416,9 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
             // Tài khoản, quyền và NotOwnContent; AdminFallback không xét vì mục đã được nhận hợp lệ.
             await (accessPolicy ?? AccessPolicy.Default(uow)).EnsureAsync(
                 userId, Permissions.Review.CreatorPublication, item, cancellationToken: ct);
+            var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, ct);
             if (item.Status != ModerationItemStatus.Claimed || item.ClaimedByUserId != userId ||
-                item.ClaimedAt == null || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= DateTime.UtcNow ||
+                ModerationQueuePolicy.IsClaimExpired(item, claimHours, DateTime.UtcNow) ||
                 item.RowVersion != input.RowVersion) throw new ConflictException("STALE_REMOVAL_DECISION");
             if (string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length > 2000) throw new BadRequestException("DECISION_REASON_REQUIRED");
             var story = await uow.Repository<Story>().GetByIdAsync(item.StoryId!.Value, ct)

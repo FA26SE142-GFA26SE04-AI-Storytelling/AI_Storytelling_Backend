@@ -19,7 +19,7 @@ namespace StoryPlatform.Application.Features.Events.Services;
 /// Tự động chạy các bước sau khi sự kiện theo hoạt động kết thúc:
 /// (1) xác minh hồ sơ &amp; lập danh sách tạm,
 /// (2) gửi thông báo kết thúc kèm tóm tắt cá nhân một lần,
-/// (3) mở nhận thưởng khi hết 48 giờ khiếu nại và không còn đơn mở.
+/// (3) mở nhận thưởng khi hết hạn khiếu nại của sự kiện và không còn đơn mở.
 /// </summary>
 public sealed class EventResultSweepService : IEventResultSweepService
 {
@@ -87,8 +87,8 @@ public sealed class EventResultSweepService : IEventResultSweepService
                 }
 
                 // Bước 3: Hết hạn khiếu nại & không còn đơn mở -> mở nhận thưởng cho suất AppealHold.
-                if (candidate.Status is (EventStatus.Published or EventStatus.Paused) && candidate.ResultsPublishedAt.HasValue &&
-                    DateTime.UtcNow >= candidate.ResultsPublishedAt.Value.AddHours(EventAppealWindow.Hours))
+                if (candidate.Status is (EventStatus.Published or EventStatus.Paused) &&
+                    EventAppealWindow.ResultsDeadline(candidate) is { } resultsDeadline && DateTime.UtcNow >= resultsDeadline)
                 {
                     if (await TryReleaseAppealHoldAsync(candidate.Id, ct))
                         didWork = true;
@@ -235,8 +235,8 @@ public sealed class EventResultSweepService : IEventResultSweepService
             if (ev == null ||
                 ev.ConfigVersion != EventConfigVersion.ActivityBased ||
                 ev.Status is not (EventStatus.Published or EventStatus.Paused) ||
-                !ev.ResultsPublishedAt.HasValue ||
-                now < ev.ResultsPublishedAt.Value.AddHours(EventAppealWindow.Hours))
+                EventAppealWindow.ResultsDeadline(ev) is not { } resultsDeadline ||
+                now < resultsDeadline)
             {
                 await _uow.CommitTransactionAsync(ct);
                 return false;

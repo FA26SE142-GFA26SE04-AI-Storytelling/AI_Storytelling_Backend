@@ -29,4 +29,10 @@ public class SubscriptionPlan : BaseEntity
     public int AddOnLibraryStories { get; set; }
     /// <summary>Số lượt trợ lý viết cộng thêm mỗi ngày.</summary>
     public int AddOnWritingAssistPerDay { get; set; }
+
+    // Mua nhiều một lần (chỉ Gói bổ sung của phụ huynh bán một loại lượt); gói khác giữ 1 và null.
+    /// <summary>Số đơn vị tối đa mỗi lần mua; một đơn vị là toàn bộ lượt ghi trên gói.</summary>
+    public int MaxQuantity { get; set; } = 1;
+    /// <summary>Bậc giảm giá dạng JSON [{ minQuantity, discountPercent }]; null là không giảm.</summary>
+    public string? QuantityDiscounts { get; set; }
 }

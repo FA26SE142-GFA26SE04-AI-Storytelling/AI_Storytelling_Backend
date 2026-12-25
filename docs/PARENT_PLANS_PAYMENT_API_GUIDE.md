@@ -13,9 +13,9 @@ Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
 | 1 | Personal | `Legacy` | 49.000 đ | 50 | Đã xóa mềm cùng các giao dịch của nó; lượt đã cấp vẫn giữ |
 | 2 | Gói Đọc | `Reading` | 49.000 đ / tháng | 0 | Không có lượt AI |
 | 3 | Gói Sáng tạo | `Creative` | 129.000 đ / tháng | 3 | Lượt cấp mỗi chu kỳ, không cộng dồn |
-| 4 | Thêm truyện AI | `AddOn` | 39.000 đ | 1 | Chỉ mua khi đang có gói; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
+| 4 | Thêm truyện AI | `AddOn` | 45.000 đ (39.000 đ trước 25/12/2026) | 1 | Chỉ mua khi đang có gói; mua 1–20 đơn vị một lần, giảm 5% từ 3, 8% từ 5, 10% từ 10; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
 | 6 | Gói Đọc Gia đình | `Reading` | 89.000 đ / tháng | 0 | 120 lượt đọc, 6 hồ sơ trẻ |
-| 9 | Thêm lượt đọc | `AddOn` | 19.000 đ | 0 | +20 lượt đọc thư viện trong chu kỳ; có góp quỹ Creator (mục 6.1) |
+| 9 | Thêm lượt đọc | `AddOn` | 19.000 đ | 0 | +20 lượt đọc thư viện trong chu kỳ; mua 1–10 đơn vị một lần, giảm 5% từ 3, 10% từ 5; có góp quỹ Creator (mục 6.1) |
 
 Gói của Creator (Id 5, 7, 8, 10, 11) ở mục 8. Id trên là của dữ liệu seed; database đã có gói do Admin tạo thì Id gói mới có thể khác,
 nên client không ghi cứng Id. Giao dịch đã tạo trước khi đổi giá giữ giá và số lượt đã chốt.
@@ -37,7 +37,8 @@ Trả các gói đang bán (không gồm `Legacy`).
   { "id": 3, "name": "Gói Sáng tạo", "planType": "Creative", "priceVnd": 129000, "aiCredits": 3, "isPurchasable": true, "lockedReason": null, "changeType": "New" },
   { "id": 9, "name": "Thêm lượt đọc", "planType": "AddOn", "priceVnd": 19000, "aiCredits": 0, "isPurchasable": false, "changeType": null,
     "lockedReason": "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.",
-    "addOnBenefits": { "childProfiles": 0, "libraryStories": 20, "writingAssistPerDay": 0 }, "addOnExpiresAt": null, "aiCreditsValidDays": null }
+    "addOnBenefits": { "childProfiles": 0, "libraryStories": 20, "writingAssistPerDay": 0 }, "addOnExpiresAt": null, "aiCreditsValidDays": null,
+    "maxQuantity": 10, "quantityDiscounts": [{ "minQuantity": 3, "discountPercent": 5 }, { "minQuantity": 5, "discountPercent": 10 }] }
 ]
 ```
 
@@ -67,9 +68,19 @@ Lượt AI cộng thêm vẫn là `aiCredits`. Khi chu kỳ đang dùng còn kh�
 `isPurchasable = false` và `lockedReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung."`
 Mục đích là không để tiền về sau khi chu kỳ đã hết.
 
+Mua theo số lượng (bổ sung 25/12/2026, có ở mọi gói):
+
+| Trường | Ý nghĩa |
+|---|---|
+| `maxQuantity` | Số đơn vị tối đa mỗi lần mua. Một đơn vị là toàn bộ lượt ghi trên gói (1 truyện AI, hoặc 20 lượt đọc). `1` = chỉ mua từng đơn vị |
+| `quantityDiscounts[]` | Bậc giảm giá tăng dần: mua từ `minQuantity` đơn vị thì giảm `discountPercent` phần trăm. Rỗng = không giảm |
+
+Tổng tiền: `priceVnd × quantity`; nếu có giảm thì trừ phần trăm rồi làm tròn xuống nghìn đồng. Ví dụ 5 truyện AI:
+45.000 × 5 giảm 8% = 207.000 đ. Client chỉ tính để hiển thị, số phải trả luôn là `amount` của giao dịch.
+
 ### POST /api/v1/Payment/transactions — role `User`
 
-Body `{ "planId": 3 }`. Trả 201 với `PaymentTransactionDto` (Pending, hết hạn sau 15 phút, có `qrCodeUrl`).
+Body `{ "planId": 3 }`, hoặc `{ "planId": 4, "quantity": 5 }` để mua nhiều đơn vị (từ 25/12/2026; bỏ trống `quantity` là 1). Trả 201 với `PaymentTransactionDto` (Pending, hết hạn sau 15 phút, có `qrCodeUrl`).
 
 | Tình huống | HTTP |
 |---|---|
@@ -80,10 +91,12 @@ Body `{ "planId": 3 }`. Trả 201 với `PaymentTransactionDto` (Pending, hết 
 | Mua Add-on khi không có gói còn hiệu lực | 409 |
 | Mua Add-on khi đang có một giao dịch Add-on Pending còn hạn | 409 |
 | Mua Add-on khi chu kỳ đang dùng còn không quá 15 phút (bổ sung 12/12/2026) | 409, "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung." |
+| `quantity` nhỏ hơn 1 hoặc lớn hơn `maxQuantity` của gói (gói không cho mua nhiều có tối đa là 1) | 400, "Số lượng phải từ 1 đến {maxQuantity}." |
 
 Từ 12/12/2026, giao dịch chốt quyền lợi của gói lúc tạo: Gói Đọc / Gói Sáng tạo chốt số hồ sơ, quyền sao chép lộ trình mẫu,
 đọc to mỗi tháng và trợ lý viết mỗi ngày (cờ `BenefitsSnapshotted = true`); Gói bổ sung chốt 3 phần cộng thêm. Admin sửa gói
-sau đó không ảnh hưởng giao dịch đã tạo. Giao dịch tạo trước ngày này (`BenefitsSnapshotted = false`) vẫn đọc quyền lợi từ gói.
+sau đó không ảnh hưởng giao dịch đã tạo. Từ 25/12/2026 giao dịch chốt thêm số lượng, mức giảm và tổng số lượt đã nhân số lượng;
+cả lần mua là một lô lượt, cùng một ngày hết hạn. Giao dịch tạo trước ngày này (`BenefitsSnapshotted = false`) vẫn đọc quyền lợi từ gói.
 
 Giao dịch gói và giao dịch Add-on được tính riêng: có thể cùng lúc có một giao dịch gói và một giao dịch Add-on Pending.
 
@@ -93,7 +106,7 @@ Lịch sử giao dịch của chính người gọi, mới nhất trước. `pag
 (`items`, `pageIndex`, `pageSize`, `totalCount`, `totalPages`, `hasPreviousPage`, `hasNextPage`).
 
 `PaymentTransactionDto`: `id`, `planId`, `planName`, `planType`, `amount`, `transactionCode`, `qrCodeUrl`, `status`,
-`createdAt`, `expiresAt`, `paidAt`, `sepayTransactionId`.
+`createdAt`, `expiresAt`, `paidAt`, `sepayTransactionId`; từ 25/12/2026 thêm `quantity` và `discountPercent` (giao dịch cũ: `1` và `0`).
 
 - `status`: `Pending`, `Paid`, `Expired`, `MismatchAmount`. Giao dịch Pending đã quá `expiresAt` được trả là `Expired`
   ngay cả khi worker chưa quét.
@@ -275,11 +288,11 @@ lẫn phần cộng thêm (Add-on, Gói Creator, kể cả gói 0 lượt AI) v�
 ### 5.4 Quản lý gói (Luồng 5, 5a)
 
 `GET /api/v1/Payment/admin/plans` — mọi gói, gồm gói tắt bán và gói `Legacy`: `id`, `name`, `planType`, `priceVnd`,
-`aiCredits`, `isActive`, và từ 12/12/2026 `addOnBenefits` (chỉ gói `AddOn`).
+`aiCredits`, `isActive`, từ 12/12/2026 `addOnBenefits` (chỉ gói `AddOn`), từ 25/12/2026 `maxQuantity` và `quantityDiscounts`.
 
 `PUT /api/v1/Payment/admin/plans/{id}` — body `{ "name": "Gói Sáng tạo", "priceVnd": 109000, "aiCredits": 5, "isActive": true }`
 
-- 400 khi: tên rỗng hoặc quá 150 ký tự; `priceVnd <= 0`; `aiCredits < 0`; bật bán gói `Legacy`; vi phạm R2–R8 (mục 10.1).
+- 400 khi: tên rỗng hoặc quá 150 ký tự; `priceVnd <= 0`; `aiCredits < 0`; bật bán gói `Legacy`; vi phạm R2–R9 (mục 10.1).
 - 409 khi tên trùng gói khác (R1).
 - Không đổi được loại gói. Tạo gói mới và quyền lợi của gói: xem mục 10.
 - Số tiền, số lượt và hạn mức thư viện chỉ thay đổi với giao dịch tạo sau khi lưu.
@@ -601,9 +614,25 @@ Quy tắc kiểm tra khi tạo và sửa gói (bổ sung 12/12/2026). Khi sửa,
 | R6 | `AddOn`: phụ huynh `aiCredits` + 3 số cộng thêm > 0; Creator `aiCredits` + `submitCredits` > 0 | 400, "Gói bổ sung phải cộng thêm ít nhất một quyền lợi." |
 | R7 | `CreatorMonthly`, `CreatorPack`: `aiCredits + submitCredits` > 0 | 400, "Gói nhà sáng tạo phải có lượt AI hoặc lượt gửi duyệt." |
 | R8 | `addOnBenefits` gửi với gói không phải `AddOn` của phụ huynh, hoặc `submitCredits > 0` với gói không phải của Creator | 400, "{tên loại gói} không có trường AddOnBenefits." / "... không có trường SubmitCredits." |
+| R9 | Mua nhiều (từ 25/12/2026), xem bảng dưới | 400 |
 
 `benefits` gửi kèm Gói bổ sung hoặc gói của Creator vẫn bị bỏ qua, không báo lỗi. Khi sửa, `submitCredits` chỉ được ghi với
 gói của Creator; gửi `0` hoặc bỏ trống với gói khác thì bỏ qua.
+
+R9, bổ sung 25/12/2026: tạo và sửa gói nhận thêm `maxQuantity` và `quantityDiscounts`. Khi tạo, bỏ trống là `1` và không giảm.
+Khi sửa, bỏ trống là giữ nguyên, gửi `[]` là xóa hết bậc giảm. Kiểm lần lượt, lỗi đầu tiên được trả:
+
+| Quy tắc | Lỗi |
+|---|---|
+| `maxQuantity` 1–100 | "Số lượng tối đa phải từ 1 đến 100." |
+| Lớn hơn 1 hoặc có bậc giảm: chỉ `AddOn` của phụ huynh bán đúng một loại lượt (AI hoặc đọc), không kèm hồ sơ hay trợ lý viết | "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI hoặc lượt đọc) mới cho mua nhiều." |
+| Tối đa 5 bậc | "Gói chỉ có tối đa 5 bậc giảm giá." |
+| `minQuantity` từ 2 đến `maxQuantity` | "Số lượng của bậc giảm phải từ 2 đến số lượng tối đa." |
+| `discountPercent` 1–50 | "Mức giảm phải từ 1% đến 50%." |
+| Bậc sau lớn hơn bậc trước ở cả hai số | "Bậc sau phải có số lượng và mức giảm lớn hơn bậc trước." |
+| Mua nhiều hơn không được có tổng tiền thấp hơn | "Mức giảm này làm mua {n} rẻ hơn mua {n-1}." |
+| Tổng tiền ở số lượng tối đa ≤ 100.000.000 | "Tổng tiền một lần mua không được vượt quá 100.000.000đ." |
+| Tổng lượt ở số lượng tối đa: AI ≤ 100.000, lượt đọc ≤ 10.000 | "Tổng số lượt một lần mua vượt giới hạn cho phép." |
 
 `PUT /api/v1/Payment/admin/plans/{id}` nhận thêm `benefits` và `addOnBenefits` (tuỳ chọn, bỏ trống thì giữ nguyên). Giá, số lượt và hạn mức
 thư viện được chốt trên giao dịch cùng quy tắc tính. Thay đổi hạn mức chỉ áp dụng cho giao dịch tạo sau khi lưu.

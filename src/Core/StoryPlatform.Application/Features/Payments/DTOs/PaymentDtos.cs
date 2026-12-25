@@ -33,6 +33,17 @@ public class SubscriptionPlanDto
     public DateTime? AddOnExpiresAt { get; set; }
     /// <summary>Số ngày dùng được của lượt AI mua thêm, tính từ lúc thanh toán; null khi lượt hết hạn cùng chu kỳ.</summary>
     public int? AiCreditsValidDays { get; set; }
+    /// <summary>Số đơn vị tối đa mỗi lần mua; một đơn vị là toàn bộ lượt ghi trên gói. 1 là không cho mua nhiều.</summary>
+    public int MaxQuantity { get; set; } = 1;
+    /// <summary>Bậc giảm giá theo số lượng, tăng dần; rỗng là không giảm.</summary>
+    public List<QuantityDiscountDto> QuantityDiscounts { get; set; } = [];
+}
+
+/// <summary>Một bậc giảm giá: mua từ MinQuantity đơn vị thì giảm DiscountPercent phần trăm.</summary>
+public class QuantityDiscountDto
+{
+    public int MinQuantity { get; set; }
+    public int DiscountPercent { get; set; }
 }
 
 /// <summary>Quyền lợi của gói chu kỳ (Luồng 2, 2h).</summary>
@@ -63,6 +74,8 @@ public class AddOnBenefitsDto
 public class CreatePaymentTransactionRequestDto
 {
     public int PlanId { get; set; }
+    /// <summary>Số đơn vị muốn mua, từ 1 đến MaxQuantity của gói; bỏ trống là 1.</summary>
+    public int? Quantity { get; set; }
 }
 
 public class PaymentTransactionDto
@@ -71,7 +84,12 @@ public class PaymentTransactionDto
     public int PlanId { get; set; }
     public string PlanName { get; set; } = string.Empty;
     public string PlanType { get; set; } = string.Empty;
+    /// <summary>Tổng tiền phải trả, đã trừ giảm giá.</summary>
     public int Amount { get; set; }
+    /// <summary>Số đơn vị đã mua.</summary>
+    public int Quantity { get; set; } = 1;
+    /// <summary>Phần trăm đã giảm theo số lượng; 0 là không giảm.</summary>
+    public int DiscountPercent { get; set; }
     public string TransactionCode { get; set; } = string.Empty;
     /// <summary>Chỉ có khi giao dịch Pending còn hạn.</summary>
     public string? QrCodeUrl { get; set; }
@@ -127,6 +145,10 @@ public class AdminSubscriptionPlanDto
     public PlanBenefitsInputDto? Benefits { get; set; }
     /// <summary>Phần cộng thêm (chỉ Gói bổ sung); null với gói khác.</summary>
     public AddOnBenefitsDto? AddOnBenefits { get; set; }
+    /// <summary>Số đơn vị tối đa mỗi lần mua; một đơn vị là toàn bộ lượt ghi trên gói. 1 là không cho mua nhiều.</summary>
+    public int MaxQuantity { get; set; } = 1;
+    /// <summary>Bậc giảm giá theo số lượng, tăng dần; rỗng là không giảm.</summary>
+    public List<QuantityDiscountDto> QuantityDiscounts { get; set; } = [];
 }
 
 /// <summary>Admin tạo gói mới (Luồng 5, 5a). Gói Reading/Creative bắt buộc có quyền lợi.</summary>
@@ -145,6 +167,10 @@ public class CreateSubscriptionPlanRequestDto
     public PlanBenefitsInputDto? Benefits { get; set; }
     /// <summary>Phần cộng thêm — chỉ dùng cho Gói bổ sung; bỏ trống thì coi như 0.</summary>
     public AddOnBenefitsDto? AddOnBenefits { get; set; }
+    /// <summary>Số đơn vị tối đa mỗi lần mua (1–100) — chỉ Gói bổ sung của phụ huynh bán một loại lượt; bỏ trống thì là 1.</summary>
+    public int? MaxQuantity { get; set; }
+    /// <summary>Bậc giảm giá theo số lượng (tối đa 5 bậc); bỏ trống thì không giảm.</summary>
+    public List<QuantityDiscountDto>? QuantityDiscounts { get; set; }
 }
 
 public class UpdateSubscriptionPlanRequestDto
@@ -159,6 +185,10 @@ public class UpdateSubscriptionPlanRequestDto
     public PlanBenefitsInputDto? Benefits { get; set; }
     /// <summary>Phần cộng thêm (chỉ Gói bổ sung); bỏ trống thì giữ nguyên.</summary>
     public AddOnBenefitsDto? AddOnBenefits { get; set; }
+    /// <summary>Số đơn vị tối đa mỗi lần mua (1–100) — chỉ Gói bổ sung của phụ huynh bán một loại lượt; bỏ trống thì giữ nguyên.</summary>
+    public int? MaxQuantity { get; set; }
+    /// <summary>Bậc giảm giá theo số lượng (tối đa 5 bậc); bỏ trống thì giữ nguyên, danh sách rỗng thì xóa hết bậc.</summary>
+    public List<QuantityDiscountDto>? QuantityDiscounts { get; set; }
 }
 
 /// <summary>Giao dịch đã Paid nhưng chưa được áp gói, chờ Admin xử lý (UC-L2-13).</summary>

@@ -89,6 +89,47 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
     }
 
     [Fact]
+    public async Task PurchaseAddOn_WithQuantity_GrantsAllCredits()
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var client = factory.ClientFor(parent);
+        await SendWebhookAsync(await CreatePendingAsync(client, ReadingPlanId), 49000, "FT-QTY-READ");
+        var planId = await factory.WithDbAsync(async db =>
+        {
+            var plan = new SubscriptionPlan
+            {
+                Name = "Thêm truyện AI theo số lượng", PlanType = PlanType.AddOn, PriceVnd = 45000, AiCredits = 1, MaxQuantity = 20,
+                QuantityDiscounts = """[{"minQuantity":3,"discountPercent":5}]"""
+            };
+            db.SubscriptionPlans.Add(plan);
+            await db.SaveChangesAsync();
+            return plan.Id;
+        });
+        try
+        {
+            var response = await client.PostAsJsonAsync("/api/v1/Payment/transactions", new { planId, quantity = 3 });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var payment = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+            Assert.Equal((128000, 3, 5), (payment.GetProperty("amount").GetInt32(),
+                payment.GetProperty("quantity").GetInt32(), payment.GetProperty("discountPercent").GetInt32()));
+
+            await SendWebhookAsync(payment, 128000, "FT-QTY-AI");
+            await SendWebhookAsync(payment, 128000, "FT-QTY-AI");
+
+            Assert.Equal((0, 3, 3), Credits(await GetDataAsync(client, "/api/v1/TokenQuota/me")));
+        }
+        finally
+        {
+            // Test khác trong lớp so đúng danh sách gói đang bán.
+            await factory.WithDbAsync(async db =>
+            {
+                (await db.SubscriptionPlans.SingleAsync(plan => plan.Id == planId)).IsActive = false;
+                await db.SaveChangesAsync();
+            });
+        }
+    }
+
+    [Fact]
     public async Task Parent_RenewsEarly_NextCycleIsScheduledRightAfterCurrentOne()
     {
         var parent = await factory.AddUserAsync(UserRole.User);

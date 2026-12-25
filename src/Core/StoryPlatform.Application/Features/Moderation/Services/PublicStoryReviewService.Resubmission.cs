@@ -75,6 +75,7 @@ public partial class PublicStoryReviewService
         result.Against = against!;
         if (against == PublicReviewRequirements.ComparePrevious && context.Item.PreviousItemId is int previousItemId)
         {
+            await AddLabelChangeAsync(result, previousItemId, context.Item, cancellationToken);
             var previousFindings = await new ModerationFindingService(_unitOfWork).ListForItemAsync(previousItemId, cancellationToken);
             result.FindingMarks = FindingChangeMarker.Build(previousFindings, before, current, result);
         }
@@ -88,6 +89,31 @@ public partial class PublicStoryReviewService
             afterState: new { against, baseVersionId = baseVersion.Id, currentVersionId = context.Version.Id },
             cancellationToken: cancellationToken);
         return result;
+    }
+
+    /// <summary>
+    /// Creator bị trả về vì nhãn gửi lại đúng phiên bản cũ với bộ nhãn khác, nên phải so nhãn giữa hai lần gửi.
+    /// Bỏ qua khi một trong hai lần không lưu nhãn (ví dụ mục báo cáo nội dung).
+    /// </summary>
+    private async Task AddLabelChangeAsync(
+        PublicVersionComparisonDto result, int previousItemId, ModerationItem currentItem, CancellationToken cancellationToken)
+    {
+        var previousItem = await _unitOfWork.Repository<ModerationItem>().GetByIdAsync(previousItemId, cancellationToken);
+        var before = PublicStoryLabels.Parse(previousItem?.ProposedContentCategoryIds);
+        var after = PublicStoryLabels.Parse(currentItem.ProposedContentCategoryIds);
+        if (before.Count == 0 || after.Count == 0 || before.SequenceEqual(after)) return;
+
+        var names = (await _unitOfWork.Repository<ContentCategory>().FindAsync(
+                category => before.Contains(category.Id) || after.Contains(category.Id), cancellationToken: cancellationToken))
+            .ToDictionary(category => category.Id, category => category.DisplayName);
+        string Names(List<int> ids) => string.Join(", ", ids.Select(id => names.GetValueOrDefault(id, $"#{id}")));
+
+        result.IsIdentical = false;
+        result.ChangedFields.Add(FindingChangeMarker.LabelsField);
+        result.FieldChanges.Add(new TextDiffEntryDto
+        {
+            Type = FindingChangeMarker.LabelsField, Before = Names(before), After = Names(after)
+        });
     }
 
     private async Task<StoryVersion> ResolveComparisonBaseAsync(

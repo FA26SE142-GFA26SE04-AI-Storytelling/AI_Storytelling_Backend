@@ -105,6 +105,34 @@ public class FindingChangeMarkerTests
         Assert.Equal(new[] { "Removed", "Unchanged" }, marks.Select(m => m.Status));
     }
 
+    // Bản chỉnh sửa vừa tạo chỉ có chữ; cảnh, tranh và giọng đọc được chuẩn bị ở bước sau.
+    [Theory]
+    [InlineData("scene_image")]
+    [InlineData("scene_audio")]
+    public void SceneMedia_NewVersionHasNoScenesYet_IsNotPrepared_NotRemoved(string part)
+    {
+        var before = Snapshot(OldVersion, scenes: [Scene(OldVersion, 1, "Một."), Scene(OldVersion, 2, "Hai.")]);
+
+        var mark = Mark(Finding(part, scene: 2, response: FindingCreatorResponse.Fixed), before, Snapshot(NewVersion));
+
+        Assert.Equal("NotPrepared", mark.Status);
+        Assert.False(mark.FixedButUnchanged);
+    }
+
+    [Theory]
+    [InlineData("Hai.", null, "Unchanged")]
+    [InlineData("Đoạn đã sửa.", null, "Changed")]
+    [InlineData("Con rùa đi chậm.", "rùa   đi", "Unchanged")]
+    [InlineData("Con thỏ đi chậm.", "rùa đi", "Changed")]
+    public void SceneText_NewVersionHasNoScenesYet_ComparesWithTheStoryText(string newText, string? quote, string expected)
+    {
+        var before = Snapshot(OldVersion, scenes: [Scene(OldVersion, 1, "Một."), Scene(OldVersion, 2, quote is null ? "Hai." : "Con rùa đi chậm.")]);
+        var current = Snapshot(NewVersion);
+        current.Version.Content = "Một.\n\n" + newText;
+
+        Assert.Equal(expected, Mark(Finding("scene_text", scene: 2, quote: quote), before, current).Status);
+    }
+
     [Fact]
     public void Quiz_MatchesByQuestionKey()
     {

@@ -89,6 +89,38 @@ public class PublicVersionComparerTests
     }
 
     [Fact]
+    public async Task Compare_NewVersionWithoutScenesYet_IsNotPrepared_AndReportsNoSceneOrListeningChange()
+    {
+        _h.AddListening(1, PublicStoryReviewHarness.VersionId, ListeningInteractionType.Checkpoint, 10, "Thỏ thấy gì?", "Sợ", "Vui");
+        _h.AddListening(2, PublicStoryReviewHarness.VersionId, ListeningInteractionType.RolePlay, 20, null);
+        foreach (var id in new[] { 1, 2 })
+            _h.Assets.Add(new MediaAsset { Id = 900 + id, StoryVersionId = PublicStoryReviewHarness.VersionId, ListeningInteractionId = id,
+                Type = MediaType.ListeningAudio, Status = MediaStatus.Ready, IsCurrent = true, Url = $"listen-{id}", AudioPartKey = "prompt" });
+
+        var result = await CompareAsync(version =>
+        {
+            _h.Scenes.RemoveAll(scene => scene.StoryVersionId == version.Id);
+            _h.Assets.RemoveAll(asset => asset.StoryVersionId == version.Id);
+            _h.ListeningInteractions.Single(x => x.StoryVersionId == version.Id && x.Type == ListeningInteractionType.Checkpoint).Prompt = "Thỏ nghĩ gì?";
+        });
+
+        Assert.True(result.CurrentScenesNotPrepared);
+        Assert.False(result.IsIdentical);
+        Assert.Empty(result.SceneChanges);
+        // Chỉ câu hỏi thật sự đổi chữ được báo; thiếu tệp âm thanh không phải là đã sửa.
+        Assert.Equal("Checkpoint@10", Assert.Single(result.ArtifactChanges).Key);
+    }
+
+    [Fact]
+    public async Task Compare_NewVersionWithScenes_IsPrepared_AndOneMissingSceneIsStillRemoved()
+    {
+        var result = await CompareAsync(version => _h.Scenes.RemoveAll(scene => scene.StoryVersionId == version.Id && scene.SceneIndex == 2));
+
+        Assert.False(result.CurrentScenesNotPrepared);
+        Assert.Equal("removed", Assert.Single(result.SceneChanges).Change);
+    }
+
+    [Fact]
     public async Task Compare_ArtifactChanges_AreReportedByKind()
     {
         var result = await CompareAsync(version =>

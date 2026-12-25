@@ -658,7 +658,12 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             cancellationToken: cancellationToken);
         var ownerByChild = (await _unitOfWork.Repository<ChildProfile>().GetAllAsync(cancellationToken))
             .ToDictionary(child => child.Id, child => child.OwnerUserId);
+        // Gói của Creator không có quyền lợi đọc: không tính, để Creator không tự mua gói rồi đọc trong nhà lấy thu nhập.
+        var creatorPlanIds = (await _unitOfWork.Repository<SubscriptionPlan>().FindAsync(
+                plan => plan.Audience == PlanAudience.Creator, cancellationToken: cancellationToken))
+            .Select(plan => plan.Id).ToHashSet();
         var plansByUser = (await _unitOfWork.Repository<UserSubscription>().GetAllAsync(cancellationToken))
+            .Where(subscription => !creatorPlanIds.Contains(subscription.PlanId))
             .ToLookup(subscription => subscription.UserId);
 
         settings ??= await GetPlanSettingsAsync(cancellationToken);

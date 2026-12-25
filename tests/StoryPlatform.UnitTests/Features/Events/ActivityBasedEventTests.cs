@@ -129,17 +129,21 @@ public sealed class ActivityBasedEventTests
     }
 
     [Fact]
-    public async Task RewardPlanCatalog_ListsOnlySelectableActiveCreatorPacks()
+    public async Task RewardPlanCatalog_ListsOnlySelectableActiveCreatorMonthlyPlans()
     {
         _uow.Seed(new SubscriptionPlan { Id = 1, Name = "Creator Standard", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack, AiCredits = 5, SubmitCredits = 2 });
+            PlanType = PlanType.CreatorMonthly, AiCredits = 5, SubmitCredits = 2 });
         _uow.Seed(new SubscriptionPlan { Id = 2, Name = "Inactive", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack, IsActive = false });
+            PlanType = PlanType.CreatorMonthly, IsActive = false });
         _uow.Seed(new SubscriptionPlan { Id = 3, Name = "Reading", Audience = PlanAudience.User });
         _uow.Seed(new SubscriptionPlan { Id = 4, Name = "Ambiguous", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack });
+            PlanType = PlanType.CreatorMonthly });
         _uow.Seed(new SubscriptionPlan { Id = 5, Name = "ambiguous", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack });
+            PlanType = PlanType.CreatorMonthly });
+
+        // Gói Creator mua một lần và gói mua thêm không làm giải được, kể cả khi còn bật.
+        _uow.Seed(new SubscriptionPlan { Id = 6, Name = "Gói cũ", Audience = PlanAudience.Creator, PlanType = PlanType.CreatorPack });
+        _uow.Seed(new SubscriptionPlan { Id = 7, Name = "Thêm lượt AI", Audience = PlanAudience.Creator, PlanType = PlanType.AddOn });
 
         var service = new EventManagementService(_uow, _audit.Object);
         var plan = Assert.Single(await service.ListCreatorRewardPlansAsync());

@@ -57,7 +57,7 @@ public static class CreatorFundCalculator
             cycle => cycle.StartAt < toExclusive && cycle.EndAt > from, cancellationToken: cancellationToken);
         var relevantPaymentIds = overlappingCycles.Select(cycle => cycle.PaymentId).ToHashSet();
         var planIds = plans.Values
-            .Where(plan => plan.PlanType is PlanType.Reading or PlanType.Creative)
+            .Where(plan => plan.PlanType is PlanType.Reading or PlanType.Creative or PlanType.AddOn)
             .Where(plan => includePlan is null || includePlan(plan))
             .Select(plan => plan.Id).ToHashSet();
         var fallbackFrom = from.AddMonths(-1);
@@ -103,6 +103,15 @@ public static class CreatorFundCalculator
         decimal Share(PaymentTransaction payment, (DateTime From, DateTime ToExclusive) window)
         {
             var plan = plans[payment.PlanId];
+            if (plan.PlanType == PlanType.AddOn)
+            {
+                // Gói bổ sung có lượt đọc: tính trọn vào kỳ trả tiền theo tỷ lệ đã chốt. Không chia theo ngày vì ngày hết hạn
+                // dời theo gói tháng, sẽ làm đổi số của kỳ đã chốt. Không có tỷ lệ thì không góp quỹ.
+                return payment.PaidAt >= window.From && payment.PaidAt < window.ToExclusive
+                    ? (decimal)payment.Amount * (payment.AddOnFundPercent ?? 0) / 100m
+                    : 0m;
+            }
+
             var percent = plan.PlanType == PlanType.Reading
                 ? settings.ReadingFundPercent
                 : settings.CreativeFundPercent;

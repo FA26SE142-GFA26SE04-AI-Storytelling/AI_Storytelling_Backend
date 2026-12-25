@@ -24,6 +24,10 @@ public class PaymentServiceTests
     private const int CreativePlanId = 3;
     private const int AddOnPlanId = 4;
     private const int CreatorPackPlanId = 5;
+    private const int FamilyPlanId = 21;
+    private const int CreatorMonthlyPlanId = 22;
+    private const int SubmitPlanId = 23;
+    private const int CreatorAddOnPlanId = 24;
     private const int CreatorId = 7;
     private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
 
@@ -62,14 +66,23 @@ public class PaymentServiceTests
             _qrUrlBuilder.Object, _webhookAuthenticator.Object, _subscriptionService.Object);
     }
 
+    /// <summary>Gói tháng và gói mua thêm mở bán từ 2026-12-25.</summary>
+    private void SeedMonthlyLineup()
+    {
+        _store.Seed(new SubscriptionPlan { Id = FamilyPlanId, Name = "Gói Đọc Gia đình", PlanType = PlanType.Reading, PriceVnd = 89000 });
+        _store.Seed(new SubscriptionPlan { Id = CreatorMonthlyPlanId, Name = "Gói Creator", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 129000, AiCredits = 3, SubmitCredits = 10 });
+        _store.Seed(new SubscriptionPlan { Id = SubmitPlanId, Name = "Gói Gửi duyệt", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 49000, SubmitCredits = 20 });
+        _store.Seed(new SubscriptionPlan { Id = CreatorAddOnPlanId, Name = "Thêm lượt gửi duyệt", PlanType = PlanType.AddOn, Audience = PlanAudience.Creator, PriceVnd = 19000, SubmitCredits = 5 });
+    }
+
     private SubscriptionPlan Plan(int id) => _store.Items<SubscriptionPlan>().Single(plan => plan.Id == id);
 
-    private void HasActivePlan(int userId = ParentId) =>
+    private void HasActivePlan(int userId = ParentId, int planId = ReadingPlanId) =>
         _subscriptionService
             .Setup(service => service.GetActiveAsync(userId, It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UserSubscription
             {
-                UserId = userId, PlanId = ReadingPlanId, Status = SubscriptionStatus.Active,
+                UserId = userId, PlanId = planId, Status = SubscriptionStatus.Active,
                 StartAt = DateTime.UtcNow.AddDays(-5), EndAt = DateTime.UtcNow.AddDays(25)
             });
 
@@ -165,9 +178,10 @@ public class PaymentServiceTests
 
     [Theory]
     [InlineData(AddOnPlanId, ParentId)]
-    [InlineData(CreatorPackPlanId, CreatorId)]
-    public async Task CreatePayment_AddOnAndCreatorPack_RuleNewStories(int planId, int payerId)
+    [InlineData(CreatorMonthlyPlanId, CreatorId)]
+    public async Task CreatePayment_AddOnAndCreatorMonthly_RuleNewStories(int planId, int payerId)
     {
+        SeedMonthlyLineup();
         HasActivePlan();
 
         await _sut.CreateTransactionAsync(payerId, new CreatePaymentTransactionRequestDto { PlanId = planId });
@@ -207,9 +221,10 @@ public class PaymentServiceTests
 
     [Theory]
     [InlineData(AddOnPlanId, ParentId)]
-    [InlineData(CreatorPackPlanId, CreatorId)]
-    public async Task CreatePayment_AddOnAndCreatorPack_SnapshotNull(int planId, int payerId)
+    [InlineData(CreatorMonthlyPlanId, CreatorId)]
+    public async Task CreatePayment_AddOnAndCreatorMonthly_SnapshotNull(int planId, int payerId)
     {
+        SeedMonthlyLineup();
         Plan(planId).WeeklyNewLibraryStories = 5;
         HasActivePlan();
 
@@ -368,14 +383,17 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task ListActivePlansAsync_Creator_SeesOnlyTheCreatorPack()
+    public async Task ListActivePlansAsync_Creator_SeesOnlyCreatorPlans_HidesThePackEvenWhenActive()
     {
+        SeedMonthlyLineup();
+
         var result = await _sut.ListActivePlansAsync(CreatorId);
 
-        var pack = Assert.Single(result);
+        Assert.True(Plan(CreatorPackPlanId).IsActive);
         Assert.Equal(
-            ("CreatorPack", "Creator", 99000, 6, 20, true, (string?)null),
-            (pack.PlanType, pack.Audience, pack.PriceVnd, pack.AiCredits, pack.SubmitCredits, pack.IsPurchasable, pack.LockedReason));
+            [(SubmitPlanId, "CreatorMonthly", 49000, 0, 20), (CreatorMonthlyPlanId, "CreatorMonthly", 129000, 3, 10), (CreatorAddOnPlanId, "AddOn", 19000, 0, 5)],
+            result.Select(plan => (plan.Id, plan.PlanType, plan.PriceVnd, plan.AiCredits, plan.SubmitCredits)));
+        Assert.All(result, plan => Assert.Equal("Creator", plan.Audience));
     }
 
     [Theory]
@@ -389,21 +407,25 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task CreateTransactionAsync_Creator_BuysTheCreatorPack_WithCreditsSnapshotted()
+    public async Task CreateTransactionAsync_Creator_BuysTheMonthlyPlan_WithCreditsSnapshotted()
     {
-        var result = await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId });
+        SeedMonthlyLineup();
+
+        var result = await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorMonthlyPlanId });
 
         var stored = Assert.Single(_store.Items<PaymentTransaction>());
-        Assert.Equal((CreatorId, 99000, (int?)6, (int?)20, PaymentStatus.Pending),
+        Assert.Equal((CreatorId, 129000, (int?)3, (int?)10, PaymentStatus.Pending),
             (stored.PayerUserId, stored.Amount, stored.AiCredits, stored.SubmitCredits, stored.Status));
-        Assert.Equal(("Gói nhà sáng tạo", "CreatorPack"), (result.PlanName, result.PlanType));
+        Assert.Equal(("Gói Creator", "CreatorMonthly"), (result.PlanName, result.PlanType));
     }
 
     [Fact]
-    public async Task CreateTransactionAsync_ParentBuyingTheCreatorPack_ThrowsForbidden()
+    public async Task CreateTransactionAsync_ParentBuyingACreatorPlan_ThrowsForbidden()
     {
+        SeedMonthlyLineup();
+
         await Assert.ThrowsAsync<ForbiddenException>(
-            () => _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId }));
+            () => _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = CreatorMonthlyPlanId }));
 
         Assert.Empty(_store.Items<PaymentTransaction>());
     }
@@ -421,12 +443,13 @@ public class PaymentServiceTests
     }
 
     [Theory]
-    [InlineData(UserRole.ContentCreator, AccountStatus.Registered, CreatorPackPlanId)]
-    [InlineData(UserRole.ContentCreator, AccountStatus.Suspended, CreatorPackPlanId)]
+    [InlineData(UserRole.ContentCreator, AccountStatus.Registered, CreatorMonthlyPlanId)]
+    [InlineData(UserRole.ContentCreator, AccountStatus.Suspended, CreatorMonthlyPlanId)]
     [InlineData(UserRole.User, AccountStatus.Registered, ReadingPlanId)]
     [InlineData(UserRole.User, AccountStatus.Suspended, ReadingPlanId)]
     public async Task CreateTransactionAsync_AccountNotActive_ThrowsForbidden(UserRole role, AccountStatus status, int planId)
     {
+        SeedMonthlyLineup();
         _store.Seed(new UserAccount { Id = 61, Role = role, Status = status, Email = "n@x.com" });
 
         await Assert.ThrowsAsync<ForbiddenException>(
@@ -434,29 +457,31 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task CreateTransactionAsync_SecondPendingCreatorPack_ThrowsConflict()
+    public async Task CreateTransactionAsync_PendingSubmitPlan_BlocksAnotherCreatorMonthlyPlan()
     {
-        await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId });
+        SeedMonthlyLineup();
+        await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = SubmitPlanId });
 
         await Assert.ThrowsAsync<ConflictException>(
-            () => _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId }));
+            () => _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorMonthlyPlanId }));
     }
 
     [Fact]
     public async Task UpdatePlanAsync_CanChangeSubmitCredits_AndKeepsThemWhenOmitted()
     {
-        await _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId, new UpdateSubscriptionPlanRequestDto
+        SeedMonthlyLineup();
+        await _sut.UpdatePlanAsync(AdminId, CreatorMonthlyPlanId, new UpdateSubscriptionPlanRequestDto
         {
-            Name = "Gói nhà sáng tạo", PriceVnd = 109000, AiCredits = 8, IsActive = true, SubmitCredits = 25
+            Name = "Gói Creator", PriceVnd = 109000, AiCredits = 8, IsActive = true, SubmitCredits = 25
         });
-        var kept = await _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId, new UpdateSubscriptionPlanRequestDto
+        var kept = await _sut.UpdatePlanAsync(AdminId, CreatorMonthlyPlanId, new UpdateSubscriptionPlanRequestDto
         {
-            Name = "Gói nhà sáng tạo", PriceVnd = 109000, AiCredits = 8, IsActive = true
+            Name = "Gói Creator", PriceVnd = 109000, AiCredits = 8, IsActive = true
         });
 
-        Assert.Equal((25, 25), (Plan(CreatorPackPlanId).SubmitCredits, kept.SubmitCredits));
-        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId,
-            new UpdateSubscriptionPlanRequestDto { Name = "Gói nhà sáng tạo", PriceVnd = 109000, AiCredits = 8, IsActive = true, SubmitCredits = -1 }));
+        Assert.Equal((25, 25), (Plan(CreatorMonthlyPlanId).SubmitCredits, kept.SubmitCredits));
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorMonthlyPlanId,
+            new UpdateSubscriptionPlanRequestDto { Name = "Gói Creator", PriceVnd = 109000, AiCredits = 8, IsActive = true, SubmitCredits = -1 }));
     }
 
     // ---------- HandleWebhookAsync ----------
@@ -1066,9 +1091,9 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task CreatePlan_CreatorPack_KeepsSubmitCredits()
+    public async Task CreatePlan_CreatorMonthly_KeepsSubmitCredits()
     {
-        var request = NewPlan(audience: "Creator", type: "CreatorPack", price: 149000, credits: 10);
+        var request = NewPlan(audience: "Creator", type: "CreatorMonthly", price: 149000, credits: 10);
         request.SubmitCredits = 30;
 
         var result = await _sut.CreatePlanAsync(AdminId, request);
@@ -1174,9 +1199,9 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task CreatePlan_CreatorPackNoCredits_Throws()
+    public async Task CreatePlan_CreatorMonthlyNoCredits_Throws()
     {
-        var request = NewPlan(audience: "Creator", type: "CreatorPack", price: 149000, credits: 0);
+        var request = NewPlan(audience: "Creator", type: "CreatorMonthly", price: 149000, credits: 0);
         request.SubmitCredits = 0;
 
         var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
@@ -1302,19 +1327,21 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task UpdatePlan_CreatorPackSubmitOver100k_Throws()
+    public async Task UpdatePlan_CreatorMonthlySubmitOver100k_Throws()
     {
-        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId,
+        SeedMonthlyLineup();
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorMonthlyPlanId,
             new UpdateSubscriptionPlanRequestDto { Name = "Gói nhà sáng tạo", PriceVnd = 99000, AiCredits = 6, IsActive = true, SubmitCredits = 100_001 }));
     }
 
     [Fact]
-    public async Task UpdatePlan_CreatorPackToNoCredits_Throws()
+    public async Task UpdatePlan_CreatorMonthlyToNoCredits_Throws()
     {
-        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId,
+        SeedMonthlyLineup();
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorMonthlyPlanId,
             new UpdateSubscriptionPlanRequestDto { Name = "Gói nhà sáng tạo", PriceVnd = 99000, AiCredits = 0, IsActive = true, SubmitCredits = 0 }));
 
-        Assert.Equal((6, 20), (Plan(CreatorPackPlanId).AiCredits, Plan(CreatorPackPlanId).SubmitCredits));
+        Assert.Equal((3, 10), (Plan(CreatorMonthlyPlanId).AiCredits, Plan(CreatorMonthlyPlanId).SubmitCredits));
     }
 
     [Fact]
@@ -1485,9 +1512,11 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task CreateTransaction_CreatorPack_NoBenefitSnapshot()
+    public async Task CreateTransaction_CreatorMonthly_NoBenefitSnapshot()
     {
-        var result = await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId });
+        SeedMonthlyLineup();
+
+        var result = await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorMonthlyPlanId });
 
         var stored = Stored(result.Id);
         Assert.False(stored.BenefitsSnapshotted);
@@ -1556,5 +1585,196 @@ public class PaymentServiceTests
 
         Assert.Equal((false, AddOnLockedReason, (DateTime?)null), (addOn.IsPurchasable, addOn.LockedReason, addOn.AddOnExpiresAt));
         Assert.NotNull(addOn.AddOnBenefits);
+    }
+
+    // ---------- Bộ gói tháng 2026-12-25 ----------
+
+    private const string CreatorAddOnLockedReason = "Hãy đăng ký Gói Creator hoặc Gói Gửi duyệt trước khi mua thêm lượt.";
+
+    [Theory]
+    [InlineData(ParentId, null, ReadingPlanId, "New")]
+    [InlineData(ParentId, ReadingPlanId, ReadingPlanId, "Renew")]
+    [InlineData(ParentId, ReadingPlanId, FamilyPlanId, "Upgrade")]
+    [InlineData(ParentId, FamilyPlanId, ReadingPlanId, "Switch")]
+    [InlineData(ParentId, ReadingPlanId, CreativePlanId, "Upgrade")]
+    [InlineData(ParentId, FamilyPlanId, CreativePlanId, "Upgrade")]
+    [InlineData(ParentId, CreativePlanId, FamilyPlanId, "Switch")]
+    [InlineData(ParentId, ReadingPlanId, AddOnPlanId, null)]
+    [InlineData(CreatorId, null, SubmitPlanId, "New")]
+    [InlineData(CreatorId, SubmitPlanId, CreatorMonthlyPlanId, "Upgrade")]
+    [InlineData(CreatorId, CreatorMonthlyPlanId, SubmitPlanId, "Switch")]
+    [InlineData(CreatorId, CreatorMonthlyPlanId, CreatorAddOnPlanId, null)]
+    public async Task ListActivePlans_ChangeType_FollowsRules(int userId, int? currentPlanId, int planId, string? expected)
+    {
+        SeedMonthlyLineup();
+        if (currentPlanId is { } current) HasActivePlan(userId, current);
+
+        var plans = await _sut.ListActivePlansAsync(userId);
+
+        Assert.Equal(expected, plans.Single(plan => plan.Id == planId).ChangeType);
+    }
+
+    [Fact]
+    public async Task ListActivePlans_CurrentPlanStoppedSelling_StillDecidesTheUpgrade()
+    {
+        SeedMonthlyLineup();
+        HasActivePlan();
+        Plan(ReadingPlanId).IsActive = false;
+
+        var plans = await _sut.ListActivePlansAsync(ParentId);
+
+        Assert.Equal("Upgrade", plans.Single(plan => plan.Id == FamilyPlanId).ChangeType);
+    }
+
+    [Fact]
+    public async Task ListActivePlans_SortsMonthlyFirstThenPrice()
+    {
+        SeedMonthlyLineup();
+        _store.Seed(new SubscriptionPlan { Id = 25, Name = "Thêm lượt đọc", PlanType = PlanType.AddOn, PriceVnd = 19000, AddOnLibraryStories = 20 });
+
+        var plans = await _sut.ListActivePlansAsync(ParentId);
+
+        Assert.Equal([ReadingPlanId, FamilyPlanId, CreativePlanId, 25, AddOnPlanId], plans.Select(plan => plan.Id));
+    }
+
+    [Fact]
+    public async Task CreateTransaction_CreatorPack_ThrowsBadRequest()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorPackPlanId }));
+
+        Assert.Equal("Gói này hiện không còn hoạt động.", error.Message);
+        Assert.Empty(_store.Items<PaymentTransaction>());
+    }
+
+    [Fact]
+    public async Task CreatorAddOn_WithoutMonthlyPlan_IsLockedAndCannotBeBought()
+    {
+        SeedMonthlyLineup();
+
+        var addOn = (await _sut.ListActivePlansAsync(CreatorId)).Single(plan => plan.Id == CreatorAddOnPlanId);
+        Assert.Equal((false, CreatorAddOnLockedReason, (DateTime?)null), (addOn.IsPurchasable, addOn.LockedReason, addOn.AddOnExpiresAt));
+
+        var error = await Assert.ThrowsAsync<ConflictException>(
+            () => _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorAddOnPlanId }));
+        Assert.Equal(CreatorAddOnLockedReason, error.Message);
+    }
+
+    [Fact]
+    public async Task CreatorAddOn_WithMonthlyPlan_CanBeBought_AndSnapshotsSubmitCredits()
+    {
+        SeedMonthlyLineup();
+        HasActivePlan(CreatorId, SubmitPlanId);
+
+        var addOn = (await _sut.ListActivePlansAsync(CreatorId)).Single(plan => plan.Id == CreatorAddOnPlanId);
+        var result = await _sut.CreateTransactionAsync(CreatorId, new CreatePaymentTransactionRequestDto { PlanId = CreatorAddOnPlanId });
+
+        Assert.True(addOn.IsPurchasable);
+        Assert.NotNull(addOn.AddOnExpiresAt);
+        Assert.Equal(((int?)0, (int?)5), (Stored(result.Id).AiCredits, Stored(result.Id).SubmitCredits));
+    }
+
+    [Theory]
+    [InlineData(20, 0, 30)]
+    [InlineData(20, 1, 20)]
+    [InlineData(0, 1, null)]
+    public async Task CreateTransaction_AddOnFundPercent_FollowsSettingsOnlyWhenSellingReads(int reads, int ai, int? expected)
+    {
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        HasActivePlan();
+        Plan(AddOnPlanId).AddOnLibraryStories = reads;
+        Plan(AddOnPlanId).AiCredits = ai;
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId });
+
+        Assert.Equal(expected, Stored(result.Id).AddOnFundPercent);
+    }
+
+    [Theory]
+    [InlineData(ParentId, ReadingPlanId)]
+    [InlineData(CreatorId, CreatorMonthlyPlanId)]
+    [InlineData(CreatorId, CreatorAddOnPlanId)]
+    public async Task CreateTransaction_OtherPlans_HaveNoAddOnFundPercent(int payerId, int planId)
+    {
+        SeedMonthlyLineup();
+        HasActivePlan(CreatorId, SubmitPlanId);
+
+        var result = await _sut.CreateTransactionAsync(payerId, new CreatePaymentTransactionRequestDto { PlanId = planId });
+
+        Assert.Null(Stored(result.Id).AddOnFundPercent);
+    }
+
+    private static CreateSubscriptionPlanRequestDto NewCreatorAddOn(int credits, int submit, AddOnBenefitsDto? addOn = null) => new()
+    {
+        Name = "Thêm lượt mới", Audience = "Creator", PlanType = "AddOn", PriceVnd = 19000, AiCredits = credits,
+        SubmitCredits = submit, IsActive = true, AddOnBenefits = addOn
+    };
+
+    [Fact]
+    public async Task CreatePlan_CreatorAddOnSellingOnlySubmits_Succeeds()
+    {
+        var result = await _sut.CreatePlanAsync(AdminId, NewCreatorAddOn(0, 5));
+
+        Assert.Equal((PlanType.AddOn, PlanAudience.Creator, 5),
+            (Plan(result.Id).PlanType, Plan(result.Id).Audience, Plan(result.Id).SubmitCredits));
+    }
+
+    [Fact]
+    public async Task CreatePlan_CreatorAddOnSellingNothing_Throws()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, NewCreatorAddOn(0, 0)));
+
+        Assert.Equal("Gói bổ sung phải cộng thêm ít nhất một quyền lợi.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreatePlan_CreatorAddOnWithParentBenefits_Throws()
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.CreatePlanAsync(AdminId, NewCreatorAddOn(1, 0, new AddOnBenefitsDto { LibraryStories = 20 })));
+
+        Assert.Equal("Gói bổ sung của nhà sáng tạo chỉ có lượt AI và lượt gửi duyệt.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreatePlan_CreatorPack_ThrowsBadRequest()
+    {
+        var request = NewPlan(audience: "Creator", type: "CreatorPack", price: 149000, credits: 10);
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
+
+        Assert.Equal("Gói nhà sáng tạo mua một lần đã ngừng bán.", error.Message);
+    }
+
+    [Fact]
+    public async Task UpdatePlan_CreatorAddOn_ChangesSubmitCredits_AndRejectsParentBenefits()
+    {
+        SeedMonthlyLineup();
+        UpdateSubscriptionPlanRequestDto Update(AddOnBenefitsDto? addOn) => new()
+        {
+            Name = "Thêm lượt gửi duyệt", PriceVnd = 19000, AiCredits = 0, SubmitCredits = 7, IsActive = true, AddOnBenefits = addOn
+        };
+
+        await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.UpdatePlanAsync(AdminId, CreatorAddOnPlanId, Update(new AddOnBenefitsDto { ChildProfiles = 1 })));
+        Assert.Equal(5, Plan(CreatorAddOnPlanId).SubmitCredits);
+
+        await _sut.UpdatePlanAsync(AdminId, CreatorAddOnPlanId, Update(null));
+        Assert.Equal(7, Plan(CreatorAddOnPlanId).SubmitCredits);
+    }
+
+    [Fact]
+    public async Task UpdatePlan_CreatorPack_CanBeEditedButNotSoldAgain()
+    {
+        UpdateSubscriptionPlanRequestDto Update(bool active) => new()
+        {
+            Name = "Gói Creator (mua một lần)", PriceVnd = 99000, AiCredits = 6, IsActive = active
+        };
+
+        await _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId, Update(false));
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, CreatorPackPlanId, Update(true)));
+
+        Assert.Equal("Gói nhà sáng tạo mua một lần đã ngừng bán.", error.Message);
+        Assert.Equal((false, 20), (Plan(CreatorPackPlanId).IsActive, Plan(CreatorPackPlanId).SubmitCredits));
     }
 }

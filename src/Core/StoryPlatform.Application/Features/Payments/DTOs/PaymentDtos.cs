@@ -6,18 +6,23 @@ public class SubscriptionPlanDto
 {
     public int Id { get; set; }
     public string Name { get; set; } = string.Empty;
-    /// <summary>Reading | Creative | AddOn | CreatorPack.</summary>
+    /// <summary>Reading | Creative | AddOn | CreatorMonthly.</summary>
     public string PlanType { get; set; } = string.Empty;
     /// <summary>User (phụ huynh) | Creator.</summary>
     public string Audience { get; set; } = string.Empty;
     public int PriceVnd { get; set; }
     public int AiCredits { get; set; }
-    /// <summary>Số lượt gửi duyệt (chỉ Gói Creator).</summary>
+    /// <summary>Số lượt gửi duyệt (chỉ gói của Creator).</summary>
     public int SubmitCredits { get; set; }
+    /// <summary>
+    /// Việc mua gói tháng này là gì so với gói đang dùng: New | Renew (nối sau) | Upgrade (dùng ngay) | Switch (nối sau);
+    /// null với Gói bổ sung.
+    /// </summary>
+    public string? ChangeType { get; set; }
     /// <summary>False khi người gọi chưa đủ điều kiện mua (Add-on cần đang có gói còn hiệu lực).</summary>
     public bool IsPurchasable { get; set; } = true;
     public string? LockedReason { get; set; }
-    /// <summary>Quyền lợi của gói chu kỳ (Gói Đọc, Gói Sáng tạo); null với Add-on và Gói Creator.</summary>
+    /// <summary>Quyền lợi của gói chu kỳ (Gói Đọc, Gói Sáng tạo); null với Gói bổ sung và gói của Creator.</summary>
     public PlanBenefitsInputDto? Benefits { get; set; }
     /// <summary>Phần cộng thêm của Gói bổ sung; null với gói khác.</summary>
     public AddOnBenefitsDto? AddOnBenefits { get; set; }

@@ -69,6 +69,7 @@ public class SubscriptionService : ISubscriptionService
                 {
                     case PlanType.Reading:
                     case PlanType.Creative:
+                    case PlanType.CreatorMonthly:
                         await ApplyMonthlyPlanAsync(transaction, plan, paidAt, now, cancellationToken);
                         break;
                     case PlanType.AddOn:
@@ -78,22 +79,28 @@ public class SubscriptionService : ISubscriptionService
                         await _tokenQuotaService.GrantAsync(
                             userId, CreditSource.AddOn, CreditsFor(transaction, plan), addOnExpiresAt,
                             transaction.Id, cancellationToken: cancellationToken);
+                        await _tokenQuotaService.GrantAsync(
+                            userId, CreditSource.AddOn, SubmitCreditsFor(transaction, plan), addOnExpiresAt,
+                            transaction.Id, CreditType.Submit, cancellationToken);
                         await AddUserAddOnAsync(transaction, active, now, addOnExpiresAt, cancellationToken);
                         break;
                     case PlanType.CreatorPack:
-                        // Gói Creator (2f): cộng lượt AI và lượt gửi duyệt vào quota Creator, không hết hạn.
+                        // Gói Creator mua một lần đã ngừng bán; giao dịch tạo trước đó vẫn nhận lượt không hết hạn.
                         await _tokenQuotaService.GrantAsync(
                             userId, CreditSource.CreatorPack, CreditsFor(transaction, plan), expiresAt: null, transaction.Id,
                             CreditType.AI, cancellationToken);
                         await _tokenQuotaService.GrantAsync(
-                            userId, CreditSource.CreatorPack, transaction.SubmitCredits ?? plan.SubmitCredits, expiresAt: null,
+                            userId, CreditSource.CreatorPack, SubmitCreditsFor(transaction, plan), expiresAt: null,
                             transaction.Id, CreditType.Submit, cancellationToken);
                         break;
-                    default:
+                    case PlanType.Legacy:
                         await _tokenQuotaService.GrantAsync(
                             userId, CreditSource.Legacy, CreditsFor(transaction, plan), expiresAt: null, transaction.Id,
                             cancellationToken: cancellationToken);
                         break;
+                    default:
+                        // Để lỗi nổi lên và vào hàng đợi đối soát, không âm thầm cấp sai loại lượt.
+                        throw new InvalidOperationException($"Không biết cách áp loại gói {plan.PlanType}.");
                 }
 
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -154,9 +161,7 @@ public class SubscriptionService : ISubscriptionService
                 // Số lượt đã chốt trên giao dịch của chu kỳ này; giao dịch cũ chưa chốt thì theo gói.
                 var payment = await _unitOfWork.Repository<PaymentTransaction>().GetByIdAsync(next.PaymentId, cancellationToken);
                 var plan = await _unitOfWork.Repository<SubscriptionPlan>().GetByIdAsync(next.PlanId, cancellationToken);
-                await _tokenQuotaService.GrantAsync(
-                    userId, CreditSource.Cycle, payment?.AiCredits ?? plan?.AiCredits ?? 0, next.EndAt, next.PaymentId,
-                    cancellationToken: cancellationToken);
+                await GrantCycleCreditsAsync(userId, payment, plan, next.PaymentId, next.EndAt, cancellationToken);
             }
         }
 
@@ -216,9 +221,7 @@ public class SubscriptionService : ISubscriptionService
 
         var payment = await _unitOfWork.Repository<PaymentTransaction>().GetByIdAsync(next.PaymentId, cancellationToken);
         var plan = await _unitOfWork.Repository<SubscriptionPlan>().GetByIdAsync(next.PlanId, cancellationToken);
-        await _tokenQuotaService.GrantAsync(
-            userId, CreditSource.Cycle, payment?.AiCredits ?? plan?.AiCredits ?? 0, next.EndAt, next.PaymentId,
-            cancellationToken: cancellationToken);
+        await GrantCycleCreditsAsync(userId, payment, plan, next.PaymentId, next.EndAt, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         _logger.LogInformation(
@@ -309,7 +312,7 @@ public class SubscriptionService : ISubscriptionService
         var currentPlan = current == null
             ? null
             : await _unitOfWork.Repository<SubscriptionPlan>().GetByIdAsync(current.PlanId, cancellationToken);
-        var isUpgrade = currentPlan?.PlanType == PlanType.Reading && plan.PlanType == PlanType.Creative;
+        var isUpgrade = currentPlan != null && PlanRules.IsUpgrade(currentPlan, plan);
 
         if (current != null && !isUpgrade)
         {
@@ -327,7 +330,7 @@ public class SubscriptionService : ISubscriptionService
 
         if (current != null)
         {
-            // Nâng Gói Đọc lên Gói Sáng tạo: hiệu lực ngay, ngày Gói Đọc còn lại không quy đổi.
+            // Nâng cấp: hiệu lực ngay, ngày còn lại của gói cũ không quy đổi.
             current.Status = SubscriptionStatus.Superseded;
             current.UpdatedAt = now;
             repo.Update(current);
@@ -335,9 +338,7 @@ public class SubscriptionService : ISubscriptionService
 
         var started = NewSubscription(transaction, plan, SubscriptionStatus.Active, paidAt);
         await repo.AddAsync(started, cancellationToken);
-        await _tokenQuotaService.GrantAsync(
-            userId, CreditSource.Cycle, CreditsFor(transaction, plan), started.EndAt, transaction.Id,
-            cancellationToken: cancellationToken);
+        await GrantCycleCreditsAsync(userId, transaction, plan, transaction.Id, started.EndAt, cancellationToken);
 
         if (!isUpgrade)
         {
@@ -398,6 +399,23 @@ public class SubscriptionService : ISubscriptionService
     /// <summary>Sửa gói chỉ áp dụng cho giao dịch tạo sau đó: ưu tiên số lượt đã chốt trên giao dịch.</summary>
     private static int CreditsFor(PaymentTransaction transaction, SubscriptionPlan plan) =>
         transaction.AiCredits ?? plan.AiCredits;
+
+    /// <summary>Chỉ gói của Creator bán lượt gửi duyệt; giao dịch chưa chốt số thì theo gói.</summary>
+    private static int SubmitCreditsFor(PaymentTransaction? transaction, SubscriptionPlan? plan) =>
+        transaction?.SubmitCredits ?? (plan?.Audience == PlanAudience.Creator ? plan.SubmitCredits : 0);
+
+    /// <summary>Cấp lượt AI và lượt gửi duyệt của một chu kỳ vừa bắt đầu; hết hạn cùng chu kỳ.</summary>
+    private async Task GrantCycleCreditsAsync(
+        int userId, PaymentTransaction? payment, SubscriptionPlan? plan, int paymentId, DateTime expiresAt,
+        CancellationToken cancellationToken)
+    {
+        await _tokenQuotaService.GrantAsync(
+            userId, CreditSource.Cycle, payment?.AiCredits ?? plan?.AiCredits ?? 0, expiresAt, paymentId,
+            CreditType.AI, cancellationToken);
+        await _tokenQuotaService.GrantAsync(
+            userId, CreditSource.Cycle, SubmitCreditsFor(payment, plan), expiresAt, paymentId,
+            CreditType.Submit, cancellationToken);
+    }
 
     private static UserSubscription NewSubscription(
         PaymentTransaction transaction, SubscriptionPlan plan, SubscriptionStatus status, DateTime startAt) => new()

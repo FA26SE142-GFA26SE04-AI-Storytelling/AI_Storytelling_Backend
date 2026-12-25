@@ -55,7 +55,7 @@ public partial class EventManagementService
 
     private Task<IReadOnlyList<SubscriptionPlan>> GetCreatorRewardPlansAsync(CancellationToken ct) =>
         _uow.Repository<SubscriptionPlan>().FindAsync(p =>
-            p.IsActive && !p.IsDeleted && p.Audience == PlanAudience.Creator && p.PlanType == PlanType.CreatorPack, cancellationToken: ct);
+            p.IsActive && !p.IsDeleted && p.Audience == PlanAudience.Creator && p.PlanType == PlanType.CreatorMonthly, cancellationToken: ct);
 
     public async Task<IReadOnlyList<EventRewardPlanDto>> ListCreatorRewardPlansAsync(CancellationToken ct = default) =>
         (await GetCreatorRewardPlansAsync(ct))

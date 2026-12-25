@@ -4652,6 +4652,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("AddOnChildProfiles")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("AddOnFundPercent")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("AddOnLibraryStories")
                         .HasColumnType("integer");
 

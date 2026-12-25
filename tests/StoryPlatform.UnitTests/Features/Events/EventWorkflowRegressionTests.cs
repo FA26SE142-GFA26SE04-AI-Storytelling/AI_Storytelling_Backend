@@ -325,6 +325,23 @@ public class EventWorkflowRegressionTests
     }
 
     [Fact]
+    public async Task CreatorPackagePrize_FrozenBeforeThePlanChange_GrantsFrozenCreditsThatNeverExpire()
+    {
+        store.Seed(new UserAccount { Id = 50, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
+        store.Seed(new Event { Id = 1, Status = EventStatus.Closed });
+        store.Seed(new EventTrack { Id = 2, EventId = 1, TrackType = EventTrackType.Creator });
+        store.Seed(new EventParticipation { Id = 3, EventId = 1, TrackId = 2, UserId = 50 });
+        store.Seed(new EventAward { Id = 4, EventId = 1, TrackId = 2, ParticipationId = 3, RewardName = "Gói Creator",
+            Status = EventAwardStatus.AwaitingClaim, RewardType = EventRewardType.CreatorPackage,
+            CreditGrantAmount = 6, SubmitCreditGrantAmount = 20 });
+
+        await new EventRewardService(store, audit).ClaimRewardAsync(50, 4, new());
+
+        Assert.Equal(new[] { "AI:6:", "Submit:20:" }, store.Items<CreditLot>()
+            .Where(lot => lot.Source == CreditSource.EventReward).Select(lot => $"{lot.CreditType}:{lot.Remaining}:{lot.ExpiresAt}"));
+    }
+
+    [Fact]
     public async Task PrizeClaimLocksTheEventBeforeGrantingAndCannotGrantTwice()
     {
         store.Seed(new EventParticipation { Id = 3, UserId = 50 });

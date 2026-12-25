@@ -13,7 +13,7 @@ Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
 | 1 | Personal | `Legacy` | 49.000 đ | 50 | Đã xóa mềm cùng các giao dịch của nó; lượt đã cấp vẫn giữ |
 | 2 | Gói Đọc | `Reading` | 49.000 đ / tháng | 0 | Không có lượt AI |
 | 3 | Gói Sáng tạo | `Creative` | 129.000 đ / tháng | 3 | Lượt cấp mỗi chu kỳ, không cộng dồn |
-| 4 | Thêm truyện AI | `AddOn` | 39.000 đ | 1 | Chỉ mua khi đang có gói; hết hạn cùng chu kỳ. Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
+| 4 | Thêm truyện AI | `AddOn` | 39.000 đ | 1 | Chỉ mua khi đang có gói; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
 | 6 | Gói Đọc Gia đình | `Reading` | 89.000 đ / tháng | 0 | 120 lượt đọc, 6 hồ sơ trẻ |
 | 9 | Thêm lượt đọc | `AddOn` | 19.000 đ | 0 | +20 lượt đọc thư viện trong chu kỳ; có góp quỹ Creator (mục 6.1) |
 
@@ -37,7 +37,7 @@ Trả các gói đang bán (không gồm `Legacy`).
   { "id": 3, "name": "Gói Sáng tạo", "planType": "Creative", "priceVnd": 129000, "aiCredits": 3, "isPurchasable": true, "lockedReason": null, "changeType": "New" },
   { "id": 9, "name": "Thêm lượt đọc", "planType": "AddOn", "priceVnd": 19000, "aiCredits": 0, "isPurchasable": false, "changeType": null,
     "lockedReason": "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.",
-    "addOnBenefits": { "childProfiles": 0, "libraryStories": 20, "writingAssistPerDay": 0 }, "addOnExpiresAt": null }
+    "addOnBenefits": { "childProfiles": 0, "libraryStories": 20, "writingAssistPerDay": 0 }, "addOnExpiresAt": null, "aiCreditsValidDays": null }
 ]
 ```
 
@@ -60,7 +60,8 @@ Bổ sung 12/12/2026 (chỉ có ở gói `AddOn`, gói khác trả `null`):
 | `addOnBenefits.childProfiles` | Số hồ sơ trẻ cộng thêm |
 | `addOnBenefits.libraryStories` | Số lượt đọc thư viện cộng thêm vào hạn mức của chu kỳ đang dùng |
 | `addOnBenefits.writingAssistPerDay` | Số lượt trợ lý viết cộng thêm mỗi ngày |
-| `addOnExpiresAt` | Ngày phần cộng thêm hết hạn (UTC) = ngày kết thúc chu kỳ đang dùng. `null` khi chưa mua được |
+| `addOnExpiresAt` | Ngày các phần cộng thêm hết hạn cùng chu kỳ (UTC) = ngày kết thúc chu kỳ đang dùng; lượt AI của phụ huynh theo `aiCreditsValidDays`. `null` khi chưa mua được |
+| `aiCreditsValidDays` | Từ 25/12/2026. Số ngày dùng được của lượt AI mua thêm, tính từ lúc thanh toán: `90` với Gói bổ sung của phụ huynh có `aiCredits > 0`. `null` với mọi gói khác, gồm gói bổ sung của Creator (lượt vẫn hết hạn cùng chu kỳ) |
 
 Lượt AI cộng thêm vẫn là `aiCredits`. Khi chu kỳ đang dùng còn không quá 15 phút (`EndAt <= now + 15 phút`), Gói bổ sung có
 `isPurchasable = false` và `lockedReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung."`
@@ -109,6 +110,7 @@ Lịch sử giao dịch của chính người gọi, mới nhất trước. `pag
   "trialCredits": 0,
   "cycleCredits": 4,
   "addOnCredits": 2,
+  "addOnCreditsExpiresAt": "2027-02-13T03:00:00Z",
   "otherCredits": 0,
   "totalRemaining": 6,
   "benefits": {
@@ -132,6 +134,7 @@ Lịch sử giao dịch của chính người gọi, mới nhất trước. `pag
 
 - `plan` là `null` khi ở mức Miễn phí. `nextPlan` là chu kỳ đã thanh toán trước (gia hạn sớm hoặc hạ gói), bắt đầu khi
   chu kỳ hiện tại kết thúc.
+- `addOnCreditsExpiresAt` (từ 25/12/2026): hạn sớm nhất (UTC) trong các lượt AI mua thêm còn dùng được; `null` khi không còn lượt nào.
 - `otherCredits`: lượt còn dư chuyển từ gói Personal cũ, không hết hạn.
 - `newLibraryStoriesUsed` đếm mức đã dùng trong kỳ theo `benefits.libraryLimitRule` (`Opens`, `Reads` hoặc `NewStories`).
   `newLibraryStoriesThisWeek` vẫn đếm số truyện thư viện mở lần đầu trong tuần Việt Nam.
@@ -144,7 +147,7 @@ Vẫn trả `TokenQuotaStatusDto` cho màn Trang chủ và Studio. Lượt tính
 ### Tạo truyện AI khi hết lượt
 
 `POST /api/v1/AIStoryInput/...` trả **409** với thông báo
-"Bạn đã hết lượt tạo truyện AI. Hãy nâng lên Gói Sáng tạo hoặc mua Add-on để tạo thêm." Content Creator không bị kiểm tra.
+"Bạn đã hết lượt tạo truyện AI. Hãy mua thêm lượt hoặc chọn gói có truyện AI." Content Creator không bị kiểm tra.
 
 ### Webhook và Admin (không đổi đường dẫn)
 
@@ -169,12 +172,12 @@ không còn được đọc. Admin cấp / điều chỉnh lượt cho từng t�
 | Gói mua | Tình trạng lúc Paid | Kết quả |
 |---|---|---|
 | Gói Đọc / Gói Sáng tạo | Chưa có gói hoặc gói đã hết | Chu kỳ mới 1 tháng từ lúc Paid; cấp số lượt AI đã chốt trên giao dịch (Gói Sáng tạo hiện là 3) |
-| Gói Sáng tạo khi đang có gói loại `Reading`, hoặc gói khác cùng loại giá cao hơn (Gói Đọc lên Gói Đọc Gia đình) | Đang có gói | Nâng gói ngay: chu kỳ mới 1 tháng; ngày còn lại không quy đổi; lượt chưa dùng của chu kỳ cũ vẫn dùng được tới ngày hết hạn ban đầu; phần mua thêm còn hiệu lực chuyển sang chu kỳ mới |
+| Gói Sáng tạo khi đang có gói loại `Reading`, hoặc gói khác cùng loại giá cao hơn (Gói Đọc lên Gói Đọc Gia đình) | Đang có gói | Nâng gói ngay: chu kỳ mới 1 tháng; ngày còn lại không quy đổi; lượt chưa dùng của chu kỳ cũ vẫn dùng được tới ngày hết hạn ban đầu; phần mua thêm còn hiệu lực chuyển sang chu kỳ mới, riêng lượt AI có hạn muộn hơn ngày kết thúc chu kỳ mới thì giữ hạn cũ |
 | Gói Đọc | Đang có Gói Đọc **đã hết lượt đọc thư viện** của chu kỳ | Kích hoạt ngay (mục 4.1): chu kỳ cũ `Superseded`, chu kỳ vừa mua chạy 1 tháng từ lúc Paid với hạn mức của giao dịch mới |
 | Các trường hợp khác khi đang có gói | Gia hạn sớm khi còn lượt, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
-| Add-on | Đang có gói | Cộng phần đã chốt trên giao dịch, hết hạn cùng ngày kết thúc chu kỳ |
-| Add-on | Gói vừa hết lúc tiền về | Cộng phần đã chốt trên giao dịch, dùng trong 1 tháng từ lúc Paid |
-| Add-on có phần cộng thêm (từ 12/12/2026) | Bất kỳ | Ngoài lượt AI, tạo một dòng `user_add_ons` với số chốt trên giao dịch, cùng hạn với lượt AI; vòng đời ở mục 10.5. Add-on chỉ có lượt AI không tạo dòng này |
+| Add-on | Đang có gói | Cộng phần đã chốt trên giao dịch. Lượt AI của phụ huynh dùng trong 90 ngày từ lúc Paid; các phần khác và Add-on của Creator hết hạn cùng ngày kết thúc chu kỳ |
+| Add-on | Gói vừa hết lúc tiền về | Cộng phần đã chốt trên giao dịch. Lượt AI của phụ huynh dùng trong 90 ngày từ lúc Paid; các phần khác và Add-on của Creator dùng trong 1 tháng từ lúc Paid |
+| Add-on có phần cộng thêm (từ 12/12/2026) | Bất kỳ | Ngoài lượt AI, tạo một dòng `user_add_ons` với số chốt trên giao dịch, hết hạn cùng chu kỳ (không theo hạn 90 ngày của lượt AI); vòng đời ở mục 10.5. Add-on chỉ có lượt AI không tạo dòng này |
 
 Một giao dịch chỉ được áp một lần: webhook gửi lại hoặc mark-paid sau đó không tạo thêm chu kỳ hay lượt.
 Áp gói lỗi thì giao dịch vẫn Paid và có audit `PaymentCreditFailed`; Admin xử lý ở mục 5.3.
@@ -183,7 +186,7 @@ Một giao dịch chỉ được áp một lần: webhook gửi lại hoặc mar
 
 Worker `SubscriptionCycleWorker` chạy mỗi 15 phút (`Payments:SubscriptionCycleWorker:IntervalMinutes`):
 
-- Gói quá ngày kết thúc mà không gia hạn → về mức Miễn phí. Lượt chu kỳ và lượt Add-on của chu kỳ cũ hết hạn.
+- Gói quá ngày kết thúc mà không gia hạn → về mức Miễn phí. Lượt chu kỳ và phần mua thêm của chu kỳ cũ hết hạn; riêng lượt AI mua thêm của phụ huynh vẫn dùng được tới hết hạn riêng (90 ngày từ lúc Paid).
 - Chu kỳ đã gia hạn sớm đến ngày bắt đầu → kích hoạt; Gói Sáng tạo được cấp 4 lượt mới.
 - Gói còn không quá 3 ngày và chưa gia hạn → thông báo `SubscriptionExpiring` (type 32), mỗi chu kỳ một lần.
   Payload: `{ "subscriptionId": 12, "planName": "Gói Sáng tạo", "endAt": "2026-12-10T03:00:00Z" }`.
@@ -728,7 +731,7 @@ Mỗi Gói bổ sung đã Paid có ít nhất một phần cộng thêm lớn h�
 | Sự kiện | Phần cộng thêm |
 |---|---|
 | Chu kỳ hết hạn bình thường | `ExpiresAt` = ngày kết thúc chu kỳ nên tự hết, không cần job |
-| Nâng Gói Đọc → Gói Sáng tạo | Giống lượt AI: chuyển sang chu kỳ mới, hết cùng chu kỳ mới |
+| Nâng Gói Đọc → Gói Sáng tạo | Chuyển sang chu kỳ mới, hết cùng chu kỳ mới |
 | Gia hạn sớm, hạ gói (xếp lịch) | Không đổi, hết cùng chu kỳ đang dùng |
 | Kích hoạt sớm vì hết lượt đọc thư viện (mục 4.1) | Giữ hạn cũ. Hồ sơ và trợ lý viết cộng thêm vẫn dùng đến hạn; lượt đọc thư viện cộng thêm **không** mang sang chu kỳ mới |
 | Lúc áp không còn chu kỳ (ví dụ Admin đánh dấu đã trả muộn) | Hiệu lực 1 tháng từ lúc trả; hồ sơ và trợ lý viết cộng vào mức Miễn phí; lượt đọc thư viện cộng thêm không áp dụng |

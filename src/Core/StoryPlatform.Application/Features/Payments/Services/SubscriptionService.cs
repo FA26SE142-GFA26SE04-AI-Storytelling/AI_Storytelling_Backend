@@ -74,10 +74,15 @@ public class SubscriptionService : ISubscriptionService
                         break;
                     case PlanType.AddOn:
                         // Add-on hết hạn cùng chu kỳ hiện tại; gói đã hết lúc tiền về thì dùng được 1 tháng từ lúc trả.
+                        // Riêng lượt AI của phụ huynh có hạn riêng tính từ lúc trả, không phụ thuộc chu kỳ.
                         var active = await GetActiveAsync(userId, now, cancellationToken);
                         var addOnExpiresAt = active?.EndAt ?? paidAt.AddMonths(1);
+                        var addOnAiCredits = CreditsFor(transaction, plan);
+                        var aiExpiresAt = PlanRules.AiCreditsValidDays(plan, addOnAiCredits) is { } validDays
+                            ? paidAt.AddDays(validDays)
+                            : addOnExpiresAt;
                         await _tokenQuotaService.GrantAsync(
-                            userId, CreditSource.AddOn, CreditsFor(transaction, plan), addOnExpiresAt,
+                            userId, CreditSource.AddOn, addOnAiCredits, aiExpiresAt,
                             transaction.Id, cancellationToken: cancellationToken);
                         await _tokenQuotaService.GrantAsync(
                             userId, CreditSource.AddOn, SubmitCreditsFor(transaction, plan), addOnExpiresAt,
@@ -345,13 +350,13 @@ public class SubscriptionService : ISubscriptionService
             return;
         }
 
-        // Lượt Add-on còn dư chuyển sang chu kỳ mới.
+        // Lượt Add-on còn dư chuyển sang chu kỳ mới; lô có hạn dài hơn chu kỳ mới thì giữ nguyên, không rút ngắn.
         var lotRepo = _unitOfWork.Repository<CreditLot>();
         var addOnLots = await lotRepo.FindAsync(
             lot => lot.UserId == userId
                    && lot.Source == CreditSource.AddOn
                    && lot.Remaining > 0
-                   && lot.ExpiresAt != null && lot.ExpiresAt > now,
+                   && lot.ExpiresAt != null && lot.ExpiresAt > now && lot.ExpiresAt < started.EndAt,
             cancellationToken: cancellationToken);
         foreach (var lot in addOnLots)
         {

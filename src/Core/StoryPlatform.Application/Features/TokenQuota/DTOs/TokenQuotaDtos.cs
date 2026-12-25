@@ -31,6 +31,8 @@ public class MyQuotaDto
     public int TrialCredits { get; set; }
     public int CycleCredits { get; set; }
     public int AddOnCredits { get; set; }
+    /// <summary>Hạn sớm nhất trong các lượt AI mua thêm còn dùng được; null khi không có.</summary>
+    public DateTime? AddOnCreditsExpiresAt { get; set; }
     public int OtherCredits { get; set; }
     public int TotalRemaining { get; set; }
     /// <summary>Quyền lợi đang áp dụng: gói chu kỳ đang hiệu lực hoặc mức Miễn phí (Luồng 2, 2h).</summary>

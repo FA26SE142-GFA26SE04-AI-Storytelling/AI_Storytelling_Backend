@@ -356,7 +356,7 @@ public class SubscriptionServiceTests
     // ---------- ApplyPaidTransactionAsync: Add-on, Legacy ----------
 
     [Fact]
-    public async Task Apply_AddOn_WithActivePlan_GrantsLotExpiringAtCycleEnd()
+    public async Task Apply_AddOn_WithActivePlan_GrantsAiLotValid90Days()
     {
         var cycleEnd = Now.AddDays(14);
         var reading = SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, cycleEnd.AddMonths(-1), cycleEnd);
@@ -366,21 +366,21 @@ public class SubscriptionServiceTests
 
         var lot = Assert.Single(Lots);
         Assert.Equal(
-            (CreditSource.AddOn, 2, (DateTime?)cycleEnd, (int?)transaction.Id),
+            (CreditSource.AddOn, 2, (DateTime?)Now.AddDays(90), (int?)transaction.Id),
             (lot.Source, lot.Remaining, lot.ExpiresAt, lot.PaymentId));
         Assert.Equal(cycleEnd, reading.EndAt);
         Assert.Single(Subscriptions);
     }
 
     [Fact]
-    public async Task Apply_AddOn_NoActivePlan_GrantsLotValidOneMonthFromPaidAt()
+    public async Task Apply_AddOn_NoActivePlan_GrantsAiLotValid90DaysFromPaidAt()
     {
         var transaction = PaidTransaction(AddOnPlanId);
 
         await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
 
         var lot = Assert.Single(Lots);
-        Assert.Equal((CreditSource.AddOn, 2, (DateTime?)Now.AddMonths(1)), (lot.Source, lot.Remaining, lot.ExpiresAt));
+        Assert.Equal((CreditSource.AddOn, 2, (DateTime?)Now.AddDays(90)), (lot.Source, lot.Remaining, lot.ExpiresAt));
         Assert.Empty(Subscriptions);
     }
 
@@ -1023,5 +1023,56 @@ public class SubscriptionServiceTests
         _notifications.Verify(service => service.CreateAsync(
             UserId, NotificationType.SubscriptionExpiring, It.Is<string?>(payload => payload!.Contains("Creator")),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ---------- Lượt AI mua thêm dùng 90 ngày ----------
+
+    [Fact]
+    public async Task Apply_AddOn_PaidEarlier_CountsFromPaidAt_AndReplayKeepsOneLot()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        var transaction = PaidTransaction(AddOnPlanId, paidAt: Now.AddDays(-3));
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now.AddDays(1));
+
+        Assert.Equal((DateTime?)Now.AddDays(87), Assert.Single(Lots).ExpiresAt);
+    }
+
+    [Fact]
+    public async Task Apply_AddOn_Mixed_OnlyAiCreditsLast90Days()
+    {
+        var cycleEnd = Now.AddDays(25);
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), cycleEnd);
+        var transaction = PaidAddOn(libraryStories: 20);
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        Assert.Equal((DateTime?)Now.AddDays(90), Assert.Single(Lots).ExpiresAt);
+        Assert.Equal(cycleEnd, Assert.Single(AddOns).ExpiresAt);
+    }
+
+    [Fact]
+    public async Task Apply_CreatorAiAddOn_StillExpiresWithTheCycle()
+    {
+        SeedMonthlyLineup();
+        var cycleEnd = Now.AddDays(20);
+        SeedSubscription(CreatorMonthlyPlanId, SubscriptionStatus.Active, Now.AddDays(-10), cycleEnd);
+        _store.Seed(new SubscriptionPlan { Id = 90, Name = "Thêm lượt AI", PlanType = PlanType.AddOn, Audience = PlanAudience.Creator, PriceVnd = 39000, AiCredits = 1 });
+
+        await _sut.ApplyPaidTransactionAsync(PaidTransaction(90), Plan(90), Now);
+
+        Assert.Equal((DateTime?)cycleEnd, Assert.Single(Lots).ExpiresAt);
+    }
+
+    [Fact]
+    public async Task Apply_Upgrade_DoesNotShortenLongerAddOnLot()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-20), Now.AddDays(10));
+        var lot = SeedLot(CreditSource.AddOn, 1, Now.AddDays(80));
+
+        await _sut.ApplyPaidTransactionAsync(PaidTransaction(CreativePlanId), Plan(CreativePlanId), Now);
+
+        Assert.Equal((1, (DateTime?)Now.AddDays(80)), (lot.Remaining, lot.ExpiresAt));
     }
 }

@@ -102,7 +102,8 @@ public class PaymentService : IPaymentService
                     LockedReason = locked ? addOnLockedReason : null,
                     Benefits = BenefitsOf(plan),
                     AddOnBenefits = AddOnBenefitsOf(plan),
-                    AddOnExpiresAt = isAddOn && !locked ? active?.EndAt : null
+                    AddOnExpiresAt = isAddOn && !locked ? active?.EndAt : null,
+                    AiCreditsValidDays = PlanRules.AiCreditsValidDays(plan, plan.AiCredits)
                 };
             })
             .ToList();

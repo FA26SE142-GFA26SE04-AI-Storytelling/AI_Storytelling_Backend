@@ -1627,6 +1627,22 @@ public class PaymentServiceTests
     }
 
     [Fact]
+    public async Task ListActivePlans_AiCreditsValidDays_OnlyForParentAiAddOn()
+    {
+        SeedMonthlyLineup();
+        _store.Seed(new SubscriptionPlan { Id = 25, Name = "Thêm lượt đọc", PlanType = PlanType.AddOn, PriceVnd = 19000, AddOnLibraryStories = 20 });
+        _store.Seed(new SubscriptionPlan { Id = 26, Name = "Thêm lượt AI", PlanType = PlanType.AddOn, Audience = PlanAudience.Creator, PriceVnd = 39000, AiCredits = 1 });
+
+        // Chưa có gói tháng: gói bổ sung đang bị khóa nhưng vẫn phải trả số ngày.
+        var parent = await _sut.ListActivePlansAsync(ParentId);
+        Assert.False(parent.Single(plan => plan.Id == AddOnPlanId).IsPurchasable);
+        Assert.Equal([AddOnPlanId], parent.Where(plan => plan.AiCreditsValidDays != null).Select(plan => plan.Id));
+        Assert.Equal(90, parent.Single(plan => plan.Id == AddOnPlanId).AiCreditsValidDays);
+
+        Assert.All(await _sut.ListActivePlansAsync(CreatorId), plan => Assert.Null(plan.AiCreditsValidDays));
+    }
+
+    [Fact]
     public async Task ListActivePlans_SortsMonthlyFirstThenPrice()
     {
         SeedMonthlyLineup();

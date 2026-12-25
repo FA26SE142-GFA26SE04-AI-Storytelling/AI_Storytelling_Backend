@@ -25,7 +25,7 @@ namespace StoryPlatform.Application.Features.TokenQuota.Services;
 public partial class TokenQuotaService : ITokenQuotaService
 {
     private const string OutOfCreditsMessage =
-        "Bạn đã hết lượt tạo truyện AI. Hãy nâng lên Gói Sáng tạo hoặc mua Gói bổ sung để tạo thêm.";
+        "Bạn đã hết lượt tạo truyện AI. Hãy mua thêm lượt hoặc chọn gói có truyện AI.";
 
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAuditLogWriter? _auditLogWriter;
@@ -635,6 +635,8 @@ public partial class TokenQuotaService : ITokenQuotaService
         var lots = await GetUsableLotsAsync(userId, now, cancellationToken);
         int Remaining(CreditSource source) => lots.Where(lot => lot.Source == source).Sum(lot => lot.Remaining);
 
+        var addOnExpiresAt = lots.Where(lot => lot.Source == CreditSource.AddOn).Min(lot => lot.ExpiresAt);
+
         var (plan, nextPlan) = await GetCurrentAndNextPlanAsync(userId, now, cancellationToken);
 
         return new MyQuotaDto
@@ -644,6 +646,7 @@ public partial class TokenQuotaService : ITokenQuotaService
             TrialCredits = Remaining(CreditSource.Trial),
             CycleCredits = Remaining(CreditSource.Cycle),
             AddOnCredits = Remaining(CreditSource.AddOn),
+            AddOnCreditsExpiresAt = addOnExpiresAt is { } expiresAt ? DateTime.SpecifyKind(expiresAt, DateTimeKind.Utc) : null,
             OtherCredits = Remaining(CreditSource.Legacy) + Remaining(CreditSource.AdminAdjust) + Remaining(CreditSource.RefundGrace),
             TotalRemaining = lots.Sum(lot => lot.Remaining)
         };

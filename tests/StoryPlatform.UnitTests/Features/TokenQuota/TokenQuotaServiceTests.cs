@@ -100,7 +100,7 @@ public class TokenQuotaServiceTests
 
         var exception = await Assert.ThrowsAsync<ConflictException>(() => _sut.EnsureWithinQuotaAsync(ChildId));
 
-        Assert.Contains("Gói bổ sung", exception.Message);
+        Assert.Equal("Bạn đã hết lượt tạo truyện AI. Hãy mua thêm lượt hoặc chọn gói có truyện AI.", exception.Message);
     }
 
     [Fact]
@@ -357,7 +357,36 @@ public class TokenQuotaServiceTests
 
         Assert.Null(result.Plan);
         Assert.Null(result.NextPlan);
+        Assert.Null(result.AddOnCreditsExpiresAt);
         Assert.Equal(0, result.TotalRemaining);
+    }
+
+    [Fact]
+    public async Task GetMyQuotaAsync_AddOnCreditsExpiresAt_IsEarliestUsableAddOnLot_EvenWithoutPlan()
+    {
+        var now = DateTime.UtcNow;
+        SeedLot(CreditSource.AddOn, remaining: 1, expiresAt: now.AddDays(60));
+        SeedLot(CreditSource.AddOn, remaining: 1, expiresAt: now.AddDays(30));
+        SeedLot(CreditSource.AddOn, remaining: 0, expiresAt: now.AddDays(5));
+        SeedLot(CreditSource.AddOn, remaining: 1, expiresAt: now.AddDays(-1));
+        SeedLot(CreditSource.Cycle, remaining: 1, expiresAt: now.AddDays(2));
+
+        var result = await _sut.GetMyQuotaAsync(OwnerId);
+
+        Assert.Null(result.Plan);
+        Assert.Equal((2, (DateTime?)now.AddDays(30)), (result.AddOnCredits, result.AddOnCreditsExpiresAt));
+    }
+
+    [Fact]
+    public async Task EnsureWithinQuotaAsync_PlanEnded_AddOnLotStillUsable()
+    {
+        var now = DateTime.UtcNow;
+        SeedChild();
+        SeedLot(CreditSource.Trial, remaining: 0);
+        SeedLot(CreditSource.AddOn, remaining: 1, expiresAt: now.AddDays(40));
+        SeedSubscription(PlanType.Creative, "Gói Sáng tạo", SubscriptionStatus.Expired, now.AddDays(-50), now.AddDays(-20));
+
+        await _sut.EnsureWithinQuotaAsync(ChildId);
     }
 
     [Fact]

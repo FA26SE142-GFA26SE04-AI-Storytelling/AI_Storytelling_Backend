@@ -6,6 +6,18 @@ namespace StoryPlatform.Application.Features.Payments;
 /// <summary>Quy tắc theo loại gói, dùng chung cho màn mua gói và bước áp gói để hai nơi không lệch nhau.</summary>
 public static class PlanRules
 {
+    /// <summary>Số ngày dùng được của lượt truyện AI phụ huynh mua thêm, tính từ lúc thanh toán.</summary>
+    public const int ParentAiAddOnValidDays = 90;
+
+    /// <summary>
+    /// Số ngày dùng được của phần lượt AI trong Gói bổ sung; null khi lượt hết hạn cùng chu kỳ hoặc gói không có phần này.
+    /// Chỉ áp cho phụ huynh, Gói bổ sung của Creator vẫn hết hạn cùng chu kỳ.
+    /// </summary>
+    public static int? AiCreditsValidDays(SubscriptionPlan plan, int aiCredits) =>
+        plan.PlanType == PlanType.AddOn && plan.Audience == PlanAudience.User && aiCredits > 0
+            ? ParentAiAddOnValidDays
+            : null;
+
     /// <summary>Gói chạy theo chu kỳ tháng (có UserSubscription).</summary>
     public static bool IsMonthly(PlanType type) =>
         type is PlanType.Reading or PlanType.Creative or PlanType.CreatorMonthly;

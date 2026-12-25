@@ -80,9 +80,10 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
         {
             var subscription = await db.UserSubscriptions.SingleAsync(item => item.UserId == parent.Id);
             Assert.Equal((SubscriptionStatus.Active, CreativePlanId), (subscription.Status, subscription.PlanId));
+            var addOnPayment = await db.PaymentTransactions.SingleAsync(item => item.PayerUserId == parent.Id && item.PlanId == AddOnPlanId);
             var lots = await db.CreditLots.Where(lot => lot.UserId == parent.Id).OrderBy(lot => lot.Id).ToListAsync();
             Assert.Equal(
-                [(CreditSource.Cycle, 4, (DateTime?)subscription.EndAt), (CreditSource.AddOn, 2, (DateTime?)subscription.EndAt)],
+                [(CreditSource.Cycle, 4, (DateTime?)subscription.EndAt), (CreditSource.AddOn, 2, (DateTime?)addOnPayment.PaidAt!.Value.AddDays(90))],
                 lots.Select(lot => (lot.Source, lot.Remaining, lot.ExpiresAt)));
         });
     }

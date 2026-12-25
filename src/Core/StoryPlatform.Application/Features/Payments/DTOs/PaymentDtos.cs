@@ -26,8 +26,13 @@ public class SubscriptionPlanDto
     public PlanBenefitsInputDto? Benefits { get; set; }
     /// <summary>Phần cộng thêm của Gói bổ sung; null với gói khác.</summary>
     public AddOnBenefitsDto? AddOnBenefits { get; set; }
-    /// <summary>Ngày phần mua thêm hết hạn (= hết chu kỳ hiện tại); chỉ có với Gói bổ sung đang mua được.</summary>
+    /// <summary>
+    /// Ngày các phần mua thêm hết hạn cùng chu kỳ; lượt AI của phụ huynh theo <see cref="AiCreditsValidDays"/>.
+    /// Chỉ có với Gói bổ sung đang mua được.
+    /// </summary>
     public DateTime? AddOnExpiresAt { get; set; }
+    /// <summary>Số ngày dùng được của lượt AI mua thêm, tính từ lúc thanh toán; null khi lượt hết hạn cùng chu kỳ.</summary>
+    public int? AiCreditsValidDays { get; set; }
 }
 
 /// <summary>Quyền lợi của gói chu kỳ (Luồng 2, 2h).</summary>

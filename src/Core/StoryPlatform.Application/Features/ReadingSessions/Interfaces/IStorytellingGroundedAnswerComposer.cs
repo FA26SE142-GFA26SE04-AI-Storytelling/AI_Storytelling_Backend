@@ -40,6 +40,8 @@ public sealed record GroundedConversationTurn(
 /// <param name="UnansweredParts">Điều bé hỏi mà lần soạn đầu bỏ cuộc; lần này phải đọc lại truyện và suy ra nếu truyện có chi tiết.</param>
 /// <param name="RefusedAnswer">Lời vừa soạn mà bộ kiểm tra không cho nói; lần soạn lại phải bám truyện chặt hơn.</param>
 /// <param name="HeardToTheEnd">Bé đã nghe hết truyện nên hỏi đoạn kết là hỏi điều đã nghe.</param>
+/// <param name="ToldAbout">Mã các câu đã nghe có nhắc tên nhân vật (hay chữ) bé hỏi; có khi bé hỏi nhân vật đó làm gì, hoặc khi AI bỏ cuộc dù truyện đã kể về nhân vật đó.</param>
+/// <param name="DoubtsReply">Bé bảo câu vừa đáp sai hay hỏi vì sao lại nói vậy: đọc lại truyện và nói cho đúng, không tìm cớ.</param>
 /// <param name="At">Bé đang ở trang nào: có thì được hiểu lời xin chuyển đoạn (<see cref="GroundedAnswerStatuses.GoTo"/>).</param>
 public sealed record GroundedAnswerRequest(
     string Utterance,
@@ -60,7 +62,9 @@ public sealed record GroundedAnswerRequest(
     string? PersonMeant = null,
     bool HeardToTheEnd = false,
     string? RefusedAnswer = null,
-    IReadOnlyList<string>? UnansweredParts = null);
+    IReadOnlyList<string>? UnansweredParts = null,
+    bool DoubtsReply = false,
+    IReadOnlyList<string>? ToldAbout = null);
 
 /// <summary>"Đoạn 2" bé nói là trang thứ hai trên màn, ứng với một cảnh trong <see cref="GroundedSentenceInput.SceneIndex"/>.</summary>
 public sealed record NamedSection(int Page, int SceneIndex);
@@ -72,12 +76,16 @@ public sealed record GroundedAnswerClaim(
     string Text,
     IReadOnlyList<string> FactIds);
 
+/// <param name="Listed">Bé hỏi có bao nhiêu hay có những ai, những gì: từng thứ AI tìm được, để Core đối chiếu tên và số lượng.</param>
+/// <param name="LeftOut">Thứ AI có xét nhưng không đúng loại bé hỏi (giọt mưa khi hỏi con vật), để Core gỡ khỏi câu đáp nếu còn sót.</param>
 /// <param name="GoToPage">Trang bé xin tới, chỉ với <see cref="GroundedAnswerStatuses.GoTo"/>; được mở hay không do Core quyết định.</param>
 public sealed record GroundedAnswerDraft(
     string Status,
     IReadOnlyList<GroundedAnswerClaim> Claims,
     IReadOnlyList<GroundedQuestionPart>? Parts = null,
-    int? GoToPage = null);
+    int? GoToPage = null,
+    IReadOnlyList<string>? Listed = null,
+    IReadOnlyList<string>? LeftOut = null);
 
 public static class GroundedAnswerStatuses
 {
@@ -108,6 +116,7 @@ public interface IStorytellingGroundedAnswerComposer
 /// <param name="ConversationFor">Điều bé vừa nói: lời đáp là trò chuyện nên kiểm tra an toàn và không bịa chuyện trong truyện.</param>
 /// <param name="Interprets">Các ý là điều suy ra: việc được nhắc phải có trong truyện, còn kết luận chỉ cần hợp lý và công bằng.</param>
 /// <param name="PersonMeant">Nhân vật mà "bạn ấy" trong câu hỏi chỉ tới; nói về người khác là lạc câu hỏi.</param>
+/// <param name="Lists">Các ý đếm hoặc kể tên: xét từng tên có trong truyện, đúng loại bé hỏi và đúng số đã nói.</param>
 /// <param name="OtherHearing">Cách nghe thứ hai của câu hỏi, để không loại lời đáp đúng chỉ vì câu hỏi bị nghe sai một chữ.</param>
 public sealed record ClaimVerificationRequest(
     IReadOnlyList<GroundedAnswerClaim> Claims,
@@ -119,7 +128,8 @@ public sealed record ClaimVerificationRequest(
     string? OtherHearing = null,
     IReadOnlyList<NamedSection>? Sections = null,
     bool Interprets = false,
-    string? PersonMeant = null);
+    string? PersonMeant = null,
+    bool Lists = false);
 
 /// <param name="UnsupportedClaims">Số thứ tự (từ 1) của các ý không đủ căn cứ, để giữ lại các ý còn lại.</param>
 public sealed record ClaimVerificationResult(

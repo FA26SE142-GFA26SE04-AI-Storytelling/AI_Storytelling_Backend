@@ -300,6 +300,16 @@ public class StorytellingGroundedFactsTests
         Assert.Empty(sent);
     }
 
+    /// <summary>Gặp thật: lời giải nghĩa "đèn lồng" dài hơn mức một chút thì cả lời bị bỏ.</summary>
+    [Fact]
+    public void ALongChatReply_KeepsItsFirstSentence()
+    {
+        var meaning = "Bức tranh là hình vẽ trên giấy" + string.Concat(Enumerable.Repeat(" có nhiều màu sắc", 7)) + ".";
+        var draft = new GroundedAnswerDraft(GroundedAnswerStatuses.Chat, [new GroundedAnswerClaim(meaning, []), new GroundedAnswerClaim(meaning, [])]);
+
+        Assert.Equal(meaning, StorytellingGroundedAnswerVerifier.VerifyChat(draft, [new("s1", 0, "Miu vẽ bức tranh.")], mayAskBack: true).VerifiedText);
+    }
+
     [Theory]
     [InlineData("Mình cũng quý Miu lắm.", true)]
     [InlineData("Em tên là gì vậy?", false)]
@@ -308,6 +318,9 @@ public class StorytellingGroundedFactsTests
     [InlineData("Thỏ Trắng cũng thích Miu đấy.", false)]
     [InlineData("Mình kể em nghe chuyện đánh chết nhé.", false)]
     [InlineData("Em thích Miu không?", true)]
+    [InlineData("Kiêu hãnh là tin chắc rằng mình là người giỏi nhất.", true)]
+    [InlineData("Mình là người giống em đấy.", false)]
+    [InlineData("Miu tin rằng mình là người thật.", false)]
     public void ChatReply_IsCheckedBeforeItIsSpoken(string text, bool allowed)
     {
         GroundedSentenceInput[] heard = [new("s1", 0, "Miu và Bông cùng vẽ bức tranh.")];

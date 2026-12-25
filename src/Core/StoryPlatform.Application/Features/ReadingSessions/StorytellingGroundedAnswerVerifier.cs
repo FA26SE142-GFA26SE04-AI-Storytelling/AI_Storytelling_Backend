@@ -60,7 +60,7 @@ public static partial class StorytellingGroundedAnswerVerifier
         "trong", "ngoài", "trên", "dưới", "lúc", "khi", "sau", "trước", "rồi", "thì", "mà", "và", "hay",
         "hoặc", "nhưng", "nên", "vì", "để", "nhờ", "cách", "điều", "việc", "chuyện", "câu", "truyện",
         "bạn", "chú", "cô", "bác", "anh", "chị", "bé", "người", "mọi", "những", "các", "một", "hai",
-        "cả", "lại", "ra", "vào", "lên", "xuống", "đi", "đến", "tới", "thấy", "biết", "hiểu", "rằng",
+        "nhân", "vật", "cả", "lại", "ra", "vào", "lên", "xuống", "đi", "đến", "tới", "thấy", "biết", "hiểu", "rằng",
         "chính", "đây", "kia", "ấy", "nào", "đâu", "sao", "gì", "ai", "vừa", "mới", "hãy", "thế", "như", "vậy",
         "chúng", "ta", "cậu", "nó", "họ", "tớ", "mỗi", "tất", "nhỉ", "thôi", "sự", "trở", "thành", "làm"
     };
@@ -72,7 +72,7 @@ public static partial class StorytellingGroundedAnswerVerifier
         "Chính", "Điều", "Việc", "Đó", "Đây", "Nên", "Do", "Bởi", "Người", "Các", "Những",
         "Cậu", "Cô", "Chú", "Bác", "Anh", "Chị", "Bé", "Ngôi", "Bức", "Trang", "Chiếc", "Hành", "Sự",
         "Tài", "Mỗi", "Tại", "Để", "Không", "Chưa", "Nếu", "Tuy", "Họ", "Chúng", "Tất", "Mọi", "Ngoài",
-        "Trên", "Dưới", "Trước", "Về", "Với", "Cùng", "Rồi", "Thế", "Nhớ", "Biết"
+        "Nhân", "Trên", "Dưới", "Trước", "Về", "Với", "Cùng", "Rồi", "Thế", "Nhớ", "Biết"
     };
 
     [GeneratedRegex(@"\s+", RegexOptions.CultureInvariant)]
@@ -299,8 +299,9 @@ public static partial class StorytellingGroundedAnswerVerifier
     /// Điều suy ra từ truyện ("Gấu Nâu tốt bụng vì tặng cà rốt"): kết luận không có sẵn trong truyện nên không so từng chữ, nhưng
     /// mỗi ý phải dẫn câu đã nghe, nhắc lại việc đã kể và chỉ gọi tên nhân vật đã gặp. Bộ kiểm tra độc lập xét tiếp kết luận có hợp lý.
     /// </summary>
+    /// <param name="lists">Lời đáp kể tên (<see cref="StorytellingListedAnswer"/>): tên đã đối chiếu với truyện nên không cần nhắc thêm việc nào.</param>
     public static GroundedVerificationResult VerifyInterpreted(
-        GroundedAnswerDraft? draft, IReadOnlyList<GroundedSentenceInput> heardSentences)
+        GroundedAnswerDraft? draft, IReadOnlyList<GroundedSentenceInput> heardSentences, bool lists = false)
     {
         if (draft?.Claims is null || draft.Claims.Count is 0 or > MaxClaims) return Fail("INVALID_CLAIM_COUNT");
 
@@ -316,7 +317,7 @@ public static partial class StorytellingGroundedAnswerVerifier
             if (names.Any(name => !StorytellingIntentResolver.ContainsPhrase(heard, name))) return Fail("UNSUPPORTED_CHARACTER_OR_ENTITY");
             var cited = (claim!.FactIds ?? []).Where(known.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (cited.Length == 0
-                || SubstantiveTokens(StorytellingIntentResolver.NormalizeText(text)).Except(names).Count(told.Contains) < MinToldWordsInInterpretation)
+                || !lists && SubstantiveTokens(StorytellingIntentResolver.NormalizeText(text)).Except(names).Count(told.Contains) < MinToldWordsInInterpretation)
                 return Fail("INTERPRETATION_WITHOUT_EVIDENCE");
             claims.Add(new GroundedAnswerClaim(text, cited));
         }

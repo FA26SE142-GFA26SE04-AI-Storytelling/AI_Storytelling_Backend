@@ -49,6 +49,20 @@ public sealed class StorytellingHeardContext
         IsSceneAccessible(sceneIndex) && _visitedSceneIndexes.Any(visited => visited > sceneIndex);
 
     /// <summary>
+    /// Phần truyện được dùng để trả lời: đoạn đã nghe hết và đoạn đã mở rồi lật sang đoạn sau. Lật qua thì truyện đã đi quá chỗ đó, không
+    /// còn gì phải giữ kín; đoạn nhảy cóc chưa từng mở thì vẫn chưa kể.
+    /// </summary>
+    public IReadOnlyList<StorySegment> KnownSegments(
+        IReadOnlyList<StoryScene> scenes, IReadOnlyList<StorySegment> segments, StoryScene requestedScene)
+    {
+        if (!IsSceneAccessible(requestedScene.SceneIndex)) return [];
+        var sceneIndexById = scenes.ToDictionary(scene => scene.Id, scene => scene.SceneIndex);
+        return segments.Where(segment => sceneIndexById.TryGetValue(segment.StorySceneId, out var index)
+                && (_heardSegmentKeys.Contains((index, segment.SegmentOrder)) || HasMovedPast(index)))
+            .OrderBy(segment => sceneIndexById[segment.StorySceneId]).ThenBy(segment => segment.SegmentOrder).ToList();
+    }
+
+    /// <summary>
     /// Mọi đoạn bé đã nghe hết trong phiên. Không cắt theo trang đang mở: bé lật về trang trước vẫn nhớ phần đã nghe.
     /// </summary>
     public IReadOnlyList<StorySegment> FilterHeardSegments(

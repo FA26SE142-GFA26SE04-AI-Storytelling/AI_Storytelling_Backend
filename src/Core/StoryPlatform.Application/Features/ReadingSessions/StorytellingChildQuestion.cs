@@ -19,6 +19,14 @@ public static partial class StorytellingChildQuestion
     [GeneratedRegex(@"\b" + Pronouns + @"\b", Options)]
     private static partial Regex Pronoun();
 
+    /// <summary>"Sao bạn lại nói chỉ có hai", "bạn trả lời sai rồi": bé nói về câu Tale vừa đáp, không hỏi nguyên nhân trong truyện.</summary>
+    [GeneratedRegex(@"\b(?:bạn|tale|người kể)(?: (?:lại|chỉ|vừa|đã|cứ|toàn|nãy|giờ|mới|đang|có))* (?:nói|bảo|trả lời|đáp|kể|đếm)\b(?=.*\b(?:sai|nhầm|thiếu|chưa đủ|không đủ|chưa đúng|không đúng)\b)"
+        + @"|\bsao(?: \S+)? (?:bạn|tale|người kể)(?: (?:lại|chỉ|vừa|đã|cứ|toàn|nãy|giờ|mới|đang))* (?:nói|bảo|trả lời|đáp|kể|đếm)\b"
+        + @"|^(?:(?:à|ơ|ủa|mà|tale|ơi) )*(?:sai|nhầm|thiếu|không đúng|chưa đúng|chưa đủ|không phải) rồi\b", Options)]
+    private static partial Regex Doubts();
+
+    public static bool DoubtsTheReply(string? said) => Doubts().IsMatch(StorytellingIntentResolver.NormalizeText(said));
+
     [GeneratedRegex(@"\b(?:gì|sao|ai|đâu|nào|mấy|bao nhiêu)\b|\bcó .+ không$", Options)]
     private static partial Regex Asks();
 

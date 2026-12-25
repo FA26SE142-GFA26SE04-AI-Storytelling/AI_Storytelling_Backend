@@ -53,6 +53,17 @@ public sealed class GeminiStorytellingClaimVerifier(
         "Then decide supported: true only when every part of every claim has evidence with the same meaning and the answer is relevant to any clear question supplied. " +
         "What the passage tells and a claim leaves out is never a reason to refuse. reason is a code of at most 4 English words.";
 
+    /// <summary>Truyện không có chữ "nhân vật" hay con số nào: phải nói rõ để không loại nhầm câu đếm đúng.</summary>
+    private const string ListsInstructions =
+        " The claims answer how many there are or which ones there are by naming them. The passage never says such a number or the word 'nhân vật' (character) itself, so that is never a reason to refuse. " +
+        "Support the claims when every one named is in the passage, is of the kind question asks for (a raindrop, wind, lamp or plant is never a 'con vật', even when it talks; insects, spiders, birds and sea creatures are); read the passage to its end before saying someone is not in it. How many there are, and whether someone else in the passage could be named too, has been checked already: never refuse for that. A 'nhân vật' is any person, animal or thing that does, says or feels something in the story. " +
+        "'Tới đoạn này', 'mình đã gặp' and an opening such as 'Mình nói thiếu rồi' are the storyteller's own words and need no evidence; a claim that tells who is there answers a question that doubts an earlier count. " +
+        "For 'ai … nhất' (who is the most …) the story need not compare anyone: support it when the passage shows that character being so. For who came first, go by the order of the sentences.";
+
+    /// <summary>"Ai làm hỏng cây cầu" khi mưa lũ làm hỏng: nói rõ không ai làm là đúng, không phải lạc câu hỏi.</summary>
+    private const string NobodyInstructions =
+        " When question asks who did something and the passage tells that it was no one but an event such as rain or wind, the claim that nobody did it and what really made it happen is a correct, supported answer.";
+
     /// <summary>Kết luận thì không có sẵn trong truyện; chỉ việc làm bằng chứng mới phải có.</summary>
     private const string InterpretedInstructions =
         "You are a careful reviewer for a children's storytelling app. " +
@@ -182,7 +193,7 @@ public sealed class GeminiStorytellingClaimVerifier(
         {
             systemInstruction = new { parts = new[] { new { text = request.ConversationFor is not null ? ConversationInstructions
                 : request.ImaginedFor is not null ? ImaginedInstructions
-                : (request.Interprets ? InterpretedInstructions : Instructions)
+                : (request.Interprets ? InterpretedInstructions : Instructions) + (request.Lists ? ListsInstructions : string.Empty) + NobodyInstructions
                     + (request.Claims.Count < 2 ? string.Empty : request.Interprets ? SeveralInterpretationsInstructions : SeveralClaimsInstructions)
                     + (request.Sections is [var only] ? $" The child asks about section (đoạn) {only.Page}. The app already kept only the sentences of that section, so heardSentences ARE section {only.Page}, whatever their sceneIndex says; never refuse because of a section number." : string.Empty) } } },
             contents = new[]

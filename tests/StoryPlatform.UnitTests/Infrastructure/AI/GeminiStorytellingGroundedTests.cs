@@ -93,6 +93,44 @@ public class GeminiStorytellingGroundedTests
         Assert.Equal((explains, proves), (sent.Contains("did not follow your last reply"), sent.Contains("how one can tell")));
     }
 
+    [Theory]
+    [InlineData("có bao nhiêu nhân vật", true)]
+    [InlineData("còn ai nữa không", true)]
+    [InlineData("kể tên các nhân vật", true)]
+    [InlineData("trong truyện có những con vật nào", true)]
+    [InlineData("nhân vật chính tên gì", true)]
+    [InlineData("vì sao Cua buồn", false)]
+    [InlineData("Cua đang làm gì", false)]
+    [InlineData("hai bạn giống nhau chỗ nào", false)]
+    public async Task ListingRules_AreOnlySentWithQuestionsThatMayNeedAList(string question, bool lists)
+    {
+        var sent = string.Empty;
+        var sut = new GeminiStorytellingGroundedAnswerComposer(new HttpClient(new StubHandler(request =>
+            {
+                sent = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return VertexJson("{\"status\":\"INSUFFICIENT_EVIDENCE\",\"claims\":[]}");
+            })), IntentOpts(), VertexOpts(), new DeterministicMediaOutboundPrivacyGuard());
+        await sut.ComposeAsync(new GroundedAnswerRequest(question, [], [new GroundedSentenceInput("s1", 0, "Cua chào Mây.")]));
+        Assert.Equal(lists, sent.Contains("\"listed\""));
+    }
+
+    [Theory]
+    [InlineData("[{\"name\":\"Cua\",\"is\":\"con cua\",\"fits\":true},{\"name\":\"Mây\",\"is\":\"đám mây\",\"fits\":false}]", "Cua", "Mây")]
+    [InlineData("[{\"name\":\"Mây\",\"is\":\"đám mây\",\"fits\":false}]", null, null)]
+    [InlineData("[]", null, null)]
+    [InlineData("\"Cua\"", null, null)]
+    public async Task WhatWasListed_IsSplitByWhetherItFitsTheQuestion(string listed, string? fits, string? leftOut)
+    {
+        var sut = new GeminiStorytellingGroundedAnswerComposer(new HttpClient(new StubHandler(_ => VertexJson(
+                "{\"status\":\"ANSWERED\",\"listed\":" + listed + ",\"claims\":[{\"text\":\"Có một con vật là Cua.\",\"factIds\":[\"s1\"]}]}"))),
+            IntentOpts(), VertexOpts(), new DeterministicMediaOutboundPrivacyGuard());
+
+        var draft = await sut.ComposeAsync(new GroundedAnswerRequest("có những con vật nào", [], [new GroundedSentenceInput("s1", 0, "Cua chào Mây.")]));
+
+        Assert.Equal(GroundedAnswerStatuses.Answered, draft?.Status);
+        Assert.Equal((fits, leftOut), (draft!.Listed?.Single(), draft.LeftOut?.Single()));
+    }
+
     private static readonly RetellAssessmentRequest Retelling = new("Miu gãy bút",
         [new RetellScene(0, "Miu làm gãy bút."), new RetellScene(1, "Bông tặng thước.")]);
 

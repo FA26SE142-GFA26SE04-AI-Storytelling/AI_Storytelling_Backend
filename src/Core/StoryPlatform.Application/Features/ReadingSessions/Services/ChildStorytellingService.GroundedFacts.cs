@@ -141,9 +141,12 @@ public sealed partial class ChildStorytellingService
             var needsThinking = StorytellingAnswerFocus.NeedsThinking(utterance);
             var mayInterpret = _conversationOptions.AiFirst && !imagine && (!sentencesOnly || needsThinking) && _claimVerifier is not null;
             var personMeant = scoped ? null : PersonMeant(utterance, session, package);
-            var focus = StorytellingAnswerFocus.Of(utterance);
+            var doubtsReply = _conversationOptions.AiFirst && !imagine && StorytellingChildQuestion.DoubtsTheReply(utterance);
+            var focus = doubtsReply ? [] : StorytellingAnswerFocus.Of(utterance);
+            mayAskBack &= !doubtsReply;
+            var toldAbout = _conversationOptions.AiFirst && !imagine ? StorytellingStoryWords.SentencesNaming(utterance, heardSentences) : null;
             var request = new GroundedAnswerRequest(
-                utterance,
+                _conversationOptions.AiFirst ? StorytellingStoryWords.WithNamesAsTold(utterance, heardSentences) : utterance,
                 factInputs,
                 heardSentences,
                 !imagine && recentTurns.Count > 0 ? recentTurns : null,
@@ -157,7 +160,10 @@ public sealed partial class ChildStorytellingService
                 At: at,
                 AllowInterpretation: mayInterpret,
                 PersonMeant: personMeant,
-                HeardToTheEnd: _conversationOptions.AiFirst && normalizedFutureText.Length == 0 && partialHeard.Length == 0);
+                HeardToTheEnd: _conversationOptions.AiFirst && normalizedFutureText.Length == 0 && partialHeard.Length == 0,
+                DoubtsReply: doubtsReply,
+                // Nhân vật ở nhiều đoạn trước thì AI hay chỉ nhìn đoạn đang nghe rồi nói là chưa kể.
+                ToldAbout: focus.Contains(StorytellingAnswerFocus.Action) ? toldAbout : null);
             if (!_groundedAnswerComposer.CanDispatch(request))
                 return fallback;
 
@@ -198,7 +204,7 @@ public sealed partial class ChildStorytellingService
                 trace.AiLatencyMs = (long)Stopwatch.GetElapsedTime(aiStartedAt).TotalMilliseconds;
             }
 
-            draft = StorytellingStoryWords.SpelledAsTold(draft, request);
+            draft = StorytellingListedAnswer.Settle(StorytellingStoryWords.SpelledAsTold(draft, request), request);
             if (draft is null)
             {
                 await EnsureGroundedTurnStillDeliverableAsync(session, package, initiator, ct);
@@ -216,11 +222,17 @@ public sealed partial class ChildStorytellingService
             }
             // AI hay bỏ cuộc dù truyện có kể, bằng chữ khác hay ở đoạn trước: bảo nó đọc lại một lần rồi mới nhận là truyện không kể. Hỏi
             // chuyện sắp tới, hay có hay không một thứ ("có máy bay không"), thì không kể là không kể, không cần đọc lại.
-            if (draft.Status == GroundedAnswerStatuses.InsufficientEvidence && _conversationOptions.AiFirst && _claimVerifier is not null
+            if (draft.Status is GroundedAnswerStatuses.InsufficientEvidence or GroundedAnswerStatuses.OutOfStory && _claimVerifier is not null
+                && request.ToldAbout is not null && request.Sections is null && focus is [StorytellingAnswerFocus.Action] && !StorytellingChildQuestion.AsksWhatComesNext(utterance)
+                && !StorytellingChildQuestion.AsksYesOrNo(utterance) && StorytellingStoryWords.DeedTold(utterance, heardSentences) is { } deed)
+                draft = deed;
+            // Nhân vật bé hỏi đã có trong truyện thì "ngoài truyện" cũng là bỏ cuộc nhầm.
+            if ((draft.Status == GroundedAnswerStatuses.InsufficientEvidence || draft.Status == GroundedAnswerStatuses.OutOfStory && toldAbout is not null)
+                && _conversationOptions.AiFirst && _claimVerifier is not null
                 && !imagine && !StorytellingChildQuestion.AsksWhatComesNext(utterance)
                 && (needsThinking || closing is null && !StorytellingChildQuestion.AsksYesOrNo(utterance))
                 && Stopwatch.GetElapsedTime(startedAt) < RefusedRetryUntil
-                && await WriteAgainAsync(request with { UnansweredParts = [utterance] }) is { } closerLook)
+                && await WriteAgainAsync(request with { UnansweredParts = [utterance], ToldAbout = toldAbout }) is { } closerLook)
                 draft = closerLook;
 
             // Chỉ ghi lại trang bé xin; trang đó đã nghe tới chưa thì nơi gọi mới quyết định.
@@ -241,6 +253,7 @@ public sealed partial class ChildStorytellingService
             }
 
             var chatting = allowChat && draft.Status == GroundedAnswerStatuses.Chat;
+            bool Lists(GroundedAnswerDraft? answer) => _claimVerifier is not null && !imagine && !chatting && answer?.Listed is { Count: > 0 };
             bool Interprets(GroundedAnswerDraft? answer) => mayInterpret && answer?.Status == GroundedAnswerStatuses.Interpreted;
             if (!chatting && !Interprets(draft) && !string.Equals(draft.Status, GroundedAnswerStatuses.Answered, StringComparison.Ordinal))
             {
@@ -256,6 +269,7 @@ public sealed partial class ChildStorytellingService
             GroundedVerificationResult Check(GroundedAnswerDraft? answer)
             {
                 if (!imagine && !chatting && normalizedFutureText.Length > 0 && answer?.Claims is { Count: > 0 } guessed
+                    && answer.Listed is null
                     && StorytellingChildQuestion.GuessesWhatComesNext(utterance, string.Join(' ', guessed.Select(claim => claim?.Text)), heardSentences))
                     return new GroundedVerificationResult(false, null, [], GuessedAhead);
                 var byRule = CheckByRule(answer);
@@ -263,7 +277,7 @@ public sealed partial class ChildStorytellingService
                 // từng chi tiết; ở đây vẫn giữ các rào chắc chắn: mã câu đã nghe, tên đã gặp, chữ an toàn.
                 if (_conversationOptions.AiFirst && _claimVerifier is not null && !imagine && !chatting && !Interprets(answer)
                     && (byRule.FailureReason is "INSUFFICIENT_CLAIM_GROUNDING" or "UNHEARD_STORY_LEAKAGE" or "UNSUPPORTED_CAUSE"
-                            or "UNSUPPORTED_LESSON" or "UNSUPPORTED_ADDED_DETAIL"
+                            or "UNSUPPORTED_LESSON" or "UNSUPPORTED_ADDED_DETAIL" or "UNSUPPORTED_NEGATION" or NamedElsewhere
                         || byRule.IsValid && byRule.VerifiedClaims?.Count < answer!.Claims.Count)
                     && StorytellingGroundedAnswerVerifier.VerifyInterpreted(answer, heardSentences) is { IsValid: true } reworded)
                     byRule = reworded;
@@ -272,7 +286,7 @@ public sealed partial class ChildStorytellingService
             GroundedVerificationResult CheckByRule(GroundedAnswerDraft? answer) => imagine
                 ? StorytellingGroundedAnswerVerifier.VerifyImagined(answer, heardSentences)
                 : chatting ? StorytellingGroundedAnswerVerifier.VerifyChat(answer, heardSentences, mayAskBack)
-                : Interprets(answer) ? StorytellingGroundedAnswerVerifier.VerifyInterpreted(answer, heardSentences)
+                : Interprets(answer) || Lists(answer) ? StorytellingGroundedAnswerVerifier.VerifyInterpreted(answer, heardSentences, Lists(answer))
                 : StorytellingGroundedAnswerVerifier.VerifyDeterministic(
                     answer, usableFacts, selection.UnheardFacts, normalizedFutureText, utterance, normalizedHeardStory,
                     heardSentences, allowAntecedentContext: _claimVerifier is not null,
@@ -404,16 +418,19 @@ public sealed partial class ChildStorytellingService
                 var citedScenes = heardSentences.Where(s => citedSet.Contains(s.SentenceId)).Select(s => s.SceneIndex).ToHashSet();
                 // Tóm cả truyện thì phải xét với mọi điều đã nghe: AI dẫn vài câu nhưng lời tóm có thể nhắc việc ở cảnh khác.
                 var wholeStory = sentencesOnly && !scoped;
+                // AI nêu đúng tên nhưng quên dẫn câu có tên đó: cho bộ kiểm tra độc lập đọc hết phần đã nghe thay vì loại luôn.
+                var namedElsewhere = _conversationOptions.AiFirst && CheckByRule(draft).FailureReason == NamedElsewhere;
                 var citedSentences = heardSentences
-                    .Where(s => imagine || chatting || wholeStory || Interprets(draft) || citedScenes.Contains(s.SceneIndex) || citedScenes.Contains(s.SceneIndex + 1)).ToArray();
-                var verifyReq = new ClaimVerificationRequest(toVerify, citedInputs, citedSentences,
+                    .Where(s => imagine || chatting || wholeStory || Interprets(draft) || Lists(draft) || doubtsReply || namedElsewhere || citedScenes.Contains(s.SceneIndex) || citedScenes.Contains(s.SceneIndex + 1)).ToArray();
+                var verifyReq = new ClaimVerificationRequest(Lists(draft) ? StorytellingListedAnswer.WithoutNumber(toVerify) : toVerify, citedInputs, citedSentences,
                     ImaginedFor: imagine ? utterance : null,
-                    Question: imagine || chatting ? null : AskedAndAnswered(utterance, draft.Parts, toVerify.Count < allClaims.Count),
+                    Question: imagine || chatting ? null : AskedAndAnswered(request.Utterance, draft.Parts, toVerify.Count < allClaims.Count),
                     ConversationFor: chatting ? utterance : null,
                     OtherHearing: imagine || chatting ? null : request.OtherHearing,
                     Sections: imagine || chatting ? null : request.Sections,
                     Interprets: Interprets(draft),
-                    PersonMeant: imagine || chatting ? null : personMeant);
+                    PersonMeant: imagine || chatting ? null : personMeant,
+                    Lists: Lists(draft) || doubtsReply && !chatting);
                 if (!_claimVerifier.CanDispatch(verifyReq))
                 {
                     trace.Source = "grounded_rejected";
@@ -480,9 +497,10 @@ public sealed partial class ChildStorytellingService
             // Lời soạn lại cũng phải qua đúng bộ kiểm tra độc lập đó, xét với mọi điều đã nghe.
             async Task<bool> IsSupportedAsync(GroundedAnswerDraft answer, GroundedVerificationResult check)
             {
-                var again = new ClaimVerificationRequest(check.VerifiedClaims ?? answer.Claims, factInputs, heardSentences,
-                    Question: AskedAndAnswered(utterance, answer.Parts, false), OtherHearing: request.OtherHearing, Sections: request.Sections,
-                    Interprets: Interprets(answer), PersonMeant: personMeant);
+                var claims = check.VerifiedClaims ?? answer.Claims;
+                var again = new ClaimVerificationRequest(Lists(answer) ? StorytellingListedAnswer.WithoutNumber(claims) : claims, factInputs, heardSentences,
+                    Question: AskedAndAnswered(request.Utterance, answer.Parts, false), OtherHearing: request.OtherHearing, Sections: request.Sections,
+                    Interprets: Interprets(answer), PersonMeant: personMeant, Lists: Lists(answer) || doubtsReply);
                 var left = GroundedTurnBudget - ResponseReserve - Stopwatch.GetElapsedTime(startedAt);
                 if (left <= TimeSpan.Zero || !_claimVerifier!.CanDispatch(again)) return false;
                 using var limit = CancellationTokenSource.CreateLinkedTokenSource(budget);
@@ -594,6 +612,9 @@ public sealed partial class ChildStorytellingService
     /// lời đáp đúng chỉ vì thiếu ý đó.
     /// </summary>
     /// <param name="infoAlreadySure">Ý về tên truyện, số trang, nhân vật đã đáp bằng dữ liệu truyện và không gửi đi kiểm tra.</param>
+    /// <summary>Lời đáp gọi tên một nhân vật không có trong câu được dẫn.</summary>
+    private const string NamedElsewhere = "UNSUPPORTED_CHARACTER_OR_ENTITY";
+
     private static string AskedAndAnswered(string utterance, IReadOnlyList<GroundedQuestionPart>? parts, bool infoAlreadySure)
     {
         if (parts is not { Count: > 1 }) return utterance;
@@ -636,8 +657,8 @@ public sealed partial class ChildStorytellingService
         deadline.CancelAfter(GroundedComposeLimit);
         try
         {
-            return StorytellingStoryWords.SpelledAsTold(
-                await _groundedAnswerComposer.ComposeAsync(request, deadline.Token).WaitAsync(deadline.Token), request);
+            return StorytellingListedAnswer.Settle(StorytellingStoryWords.SpelledAsTold(
+                await _groundedAnswerComposer.ComposeAsync(request, deadline.Token).WaitAsync(deadline.Token), request), request);
         }
         catch (Exception) when (!budget.IsCancellationRequested)
         {

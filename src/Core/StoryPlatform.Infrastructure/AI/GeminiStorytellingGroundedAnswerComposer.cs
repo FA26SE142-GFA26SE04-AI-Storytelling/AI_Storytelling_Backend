@@ -95,6 +95,20 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
         "Use INSUFFICIENT_EVIDENCE only when no heard sentence bears on the question. " +
         "answerFocus is picked by keywords and may not fit such a question: follow the utterance.";
 
+    /// <summary>Đếm và kể tên: tìm đủ từng thứ rồi mới đếm. AI tự nhận ra câu hỏi loại này, không dựa vào từ khoá.</summary>
+    private const string ListInstructions =
+        " listed: fill it only when the answer is a number of things or one or more names: how many there are, which ones there are (characters, animals, things, places), who it is ('ai': the main character, who came first, who helped, who else). Leave it empty for every other question. " +
+        "Go through heardSentences from the first to the last and write every different one that could be meant once, before writing the claim: name is the full name the story gives ('Mèo Mun', not 'chú mèo'), is says in two to four words what it really is ('con mèo', 'giọt nước', 'cái đèn', 'con người', 'đồ vật'), fits is true only when it is what the child asks for. " +
+        "A 'nhân vật' is any person, animal or thing that does, says or feels something as someone in the story, also when it appears in one scene only or has no name of its own ('mẹ' who waves goodbye, 'chú chim nhỏ' who drops a letter); animals and things that are only scenery, such as birds heard singing in the trees, are not. " +
+        "fits follows from is: when animals ('con vật') are asked, a drop of water, wind, light, a lamp or a plant does not fit even when it talks. 'nhân vật phụ' are all characters except the main one; 'ngoài A ra' means A does not fit ('Ngoài A ra còn có B và C'); when the child asks 'còn ai nữa không' and your last reply already named everyone, list them all again and begin with 'Hết rồi, …'; a group is named as a group ('các em'); for one person asked for (the main one, the first, the most hard-working) only that one fits. " +
+        "Then answer with status ANSWERED and one claim, at most 45 words, that says how many there are and names every one that fits and no other ('Truyện có hai nhân vật là A và B'), citing for each a sentence that names it. For 'ai' say the name first and then what they did ('Mèo Mun và cô Gà đã giúp Vịt con tìm đường'). This replaces the rule about picking one detail and the length rule. When nothing fits, use INSUFFICIENT_EVIDENCE.";
+    private const string NotFinishedListInstructions =
+        " The story is not finished yet, so when listing the characters say it is so far: 'Tới đoạn này mình đã gặp hai nhân vật là A và B'.";
+    private const string DoubtsReplyInstructions =
+        " The child doubts or corrects what you said before. Read heardSentences again from the first to the last and give the right, complete answer to what they are talking about now, naming everyone or everything it needs; when it is about who or how many there are, fill listed as described above. " +
+        "If the last narratorReply in recentTurns, or what the child quotes from you, left something out or was wrong, begin with 'Mình nói thiếu rồi' or 'Mình nói nhầm rồi'; if the child is the one mistaken, kindly say what the story tells. " +
+        "Never explain or excuse why you said it, never make up a reason, never thank or praise instead of answering.";
+
     /// <summary>"Nhân vật", "bạn ấy", "điều đó", "con chưa hiểu": biết đang nói về ai, về việc gì mà không phải hỏi lại bé.</summary>
     private const string ReferenceInstructions =
         " When the child says 'nhân vật' without a name, it is the character whose deeds the latest heard scene tells most; answer with that character's name. " +
@@ -133,7 +147,7 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
     private static readonly Dictionary<string, string> FocusRules = new(StringComparer.Ordinal)
     {
         [StorytellingAnswerFocus.Summary] = "tell the main events from how it begins to how it ends, in two sentences when there is more than one event; skip scenery and an opening description, and add no moral",
-        [StorytellingAnswerFocus.Action] = "tell exactly what that character does, not how they feel and not a summary; when no deed of theirs is told there, tell the state they are seen in; when they do several things, tell the one that matters most to the story ('đang run rẩy dưới chân cột')",
+        [StorytellingAnswerFocus.Action] = "tell exactly what that character does, not how they feel and not a summary; arriving, looking or saying something is a deed too, so a character who has only just appeared has already done something; when no deed of theirs is told there, tell the state they are seen in; when they do several things, tell the one that matters most to the story ('đang run rẩy dưới chân cột')",
         [StorytellingAnswerFocus.Reason] = "give the cause the heard sentences tell, starting with 'Vì': the event told right before it, or the wish, temptation, thought or words told around it, even when they later changed their mind. The child's word may differ from the story's ('buồn' for 'tiếc nuối', 'bị sâu răng' for 'ăn kẹo rồi quên đánh răng'): when the story tells what led to it, answer with that. Never invent a motive the story does not tell, and never give the deed itself in other words as its cause ('đi chậm vì không vội')",
         [StorytellingAnswerFocus.Emotion] = "name the feeling, or tell the visible sign of it (crying, trembling, smiling) when the story does not name the feeling; tell what they really feel at that moment, not what someone imagines they would feel",
         [StorytellingAnswerFocus.Character] = "introduce who the character is",
@@ -158,6 +172,10 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
                 text.Append(StorytellingChildQuestion.DidNotFollow(asked) ? DidNotFollowInstructions
                     : StorytellingChildQuestion.AsksForProof(asked) ? ProofInstructions : string.Empty);
         }
+        if (MayList(request))
+            text.Append(ListInstructions).Append(request.IsSceneScoped ? " Such a claim is about this section only: begin with 'Đoạn này có', not 'Truyện có'."
+            : request.HeardToTheEnd ? string.Empty : NotFinishedListInstructions);
+        if (request.DoubtsReply) text.Append(DoubtsReplyInstructions);
         if (request.HeardToTheEnd) text.Append(" The child has heard the whole story: a question about the ending or 'đoạn cuối' is about the last scene, so answer it from there.");
         if (request.PersonMeant is not null) text.Append(PersonMeantInstructions);
         if (request.At is { } at)
@@ -186,6 +204,9 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
                 "for a reason, find the event told right before the deed; for a feeling, use gestures, voice and words. " +
                 "Answer every part of the utterance, one claim per part, with status INTERPRETED, each resting on told events. " +
                 "Return INSUFFICIENT_EVIDENCE only when heardSentences truly hold nothing about it; never make up a detail to fill a part.");
+        if (request.ToldAbout is { Count: > 0 })
+            text.Append(" toldAbout lists the sentences that name who the child asks about, so the story has told something about them: read those sentences and the ones right after. " +
+                "Asked what they did, tell what they do there with status ANSWERED: arriving, looking, saying, calling out and helping are all deeds. Never give them something another character or thing does.");
         if (!string.IsNullOrWhiteSpace(request.RefusedAnswer))
             text.Append(" refusedAnswer is your earlier try; a reviewer refused it because it was not backed by the story, or did not answer the utterance. Write a different answer that stays closer to what heardSentences say, about the right character.");
         if (!string.IsNullOrWhiteSpace(request.AvoidRepeating))
@@ -217,7 +238,7 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
         }
     };
 
-    private static object ResponseSchemaFor(bool allowChat, bool listsParts, bool mayGoTo, bool mayInterpret)
+    private static object ResponseSchemaFor(bool allowChat, bool listsParts, bool mayGoTo, bool mayInterpret, bool mayList)
     {
         var properties = new Dictionary<string, object>();
         if (listsParts) properties["parts"] = PartsSchema;
@@ -225,6 +246,17 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
             "INSUFFICIENT_EVIDENCE", "OUT_OF_STORY"];
         properties["status"] = new { type = "STRING", @enum = statuses };
         if (mayGoTo) properties["section"] = new { type = "INTEGER", nullable = true };
+        if (mayList) properties["listed"] = new
+        {
+            type = "ARRAY",
+            items = new
+            {
+                type = "OBJECT",
+                properties = new { name = new { type = "STRING" }, @is = new { type = "STRING" }, fits = new { type = "BOOLEAN" } },
+                required = new[] { "name", "is", "fits" },
+                propertyOrdering = new[] { "name", "is", "fits" }
+            }
+        };
         properties["claims"] = new
         {
             type = "ARRAY",
@@ -286,7 +318,7 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
             ["maxOutputTokens"] = 512,
             ["responseMimeType"] = "application/json",
             ["responseSchema"] = ResponseSchemaFor(request.AllowChat, ListsParts(request) && !Imagines(request), request.At is not null && !Imagines(request),
-                request.AllowInterpretation && !Imagines(request))
+                request.AllowInterpretation && !Imagines(request), MayList(request))
         };
         if (current.ThinkingBudget.HasValue)
             generationConfig["thinkingConfig"] = new { thinkingBudget = current.ThinkingBudget.Value };
@@ -355,6 +387,9 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
     }
 
     /// <summary>Phần kê khai chỉ để đối chiếu: thiếu hay sai dạng thì bỏ qua, không làm hỏng lời đáp.</summary>
+    private static bool MayList(GroundedAnswerRequest request) =>
+        !Imagines(request) && (request.DoubtsReply || StorytellingListedAnswer.MayBeAskedFor(request.Utterance));
+
     private static IReadOnlyList<GroundedQuestionPart>? ReadParts(JsonElement root)
     {
         if (!root.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array) return null;
@@ -364,6 +399,18 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
             .Select(part => new GroundedQuestionPart(part.GetProperty("quote").GetString()!.Trim(),
                 !part.TryGetProperty("answered", out var answered) || answered.ValueKind != JsonValueKind.False)).ToArray();
         return read.Length == 0 ? null : read;
+    }
+
+    /// <summary>Như phần kê khai: sai dạng thì bỏ qua, lời đáp vẫn được xét như câu trả lời bình thường.</summary>
+    private static (IReadOnlyList<string>? Fits, IReadOnlyList<string>? LeftOut) ReadListed(JsonElement root)
+    {
+        if (!root.TryGetProperty("listed", out var listed) || listed.ValueKind != JsonValueKind.Array) return default;
+        var things = listed.EnumerateArray()
+            .Where(thing => thing.ValueKind == JsonValueKind.Object && thing.TryGetProperty("name", out var name)
+                && name.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(name.GetString()))
+            .ToLookup(thing => thing.TryGetProperty("fits", out var fits) && fits.ValueKind == JsonValueKind.True,
+                thing => thing.GetProperty("name").GetString()!.Trim());
+        return things.Contains(true) ? (things[true].ToArray(), things[false].ToArray()) : default;
     }
 
     private static (GroundedAnswerDraft? Result, string ErrorCode) Parse(string json)
@@ -415,7 +462,8 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
 
             var page = parsed.RootElement.TryGetProperty("section", out var section) && section.ValueKind == JsonValueKind.Number
                        && section.TryGetInt32(out var number) ? number : (int?)null;
-            return (new GroundedAnswerDraft(status, claims, ReadParts(parsed.RootElement), page), string.Empty);
+            var (fits, leftOut) = ReadListed(parsed.RootElement);
+            return (new GroundedAnswerDraft(status, claims, ReadParts(parsed.RootElement), page, fits, leftOut), string.Empty);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException
             or IndexOutOfRangeException or ArgumentException)

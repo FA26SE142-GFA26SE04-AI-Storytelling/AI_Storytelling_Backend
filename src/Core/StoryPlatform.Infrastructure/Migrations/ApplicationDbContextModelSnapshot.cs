@@ -4683,6 +4683,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("DiscountPercent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4709,6 +4714,11 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<string>("QrCodeUrl")
                         .HasColumnType("text");
+
+                    b.Property<int>("Quantity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
 
                     b.Property<int?>("ReadAloudPerMonth")
                         .HasColumnType("integer");
@@ -7702,6 +7712,11 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int>("MaxChildProfiles")
                         .HasColumnType("integer");
 
+                    b.Property<int>("MaxQuantity")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -7716,6 +7731,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.Property<int>("PriceVnd")
                         .HasColumnType("integer");
+
+                    b.Property<string>("QuantityDiscounts")
+                        .HasColumnType("jsonb");
 
                     b.Property<int?>("ReadAloudPerMonth")
                         .HasColumnType("integer");
@@ -7750,6 +7768,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = false,
                             IsDeleted = true,
                             MaxChildProfiles = 0,
+                            MaxQuantity = 1,
                             Name = "Personal",
                             PlanType = "Legacy",
                             PriceVnd = 49000,
@@ -7769,6 +7788,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = true,
                             IsDeleted = false,
                             MaxChildProfiles = 4,
+                            MaxQuantity = 1,
                             Name = "Gói Đọc",
                             PlanType = "Reading",
                             PriceVnd = 49000,
@@ -7789,6 +7809,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = true,
                             IsDeleted = false,
                             MaxChildProfiles = 4,
+                            MaxQuantity = 1,
                             Name = "Gói Sáng tạo",
                             PlanType = "Creative",
                             PriceVnd = 99000,
@@ -7809,6 +7830,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = true,
                             IsDeleted = false,
                             MaxChildProfiles = 0,
+                            MaxQuantity = 1,
                             Name = "Gói bổ sung",
                             PlanType = "AddOn",
                             PriceVnd = 29000,
@@ -7828,6 +7850,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                             IsActive = true,
                             IsDeleted = false,
                             MaxChildProfiles = 0,
+                            MaxQuantity = 1,
                             Name = "Gói Creator",
                             PlanType = "CreatorPack",
                             PriceVnd = 99000,

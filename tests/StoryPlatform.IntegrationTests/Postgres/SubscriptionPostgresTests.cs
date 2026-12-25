@@ -76,7 +76,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             Assert.Equal(3, await db.TokenQuotaConfigs.CountAsync()); // bảng cũ giữ nguyên dữ liệu
             Assert.Equal(
                 ["2:Reading:User:49000:0:0:True", "3:Creative:User:129000:3:0:True",
-                    "4:AddOn:User:39000:1:0:True", "5:CreatorPack:Creator:99000:6:20:False",
+                    "4:AddOn:User:45000:1:0:True", "5:CreatorPack:Creator:99000:6:20:False",
                     "6:Reading:User:89000:0:0:True", "7:CreatorMonthly:Creator:129000:3:10:True",
                     "8:CreatorMonthly:Creator:49000:0:20:True", "9:AddOn:User:19000:0:0:True",
                     "10:AddOn:Creator:39000:1:0:True", "11:AddOn:Creator:19000:0:5:True"],
@@ -286,8 +286,10 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             ],
             await PlanRowsAsync(db));
         Assert.Equal("1/5/3/10", await FreeCreditsAsync(db));
-        var family = await db.SubscriptionPlans.SingleAsync(plan => plan.Id == 6);
-        Assert.Equal((true, (int?)60), (family.CanCopyRoadmapTemplates, family.ReadAloudPerMonth));
+        // SQL thuần: model hiện tại có cột mới hơn schema của migration này.
+        Assert.Equal("t|60", await db.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT_WS('|', "CanCopyRoadmapTemplates", "ReadAloudPerMonth") AS "Value" FROM subscription_plans WHERE "Id" = 6
+            """).SingleAsync());
     }
 
     [PostgresFact]
@@ -346,9 +348,11 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
 
         await migrator.MigrateAsync(LineupMigration);
 
-        var payment = await db.PaymentTransactions.SingleAsync(item => item.Id == paymentId);
-        Assert.Equal((5, 99000, (int?)6, (int?)20, PaymentStatus.Pending, (int?)null),
-            (payment.PlanId, payment.Amount, payment.AiCredits, payment.SubmitCredits, payment.Status, payment.AddOnFundPercent));
+        // SQL thuần: model hiện tại có cột mới hơn schema của migration này.
+        Assert.Equal("5|99000|6|20|Pending|-", await db.Database.SqlQuery<string>($"""
+            SELECT CONCAT_WS('|', "PlanId", "Amount", "AiCredits", "SubmitCredits", "Status", COALESCE("AddOnFundPercent"::text, '-')) AS "Value"
+            FROM payment_transactions WHERE "Id" = {paymentId}
+            """).SingleAsync());
         var lot = await db.CreditLots.SingleAsync();
         Assert.Equal((CreditSource.CreatorPack, 5, (DateTime?)null), (lot.Source, lot.Remaining, lot.ExpiresAt));
     }
@@ -369,6 +373,82 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             [.. before, "7|Gói Creator (gói tháng)|CreatorPack|Creator|129000|3|10|f|0|-|0|0"],
             await PlanRowsAsync(db));
         Assert.Equal("2/5/6/10", await FreeCreditsAsync(db));
+    }
+
+    private const string QuantityMigration = "AddAddOnQuantityDiscounts";
+
+    private static async Task<IMigrator> MigrateToBeforeQuantityAsync(ApplicationDbContext db)
+    {
+        var migrations = db.Database.GetMigrations().ToList();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(migrations[migrations.FindIndex(id => id.EndsWith("_" + QuantityMigration)) - 1]);
+        return migrator;
+    }
+
+    private static Task<List<string>> QuantityRowsAsync(ApplicationDbContext db) => db.Database.SqlQueryRaw<string>("""
+        SELECT CONCAT_WS('|', "Id", "PriceVnd", "MaxQuantity", COALESCE("QuantityDiscounts"::text, '-')) AS "Value"
+        FROM subscription_plans WHERE NOT "IsDeleted" ORDER BY "Id"
+        """).ToListAsync();
+
+    [PostgresFact]
+    public async Task Migration_AddOnQuantity_UpdatesDefaults()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeQuantityAsync(db);
+        await InsertPaymentAsync(db, 4, database.ParentUserId, "SEPAYOLDADDON01", "Pending", 39000, 1, 0);
+
+        await migrator.MigrateAsync(QuantityMigration);
+
+        Assert.Equal(
+            [
+                "2|49000|1|-", "3|129000|1|-",
+                "4|45000|20|[{\"minQuantity\": 3, \"discountPercent\": 5}, {\"minQuantity\": 5, \"discountPercent\": 8}, {\"minQuantity\": 10, \"discountPercent\": 10}]",
+                "5|99000|1|-", "6|89000|1|-", "7|129000|1|-", "8|49000|1|-",
+                "9|19000|10|[{\"minQuantity\": 3, \"discountPercent\": 5}, {\"minQuantity\": 5, \"discountPercent\": 10}]",
+                "10|39000|1|-", "11|19000|1|-"
+            ],
+            await QuantityRowsAsync(db));
+        Assert.Equal("39000|1|0", await db.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT_WS('|', "Amount", "Quantity", "DiscountPercent") AS "Value" FROM payment_transactions
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
+    public async Task Migration_AddOnQuantity_KeepsAdminValues()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeQuantityAsync(db);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE subscription_plans SET "PriceVnd" = 42000 WHERE "Id" = 4;
+            UPDATE subscription_plans SET "PriceVnd" = 25000 WHERE "Name" = 'Thêm lượt đọc';
+            """);
+
+        await migrator.MigrateAsync(QuantityMigration);
+
+        var rows = await QuantityRowsAsync(db);
+        Assert.Contains("4|42000|1|-", rows);
+        Assert.Contains("9|25000|1|-", rows);
+    }
+
+    [PostgresFact]
+    public async Task Migration_AddOnQuantity_Down_RestoresPrice()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeQuantityAsync(db);
+        var before = await PlanRowsAsync(db);
+        await migrator.MigrateAsync(QuantityMigration);
+
+        await MigrateToBeforeQuantityAsync(db);
+
+        Assert.Equal(before, await PlanRowsAsync(db));
+        Assert.Equal(0, await db.Database.SqlQueryRaw<int>("""
+            SELECT COUNT(*)::int AS "Value" FROM information_schema.columns
+            WHERE table_name IN ('subscription_plans', 'payment_transactions')
+              AND column_name IN ('MaxQuantity', 'QuantityDiscounts', 'Quantity', 'DiscountPercent')
+            """).SingleAsync());
     }
 
     [PostgresFact]

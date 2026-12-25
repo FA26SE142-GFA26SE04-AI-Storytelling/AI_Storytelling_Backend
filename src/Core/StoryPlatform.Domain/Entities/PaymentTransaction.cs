@@ -13,7 +13,12 @@ public class PaymentTransaction : BaseEntity
 
 
     public string TransactionCode { get; set; } = string.Empty;
+    /// <summary>Tổng tiền phải trả, đã nhân số lượng và trừ giảm giá.</summary>
     public int Amount { get; set; }
+    /// <summary>Số đơn vị đã mua; các cột lượt bên dưới đã nhân sẵn số này.</summary>
+    public int Quantity { get; set; } = 1;
+    /// <summary>Phần trăm đã giảm lúc tạo giao dịch.</summary>
+    public int DiscountPercent { get; set; }
     /// <summary>Số lượt AI của gói chốt lúc tạo giao dịch; null với giao dịch cũ thì dùng số của gói.</summary>
     public int? AiCredits { get; set; }
     /// <summary>Số lượt gửi duyệt của gói chốt lúc tạo giao dịch (Gói Creator); null thì dùng số của gói.</summary>

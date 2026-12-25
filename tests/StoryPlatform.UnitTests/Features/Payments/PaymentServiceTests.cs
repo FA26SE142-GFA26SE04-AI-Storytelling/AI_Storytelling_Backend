@@ -1793,4 +1793,260 @@ public class PaymentServiceTests
         Assert.Equal("Gói nhà sáng tạo mua một lần đã ngừng bán.", error.Message);
         Assert.Equal((false, 20), (Plan(CreatorPackPlanId).IsActive, Plan(CreatorPackPlanId).SubmitCredits));
     }
+
+    // ---------- Mua theo số lượng, giảm giá (spec 2026-12-25-addon-quantity-discount) ----------
+
+    private const int AiPlanId = 30;
+    private const int ReadsPlanId = 31;
+    private const string SingleKindMessage =
+        "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI hoặc lượt đọc) mới cho mua nhiều.";
+
+    private void SeedQuantityPlans()
+    {
+        _store.Seed(new SubscriptionPlan
+        {
+            Id = AiPlanId, Name = "Thêm truyện AI", PlanType = PlanType.AddOn, PriceVnd = 45000, AiCredits = 1, MaxQuantity = 20,
+            QuantityDiscounts = """[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":8},{"minQuantity":10,"discountPercent":10}]"""
+        });
+        _store.Seed(new SubscriptionPlan
+        {
+            Id = ReadsPlanId, Name = "Thêm lượt đọc", PlanType = PlanType.AddOn, PriceVnd = 19000, AddOnLibraryStories = 20, MaxQuantity = 10,
+            QuantityDiscounts = """[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":10}]"""
+        });
+    }
+
+    private Task<PaymentTransactionDto> BuyAsync(int planId, int? quantity, int payerId = ParentId) =>
+        _sut.CreateTransactionAsync(payerId, new CreatePaymentTransactionRequestDto { PlanId = planId, Quantity = quantity });
+
+    [Fact]
+    public async Task CreateTransaction_AiQuantity_SnapshotsTotalAndCredits()
+    {
+        SeedQuantityPlans();
+        HasActivePlan();
+
+        var result = await BuyAsync(AiPlanId, 5);
+
+        Assert.Equal((207000, 5, 8), (result.Amount, result.Quantity, result.DiscountPercent));
+        var stored = Stored(result.Id);
+        Assert.Equal((207000, 5, 8, (int?)5, (int?)0),
+            (stored.Amount, stored.Quantity, stored.DiscountPercent, stored.AiCredits, stored.AddOnLibraryStories));
+        _qrUrlBuilder.Verify(builder => builder.BuildQrCodeUrl(207000, stored.TransactionCode), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_ReadsQuantity_SnapshotsReadsAndFundPercent()
+    {
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        SeedQuantityPlans();
+        HasActivePlan();
+
+        var stored = Stored((await BuyAsync(ReadsPlanId, 3)).Id);
+
+        Assert.Equal((54000, 5, (int?)0, (int?)60, (int?)30),
+            (stored.Amount, stored.DiscountPercent, stored.AiCredits, stored.AddOnLibraryStories, stored.AddOnFundPercent));
+    }
+
+    [Fact]
+    public async Task CreateTransaction_NoQuantity_BuysOne()
+    {
+        SeedQuantityPlans();
+        HasActivePlan();
+
+        var stored = Stored((await BuyAsync(AiPlanId, null)).Id);
+
+        Assert.Equal((45000, 1, 0, (int?)1), (stored.Amount, stored.Quantity, stored.DiscountPercent, stored.AiCredits));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(21)]
+    public async Task CreateTransaction_QuantityOutOfRange_Throws(int quantity)
+    {
+        SeedQuantityPlans();
+        HasActivePlan();
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => BuyAsync(AiPlanId, quantity));
+
+        Assert.Equal("Số lượng phải từ 1 đến 20.", error.Message);
+        Assert.Empty(_store.Items<PaymentTransaction>());
+    }
+
+    [Theory]
+    [InlineData(ParentId, ReadingPlanId)]
+    [InlineData(CreatorId, CreatorAddOnPlanId)]
+    public async Task CreateTransaction_QuantityTwo_OnSingleUnitPlans_Throws(int payerId, int planId)
+    {
+        SeedMonthlyLineup();
+        HasActivePlan(CreatorId, SubmitPlanId);
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => BuyAsync(planId, 2, payerId));
+
+        Assert.Equal("Số lượng phải từ 1 đến 1.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_PlanRepricedLater_KeepsSnapshot()
+    {
+        SeedQuantityPlans();
+        HasActivePlan();
+        var result = await BuyAsync(AiPlanId, 5);
+
+        (Plan(AiPlanId).PriceVnd, Plan(AiPlanId).QuantityDiscounts) = (60000, null);
+
+        var listed = Assert.Single((await _sut.ListMyTransactionsAsync(ParentId, 1, 10)).Items);
+        Assert.Equal((result.Id, 207000, 5, 8), (listed.Id, listed.Amount, listed.Quantity, listed.DiscountPercent));
+        var admin = Assert.Single((await _sut.ListAllTransactionsAsync(new AdminTransactionQueryDto())).Items);
+        Assert.Equal((5, 8), (admin.Quantity, admin.DiscountPercent));
+    }
+
+    [Fact]
+    public async Task ListActivePlans_ReturnsQuantityRules()
+    {
+        SeedQuantityPlans();
+
+        var plans = await _sut.ListActivePlansAsync(ParentId);
+
+        var ai = plans.Single(plan => plan.Id == AiPlanId);
+        Assert.Equal(20, ai.MaxQuantity);
+        Assert.Equal([(3, 5), (5, 8), (10, 10)], ai.QuantityDiscounts.Select(tier => (tier.MinQuantity, tier.DiscountPercent)));
+        var reading = plans.Single(plan => plan.Id == ReadingPlanId);
+        Assert.Equal(1, reading.MaxQuantity);
+        Assert.Empty(reading.QuantityDiscounts);
+    }
+
+    private static List<QuantityDiscountDto> Tiers(params (int Min, int Percent)[] tiers) =>
+        tiers.Select(tier => new QuantityDiscountDto { MinQuantity = tier.Min, DiscountPercent = tier.Percent }).ToList();
+
+    private static UpdateSubscriptionPlanRequestDto QuantityUpdate(
+        int? max, List<QuantityDiscountDto>? tiers, int price = 45000, int credits = 1, AddOnBenefitsDto? addOn = null,
+        string name = "Thêm truyện AI") => new()
+    {
+        Name = name, PriceVnd = price, AiCredits = credits, IsActive = true, AddOnBenefits = addOn,
+        MaxQuantity = max, QuantityDiscounts = tiers
+    };
+
+    public static TheoryData<UpdateSubscriptionPlanRequestDto, string> InvalidQuantityRules => new()
+    {
+        { QuantityUpdate(0, Tiers()), "Số lượng tối đa phải từ 1 đến 100." },
+        { QuantityUpdate(101, Tiers()), "Số lượng tối đa phải từ 1 đến 100." },
+        { QuantityUpdate(20, Tiers((2, 1), (3, 2), (4, 3), (5, 4), (6, 5), (7, 6))), "Gói chỉ có tối đa 5 bậc giảm giá." },
+        { QuantityUpdate(20, Tiers((1, 5))), "Số lượng của bậc giảm phải từ 2 đến số lượng tối đa." },
+        { QuantityUpdate(20, Tiers((21, 5))), "Số lượng của bậc giảm phải từ 2 đến số lượng tối đa." },
+        { QuantityUpdate(4, null), "Số lượng của bậc giảm phải từ 2 đến số lượng tối đa." },
+        { QuantityUpdate(20, Tiers((3, 0))), "Mức giảm phải từ 1% đến 50%." },
+        { QuantityUpdate(20, Tiers((3, 51))), "Mức giảm phải từ 1% đến 50%." },
+        { QuantityUpdate(20, Tiers((3, 8), (5, 5))), "Bậc sau phải có số lượng và mức giảm lớn hơn bậc trước." },
+        { QuantityUpdate(20, Tiers((3, 5), (3, 8))), "Bậc sau phải có số lượng và mức giảm lớn hơn bậc trước." },
+        { QuantityUpdate(20, Tiers((5, 50))), "Mức giảm này làm mua 5 rẻ hơn mua 4." },
+        { QuantityUpdate(20, Tiers(), price: 10_000_000), "Tổng tiền một lần mua không được vượt quá 100.000.000đ." },
+        { QuantityUpdate(20, Tiers(), credits: 6_000), "Tổng số lượt một lần mua vượt giới hạn cho phép." },
+        { QuantityUpdate(20, Tiers(), credits: 0, addOn: new AddOnBenefitsDto { LibraryStories = 600 }), "Tổng số lượt một lần mua vượt giới hạn cho phép." },
+        { QuantityUpdate(20, null, addOn: new AddOnBenefitsDto { LibraryStories = 20 }), SingleKindMessage },
+        // Không gửi hai trường mới nhưng thêm quyền lợi thứ hai: vẫn kiểm trên giá trị đang có.
+        { QuantityUpdate(null, null, addOn: new AddOnBenefitsDto { ChildProfiles = 1 }), SingleKindMessage }
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidQuantityRules))]
+    public async Task UpdatePlan_InvalidQuantityRules_ThrowsAndPlanUnchanged(UpdateSubscriptionPlanRequestDto request, string message)
+    {
+        SeedQuantityPlans();
+        var before = Plan(AiPlanId).QuantityDiscounts;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, AiPlanId, request));
+
+        Assert.Equal(message, error.Message);
+        var plan = Plan(AiPlanId);
+        Assert.Equal((45000, 1, 0, 0, 20, before),
+            (plan.PriceVnd, plan.AiCredits, plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.MaxQuantity, plan.QuantityDiscounts));
+    }
+
+    [Fact]
+    public async Task QuantityRules_OnMonthlyAndCreatorPlans_Throw()
+    {
+        SeedMonthlyLineup();
+
+        var reading = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.UpdatePlanAsync(AdminId, ReadingPlanId, QuantityUpdate(2, null, 49000, 0, name: "Gói Đọc")));
+        var creator = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.UpdatePlanAsync(AdminId, CreatorAddOnPlanId, QuantityUpdate(2, null, 19000, 0, name: "Thêm lượt gửi duyệt")));
+        var tiersOnly = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.UpdatePlanAsync(AdminId, ReadingPlanId, QuantityUpdate(null, Tiers((2, 5)), 49000, 0, name: "Gói Đọc")));
+
+        Assert.All([reading, creator, tiersOnly], error => Assert.Equal(SingleKindMessage, error.Message));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_SecondBenefit_WithQuantityReset_Succeeds()
+    {
+        SeedQuantityPlans();
+
+        await _sut.UpdatePlanAsync(AdminId, AiPlanId, QuantityUpdate(1, Tiers(), addOn: new AddOnBenefitsDto { ChildProfiles = 1 }));
+
+        Assert.Equal((1, 1, (string?)null), (Plan(AiPlanId).AddOnChildProfiles, Plan(AiPlanId).MaxQuantity, Plan(AiPlanId).QuantityDiscounts));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_QuantityFieldsNull_KeepsExisting()
+    {
+        SeedQuantityPlans();
+
+        var result = await _sut.UpdatePlanAsync(AdminId, AiPlanId, QuantityUpdate(null, null, price: 50000));
+
+        Assert.Equal((50000, 20, 3), (result.PriceVnd, result.MaxQuantity, result.QuantityDiscounts.Count));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_EmptyDiscounts_ClearsTiers()
+    {
+        SeedQuantityPlans();
+
+        var result = await _sut.UpdatePlanAsync(AdminId, AiPlanId, QuantityUpdate(null, Tiers()));
+
+        Assert.Equal(20, result.MaxQuantity);
+        Assert.Empty(result.QuantityDiscounts);
+        Assert.Null(Plan(AiPlanId).QuantityDiscounts);
+    }
+
+    [Fact]
+    public async Task CreatePlan_ReadPackWithTiers_Succeeds()
+    {
+        var request = NewAddOn(addOn: new AddOnBenefitsDto { LibraryStories = 20 }, name: "Thêm lượt đọc");
+        (request.MaxQuantity, request.QuantityDiscounts) = (10, Tiers((3, 5), (5, 10)));
+
+        var result = await _sut.CreatePlanAsync(AdminId, request);
+
+        Assert.Equal((10, 2), (result.MaxQuantity, result.QuantityDiscounts.Count));
+        Assert.Equal("""[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":10}]""", Plan(result.Id).QuantityDiscounts);
+    }
+
+    [Fact]
+    public async Task CreatePlan_InvalidQuantityRules_Throws()
+    {
+        var request = NewAddOn(addOn: new AddOnBenefitsDto { ChildProfiles = 1 });
+        request.MaxQuantity = 2;
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, request));
+
+        Assert.Equal(SingleKindMessage, error.Message);
+    }
+
+    [Fact]
+    public async Task UpdatePlan_AuditIncludesQuantityRules()
+    {
+        SeedQuantityPlans();
+        object? before = null, after = null;
+        _auditLogWriter.Setup(writer => writer.LogAsync(AdminId, "SubscriptionPlanUpdated", nameof(SubscriptionPlan), AiPlanId,
+                It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+            .Callback<int?, string, string, int, object?, object?, CancellationToken>((_, _, _, _, b, a, _) => (before, after) = (b, a))
+            .Returns(Task.CompletedTask);
+
+        await _sut.UpdatePlanAsync(AdminId, AiPlanId, QuantityUpdate(8, Tiers((2, 3))));
+
+        var (beforeJson, afterJson) = (System.Text.Json.JsonSerializer.Serialize(before), System.Text.Json.JsonSerializer.Serialize(after));
+        Assert.Contains("\"MaxQuantity\":20", beforeJson);
+        Assert.Contains("\"MaxQuantity\":8", afterJson);
+        Assert.Contains("QuantityDiscounts", afterJson);
+    }
 }

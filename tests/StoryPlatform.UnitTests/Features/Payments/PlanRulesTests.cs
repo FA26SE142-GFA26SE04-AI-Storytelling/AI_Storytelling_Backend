@@ -1,0 +1,53 @@
+using StoryPlatform.Application.Features.Payments;
+using Xunit;
+
+namespace StoryPlatform.UnitTests.Features.Payments;
+
+public class PlanRulesTests
+{
+    private static readonly PlanRules.QuantityDiscount[] Ai = [new(3, 5), new(5, 8), new(10, 10)];
+    private static readonly PlanRules.QuantityDiscount[] Reads = [new(3, 5), new(5, 10)];
+
+    [Theory]
+    [InlineData(1, 0, 45_000)]
+    [InlineData(2, 0, 90_000)]
+    [InlineData(3, 5, 128_000)]
+    [InlineData(4, 5, 171_000)]
+    [InlineData(5, 8, 207_000)]
+    [InlineData(9, 8, 372_000)]
+    [InlineData(10, 10, 405_000)]
+    [InlineData(20, 10, 810_000)]
+    public void AiPack_DiscountAndTotal(int quantity, int percent, long total)
+    {
+        Assert.Equal(percent, PlanRules.DiscountPercentFor(Ai, quantity));
+        Assert.Equal(total, PlanRules.TotalPrice(45_000, quantity, percent));
+    }
+
+    [Theory]
+    [InlineData(1, 0, 19_000)]
+    [InlineData(3, 5, 54_000)]
+    [InlineData(5, 10, 85_000)]
+    [InlineData(10, 10, 171_000)]
+    public void ReadPack_DiscountAndTotal(int quantity, int percent, long total)
+    {
+        Assert.Equal(percent, PlanRules.DiscountPercentFor(Reads, quantity));
+        Assert.Equal(total, PlanRules.TotalPrice(19_000, quantity, percent));
+    }
+
+    [Fact]
+    public void TotalPrice_NoDiscount_IsNotRounded_AndDoesNotOverflow()
+    {
+        Assert.Equal(39_500, PlanRules.TotalPrice(39_500, 1, 0));
+        Assert.Equal(10_000_000_000, PlanRules.TotalPrice(100_000_000, 100, 0));
+    }
+
+    [Fact]
+    public void Discounts_RoundTrip()
+    {
+        Assert.Equal("""[{"minQuantity":3,"discountPercent":5}]""", PlanRules.WriteDiscounts([new(3, 5)]));
+        // PostgreSQL trả jsonb có thêm khoảng trắng.
+        Assert.Equal([new PlanRules.QuantityDiscount(3, 5)], PlanRules.ReadDiscounts("""[{"minQuantity": 3, "discountPercent": 5}]"""));
+        Assert.Null(PlanRules.WriteDiscounts([]));
+        Assert.Empty(PlanRules.ReadDiscounts(null));
+    }
+}

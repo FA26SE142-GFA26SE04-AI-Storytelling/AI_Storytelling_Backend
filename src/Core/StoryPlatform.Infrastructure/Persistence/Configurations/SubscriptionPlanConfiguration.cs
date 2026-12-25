@@ -37,6 +37,9 @@ public class SubscriptionPlanConfiguration : IEntityTypeConfiguration<Subscripti
         builder.Property(x => x.AddOnLibraryStories).HasDefaultValue(0);
         builder.Property(x => x.AddOnWritingAssistPerDay).HasDefaultValue(0);
 
+        builder.Property(x => x.MaxQuantity).HasDefaultValue(1);
+        builder.Property(x => x.QuantityDiscounts).HasColumnType("jsonb");
+
         builder.HasQueryFilter(x => !x.IsDeleted);
 
         // Luong 2 — goi Personal cu (49.000d/+50 luot) da xoa mem cung cac giao dich cua no; luot da cap van giu.

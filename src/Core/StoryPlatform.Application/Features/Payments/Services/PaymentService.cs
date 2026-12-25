@@ -103,7 +103,9 @@ public class PaymentService : IPaymentService
                     Benefits = BenefitsOf(plan),
                     AddOnBenefits = AddOnBenefitsOf(plan),
                     AddOnExpiresAt = isAddOn && !locked ? active?.EndAt : null,
-                    AiCreditsValidDays = PlanRules.AiCreditsValidDays(plan, plan.AiCredits)
+                    AiCreditsValidDays = PlanRules.AiCreditsValidDays(plan, plan.AiCredits),
+                    MaxQuantity = plan.MaxQuantity,
+                    QuantityDiscounts = QuantityDiscountsOf(plan)
                 };
             })
             .ToList();
@@ -150,6 +152,12 @@ public class PaymentService : IPaymentService
                 : "Hãy xác thực email để kích hoạt tài khoản trước khi mua gói.");
         }
 
+        var quantity = request.Quantity ?? 1;
+        if (quantity < 1 || quantity > plan.MaxQuantity)
+        {
+            throw new BadRequestException($"Số lượng phải từ 1 đến {plan.MaxQuantity}.");
+        }
+
         var now = DateTime.UtcNow;
         var isAddOn = plan.PlanType == PlanType.AddOn;
         if (isAddOn && AddOnLockReason(audience.Value, await _subscriptionService.GetActiveAsync(payerUserId, now, cancellationToken), now) is { } lockReason)
@@ -178,15 +186,20 @@ public class PaymentService : IPaymentService
         }
 
         var transactionCode = GenerateTransactionCode();
-        var qrCodeUrl = _qrUrlBuilder.BuildQrCodeUrl(plan.PriceVnd, transactionCode);
+        // Chốt tổng tiền và số lượt đã nhân số lượng; bước áp gói chỉ đọc các số này.
+        var discountPercent = PlanRules.DiscountPercentFor(PlanRules.ReadDiscounts(plan.QuantityDiscounts), quantity);
+        var amount = checked((int)PlanRules.TotalPrice(plan.PriceVnd, quantity, discountPercent));
+        var qrCodeUrl = _qrUrlBuilder.BuildQrCodeUrl(amount, transactionCode);
         var transaction = new PaymentTransaction
         {
             PlanId = plan.Id,
             PayerUserId = payerUserId,
             TransactionCode = transactionCode,
-            Amount = plan.PriceVnd,
-            AiCredits = plan.AiCredits,
-            SubmitCredits = SellsSubmitCredits(plan.PlanType, plan.Audience) ? plan.SubmitCredits : null,
+            Amount = amount,
+            Quantity = quantity,
+            DiscountPercent = discountPercent,
+            AiCredits = plan.AiCredits * quantity,
+            SubmitCredits = SellsSubmitCredits(plan.PlanType, plan.Audience) ? plan.SubmitCredits * quantity : null,
             NewLibraryStoriesLimit = plan.PlanType is PlanType.Reading or PlanType.Creative
                 ? plan.WeeklyNewLibraryStories
                 : null,
@@ -197,7 +210,7 @@ public class PaymentService : IPaymentService
             QrCodeUrl = qrCodeUrl,
             ExpiresAt = now.Add(TransactionTtl)
         };
-        SnapshotBenefits(transaction, plan);
+        SnapshotBenefits(transaction, plan, quantity);
         if (isAddOn && plan.AddOnLibraryStories > 0)
         {
             // Chỉ gói mua thêm có lượt đọc góp quỹ Creator; chốt tỷ lệ để đổi cấu hình sau này không đổi khoản đã thu.
@@ -452,6 +465,10 @@ public class PaymentService : IPaymentService
             ApplyAddOnBenefits(plan, addOn);
         }
 
+        plan.MaxQuantity = request.MaxQuantity ?? 1;
+        plan.QuantityDiscounts = PlanRules.WriteDiscounts(ToTiers(request.QuantityDiscounts) ?? []);
+        EnsureQuantityRules(plan);
+
         await EnsureUniqueNameAsync(name, exceptPlanId: null, cancellationToken);
         await _unitOfWork.Repository<SubscriptionPlan>().AddAsync(plan, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -470,7 +487,7 @@ public class PaymentService : IPaymentService
         || (planType == PlanType.AddOn && audience == PlanAudience.Creator);
 
     /// <summary>Chốt quyền lợi lúc tạo giao dịch để sửa gói sau đó không ảnh hưởng người đã mua.</summary>
-    private static void SnapshotBenefits(PaymentTransaction transaction, SubscriptionPlan plan)
+    private static void SnapshotBenefits(PaymentTransaction transaction, SubscriptionPlan plan, int quantity)
     {
         if (IsCyclePlan(plan.PlanType))
         {
@@ -482,9 +499,9 @@ public class PaymentService : IPaymentService
         }
         else if (plan.PlanType == PlanType.AddOn)
         {
-            transaction.AddOnChildProfiles = plan.AddOnChildProfiles;
-            transaction.AddOnLibraryStories = plan.AddOnLibraryStories;
-            transaction.AddOnWritingAssistPerDay = plan.AddOnWritingAssistPerDay;
+            transaction.AddOnChildProfiles = plan.AddOnChildProfiles * quantity;
+            transaction.AddOnLibraryStories = plan.AddOnLibraryStories * quantity;
+            transaction.AddOnWritingAssistPerDay = plan.AddOnWritingAssistPerDay * quantity;
         }
     }
 
@@ -529,6 +546,9 @@ public class PaymentService : IPaymentService
     private const int MaxMonthlyCountCap = 10_000;
     private const int MaxWritingAssistPerDayCap = 1_000;
     private const int MaxAddOnChildProfiles = 10;
+    private const int MaxQuantityCap = 100;
+    private const int MaxDiscountTiers = 5;
+    private const int MaxDiscountPercent = 50;
 
     private static string PlanTypeLabel(PlanType planType) => planType switch
     {
@@ -586,6 +606,79 @@ public class PaymentService : IPaymentService
         if (planType is PlanType.CreatorPack or PlanType.CreatorMonthly && aiCredits + submitCredits <= 0)
         {
             throw new BadRequestException("Gói nhà sáng tạo phải có lượt AI hoặc lượt gửi duyệt.");
+        }
+    }
+
+    private static List<PlanRules.QuantityDiscount>? ToTiers(List<QuantityDiscountDto>? tiers) =>
+        tiers?.Select(tier => new PlanRules.QuantityDiscount(tier?.MinQuantity ?? 0, tier?.DiscountPercent ?? 0)).ToList();
+
+    private static List<QuantityDiscountDto> QuantityDiscountsOf(SubscriptionPlan plan) =>
+        PlanRules.ReadDiscounts(plan.QuantityDiscounts)
+            .Select(tier => new QuantityDiscountDto { MinQuantity = tier.MinQuantity, DiscountPercent = tier.DiscountPercent })
+            .ToList();
+
+    /// <summary>
+    /// Quy tắc mua nhiều, kiểm trên giá trị cuối cùng của gói (spec 2026-12-25-addon-quantity-discount, mục 5.3).
+    /// </summary>
+    private static void EnsureQuantityRules(SubscriptionPlan plan)
+    {
+        var tiers = PlanRules.ReadDiscounts(plan.QuantityDiscounts);
+        if (plan.MaxQuantity is < 1 or > MaxQuantityCap)
+        {
+            throw new BadRequestException($"Số lượng tối đa phải từ 1 đến {MaxQuantityCap}.");
+        }
+
+        var sellsOneKind = plan.PlanType == PlanType.AddOn && plan.Audience == PlanAudience.User
+            && plan.AddOnChildProfiles == 0 && plan.AddOnWritingAssistPerDay == 0
+            && plan.AiCredits > 0 != plan.AddOnLibraryStories > 0;
+        if (!sellsOneKind && (plan.MaxQuantity > 1 || tiers.Count > 0))
+        {
+            throw new BadRequestException(
+                "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI hoặc lượt đọc) mới cho mua nhiều.");
+        }
+
+        if (tiers.Count > MaxDiscountTiers)
+        {
+            throw new BadRequestException($"Gói chỉ có tối đa {MaxDiscountTiers} bậc giảm giá.");
+        }
+
+        if (tiers.Any(tier => tier.MinQuantity < 2 || tier.MinQuantity > plan.MaxQuantity))
+        {
+            throw new BadRequestException("Số lượng của bậc giảm phải từ 2 đến số lượng tối đa.");
+        }
+
+        if (tiers.Any(tier => tier.DiscountPercent is < 1 or > MaxDiscountPercent))
+        {
+            throw new BadRequestException($"Mức giảm phải từ 1% đến {MaxDiscountPercent}%.");
+        }
+
+        if (tiers.Zip(tiers.Skip(1)).Any(pair =>
+                pair.Second.MinQuantity <= pair.First.MinQuantity || pair.Second.DiscountPercent <= pair.First.DiscountPercent))
+        {
+            throw new BadRequestException("Bậc sau phải có số lượng và mức giảm lớn hơn bậc trước.");
+        }
+
+        long previous = 0;
+        for (var quantity = 1; quantity <= plan.MaxQuantity; quantity++)
+        {
+            var total = PlanRules.TotalPrice(plan.PriceVnd, quantity, PlanRules.DiscountPercentFor(tiers, quantity));
+            if (total < previous)
+            {
+                throw new BadRequestException($"Mức giảm này làm mua {quantity} rẻ hơn mua {quantity - 1}.");
+            }
+
+            previous = total;
+        }
+
+        if (previous > MaxPriceVnd)
+        {
+            throw new BadRequestException("Tổng tiền một lần mua không được vượt quá 100.000.000đ.");
+        }
+
+        if ((long)plan.AiCredits * plan.MaxQuantity > MaxCredits
+            || (long)plan.AddOnLibraryStories * plan.MaxQuantity > MaxMonthlyCountCap)
+        {
+            throw new BadRequestException("Tổng số lượt một lần mua vượt giới hạn cho phép.");
         }
     }
 
@@ -657,7 +750,8 @@ public class PaymentService : IPaymentService
         plan.Name, Audience = plan.Audience.ToString(), PlanType = plan.PlanType.ToString(), plan.PriceVnd, plan.AiCredits,
         plan.SubmitCredits, plan.IsActive, plan.MaxChildProfiles, plan.WeeklyNewLibraryStories,
         plan.CanCopyRoadmapTemplates, plan.ReadAloudPerMonth, plan.WritingAssistPerDay,
-        plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay
+        plan.AddOnChildProfiles, plan.AddOnLibraryStories, plan.AddOnWritingAssistPerDay,
+        plan.MaxQuantity, QuantityDiscounts = PlanRules.ReadDiscounts(plan.QuantityDiscounts)
     };
 
     public async Task<AdminSubscriptionPlanDto> UpdatePlanAsync(
@@ -693,6 +787,18 @@ public class PaymentService : IPaymentService
             ApplyBenefits(new SubscriptionPlan(), request.Benefits);
         }
 
+        var maxQuantity = request.MaxQuantity ?? plan.MaxQuantity;
+        var quantityDiscounts = request.QuantityDiscounts == null
+            ? plan.QuantityDiscounts
+            : PlanRules.WriteDiscounts(ToTiers(request.QuantityDiscounts)!);
+        EnsureQuantityRules(new SubscriptionPlan
+        {
+            PlanType = plan.PlanType, Audience = plan.Audience, PriceVnd = request.PriceVnd, AiCredits = request.AiCredits,
+            AddOnChildProfiles = addOn?.ChildProfiles ?? 0, AddOnLibraryStories = addOn?.LibraryStories ?? 0,
+            AddOnWritingAssistPerDay = addOn?.WritingAssistPerDay ?? 0,
+            MaxQuantity = maxQuantity, QuantityDiscounts = quantityDiscounts
+        });
+
         await EnsureUniqueNameAsync(name, plan.Id, cancellationToken);
 
         // Giao dịch đã tạo giữ Amount và quyền lợi chốt lúc tạo, nên thay đổi chỉ áp dụng cho giao dịch tạo sau đó.
@@ -711,6 +817,8 @@ public class PaymentService : IPaymentService
         plan.PriceVnd = request.PriceVnd;
         plan.AiCredits = request.AiCredits;
         plan.SubmitCredits = submitCredits;
+        plan.MaxQuantity = maxQuantity;
+        plan.QuantityDiscounts = quantityDiscounts;
         plan.IsActive = request.IsActive;
         plan.UpdatedAt = DateTime.UtcNow;
         repo.Update(plan);
@@ -814,7 +922,9 @@ public class PaymentService : IPaymentService
         SubmitCredits = plan.SubmitCredits,
         IsActive = plan.IsActive,
         Benefits = BenefitsOf(plan),
-        AddOnBenefits = AddOnBenefitsOf(plan)
+        AddOnBenefits = AddOnBenefitsOf(plan),
+        MaxQuantity = plan.MaxQuantity,
+        QuantityDiscounts = QuantityDiscountsOf(plan)
     };
 
     /// <summary>Phụ huynh mua gói phụ huynh, Content Creator mua gói của Creator; vai trò khác không mua gói.</summary>
@@ -841,6 +951,8 @@ public class PaymentService : IPaymentService
         PlanName = plan?.Name ?? string.Empty,
         PlanType = plan?.PlanType.ToString() ?? string.Empty,
         Amount = transaction.Amount,
+        Quantity = transaction.Quantity,
+        DiscountPercent = transaction.DiscountPercent,
         TransactionCode = transaction.TransactionCode,
         QrCodeUrl = transaction.QrCodeUrl,
         Status = transaction.Status.ToString(),
@@ -870,6 +982,8 @@ public class PaymentService : IPaymentService
             PlanName = plan?.Name ?? string.Empty,
             PlanType = plan?.PlanType.ToString() ?? string.Empty,
             Amount = transaction.Amount,
+            Quantity = transaction.Quantity,
+            DiscountPercent = transaction.DiscountPercent,
             TransactionCode = transaction.TransactionCode,
             QrCodeUrl = isLive ? transaction.QrCodeUrl : null,
             Status = status.ToString(),

@@ -1040,6 +1040,32 @@ public class SubscriptionServiceTests
     }
 
     [Fact]
+    public async Task Apply_AddOn_FiveUnits_GrantsOneLotOfFive_AndReplayDoesNothing()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        var transaction = PaidAddOn(aiCredits: 5, childProfiles: 0);
+        transaction.Quantity = 5;
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now.AddDays(1));
+
+        var lot = Assert.Single(Lots);
+        Assert.Equal((5, 5, (DateTime?)Now.AddDays(90)), (lot.Total, lot.Remaining, lot.ExpiresAt));
+    }
+
+    [Fact]
+    public async Task Apply_ReadAddOn_SixtyReads_AddsOneRow()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        var transaction = PaidAddOn(aiCredits: 0, childProfiles: 0, libraryStories: 60);
+        transaction.Quantity = 3;
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(AddOnPlanId), Now);
+
+        Assert.Equal(60, Assert.Single(AddOns).LibraryStories);
+    }
+
+    [Fact]
     public async Task Apply_AddOn_Mixed_OnlyAiCreditsLast90Days()
     {
         var cycleEnd = Now.AddDays(25);

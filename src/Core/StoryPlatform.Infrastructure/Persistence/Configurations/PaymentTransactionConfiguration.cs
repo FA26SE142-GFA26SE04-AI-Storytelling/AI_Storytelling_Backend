@@ -24,6 +24,9 @@ public class PaymentTransactionConfiguration : IEntityTypeConfiguration<PaymentT
         builder.Property(x => x.BenefitsSnapshotted)
             .HasDefaultValue(false);
 
+        builder.Property(x => x.Quantity).HasDefaultValue(1);
+        builder.Property(x => x.DiscountPercent).HasDefaultValue(0);
+
         builder.HasOne(x => x.Plan)
             .WithMany()
             .HasForeignKey(x => x.PlanId)

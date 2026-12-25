@@ -113,6 +113,9 @@ Trả 200 "Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong t
 - Dùng chung quỹ và luật lượt đọc hợp lệ với nhà sáng tạo. Con của chính tác giả đọc thì không được tính.
 - Danh sách chi của admin (`GET /admin/creator-payouts/due`) có `accountRole = "User"` cho phụ huynh.
 - `GET /AdminStatistics/creators` có dòng của phụ huynh và `parentAuthors`; số nhà sáng tạo đếm riêng.
+  - Lọc theo loại tác giả bằng `authorRoles=ContentCreator` hoặc `authorRoles=User` (lặp lại được; bỏ trống = tất cả).
+  - `earningsByRole` và `validReadsByRole` luôn có hai dòng `ContentCreator`, `User`; cộng lại bằng số tổng.
+- `GET /AdminStatistics/revenue`: `creatorPayouts` có `parentsPaid`, `parentsWithBalance`, là số phụ huynh nằm trong `creatorsPaid`, `creatorsWithBalance`.
 - Phụ huynh không chấm sao cho truyện của mình (403).
 
 ## 6. Xóa tài khoản

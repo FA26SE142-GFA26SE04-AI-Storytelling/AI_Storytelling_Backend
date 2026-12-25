@@ -72,6 +72,15 @@ internal sealed class InMemoryUnitOfWork : IUnitOfWork
         public Task<IReadOnlyList<T>> GetAllAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<T>>(Visible().ToArray());
 
+        public Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedIncludingDeletedAsync(
+            int pageIndex, int pageSize, Expression<Func<T, bool>> filter,
+            Func<IQueryable<T>, IOrderedQueryable<T>> orderBy, CancellationToken cancellationToken = default)
+        {
+            var rows = orderBy(Items.AsQueryable().Where(filter)).ToArray();
+            return Task.FromResult<(IReadOnlyList<T>, int)>(
+                (rows.Skip((pageIndex - 1) * pageSize).Take(pageSize).ToArray(), rows.Length));
+        }
+
         public Task<IReadOnlyList<T>> FindAsync(
             Expression<Func<T, bool>> predicate, string? includeProperties = null, CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<T>>(Visible().Where(predicate.Compile()).ToArray());

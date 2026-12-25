@@ -478,7 +478,7 @@ public class ModerationQueueService : IModerationQueueService
             .ToDictionary(item => item.Id, item => item.Story!.CoverImageUrl);
         if (coverByItem.Count == 0) return;
 
-        var url = await _covers.ResolveAsync(coverByItem.Values, cancellationToken);
+        var url = await _covers.ResolveOriginalAsync(coverByItem.Values, cancellationToken);
         foreach (var summary in summaries)
             if (coverByItem.TryGetValue(summary.Id, out var cover)) summary.StoryCoverUrl = url(cover);
     }

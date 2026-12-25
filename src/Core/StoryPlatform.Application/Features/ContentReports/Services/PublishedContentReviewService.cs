@@ -232,7 +232,7 @@ public class PublishedContentReviewService : IPublishedContentReviewService
             .ToDictionary(user => user.Id);
         var cover = _covers is null
             ? value => value
-            : await _covers.ResolveAsync(stories.Select(story => story.CoverImageUrl), cancellationToken);
+            : await _covers.ResolveOriginalAsync(stories.Select(story => story.CoverImageUrl), cancellationToken);
         var items = stories.Select(story => new PublishedContentItemDto
         {
             CoverImageUrl = cover(story.CoverImageUrl),

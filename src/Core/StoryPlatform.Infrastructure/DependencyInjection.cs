@@ -516,6 +516,9 @@ public static class DependencyInjection
         services.Configure<StoryTrashExpirationWorkerOptions>(
             configuration.GetSection(StoryTrashExpirationWorkerOptions.SectionName));
         services.AddHostedService<StoryTrashExpirationWorker>();
+        services.Configure<CoverPreviewWorkerOptions>(
+            configuration.GetSection(CoverPreviewWorkerOptions.SectionName));
+        services.AddHostedService<CoverPreviewWorker>();
 
         return services;
     }

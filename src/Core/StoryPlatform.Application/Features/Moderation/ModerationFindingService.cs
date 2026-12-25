@@ -340,7 +340,7 @@ public sealed partial class ModerationFindingService(IUnitOfWork uow)
         if (covers is not null)
         {
             var refs = findings.Select(CoverRefOf).ToList();
-            if (refs.Count > 0) mapCover = await covers.ResolveAsync(refs, ct);
+            if (refs.Count > 0) mapCover = await covers.ResolveOriginalAsync(refs, ct);
         }
 
         return findings.Select(finding => ToDto(finding, mapMedia, mapCover)).ToList();

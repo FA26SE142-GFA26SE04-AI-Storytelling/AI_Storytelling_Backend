@@ -52,7 +52,7 @@ public class PublishedContentReviewServiceTests
         var story = _h.AddPublicStory(30, "9-10", DateTime.UtcNow);
         story.CoverImageUrl = "scene:1";
         var covers = new Mock<IStoryCoverResolver>();
-        covers.Setup(c => c.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+        covers.Setup(c => c.ResolveOriginalAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(value => value is null ? null : "signed:" + value);
         var sut = new PublishedContentReviewService(_h.UnitOfWork.Object, _h.Audit.Object, covers: covers.Object);
 

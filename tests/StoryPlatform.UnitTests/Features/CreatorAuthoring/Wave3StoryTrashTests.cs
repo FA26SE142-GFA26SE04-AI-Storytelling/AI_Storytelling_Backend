@@ -406,6 +406,38 @@ public sealed class Wave3StoryTrashTests
     }
 
     [Fact]
+    public async Task ExpirationService_DeletesPreviewsTogetherWithTheirOriginals()
+    {
+        var h = new TrashTestHarness();
+        h.SeedStory(140, source: StorySource.Ai, status: StoryStatus.Draft);
+        h.Uow.Add(new MediaAsset { Id = 1, StoryVersionId = 1400, Type = MediaType.Illustration, Url = "s/own.png", PreviewUrl = "s/own.png.preview.webp" });
+        h.Uow.Add(new MediaAsset { Id = 2, StoryVersionId = 1400, Type = MediaType.Illustration, Url = "s/plain.png" });
+        h.Uow.Add(new MediaAsset { Id = 3, StoryVersionId = 1400, Type = MediaType.Illustration, Url = "s/shared.png", PreviewUrl = "s/shared.png.preview.webp" });
+        h.SeedStory(141, source: StorySource.Ai, status: StoryStatus.Ready);
+        h.Uow.Add(new MediaAsset { Id = 4, StoryVersionId = 1410, Type = MediaType.Illustration, Url = "s/shared.png", PreviewUrl = "s/shared.png.preview.webp" });
+        var expiredNow = (await h.TrashService.MoveToTrashAsync(CreatorId, 140)).RestoreDeadlineAt;
+        var deleted = new List<string>();
+        var previewFails = true;
+        h.MediaStorage.Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string path, CancellationToken _) =>
+            {
+                if (previewFails && path.EndsWith(".preview.webp")) throw new IOException("Transient S3 outage");
+                deleted.Add(path);
+                return Task.CompletedTask;
+            });
+
+        // Xóa bản nhẹ lỗi thì truyện còn nguyên để lượt sau thử lại.
+        Assert.Equal(0, await h.ExpirationService.PurgeExpiredAsync(expiredNow, 50));
+        Assert.Contains(h.Uow.Set<Story>(), s => s.Id == 140);
+
+        previewFails = false;
+        deleted.Clear();
+        Assert.Equal(1, await h.ExpirationService.PurgeExpiredAsync(expiredNow.AddMinutes(5), 50));
+
+        Assert.Equal(["s/own.png", "s/own.png.preview.webp", "s/plain.png"], deleted.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ExpirationService_HardDeletesUnsentDraft_RetriesOnStorageFailure_And_PreservesSharedMediaAndCreditLedger()
     {
         var h = new TrashTestHarness();

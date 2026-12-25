@@ -11,4 +11,8 @@ public interface IChildMediaUrlSigner
     /// link https đầy đủ giữ nguyên; đường dẫn không ký được → null để giao diện dùng ảnh mặc định.
     /// </summary>
     Task<Func<string?, string?>> SignAsync(IEnumerable<string?> paths, CancellationToken cancellationToken = default);
+
+    /// <summary>Như <see cref="SignAsync"/> nhưng với thời hạn riêng.</summary>
+    Task<Func<string?, string?>> SignForAsync(IEnumerable<string?> paths, TimeSpan expiry, CancellationToken cancellationToken = default) =>
+        SignAsync(paths, cancellationToken);
 }

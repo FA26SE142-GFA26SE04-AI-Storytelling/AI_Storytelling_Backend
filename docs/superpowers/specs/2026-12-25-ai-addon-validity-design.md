@@ -129,6 +129,7 @@ Thay cho hộp chữ chung (`confirmDialog`) khi phụ huynh mua gói tháng ho�
 
 ### 6.3 Gói bổ sung lượt AI
 
+- Phần "Gói bổ sung" chỉ hiện khi đang có gói tháng. Chưa có gói, hoặc chưa biết đang dùng gói nào, thì ẩn cả phần (người dùng yêu cầu 2026-12-25).
 - Hộp xác nhận mua (`addOnConfirm`), khi có `aiCreditsValidDays`:
   - Chỉ có lượt AI: `Mua Thêm truyện AI (39.000 đ): thêm 1 lượt tạo truyện AI, dùng trong 90 ngày từ lúc thanh toán.`
   - Gộp nhiều phần: `…: thêm {các phần}. Lượt truyện AI dùng trong 90 ngày từ lúc thanh toán; phần còn lại hết hạn cùng gói ngày {ngày}.`
@@ -145,8 +146,12 @@ Câu cũ `Trong đó 32 lượt không hết hạn` khó hiểu, và sai khi có
   - `{n} lượt của gói, dùng đến {ngày hết gói}` (`cycleCredits`)
   - 1 lượt: `1 lượt mua thêm, dùng đến {ngày}`; nhiều lượt: `{n} lượt mua thêm, sớm nhất hết hạn {ngày}`; Backend cũ không trả ngày thì không ghi ngày.
   - `{n} lượt được tặng hoặc còn từ trước`: phần còn lại của `totalRemaining` (dùng thử, Admin cấp, thưởng sự kiện, gói cũ, lượt hoàn). Không hứa "không hết hạn".
-  - Chưa có gói và không có lượt mua thêm thì không tách.
+  - Chưa có gói và không có lượt mua thêm: ghi `Được tặng hoặc còn từ trước` và `Mỗi lượt tạo một truyện`, không lặp lại con số.
 - Ô "Đọc truyện": thanh tiến độ, `Đã đọc {a}/{b} lần`, `Làm mới ngày {ngày}`.
+- Kỳ tuần (gói Miễn phí): thêm `tuần này` sau số lượt còn lại. Hạn mức từ 1 đến 10 lượt vẽ mỗi lượt một lá sen thay cho thanh tiến độ: lá đặc là còn, lá rỗng là đã dùng.
+- Backend không trả đủ số (bản cũ): ghi `Chưa xem được số lượt`, không để ô trống và không đoán.
+- Nền là cảnh đầm sen (trăng, lau sậy, mặt nước), áp dụng cho mọi gói (người dùng duyệt mẫu 1).
+- Lời mời nâng gói, chỉ khi chưa có gói: `Bé muốn đọc nhiều hơn? {tên gói} có {n} lần đọc mỗi tháng, {giá}/tháng.` kèm nút `Xem {tên gói}` mở hộp xác nhận (6.2c), chưa tạo giao dịch. Chọn gói rẻ nhất đang mua được và có nhiều lượt đọc hơn mức Miễn phí tính theo tháng 31 ngày; không có gói nào hoặc không biết mức Miễn phí thì không hiện.
 - Mọi ngày trong dải ghi dạng `dd/MM/yyyy`. Nút "Mua thêm" khi hết lượt giữ nguyên quy tắc.
 
 ### 6.5 Thông báo hết lượt khi tạo truyện

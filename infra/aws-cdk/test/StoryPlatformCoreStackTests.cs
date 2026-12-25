@@ -130,8 +130,8 @@ public class StoryPlatformCoreStackTests
         template.ResourceCountIs("AWS::ECS::TaskDefinition", 1);
         template.HasResourceProperties("AWS::ECS::TaskDefinition", Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
         {
-            ["Cpu"] = "256",
-            ["Memory"] = "1024",
+            ["Cpu"] = "1024",
+            ["Memory"] = "2048",
             ["RuntimePlatform"] = Match.ObjectLike(new System.Collections.Generic.Dictionary<string, object>
             {
                 ["CpuArchitecture"] = "ARM64",
@@ -630,19 +630,55 @@ public class StoryPlatformCoreStackTests
         Assert.Contains("\"Name\":\"AI__TTS__AlignWordTimingsWithStt\",\"Value\":\"true\"", json);
         Assert.Contains("\"Name\":\"AI__ImageGeneration__FallbackLocations__0\",\"Value\":\"us\"", json);
         Assert.Contains("\"Name\":\"AI__ImageGeneration__FallbackLocations__1\",\"Value\":\"eu\"", json);
-        Assert.Contains("\"Name\":\"AI__MediaGeneration__Images__QuotaRetryMaxDelaySeconds\",\"Value\":\"30\"", json);
+        Assert.Contains("\"Name\":\"AI__MediaGeneration__Images__QuotaRetryMaxDelaySeconds\",\"Value\":\"6\"", json);
+        Assert.Contains("\"Name\":\"AI__ImageGeneration__PriorityMode\",\"Value\":\"Always\"", json);
         Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableNarrationPreview\",\"Value\":\"true\"", json);
         Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableAiNarrationDirector\",\"Value\":\"true\"", json);
         Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableStorytellingAudio\",\"Value\":\"true\"", json);
         Assert.Contains("\"Name\":\"AI__MediaGeneration__EnableAiStorytellingResponses\",\"Value\":\"true\"", json);
-        Assert.Contains("\"Name\":\"AI__StorytellingIntent__Model\",\"Value\":\"gemini-2.5-flash\"", json);
-        Assert.Contains("\"Name\":\"AI__StorytellingIntent__ThinkingBudget\",\"Value\":\"0\"", json);
-        // Hai cờ mở AI / hội thoại trực tiếp cho trẻ: không được bật trên prod khi chưa có quyết định riêng.
+        Assert.Contains("\"Name\":\"AI__StorytellingIntent__Model\",\"Value\":\"gemini-3.5-flash-lite\"", json);
+        Assert.DoesNotContain("AI__StorytellingIntent__ThinkingBudget", json);
+        Assert.DoesNotContain("gemini-2.5-flash", json);
+        Assert.Contains("\"Name\":\"CreatorAssistance__TimeoutSeconds\",\"Value\":\"100\"", json);
+        Assert.Contains("\"Name\":\"CreatorAssistance__LeaseSeconds\",\"Value\":\"120\"", json);
+        // AI / hội thoại trực tiếp cho trẻ chỉ bật bằng context taleLiveAi, không tự bật cùng worker.
         Assert.DoesNotContain("AI__StorytellingIntent__LiveGenerativeAiEnabled", json);
+        Assert.DoesNotContain("AI__StorytellingIntent__ZeroDataRetentionConfirmed", json);
         Assert.DoesNotContain("AI__StorytellingConversation__", json);
+        Assert.DoesNotContain("AI__MediaGeneration__EnableAiIntentFallback", json);
         // Dùng lại service account Core đã có để gọi AI API, không cần thêm khoá mới vào secret.
         Assert.Matches("\"Name\":\"AI__Vertex__CredentialsJson\",\"ValueFrom\":(?:(?!\"Name\":).)*:AiGoogleCredentialsJson::", json);
         Assert.DoesNotContain("AI__Gemini__", json);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    public void Stack_TaleLiveAi_IsControlledByItsOwnContext(string value, bool on)
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(SynthTemplate(new System.Collections.Generic.Dictionary<string, object>
+        {
+            ["supabaseUrl"] = "https://example-project.supabase.co",
+            ["mediaWorkerEnabled"] = "true",
+            ["vertexProjectId"] = "example-gcp-project",
+            ["taleLiveAi"] = value
+        }).ToJSON());
+
+        foreach (var (name, setting) in new[]
+                 {
+                     ("AI__StorytellingConversation__Enabled", "true"),
+                     ("AI__StorytellingIntent__LiveGenerativeAiEnabled", "true"),
+                     ("AI__StorytellingIntent__ZeroDataRetentionConfirmed", "true"),
+                     ("AI__MediaGeneration__EnableAiIntentFallback", "true"),
+                     ("AI__StorytellingIntent__ThinkingLevel", "MINIMAL"),
+                     ("AI__StorytellingIntent__FallbackLocations__0", "us"),
+                     ("AI__StorytellingIntent__FallbackLocations__1", "eu"),
+                     ("AI__TTS__StorytellingReplyModel", "gemini-3.8-flash-lite-tts")
+                 })
+            Assert.Equal(on, json.Contains($"\"Name\":\"{name}\",\"Value\":\"{setting}\""));
+        Assert.Contains("\"Name\":\"AI__StorytellingIntent__Model\",\"Value\":\"gemini-3.5-flash-lite\"", json);
+        // ThinkingBudget được ưu tiên hơn ThinkingLevel nên không được đặt.
+        Assert.DoesNotContain("AI__StorytellingIntent__ThinkingBudget", json);
     }
 
     [Fact]

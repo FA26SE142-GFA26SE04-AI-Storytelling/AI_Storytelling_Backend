@@ -371,11 +371,13 @@ Both are off until the context below is set, and a media call then fails with
    lane). `appsettings*.json` files are not in the image, so new values must be added to
    `StoryPlatformCoreStack.cs`.
 5. **Tale live AI** (child-facing): `taleLiveAi` in `cdk.json` lets Tale listen and answer with generative AI
-   while a child reads. Before deploying with `true`, confirm both:
+   while a child reads. Before deploying with `true`, confirm all of these:
+   - Gate 0 (the acceptance of the child-facing conversation) is signed off;
    - Google's written confirmation about its age terms, which forbid generative AI in apps directed at under-18s;
-   - the Google Cloud project has caching off and an exemption from abuse-monitoring logs, because this also sets
-     `AI__StorytellingIntent__ZeroDataRetentionConfirmed=true`.
-   To turn it off, set `taleLiveAi` to `false` and run `cdk deploy`; children then retell and ask their parents.
+   - the Google Cloud project has caching off, request-response logging off and an exemption from abuse-monitoring
+     logs, because this also sets `AI__StorytellingIntent__ZeroDataRetentionConfirmed=true`.
+   To turn it off, set `taleLiveAi` to `false` and run `cdk deploy`. This turns off the whole
+   conversation with Tale, including retelling the story to Tale: those API calls then return 403.
 6. **Verify**: Core `/health` is healthy; upload or generate one media asset and check it appears in
    the bucket. Persist the context values in `cdk.json` once verified, otherwise the next plain deploy
    removes the settings.

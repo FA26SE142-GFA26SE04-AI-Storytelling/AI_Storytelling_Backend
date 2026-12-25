@@ -128,7 +128,7 @@ public class RevokeAwardRequestDto
 {
     public string Reason { get; set; } = string.Empty;
     public int? ReplacementParticipationId { get; set; }
-    /// <summary>Đơn khiếu nại đang mở được kết luận "Chấp nhận" cùng lúc thu hồi (dùng được cả sau hạn 48 giờ).</summary>
+    /// <summary>Đơn khiếu nại đang mở được kết luận "Chấp nhận" cùng lúc thu hồi (dùng được cả sau hạn khiếu nại của sự kiện).</summary>
     public int? AppealId { get; set; }
 }
 

@@ -21,7 +21,7 @@ public interface IModerationQueueService
     Task<ModerationItemDetailDto> ClaimAsync(
         int actorUserId, int itemId, CancellationToken cancellationToken = default);
 
-    /// <summary>Mở mục đang do chính mình nhận (trong 2 giờ); ghi audit mỗi lượt mở.</summary>
+    /// <summary>Mở mục đang do chính mình nhận (trong thời gian giữ); ghi audit mỗi lượt mở.</summary>
     Task<ModerationItemDetailDto> OpenAsync(
         int actorUserId, int itemId, CancellationToken cancellationToken = default);
 }

@@ -18,6 +18,9 @@ using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
@@ -34,6 +37,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
     private readonly IAccountAiActivityService? _aiActivity;
     private readonly IStoryArchiveConsequences? _archiveConsequences;
     private readonly IStoryCoverResolver? _coverResolver;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     /// <summary>Đường dẫn media trong gói duyệt sống 1 giờ; mỗi lần mở lại gói hoặc sau mỗi thao tác sẽ được ký lại.</summary>
@@ -54,7 +58,8 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         IRealtimeActivityPublisher? activityPublisher = null,
         IAccountAiActivityService? aiActivity = null,
         IStoryArchiveConsequences? archiveConsequences = null,
-        IStoryCoverResolver? coverResolver = null)
+        IStoryCoverResolver? coverResolver = null,
+        ISystemSettingsProvider? settings = null)
     {
         _logger = logger;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
@@ -67,6 +72,7 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
         _aiActivity = aiActivity;
         _archiveConsequences = archiveConsequences;
         _coverResolver = coverResolver;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     private sealed record ReviewContext(UserAccount Actor, ModerationItem Item, Story Story, StoryVersion Version);
@@ -137,10 +143,10 @@ public partial class PublicStoryReviewService : IPublicStoryReviewService
             throw new ForbiddenException("Bạn chỉ được đọc mục đang do chính mình nhận.");
         }
 
-        if (item.ClaimedAt == null || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= DateTime.UtcNow)
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+        if (ModerationQueuePolicy.IsClaimExpired(item, claimHours, DateTime.UtcNow))
         {
-            throw new ConflictException(
-                "Mục đã quá 2 giờ kể từ lúc nhận và sẽ được trả về hàng đợi. Vui lòng nhận lại.");
+            throw new ConflictException(ModerationQueuePolicy.ClaimExpiredMessage(claimHours));
         }
 
         var now = DateTime.UtcNow;

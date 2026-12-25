@@ -12,8 +12,10 @@ using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Moderation;
@@ -79,14 +81,54 @@ public class ModerationQueueServiceTests
         ModerationItemType type, bool safetyConcern, ModerationPriority priority, int slaHours)
     {
         Assert.Equal(priority, ModerationQueuePolicy.GetPriority(type, safetyConcern));
-        Assert.Equal(TimeSpan.FromHours(slaHours), ModerationQueuePolicy.GetSla(type));
+        Assert.Equal(slaHours, SystemSettingCatalog.Get(ModerationQueuePolicy.SlaSettingKey(type)).Default);
     }
 
     [Fact]
-    public void Policy_ClaimAndReviewViewTimeoutsAreTwoHours()
+    public void Policy_ClaimExpiry_UsesTheGivenHours()
     {
-        Assert.Equal(TimeSpan.FromHours(2), ModerationQueuePolicy.ClaimTimeout);
-        Assert.Equal(TimeSpan.FromHours(2), ModerationQueuePolicy.ReviewViewLifetime);
+        var now = DateTime.UtcNow;
+        var item = new ModerationItem { ClaimedAt = now.AddHours(-3) };
+        Assert.True(ModerationQueuePolicy.IsClaimExpired(item, 3, now));
+        Assert.False(ModerationQueuePolicy.IsClaimExpired(item, 4, now));
+        Assert.True(ModerationQueuePolicy.IsClaimExpired(new ModerationItem(), 4, now));
+        Assert.Equal("Mục đã quá 4 giờ kể từ lúc nhận và sẽ được trả về hàng đợi. Vui lòng nhận lại.",
+            ModerationQueuePolicy.ClaimExpiredMessage(4));
+    }
+
+    private ModerationQueueService WithSettings(params (string Key, int Value)[] values) =>
+        new(_unitOfWorkMock.Object, _auditLogWriterMock.Object, settings: new StubSystemSettings(values));
+
+    [Theory]
+    [InlineData(ModerationItemType.GrayZoneStory, 6)]
+    [InlineData(ModerationItemType.ContentReport, 7)]
+    [InlineData(ModerationItemType.PublicStoryReview, 8)]
+    public async Task EnqueueAsync_UsesConfiguredSla(ModerationItemType type, int hours)
+    {
+        var sut = WithSettings((SystemSettingKeys.ModerationSlaGrayZoneHours, 6),
+            (SystemSettingKeys.ModerationSlaContentReportHours, 7), (SystemSettingKeys.ModerationSlaDefaultHours, 8));
+        var before = DateTime.UtcNow;
+
+        var item = await sut.EnqueueAsync(new EnqueueModerationItemCommand { ItemType = type, StoryId = 4, CreatedByUserId = 8 });
+
+        Assert.InRange(item.SlaDueAt!.Value, before.AddHours(hours), DateTime.UtcNow.AddHours(hours));
+    }
+
+    [Fact]
+    public async Task OpenAsync_UsesConfiguredClaimTimeout_InCheckAndMessageAndExpiry()
+    {
+        var item = PendingItem();
+        item.Status = ModerationItemStatus.Claimed;
+        item.ClaimedByUserId = _moderatorA.Id;
+        item.ClaimedAt = DateTime.UtcNow.AddHours(-3);
+        _itemRepoMock.Setup(r => r.GetByIdAsync(item.Id, It.IsAny<CancellationToken>())).ReturnsAsync(item);
+
+        var opened = await WithSettings((SystemSettingKeys.ModerationClaimTimeoutHours, 4)).OpenAsync(_moderatorA.Id, item.Id);
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            WithSettings((SystemSettingKeys.ModerationClaimTimeoutHours, 3)).OpenAsync(_moderatorA.Id, item.Id));
+
+        Assert.Equal(item.ClaimedAt.Value.AddHours(4), opened.ClaimExpiresAt);
+        Assert.StartsWith("Mục đã quá 3 giờ", error.Message);
     }
 
     [Fact]
@@ -558,7 +600,6 @@ public class ModerationQueueServiceTests
     [Fact]
     public async Task ListAsync_RecentResubmission_IsBoostedOnlyForPreviousModeratorFor24Hours()
     {
-        Assert.Equal(TimeSpan.FromHours(24), ModerationQueuePolicy.ResubmissionPriorityWindow);
         Func<IQueryable<ModerationItem>, IOrderedQueryable<ModerationItem>>? capturedOrder = null;
         _itemRepoMock.Setup(repository => repository.GetPagedAsync(
                 It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Expression<Func<ModerationItem, bool>>?>(),
@@ -588,6 +629,13 @@ public class ModerationQueueServiceTests
 
         boosted.CreatedAt = DateTime.UtcNow.AddHours(-25);
         await _sut.ListAsync(_moderatorA.Id, new ModerationQueueQueryDto());
+        Assert.Equal(new[] { 2, 1 }, capturedOrder!(items).Select(item => item.Id));
+
+        await WithSettings((SystemSettingKeys.ModerationResubmissionPriorityHours, 48)).ListAsync(_moderatorA.Id, new ModerationQueueQueryDto());
+        Assert.Equal(new[] { 1, 2 }, capturedOrder!(items).Select(item => item.Id));
+
+        boosted.CreatedAt = DateTime.UtcNow.AddMinutes(-1);
+        await WithSettings((SystemSettingKeys.ModerationResubmissionPriorityHours, 0)).ListAsync(_moderatorA.Id, new ModerationQueueQueryDto());
         Assert.Equal(new[] { 2, 1 }, capturedOrder!(items).Select(item => item.Id));
     }
 

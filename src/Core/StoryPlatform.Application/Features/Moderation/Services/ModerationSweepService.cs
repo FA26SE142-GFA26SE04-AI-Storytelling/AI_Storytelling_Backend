@@ -2,6 +2,9 @@ using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -11,16 +14,20 @@ public class ModerationSweepService : IModerationSweepService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly INotificationService _notificationService;
+    private readonly ISystemSettingsProvider _settings;
 
-    public ModerationSweepService(IUnitOfWork unitOfWork, INotificationService notificationService)
+    public ModerationSweepService(
+        IUnitOfWork unitOfWork, INotificationService notificationService, ISystemSettingsProvider? settings = null)
     {
         _unitOfWork = unitOfWork;
         _notificationService = notificationService;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     public async Task<int> ReleaseExpiredClaimsAsync(CancellationToken cancellationToken = default)
     {
-        var threshold = DateTime.UtcNow - ModerationQueuePolicy.ClaimTimeout;
+        var threshold = DateTime.UtcNow.AddHours(
+            -await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken));
         var expired = await _unitOfWork.Repository<ModerationItem>().FindAsync(
             item => item.Status == ModerationItemStatus.Claimed
                     && item.ClaimedAt != null && item.ClaimedAt <= threshold,

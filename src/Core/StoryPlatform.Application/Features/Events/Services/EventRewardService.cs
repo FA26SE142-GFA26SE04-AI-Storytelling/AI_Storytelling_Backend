@@ -376,7 +376,7 @@ public partial class EventRewardService : IEventRewardService
                  p.Status == EventParticipationStatus.PendingVerification || p.Status == EventParticipationStatus.ManualReview), ct);
             if (pending)
                 throw new ConflictException("Cần xác minh xong người tham gia trước khi chốt kết quả.");
-            await EventAppealWindow.EnsureNoOpenWindowAsync(_uow, eventId, DateTime.UtcNow, ct);
+            await EventAppealWindow.EnsureNoOpenWindowAsync(_uow, ev, DateTime.UtcNow, ct);
             await EnsureRubricEvaluationsCompleteAsync(ev, trackList, activityList, ct);
             if (votingEnabled)
                 snapshot = await BuildVotingResultsAsync(ev, ct);
@@ -559,9 +559,8 @@ public partial class EventRewardService : IEventRewardService
         if (award.Status == EventAwardStatus.AppealHold)
         {
             var evHold = await _uow.Repository<Event>().GetByIdAsync(award.EventId, ct);
-            if (evHold?.ResultsPublishedAt is { } publishedAt)
+            if (evHold is not null && EventAppealWindow.ResultsDeadline(evHold) is { } opensAt)
             {
-                var opensAt = publishedAt.AddHours(EventAppealWindow.Hours);
                 throw new ConflictException($"Giải sẽ mở nhận từ {opensAt + VietnamTime.Offset:HH:mm dd/MM/yyyy} sau khi hết hạn khiếu nại.");
             }
             throw new ConflictException("Giải sẽ mở nhận sau khi hết hạn khiếu nại.");

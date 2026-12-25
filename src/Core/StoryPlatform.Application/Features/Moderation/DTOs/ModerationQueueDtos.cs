@@ -85,7 +85,7 @@ public class ModerationItemSummaryDto
     public string? ClaimedByName { get; set; }
     public DateTime? ClaimedAt { get; set; }
 
-    /// <summary>Lúc mục tự trả về hàng đợi nếu chưa quyết định (ClaimedAt + 2 giờ).</summary>
+    /// <summary>Lúc mục tự trả về hàng đợi nếu chưa quyết định (ClaimedAt + thời gian giữ mục Admin cấu hình).</summary>
     public DateTime? ClaimExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public List<ModerationItemEventSubmissionDto> EventSubmissions { get; set; } = new();

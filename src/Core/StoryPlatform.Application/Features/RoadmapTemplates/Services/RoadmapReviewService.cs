@@ -13,6 +13,9 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
 
@@ -25,6 +28,7 @@ public partial class RoadmapReviewService : IRoadmapReviewService
     private readonly IAccessPolicy _accessPolicy;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
     private readonly IStoryCoverResolver? _covers;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public RoadmapReviewService(
@@ -34,9 +38,11 @@ public partial class RoadmapReviewService : IRoadmapReviewService
         INotificationService notificationService,
         IAccessPolicy? accessPolicy = null,
         IRealtimeActivityPublisher? activityPublisher = null,
-        IStoryCoverResolver? covers = null)
+        IStoryCoverResolver? covers = null,
+        ISystemSettingsProvider? settings = null)
     {
         _covers = covers;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
@@ -95,7 +101,8 @@ public partial class RoadmapReviewService : IRoadmapReviewService
             Checklist = checklist,
             Blockers = blockers,
             CanApprove = blockers.Count == 0,
-            ClaimExpiresAt = context.Item.ClaimedAt!.Value.Add(ModerationQueuePolicy.ClaimTimeout)
+            ClaimExpiresAt = context.Item.ClaimedAt!.Value.AddHours(
+                await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken))
         };
 
         await _auditLogWriter.LogAsync(
@@ -178,10 +185,10 @@ public partial class RoadmapReviewService : IRoadmapReviewService
             throw new ForbiddenException("Bạn chỉ được thao tác trên mục đang do chính mình nhận.");
         }
 
-        if (item.ClaimedAt == null
-            || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= DateTime.UtcNow)
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+        if (ModerationQueuePolicy.IsClaimExpired(item, claimHours, DateTime.UtcNow))
         {
-            throw new ForbiddenException("Lượt nhận mục đã quá 2 giờ; hãy nhận lại mục từ hàng đợi.");
+            throw new ForbiddenException($"Lượt nhận mục đã quá {claimHours} giờ; hãy nhận lại mục từ hàng đợi.");
         }
 
         var roadmapId = item.ReadingRoadmapId ?? 0;

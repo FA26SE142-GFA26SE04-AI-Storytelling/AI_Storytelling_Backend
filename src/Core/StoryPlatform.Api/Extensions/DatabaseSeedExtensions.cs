@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Features.AccessControl.Services;
 using StoryPlatform.Application.Features.ParentAuthoring;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Api.Extensions;
 
@@ -166,6 +167,25 @@ public static partial class DatabaseSeedExtensions
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to synchronize permission catalog.");
+        }
+    }
+
+    /// <summary>
+    /// Thêm các cấu hình hệ thống chưa có trong DB. Idempotent, không ghi đè giá trị Admin đã sửa; lỗi chỉ ghi log vì
+    /// SystemSettingsProvider tự dùng giá trị mặc định khi thiếu dòng.
+    /// </summary>
+    public static async Task SeedSystemSettingsAsync(this IHost host)
+    {
+        using var scope = host.Services.CreateScope();
+        var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("SystemSettingSeed");
+        try
+        {
+            var added = await scope.ServiceProvider.GetRequiredService<SystemSettingSeeder>().SeedAsync(CancellationToken.None);
+            logger.LogInformation("System settings synchronized ({Added} added).", added);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to synchronize system settings.");
         }
     }
 

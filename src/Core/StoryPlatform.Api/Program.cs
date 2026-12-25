@@ -98,6 +98,8 @@ if (builder.Configuration.GetValue("AuthoringGuides:SeedOnStartup", true))
     await app.SeedAuthoringGuidesAsync();
 if (builder.Configuration.GetValue("Permissions:SeedOnStartup", true))
     await app.SeedPermissionsAsync();
+if (builder.Configuration.GetValue("SystemSettings:SeedOnStartup", true))
+    await app.SeedSystemSettingsAsync();
 
 // Pipeline xử lý HTTP Request
 // Phải chạy sớm để mọi middleware phía sau thấy IP client thật (không phải IP của ALB).

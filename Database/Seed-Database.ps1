@@ -185,11 +185,12 @@ function Assert-EfModelSeedCoverage {
         throw "Khong tim thay EF model snapshot de kiem tra coverage: $SnapshotPath"
     }
 
-    # Cac bang nay duoc AuthoringGuideCatalogSeeder (JSON nhung) va PermissionCatalogSeeder nap luc ung dung khoi dong,
+    # Cac bang nay duoc AuthoringGuideCatalogSeeder (JSON nhung), PermissionCatalogSeeder, SystemSettingSeeder nap luc ung dung khoi dong,
     # khong qua file seed SQL. Giu dong bo voi SeedDataAlignmentTests.seededByCode.
     $seededByCode = @('authoring_guide_catalog_versions', 'authoring_guide_catalogs',
         'authoring_guide_items', 'authoring_guide_placeholders',
-        'roles', 'permissions', 'role_permissions')
+        'roles', 'permissions', 'role_permissions',
+        'system_settings', 'system_setting_histories')
     # Khoa Data Protection do ung dung tu sinh; khong dua khoa vao file seed SQL.
     # Giu dong bo voi SeedDataAlignmentTests.generatedAtRuntime.
     $generatedAtRuntime = @('data_protection_keys', 'moderation_finding_suggestions')

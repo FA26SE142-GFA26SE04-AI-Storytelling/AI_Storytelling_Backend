@@ -3,10 +3,11 @@ using StoryPlatform.Application.Features.Notifications.DTOs;
 using System.Text.Json;
 using Moq;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
-using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Moderation;
@@ -34,9 +35,9 @@ public sealed class MinorRevisionSweepServiceTests
             .Callback(() => _events.Add("publish")).Returns(Task.CompletedTask);
     }
 
-    private MinorRevisionSweepService Sut(MinorRevisionOptions? options = null) =>
-        new(_h.UnitOfWork.Object, _h.Notifications.Object, _h.Audit.Object, options ?? new MinorRevisionOptions(),
-            notificationPublisher: _publisher.Object);
+    private MinorRevisionSweepService Sut(params (string Key, int Value)[] settings) =>
+        new(_h.UnitOfWork.Object, _h.Notifications.Object, _h.Audit.Object,
+            notificationPublisher: _publisher.Object, settings: new StubSystemSettings(settings));
 
     /// <summary>Báo cáo ChangesRequested kiểu "giữ công khai": hạn = decided + 14 ngày.</summary>
     private ModerationItem KeptPublicItem(DateTime dueAt, bool published = true)
@@ -91,8 +92,24 @@ public sealed class MinorRevisionSweepServiceTests
     public async Task SendReminders_ReminderDaysZero_NeverSends()
     {
         KeptPublicItem(Now.AddHours(1));
-        Assert.Equal(0, await Sut(new MinorRevisionOptions { ReminderDaysBefore = 0 }).SendRemindersAsync(Now));
+        Assert.Equal(0, await Sut((SystemSettingKeys.MinorRevisionReminderDaysBefore, 0)).SendRemindersAsync(Now));
         Assert.Empty(_sent);
+    }
+
+    [Fact]
+    public async Task SendReminders_UsesConfiguredDays()
+    {
+        KeptPublicItem(Now.AddDays(5));
+        Assert.Equal(1, await Sut((SystemSettingKeys.MinorRevisionReminderDaysBefore, 6)).SendRemindersAsync(Now));
+    }
+
+    [Fact]
+    public async Task SendReminders_ReminderNotBelowDeadline_IsClamped()
+    {
+        // Hai Admin sửa hai khóa cùng lúc có thể để lại cặp sai: hạn 3, nhắc trước 10 thì chỉ nhắc khi còn 2 ngày.
+        KeptPublicItem(Now.AddDays(5));
+        Assert.Equal(0, await Sut((SystemSettingKeys.MinorRevisionDeadlineDays, 3), (SystemSettingKeys.MinorRevisionReminderDaysBefore, 10))
+            .SendRemindersAsync(Now));
     }
 
     [Fact]

@@ -58,13 +58,13 @@ public class ModerationQueueController : BaseApiController
         return HandleResult(result, "Lấy thống kê bé đọc thành công.");
     }
 
-    /// <summary>"Xem để rà soát": cấp quyền đọc tạm 2 giờ cho nội dung đã công khai (ghi audit).</summary>
+    /// <summary>"Xem để rà soát": cấp quyền đọc tạm (thời hạn do Admin cấu hình) cho nội dung đã công khai (ghi audit).</summary>
     [HttpPost("review-views")]
     public async Task<ActionResult<ApiResponse<ModerationReviewViewDto>>> GrantReviewView(
         [FromBody] GrantReviewViewRequestDto request, CancellationToken cancellationToken)
     {
         var result = await _reviewViewService.GrantAsync(GetCurrentUserId(), request, cancellationToken);
-        return HandleResult(result, "Đã cấp quyền xem trong 2 giờ.");
+        return HandleResult(result, $"Đã cấp quyền xem trong {(result.ExpiresAt - result.GrantedAt).TotalHours:0} giờ.");
     }
 
     /// <summary>Xem hàng đợi: lọc theo loại, ưu tiên, trạng thái, quá hạn.</summary>

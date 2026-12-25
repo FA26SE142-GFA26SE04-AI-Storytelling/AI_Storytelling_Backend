@@ -2,6 +2,7 @@ namespace StoryPlatform.Application.Features.Moderation;
 
 /// <summary>
 /// Cấu hình AI gợi ý sửa mục lỗi. Giá trị ngoài khoảng được kẹp về khoảng hợp lệ (cùng cách MinorRevisionOptions).
+/// Chỉ dùng làm giá trị ban đầu khi SystemSettingSeeder tạo cấu hình trong DB; sau đó Admin sửa trên trang cấu hình hệ thống.
 /// </summary>
 public sealed class AiFixOptions
 {

@@ -6,6 +6,7 @@ using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.DTOs;
 using StoryPlatform.Application.Features.TokenQuota.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.UnitTests.Features.ReadingSessions;
@@ -1447,6 +1448,57 @@ public class TokenQuotaServiceTests
         Assert.Equal(50, (budget.RetryAvailableAt!.Value - DateTime.UtcNow).TotalMinutes, 0.1);
         Assert.Equal("AI_RETRY_COOLDOWN", (await Assert.ThrowsAsync<ConflictException>(() =>
             TokenQuotaService.EnsureArtifactRetryAllowedAsync(_store, 100, DateTime.UtcNow, default))).ErrorCode);
+    }
+
+    // ---------- Giới hạn do Admin cấu hình ----------
+
+    private void Configure(string key, int value) => _store.Seed(new SystemSetting { Key = key, Value = value });
+
+    [Fact]
+    public async Task RetryAvailableAt_UsesConfiguredFailuresAndCooldown()
+    {
+        HeldStory();
+        var now = DateTime.UtcNow;
+        for (var i = 0; i < 2; i++) SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System, completedAt: now.AddMinutes(-20));
+        Assert.Null(await TokenQuotaService.RetryAvailableAtAsync(_store, 100, now, default));
+
+        Configure(SystemSettingKeys.AiRetryMaxConsecutiveSystemFailures, 2);
+        Configure(SystemSettingKeys.AiRetryCooldownMinutes, 30);
+        Assert.Equal(now.AddMinutes(10), await TokenQuotaService.RetryAvailableAtAsync(_store, 100, now, default));
+
+        // Giảm thời gian khóa mở ngay cả truyện đang bị khóa.
+        _store.Items<SystemSetting>().Single(x => x.Key == SystemSettingKeys.AiRetryCooldownMinutes).Value = 15;
+        Assert.Null(await TokenQuotaService.RetryAvailableAtAsync(_store, 100, now, default));
+    }
+
+    [Fact]
+    public async Task ArtifactRetry_UsesConfiguredLimitAndCooldown()
+    {
+        SeedStory();
+        SeedArtifactRetries(2, 10);
+        await TokenQuotaService.EnsureArtifactRetryAllowedAsync(_store, 100, DateTime.UtcNow, default);
+
+        Configure(SystemSettingKeys.AiRetryMaxArtifactRetries, 2);
+        Configure(SystemSettingKeys.AiRetryCooldownMinutes, 30);
+
+        await Assert.ThrowsAsync<ConflictException>(() => TokenQuotaService.EnsureArtifactRetryAllowedAsync(_store, 100, DateTime.UtcNow, default));
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+        Assert.Equal(20, (budget.RetryAvailableAt!.Value - DateTime.UtcNow).TotalMinutes, 0.1);
+    }
+
+    [Fact]
+    public async Task Settle_ExpiredLot_UsesConfiguredGraceDays_InPreviewAndRefund()
+    {
+        Configure(SystemSettingKeys.AiRetryRefundGraceDays, 3);
+        var (lot, held) = HeldStory();
+        SeedJob(GenerationJobStatus.Failed, GenerationFailureSource.System);
+        lot.ExpiresAt = DateTime.UtcNow.AddDays(-1);
+
+        var budget = await _sut.GetStoryAiBudgetAsync(100);
+        await SettleAsync(held);
+
+        Assert.Equal(3, (budget.RefundUsableUntil!.Value - DateTime.UtcNow).TotalDays, 0.01);
+        Assert.Equal(3, (GraceLot()!.ExpiresAt!.Value - DateTime.UtcNow).TotalDays, 0.01);
     }
 
     // ---------- Trả lượt khi gói đã hết hạn (mục 13.3) ----------

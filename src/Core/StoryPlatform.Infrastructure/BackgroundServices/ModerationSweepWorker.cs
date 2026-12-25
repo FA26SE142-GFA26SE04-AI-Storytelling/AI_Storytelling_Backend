@@ -14,7 +14,7 @@ public sealed class ModerationSweepWorkerOptions
 }
 
 /// <summary>
-/// Job định kỳ: trả mục kiểm duyệt bị giữ quá 2 giờ về hàng đợi và cảnh báo mục quá hạn SLA.
+/// Job định kỳ: trả mục kiểm duyệt bị giữ quá thời gian Admin cấu hình về hàng đợi và cảnh báo mục quá hạn SLA.
 /// </summary>
 public sealed class ModerationSweepWorker : BackgroundService
 {

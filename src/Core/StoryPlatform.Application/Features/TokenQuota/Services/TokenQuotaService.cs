@@ -9,6 +9,7 @@ using StoryPlatform.Application.Features.CreatorTiers.Interfaces;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.DTOs;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -191,7 +192,7 @@ public partial class TokenQuotaService : ITokenQuotaService
     /// Trả lượt đang giữ của truyện về đúng lô đã trừ (lỗi kỹ thuật, bị guardrail chặn, từ chối dàn ý). Lượt đã trừ chính
     /// thức không bị trả. Nơi gọi phải đang mở transaction: hàm khoá theo tài khoản như lúc giữ lượt rồi lưu.
     /// </summary>
-    /// <param name="extendExpired">Lỗi không do người dùng: lô gốc đã hết hạn thì lượt trả lại dùng được thêm <see cref="RefundGracePeriod"/>.</param>
+    /// <param name="extendExpired">Lỗi không do người dùng: lô gốc đã hết hạn thì lượt trả lại dùng được thêm số ngày Admin cấu hình (AiRetry_RefundGraceDays).</param>
     public static async Task ReleaseStoryCreditAsync(
         IUnitOfWork unitOfWork, int storyId, CancellationToken cancellationToken, bool extendExpired = false) =>
         await RefundUsagesAsync(
@@ -224,10 +225,11 @@ public partial class TokenQuotaService : ITokenQuotaService
             if (lot != null && extendExpired && IsExpired(lot, now) && CanExtend(lot))
             {
                 // Lô riêng thay vì gia hạn lô gốc: các lượt thừa đã hết hạn của lô gốc không được sống lại.
+                var graceDays = await SettingAsync(unitOfWork, SystemSettingKeys.AiRetryRefundGraceDays, cancellationToken);
                 await lots.AddAsync(new CreditLot
                 {
                     UserId = lot.UserId, CreditType = lot.CreditType, Source = CreditSource.RefundGrace,
-                    Total = usage.Amount, Remaining = usage.Amount, ExpiresAt = now + RefundGracePeriod
+                    Total = usage.Amount, Remaining = usage.Amount, ExpiresAt = now.AddDays(graceDays)
                 }, cancellationToken);
             }
             else if (lot != null)

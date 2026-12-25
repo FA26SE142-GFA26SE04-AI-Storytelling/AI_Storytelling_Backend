@@ -17,6 +17,15 @@ public class PermissionCatalogTests
     }
 
     [Fact]
+    public void SystemSettingManage_IsGrantedByDefaultOnlyToAdministrator()
+    {
+        const string permission = "system.setting.manage";
+        Assert.Equal("Xem và sửa cấu hình hệ thống", PermissionCatalog.Find(permission)?.Description);
+        Assert.Equal(new[] { RoleCodes.Administrator },
+            DefaultRolePermissions.Map.Where(pair => pair.Value.Contains(permission)).Select(pair => pair.Key));
+    }
+
+    [Fact]
     public void Codes_are_unique_and_well_formed()
     {
         var codes = PermissionCatalog.All.Select(p => p.Code).ToList();

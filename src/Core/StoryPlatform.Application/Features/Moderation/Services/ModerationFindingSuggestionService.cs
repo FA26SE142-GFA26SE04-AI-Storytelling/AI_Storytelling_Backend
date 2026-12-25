@@ -11,6 +11,9 @@ using StoryPlatform.Application.Features.CreatorAuthoring;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Contracts.AI.Models;
 using StoryPlatform.Contracts.AI.Requests;
 using StoryPlatform.Contracts.AI.Responses;
@@ -23,15 +26,15 @@ namespace StoryPlatform.Application.Features.Moderation.Services;
 /// AI gợi ý sửa từng mục lỗi. Tạo gợi ý chỉ lưu một dòng; chỉ Apply (Creator bấm) mới ghi vào bản nháp.
 /// Lượt chỉ được tính khi đã lưu dòng, và việc đếm + lưu nằm trong cùng transaction khóa theo truyện.
 /// </summary>
-public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStoryGenerationClient ai, IAuditLogWriter audit, AiFixOptions? options = null,
+public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStoryGenerationClient ai, IAuditLogWriter audit,
     CreatorAuthoringOptions? authoring = null, TimeProvider? clock = null,
-    ILogger<ModerationFindingSuggestionService>? logger = null) : IModerationFindingSuggestionService
+    ILogger<ModerationFindingSuggestionService>? logger = null, ISystemSettingsProvider? settings = null) : IModerationFindingSuggestionService
 {
     private const int MaxExplanationLength = 500;
     /// <summary>Còn ít hơn chừng này thì không gọi AI viết lại lần hai.</summary>
     private const int MinRetryBudgetSeconds = 10;
     private const int MaxHeardTextLength = 3000;
-    private readonly AiFixOptions _options = options ?? new();
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
     private readonly CreatorAuthoringOptions _authoring = authoring ?? new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly FindingFragmentApplier _applier = new(uow, ai);
@@ -44,7 +47,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         await EnsureInLatestRoundAsync(storyId, finding, ct);
         if (!FindingFragments.IsSupported(finding.PartType))
             throw new BadRequestException(AiFixErrors.PartNotSupported, AiFixErrors.PartNotSupported);
-        if (await CountAttemptsAsync(finding.Id, ct) >= _options.EffectiveMaxAttemptsPerFinding)
+        if (await CountAttemptsAsync(finding.Id, ct) >= await MaxAttemptsAsync(ct))
             throw AiFixErrors.Conflict(AiFixErrors.AttemptsExhausted);
 
         var draft = await RequireDraftAsync(storyId, finding, ct);
@@ -55,7 +58,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         var blocked = await LearningSafetyText.BlockedTermsAsync(uow, story, ct);
 
         // Hai lần gọi dùng chung một ngân sách thời gian nên Creator không phải chờ lâu hơn trước.
-        var budget = _options.EffectiveExecutionBudgetSeconds;
+        var budget = await _settings.GetIntAsync(SystemSettingKeys.AiFixExecutionBudgetSeconds, ct);
         var started = _clock.GetTimestamp();
         var response = await RewriteAsync(story, draft, finding, originalJson, target, rules, budget, null, ct);
         if (!TryAccept(response, out var suggestedJson, out var rejection))
@@ -106,10 +109,13 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         {
             Items = rows.Select(ToDto).ToList(),
             AttemptsUsed = rows.Count,
-            AttemptsMax = _options.EffectiveMaxAttemptsPerFinding,
+            AttemptsMax = await MaxAttemptsAsync(ct),
             Interaction = await _applier.InteractionAsync(finding, ct)
         };
     }
+
+    private Task<int> MaxAttemptsAsync(CancellationToken ct) =>
+        _settings.GetIntAsync(SystemSettingKeys.AiFixMaxAttemptsPerFinding, ct);
 
     // ---- AI ----
 
@@ -195,7 +201,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     private async Task<FindingSuggestionDto> SaveAsync(int userId, int storyId, int draftId, ModerationReviewFinding finding, string originalJson,
         string? suggestedJson, string? explanation, FindingSuggestionStatus status, CancellationToken ct)
     {
-        var max = _options.EffectiveMaxAttemptsPerFinding;
+        var max = await MaxAttemptsAsync(ct);
         // Đếm lại trong khóa: hai lượt chạy song song không vượt quá số lượt tối đa (lượt thua bị bỏ, không lưu).
         var saved = await Locked<ModerationFindingSuggestion?>(storyId, async () =>
         {

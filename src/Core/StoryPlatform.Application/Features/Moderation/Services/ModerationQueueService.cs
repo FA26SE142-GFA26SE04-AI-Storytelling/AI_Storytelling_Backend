@@ -10,6 +10,9 @@ using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Stories.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -26,13 +29,15 @@ public class ModerationQueueService : IModerationQueueService
     private readonly IAccessPolicy _accessPolicy;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
     private readonly IStoryCoverResolver? _covers;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public ModerationQueueService(
         IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, IStoryUsageImpactReader? storyImpactReader = null,
         IAccessPolicy? accessPolicy = null,
         IRealtimeActivityPublisher? activityPublisher = null,
-        IStoryCoverResolver? covers = null)
+        IStoryCoverResolver? covers = null,
+        ISystemSettingsProvider? settings = null)
     {
         _unitOfWork = unitOfWork;
         _auditLogWriter = auditLogWriter;
@@ -40,11 +45,13 @@ public class ModerationQueueService : IModerationQueueService
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _activityPublisher = activityPublisher;
         _covers = covers;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     public async Task<ModerationItem> EnqueueAsync(
         EnqueueModerationItemCommand command, CancellationToken cancellationToken = default)
     {
+        var slaHours = await _settings.GetIntAsync(ModerationQueuePolicy.SlaSettingKey(command.ItemType), cancellationToken);
         var item = new ModerationItem
         {
             ItemType = command.ItemType,
@@ -59,7 +66,7 @@ public class ModerationQueueService : IModerationQueueService
             SourceChildProfileId = command.SourceChildProfileId,
             IsResubmission = command.IsResubmission,
             PreviousItemId = command.PreviousItemId,
-            SlaDueAt = DateTime.UtcNow.Add(ModerationQueuePolicy.GetSla(command.ItemType))
+            SlaDueAt = DateTime.UtcNow.AddHours(slaHours)
         };
 
         await _unitOfWork.Repository<ModerationItem>().AddAsync(item, cancellationToken);
@@ -103,7 +110,8 @@ public class ModerationQueueService : IModerationQueueService
             && (!onlyOverdue || (item.SlaDueAt != null && item.SlaDueAt < now))
             && (!hideOwnItems || item.CreatedByUserId != actorId);
 
-        var resubmissionCutoff = now - ModerationQueuePolicy.ResubmissionPriorityWindow;
+        var resubmissionCutoff = now.AddHours(
+            -await _settings.GetIntAsync(SystemSettingKeys.ModerationResubmissionPriorityHours, cancellationToken));
         var hasEventRepos = _unitOfWork.Repository<EventSubmission>() != null && _unitOfWork.Repository<Event>() != null;
 
         if (onlyMyEventSubmissions && !hasEventRepos)
@@ -166,7 +174,8 @@ public class ModerationQueueService : IModerationQueueService
             includeProperties: QueueIncludes,
             cancellationToken: cancellationToken);
 
-        var summaries = items.Select(item => MapSummary(item, now)).ToList();
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+        var summaries = items.Select(item => MapSummary(item, now, claimHours)).ToList();
         await FillCoversAsync(summaries, items, cancellationToken);
         if (activeMap != null)
         {
@@ -326,7 +335,7 @@ public class ModerationQueueService : IModerationQueueService
         }
 
         await HydrateSummaryRelationsAsync(item, cancellationToken);
-        var claimed = MapDetail(item, now);
+        var claimed = MapDetail(item, now, await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken));
         claimed.ClaimedByName = DisplayName(actor);
         claimed.StoryImpact = await ReadStoryImpactAsync(item, cancellationToken);
         claimed.EventSubmissions = await EventSubmissionModerationAccess.LoadLinkedForItemAsync(
@@ -366,10 +375,11 @@ public class ModerationQueueService : IModerationQueueService
         }
 
         var now = DateTime.UtcNow;
-        if (item.ClaimedAt == null || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= now)
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+        if (ModerationQueuePolicy.IsClaimExpired(item, claimHours, now))
         {
-            // Tác vụ quét nền có thể chưa kịp trả mục về hàng đợi; vẫn không cho đọc quá 2 giờ.
-            throw new ConflictException("Mục đã quá 2 giờ kể từ lúc nhận và sẽ được trả về hàng đợi. Vui lòng nhận lại.");
+            // Tác vụ quét nền có thể chưa kịp trả mục về hàng đợi; vẫn không cho đọc khi đã quá thời gian giữ.
+            throw new ConflictException(ModerationQueuePolicy.ClaimExpiredMessage(claimHours));
         }
 
         if (item.ItemType == ModerationItemType.PublicStoryReview
@@ -390,7 +400,7 @@ public class ModerationQueueService : IModerationQueueService
             cancellationToken: cancellationToken);
 
         await HydrateSummaryRelationsAsync(item, cancellationToken);
-        var opened = MapDetail(item, now);
+        var opened = MapDetail(item, now, claimHours);
         opened.ClaimedByName = DisplayName(actor);
         opened.StoryImpact = await ReadStoryImpactAsync(item, cancellationToken);
         opened.EventSubmissions = await EventSubmissionModerationAccess.LoadLinkedForItemAsync(
@@ -483,12 +493,12 @@ public class ModerationQueueService : IModerationQueueService
             if (coverByItem.TryGetValue(summary.Id, out var cover)) summary.StoryCoverUrl = url(cover);
     }
 
-    private static ModerationItemSummaryDto MapSummary(ModerationItem item, DateTime now) =>
-        FillSummary(new ModerationItemSummaryDto(), item, now);
+    private static ModerationItemSummaryDto MapSummary(ModerationItem item, DateTime now, int claimHours) =>
+        FillSummary(new ModerationItemSummaryDto(), item, now, claimHours);
 
-    private static ModerationItemDetailDto MapDetail(ModerationItem item, DateTime now)
+    private static ModerationItemDetailDto MapDetail(ModerationItem item, DateTime now, int claimHours)
     {
-        var detail = FillSummary(new ModerationItemDetailDto(), item, now);
+        var detail = FillSummary(new ModerationItemDetailDto(), item, now, claimHours);
         detail.RowVersion = item.RowVersion;
         detail.Flags = item.Flags;
         detail.Checklist = item.Checklist;
@@ -496,7 +506,7 @@ public class ModerationQueueService : IModerationQueueService
         return detail;
     }
 
-    private static T FillSummary<T>(T dto, ModerationItem item, DateTime now) where T : ModerationItemSummaryDto
+    private static T FillSummary<T>(T dto, ModerationItem item, DateTime now, int claimHours) where T : ModerationItemSummaryDto
     {
         dto.Id = item.Id;
         dto.ItemType = item.ItemType.ToString();
@@ -520,7 +530,7 @@ public class ModerationQueueService : IModerationQueueService
         dto.ClaimedByName = DisplayName(item.ClaimedByUser);
         dto.ClaimedAt = item.ClaimedAt;
         dto.ClaimExpiresAt = item.Status == ModerationItemStatus.Claimed && item.ClaimedAt != null
-            ? item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout)
+            ? item.ClaimedAt.Value.AddHours(claimHours)
             : null;
         dto.CreatedAt = item.CreatedAt;
         return dto;

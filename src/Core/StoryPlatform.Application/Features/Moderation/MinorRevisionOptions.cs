@@ -3,6 +3,7 @@ namespace StoryPlatform.Application.Features.Moderation;
 /// <summary>
 /// Cấu hình hạn sửa khi báo cáo nội dung chỉ có lỗi Nhẹ và truyện vẫn công khai.
 /// Giá trị ngoài khoảng được kẹp về khoảng hợp lệ (cùng cách ModerationSweepWorker kẹp IntervalMinutes).
+/// Chỉ dùng làm giá trị ban đầu khi SystemSettingSeeder tạo cấu hình trong DB; sau đó Admin sửa trên trang cấu hình hệ thống.
 /// </summary>
 public sealed class MinorRevisionOptions
 {

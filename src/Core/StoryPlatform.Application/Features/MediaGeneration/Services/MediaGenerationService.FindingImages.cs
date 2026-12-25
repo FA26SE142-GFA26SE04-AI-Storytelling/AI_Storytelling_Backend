@@ -7,6 +7,7 @@ using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.ReadingSessions;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -23,7 +24,7 @@ public sealed partial class MediaGenerationService
         EnsureFindingAuthor(story);
         var finding = await LoadImageFindingAsync(storyId, findingId, ct);
         var used = await CountFindingRegenerationsAsync(finding.Id, ct);
-        var max = _aiFix.EffectiveMaxImageRegenerationsPerFinding;
+        var max = await _settings.GetIntAsync(SystemSettingKeys.AiFixMaxImageRegenerationsPerFinding, ct);
         var draft = await _unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
             x => x.StoryId == storyId && x.IsCurrent && !x.IsDeleted, cancellationToken: ct);
 
@@ -75,7 +76,8 @@ public sealed partial class MediaGenerationService
         if (!await _unitOfWork.Repository<IllustrationBeat>().ExistsAsync(
                 x => x.Id == beatId && x.StorySceneId == scene.Id && !x.IsDeleted, ct))
             throw new NotFoundException("Illustration beat", beatId);
-        if (await CountFindingRegenerationsAsync(findingId, ct) >= _aiFix.EffectiveMaxImageRegenerationsPerFinding)
+        if (await CountFindingRegenerationsAsync(findingId, ct)
+            >= await _settings.GetIntAsync(SystemSettingKeys.AiFixMaxImageRegenerationsPerFinding, ct))
             throw AiFixErrors.Conflict(AiFixErrors.AttemptsExhausted);
         return finding;
     }

@@ -6,8 +6,10 @@ using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.DTOs;
 using StoryPlatform.Application.Features.Events.Services;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using StoryPlatform.UnitTests.Features.TokenQuota;
 using Xunit;
 
@@ -33,6 +35,29 @@ public class EventManagementTests
     }
 
     private EventManagementService Service() => new(_uow.Object, _audit.Object);
+
+    [Fact]
+    public async Task CreateEvent_SnapshotsTheConfiguredAppealWindow_AndLaterChangesDoNotTouchIt()
+    {
+        var store = new InMemoryUnitOfWork();
+        store.Seed(new ContentCategory { Id = 1, IsActive = true });
+        var now = DateTime.UtcNow;
+        CreateEventRequestDto Request(string title) => new()
+        {
+            Title = title, Description = "Mô tả", MainCategoryId = 1, ConfigVersion = EventConfigVersion.ActivityBased,
+            OpensAt = now, ClosesAt = now.AddDays(3),
+            Activities = [new UpsertEventActivityDto { ActivityType = EventActivityType.Submission, AllowedAudience = EventAudience.Creator, RegistrationStartAt = now, RegistrationEndAt = now.AddDays(1), StartAt = now, EndAt = now.AddDays(2) }]
+        };
+        EventManagementService Service(int hours) => new(store, _audit.Object,
+            settings: new StubSystemSettings((SystemSettingKeys.EventAppealWindowHours, hours)));
+
+        var first = await Service(72).CreateEventAsync(9, Request("Trước khi đổi"));
+        var second = await Service(24).CreateEventAsync(9, Request("Sau khi đổi"));
+        await Service(24).UpdateEventAsync(9, first.Id, Request("Sửa nội dung"));
+
+        int Hours(int id) => store.Items<Event>().Single(x => x.Id == id).AppealWindowHours;
+        Assert.Equal((72, 24), (Hours(first.Id), Hours(second.Id)));
+    }
 
     [Fact]
     public async Task OtherModeratorCannotChangeRulesOrControlLifecycle()

@@ -9,8 +9,10 @@ using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.RoadmapTemplates;
@@ -66,6 +68,21 @@ public class RoadmapTemplateServiceTests
         _h.Audit.Verify(audit => audit.LogAsync(
             Moderator, "RoadmapTemplateCreated", nameof(ReadingRoadmap), roadmap.Id,
             null, It.IsAny<object?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CreateAsync_UsesConfiguredCategoryLimit()
+    {
+        RoadmapTemplateService Sut(int max) => new(_h.UnitOfWork.Object, new RoadmapSubmissionChecker(_h.UnitOfWork.Object), _queue,
+            _h.Audit.Object, settings: new StubSystemSettings((SystemSettingKeys.RoadmapMaxCategories, max)));
+        var request = ValidRequest();
+        request.CategoryIds = [5, 6];
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => Sut(1).CreateAsync(Moderator, request));
+        Assert.Equal("Phải chọn từ 1 đến 1 chủ đề.", error.Message);
+
+        await Sut(2).CreateAsync(Moderator, request);
+        Assert.Single(_h.Roadmaps);
     }
 
     [Theory]

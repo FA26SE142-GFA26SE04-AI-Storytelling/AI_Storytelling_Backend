@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.Events.DTOs;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -349,7 +350,7 @@ public partial class EventManagementService
                 ParticipationStatus = part?.Status,
                 AppealDeadlineAt = part != null && appealSourceActIds.Contains(act.Id) &&
                                    part.Status is EventParticipationStatus.Verified or EventParticipationStatus.VerificationFailed
-                    ? ev.ResultsPublishedAt?.AddHours(EventAppealWindow.Hours)
+                    ? EventAppealWindow.ResultsDeadline(ev)
                     : null,
                 CanRegister = ev.Status == EventStatus.Published && eligible && part == null &&
                               act.ActivityType != EventActivityType.Voting &&
@@ -405,6 +406,7 @@ public partial class EventManagementService
                 Format = EventFormat.Standard,
                 ScoringMode = source.ScoringMode,
                 MinVotesPerSubmission = source.MinVotesPerSubmission,
+                AppealWindowHours = await _settings.GetIntAsync(SystemSettingKeys.EventAppealWindowHours, ct),
                 BudgetVnd = source.BudgetVnd,
                 CreatedByUserId = actorUserId,
                 AssignedModeratorId = actorUserId

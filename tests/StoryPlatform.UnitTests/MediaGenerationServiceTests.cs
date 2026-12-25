@@ -7,6 +7,7 @@ using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.MediaStorage.Models;
 using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.AI;
@@ -2897,6 +2898,17 @@ public sealed partial class MediaGenerationServiceTests
         var beats = store.Items<IllustrationBeat>().Where(x => x.StorySceneId == draftScene.Id).Select(x => x.Id).ToHashSet();
         Assert.NotEmpty(options.Items);
         Assert.All(options.Items, i => Assert.Contains(i.BeatId, beats));
+    }
+
+    [Fact]
+    public async Task FindingImageOptions_UsesConfiguredLimit()
+    {
+        var store = Seed(); var service = Create(store);
+        Assert.True((await service.RunPackageAsync()).Success);
+        var (finding, _) = SeedImageFinding(store);
+        store.Seed(new SystemSetting { Id = 1, Key = SystemSettingKeys.AiFixMaxImageRegenerationsPerFinding, Value = 4 });
+
+        Assert.Equal(4, (await service.GetFindingImageOptionsAsync(1, 1, finding.Id)).AttemptsMax);
     }
 
     [Fact]

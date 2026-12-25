@@ -13,6 +13,9 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
@@ -23,8 +26,10 @@ public sealed record GrayZoneReviewDto(int ItemId, int StoryVersionId, int Versi
 
 /// <summary>Uses existing version/item jsonb columns. Never starts generation or calls a provider under a lock.</summary>
 public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter audit, INotificationService? notifications = null,
-    IAccessPolicy? accessPolicy = null, IRealtimeActivityPublisher? activityPublisher = null)
+    IAccessPolicy? accessPolicy = null, IRealtimeActivityPublisher? activityPublisher = null,
+    ISystemSettingsProvider? settings = null)
 {
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
@@ -143,9 +148,9 @@ public sealed class GrayZoneWorkflowService(IUnitOfWork uow, IAuditLogWriter aud
             userId, Permissions.Review.GrayZone, mode: AccessMode.Read, deniedMessage: "MODERATOR_REQUIRED", cancellationToken: ct);
         var item = await uow.Repository<ModerationItem>().FirstOrDefaultAsync(x => x.Id == id, cancellationToken: ct)
             ?? throw new NotFoundException("ModerationItem", id);
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, ct);
         if (item.ItemType != ModerationItemType.GrayZoneStory || item.Status != ModerationItemStatus.Claimed
-            || item.ClaimedByUserId != userId || item.ClaimedAt is null
-            || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= DateTime.UtcNow
+            || item.ClaimedByUserId != userId || ModerationQueuePolicy.IsClaimExpired(item, claimHours, DateTime.UtcNow)
             || item.CreatedByUserId == userId) throw new ForbiddenException("VALID_MODERATION_CLAIM_REQUIRED");
         return item;
     }

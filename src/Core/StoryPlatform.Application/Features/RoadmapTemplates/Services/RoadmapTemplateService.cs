@@ -5,6 +5,9 @@ using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.DTOs;
 using StoryPlatform.Application.Features.RoadmapTemplates.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
@@ -28,6 +31,7 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
     private readonly ILogger<RoadmapTemplateService>? _logger;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
     private readonly IStoryCoverResolver? _covers;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public RoadmapTemplateService(
@@ -40,13 +44,15 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         INotificationRealtimePublisher? notificationPublisher = null,
         ILogger<RoadmapTemplateService>? logger = null,
         IRealtimeActivityPublisher? activityPublisher = null,
-        IStoryCoverResolver? covers = null)
+        IStoryCoverResolver? covers = null,
+        ISystemSettingsProvider? settings = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _checker = checker;
         _queueService = queueService;
         _covers = covers;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
         _auditLogWriter = auditLogWriter;
         _notificationService = notificationService;
         _notificationPublisher = notificationPublisher;
@@ -316,10 +322,10 @@ public partial class RoadmapTemplateService : IRoadmapTemplateService
         }
 
         var categoryIds = (request.CategoryIds ?? new List<int>()).Distinct().ToList();
-        if (categoryIds.Count == 0 || categoryIds.Count > RoadmapCategories.MaxPerRoadmap)
+        var maxCategories = await _settings.GetIntAsync(SystemSettingKeys.RoadmapMaxCategories, cancellationToken);
+        if (categoryIds.Count == 0 || categoryIds.Count > maxCategories)
         {
-            throw new BadRequestException(
-                $"Phải chọn từ 1 đến {RoadmapCategories.MaxPerRoadmap} chủ đề.");
+            throw new BadRequestException($"Phải chọn từ 1 đến {maxCategories} chủ đề.");
         }
 
         var chosen = await _unitOfWork.Repository<ContentCategory>().FindAsync(

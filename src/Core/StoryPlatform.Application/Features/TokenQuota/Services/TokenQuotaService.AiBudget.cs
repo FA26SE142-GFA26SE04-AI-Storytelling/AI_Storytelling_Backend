@@ -3,6 +3,8 @@ using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.DTOs;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -23,15 +25,9 @@ public partial class TokenQuotaService
     public const string GenerationInProgressCode = "AI_GENERATION_IN_PROGRESS";
     public const string RetryCooldownCode = "AI_RETRY_COOLDOWN";
 
-    /// <summary>Số job lỗi liên tiếp không do người dùng để tạm khoá thử lại, tránh tốn tiền AI khi hệ thống đang hỏng.</summary>
-    public const int MaxConsecutiveSystemFailures = 5;
-    public static readonly TimeSpan RetryCooldown = TimeSpan.FromMinutes(60);
-
-    /// <summary>Thời gian dùng thêm của lượt trả lại khi lô gốc đã hết hạn và lỗi không do người dùng.</summary>
-    public static readonly TimeSpan RefundGracePeriod = TimeSpan.FromDays(7);
-
-    /// <summary>Số lần thử lại học liệu hoặc sửa độ dễ đọc bằng tay trong <see cref="RetryCooldown"/> của một truyện đã có nội dung.</summary>
-    public const int MaxArtifactRetries = 5;
+    /// <summary>Giới hạn thử lại và thời gian gia hạn lượt do Admin cấu hình.</summary>
+    private static Task<int> SettingAsync(IUnitOfWork unitOfWork, string key, CancellationToken ct) =>
+        new SystemSettingsProvider(unitOfWork).GetIntAsync(key, ct);
 
     private const string ArtifactRetryCooldownMessage =
         "Bạn đã thử lại phần này nhiều lần. Truyện vẫn được giữ, hãy thử lại sau ít phút.";
@@ -137,37 +133,43 @@ public partial class TokenQuotaService
         var lot = await _unitOfWork.Repository<CreditLot>().GetByIdAsync(held.LotId, ct);
         if (lot is null || !IsExpired(lot, now))
             return (true, lot?.ExpiresAt is { } expiresAt ? DateTime.SpecifyKind(expiresAt, DateTimeKind.Utc) : null);
-        return outcome == AbandonOutcome.RefundExtendExpired && CanExtend(lot) ? (true, now + RefundGracePeriod) : (false, null);
+        return outcome == AbandonOutcome.RefundExtendExpired && CanExtend(lot)
+            ? (true, now.AddDays(await SettingAsync(_unitOfWork, SystemSettingKeys.AiRetryRefundGraceDays, ct)))
+            : (false, null);
     }
 
     /// <summary>
-    /// Thời điểm được thử lại khi <see cref="MaxConsecutiveSystemFailures"/> job gần nhất đều lỗi không do người dùng;
-    /// null khi không bị khoá.
+    /// Thời điểm được thử lại khi đủ số job gần nhất (AiRetry_MaxConsecutiveSystemFailures) đều lỗi không do người dùng, để
+    /// tránh tốn tiền AI khi hệ thống đang hỏng; null khi không bị khoá.
     /// </summary>
     public static async Task<DateTime?> RetryAvailableAtAsync(IUnitOfWork unitOfWork, int storyId, DateTime now, CancellationToken ct)
     {
         var jobs = await FindStoryWritingJobsAsync(unitOfWork, storyId, ct);
-        if (jobs.TakeWhile(IsSystemFailure).Count() < MaxConsecutiveSystemFailures || jobs[0].CompletedAt is not { } failedAt)
+        var maxFailures = await SettingAsync(unitOfWork, SystemSettingKeys.AiRetryMaxConsecutiveSystemFailures, ct);
+        if (jobs.TakeWhile(IsSystemFailure).Count() < maxFailures || jobs[0].CompletedAt is not { } failedAt)
             return null;
         // Ghi rõ UTC để client không hiểu nhầm thành giờ địa phương.
-        var availableAt = DateTime.SpecifyKind(failedAt, DateTimeKind.Utc) + RetryCooldown;
+        var availableAt = DateTime.SpecifyKind(failedAt, DateTimeKind.Utc)
+            .AddMinutes(await SettingAsync(unitOfWork, SystemSettingKeys.AiRetryCooldownMinutes, ct));
         return now < availableAt ? availableAt : null;
     }
 
     /// <summary>
-    /// Thời điểm được thử lại học liệu khi truyện đã thử lại bằng tay <see cref="MaxArtifactRetries"/> lần trong
-    /// <see cref="RetryCooldown"/>; null khi không bị khoá. Bước này không trừ lượt nên phải có giới hạn riêng.
+    /// Thời điểm được thử lại học liệu khi truyện đã thử lại bằng tay đủ AiRetry_MaxArtifactRetries lần trong
+    /// AiRetry_CooldownMinutes phút; null khi không bị khoá. Bước này không trừ lượt nên phải có giới hạn riêng.
     /// </summary>
     private static async Task<DateTime?> ArtifactRetryAvailableAtAsync(IUnitOfWork unitOfWork, int storyId, DateTime now, CancellationToken ct)
     {
-        var since = now - RetryCooldown;
+        var cooldownMinutes = await SettingAsync(unitOfWork, SystemSettingKeys.AiRetryCooldownMinutes, ct);
+        var maxRetries = await SettingAsync(unitOfWork, SystemSettingKeys.AiRetryMaxArtifactRetries, ct);
+        var since = now.AddMinutes(-cooldownMinutes);
         var recent = (await unitOfWork.Repository<StoryAuthoringOperation>().FindAsync(
                 item => item.StoryId == storyId && item.CreatedAt > since &&
                         (item.Kind == "learning-retry" || item.Kind == "content-repair"), cancellationToken: ct))
             .OrderByDescending(item => item.CreatedAt).ToArray();
-        return recent.Length < MaxArtifactRetries
+        return recent.Length < maxRetries
             ? null
-            : DateTime.SpecifyKind(recent[MaxArtifactRetries - 1].CreatedAt, DateTimeKind.Utc) + RetryCooldown;
+            : DateTime.SpecifyKind(recent[maxRetries - 1].CreatedAt, DateTimeKind.Utc).AddMinutes(cooldownMinutes);
     }
 
     /// <summary>409 khi truyện đã thử lại học liệu quá số lần cho phép. Nơi gọi đã khoá truyện và đã loại yêu cầu trùng khoá.</summary>

@@ -6,6 +6,11 @@ namespace StoryPlatform.Domain.Entities;
 
 public class Event : BaseEntity
 {
+    public const int DefaultAppealWindowHours = 48;
+
+    /// <summary>Hạn khiếu nại (giờ), chép từ cấu hình lúc tạo; đổi cấu hình sau đó không ảnh hưởng sự kiện này.</summary>
+    public int AppealWindowHours { get; set; } = DefaultAppealWindowHours;
+
     public string Title { get; set; } = string.Empty;
     public string Slug { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;

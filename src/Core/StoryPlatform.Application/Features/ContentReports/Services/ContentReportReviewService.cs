@@ -16,6 +16,9 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.ContentReports.Services;
 
@@ -26,13 +29,13 @@ public partial class ContentReportReviewService : IContentReportReviewService
     private readonly INotificationService _notificationService;
     private readonly IStoryArchiveConsequences _archiveConsequences;
     private readonly IAccessPolicy _accessPolicy;
-    private readonly MinorRevisionOptions _minorRevision;
     private readonly IRealtimeActivityPublisher? _activityPublisher;
     private readonly IMediaStorage? _mediaStorage;
     private readonly ILogger<ContentReportReviewService>? _logger;
     private readonly IReadOnlyList<IStoryArchiveHandler> _archiveHandlers;
     private readonly IAccountAiActivityService? _aiActivity;
     private readonly IStoryCoverResolver? _coverResolver;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly TimeSpan ReviewMediaUrlLifetime = TimeSpan.FromHours(1);
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
@@ -48,7 +51,7 @@ public partial class ContentReportReviewService : IContentReportReviewService
         IEnumerable<IStoryArchiveHandler>? archiveHandlers = null,
         IAccountAiActivityService? aiActivity = null,
         IStoryCoverResolver? coverResolver = null,
-        MinorRevisionOptions? minorRevisionOptions = null)
+        ISystemSettingsProvider? settings = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
@@ -56,12 +59,12 @@ public partial class ContentReportReviewService : IContentReportReviewService
         _notificationService = notificationService;
         _archiveConsequences = archiveConsequences;
         _activityPublisher = activityPublisher;
-        _minorRevision = minorRevisionOptions ?? new();
         _mediaStorage = mediaStorage;
         _logger = logger;
         _archiveHandlers = archiveHandlers?.ToList() ?? [];
         _aiActivity = aiActivity;
         _coverResolver = coverResolver;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     private sealed record ReportContext(
@@ -101,7 +104,7 @@ public partial class ContentReportReviewService : IContentReportReviewService
 
         var detail = new ContentReportDetailDto
         {
-            MinorRevisionDeadlineDays = _minorRevision.EffectiveDeadlineDays,
+            MinorRevisionDeadlineDays = await _settings.GetIntAsync(SystemSettingKeys.MinorRevisionDeadlineDays, cancellationToken),
             ReadingMediaOnly = StoryModerationPolicy.IsReadingMediaOnly(story),
             ItemId = context.Item.Id,
             ReportId = report.Id,
@@ -196,11 +199,10 @@ public partial class ContentReportReviewService : IContentReportReviewService
             throw new ForbiddenException("Bạn chỉ được đọc mục đang do chính mình nhận.");
         }
 
-        if (item.ClaimedAt == null
-            || item.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= DateTime.UtcNow)
+        var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+        if (ModerationQueuePolicy.IsClaimExpired(item, claimHours, DateTime.UtcNow))
         {
-            throw new ConflictException(
-                "Mục đã quá 2 giờ kể từ lúc nhận và sẽ được trả về hàng đợi. Vui lòng nhận lại.");
+            throw new ConflictException(ModerationQueuePolicy.ClaimExpiredMessage(claimHours));
         }
 
         return await BuildContextAsync(actor, item, ContentReportStatus.Pending, cancellationToken);

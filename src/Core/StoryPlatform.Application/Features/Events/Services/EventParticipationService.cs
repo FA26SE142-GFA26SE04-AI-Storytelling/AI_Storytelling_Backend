@@ -83,7 +83,7 @@ public partial class EventParticipationService : IEventParticipationService
             if (existing != null)
             {
                 await _uow.CommitTransactionAsync(ct);
-                return MapParticipation(existing, track.TrackType, null);
+                return MapParticipation(existing, track.TrackType, null, ev);
             }
 
 
@@ -172,7 +172,7 @@ public partial class EventParticipationService : IEventParticipationService
             await _audit.LogAsync(userId, "EventRegistered", nameof(EventParticipation), participation.Id, null, new { eventId, track.TrackType }, ct);
             await _uow.CommitTransactionAsync(ct);
             await PublishEventActivityAsync(eventId, "registered", userId, toAuthenticated: false, ct: ct);
-            return MapParticipation(participation, track.TrackType, safetyWarning);
+            return MapParticipation(participation, track.TrackType, safetyWarning, ev);
         }
         catch
         {
@@ -465,8 +465,8 @@ public partial class EventParticipationService : IEventParticipationService
             _uow.Repository<EventParticipation>().Update(participation);
             await _uow.SaveChangesAsync(ct);
             dashboard.Participation = ev.ConfigVersion == EventConfigVersion.ActivityBased
-                ? MapActivityParticipation(participation, readingAct!.ActivityType, UserRole.User, null)
-                : MapParticipation(participation, track!.TrackType, null);
+                ? MapActivityParticipation(participation, readingAct!.ActivityType, UserRole.User, null, ev)
+                : MapParticipation(participation, track!.TrackType, null, ev);
         }
 
         return dashboard;
@@ -634,9 +634,9 @@ public partial class EventParticipationService : IEventParticipationService
         {
             if (ev.Status is not (EventStatus.Published or EventStatus.Paused) || !ev.ResultsPublishedAt.HasValue)
                 throw new ConflictException("Chỉ có thể gửi khiếu nại sau khi kết quả sự kiện được công bố.");
-            var deadline = ev.ResultsPublishedAt.Value.AddHours(EventAppealWindow.Hours);
+            var deadline = ev.ResultsPublishedAt.Value.AddHours(ev.AppealWindowHours);
             if (DateTime.UtcNow >= deadline)
-                throw new ConflictException($"Đã quá hạn {EventAppealWindow.Hours} giờ để gửi khiếu nại.");
+                throw new ConflictException($"Đã quá hạn {ev.AppealWindowHours} giờ để gửi khiếu nại.");
 
             var activities = await _uow.Repository<EventActivity>().FindAsync(a => a.EventId == eventId && !a.IsDeleted, cancellationToken: ct);
             var eventAwards = await _uow.Repository<EventAward>().FindAsync(a => a.EventId == eventId && !a.IsDeleted, cancellationToken: ct);
@@ -680,8 +680,8 @@ public partial class EventParticipationService : IEventParticipationService
             EnsureResultsEditable(ev);
             if (ev.Status != EventStatus.Published || participation.Status != EventParticipationStatus.VerificationFailed)
                 throw new ConflictException("Chỉ có thể khiếu nại khi hồ sơ đã có kết quả xác minh không đạt.");
-            if (EventAppealWindow.DeadlineFor(participation) is { } deadline && DateTime.UtcNow >= deadline)
-                throw new ConflictException($"Đã quá hạn {EventAppealWindow.Hours} giờ để gửi khiếu nại.");
+            if (EventAppealWindow.DeadlineFor(participation, ev) is { } deadline && DateTime.UtcNow >= deadline)
+                throw new ConflictException($"Đã quá hạn {ev.AppealWindowHours} giờ để gửi khiếu nại.");
         }
 
         // BR-AP07: Không cho phép Appeal ghi đè quyết định Hard Safety Block của F-10
@@ -951,7 +951,7 @@ public partial class EventParticipationService : IEventParticipationService
 
         return new EventMissionDashboardDto
         {
-            Participation = MapParticipation(participation, track.TrackType, null),
+            Participation = MapParticipation(participation, track.TrackType, null, ev),
             CompletionMode = rule.CompletionMode,
             RequiredTaskCount = rule.RequiredTaskCount,
             RequiredPoints = rule.RequiredPoints,
@@ -1051,7 +1051,7 @@ public partial class EventParticipationService : IEventParticipationService
 
         var p = await _uow.Repository<EventParticipation>().FirstOrDefaultAsync(
             x => x.EventId == eventId && x.TrackId == track.Id && x.UserId == userId, cancellationToken: ct);
-        return p == null ? null : MapParticipation(p, trackType, null);
+        return p == null ? null : MapParticipation(p, trackType, null, await _uow.Repository<Event>().GetByIdAsync(eventId, ct));
     }
 
     public async Task<IReadOnlyList<EventParticipationDto>> ListMyParticipationsAsync(int userId, CancellationToken ct = default)
@@ -1071,11 +1071,14 @@ public partial class EventParticipationService : IEventParticipationService
             ? new Dictionary<int, EventActivityType>()
             : (await _uow.Repository<EventActivity>().FindAsync(a => actIds.Contains(a.Id), cancellationToken: ct))
                 .ToDictionary(a => a.Id, a => a.ActivityType);
+        var eventIds = list.Select(p => p.EventId).Distinct().ToList();
+        var events = (await _uow.Repository<Event>().FindAsync(e => eventIds.Contains(e.Id), cancellationToken: ct)).ToDictionary(e => e.Id);
 
         return list.OrderByDescending(p => p.Id)
             .Select(p => p.EventActivityId.HasValue && acts.TryGetValue(p.EventActivityId.Value, out var at)
-                ? MapActivityParticipation(p, at, role, null)
-                : MapParticipation(p, p.TrackId.HasValue && tracks.TryGetValue(p.TrackId.Value, out var tt) ? tt : EventTrackType.Parent, null))
+                ? MapActivityParticipation(p, at, role, null, events.GetValueOrDefault(p.EventId))
+                : MapParticipation(p, p.TrackId.HasValue && tracks.TryGetValue(p.TrackId.Value, out var tt) ? tt : EventTrackType.Parent, null,
+                    events.GetValueOrDefault(p.EventId)))
             .ToList();
     }
 
@@ -1099,7 +1102,7 @@ public partial class EventParticipationService : IEventParticipationService
         AverageStars = votes is { Count: > 0 } ? Math.Round((decimal)votes.Average(v => v.Stars), 2) : null
     };
 
-    private static EventParticipationDto MapParticipation(EventParticipation p, EventTrackType trackType, string? safetyWarning) => new()
+    private static EventParticipationDto MapParticipation(EventParticipation p, EventTrackType trackType, string? safetyWarning, Event? ev) => new()
     {
         Id = p.Id,
         EventId = p.EventId,
@@ -1111,7 +1114,7 @@ public partial class EventParticipationService : IEventParticipationService
         Status = p.Status,
         MissionCompletedAt = p.MissionCompletedAt,
         VerifiedAt = p.VerifiedAt,
-        AppealDeadlineAt = EventAppealWindow.DeadlineFor(p),
+        AppealDeadlineAt = EventAppealWindow.DeadlineFor(p, ev),
         VerificationNotesJson = p.VerificationNotesJson,
         SafetyWarning = safetyWarning
     };

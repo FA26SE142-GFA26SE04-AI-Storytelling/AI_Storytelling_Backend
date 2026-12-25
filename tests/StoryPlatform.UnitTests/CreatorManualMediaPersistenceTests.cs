@@ -28,7 +28,7 @@ public sealed class CreatorManualMediaPersistenceTests
                 typeof(MediaContext), typeof(ModerationItem), typeof(ContentCategory), typeof(StoryScene),
                 typeof(StorySegment), typeof(IllustrationBeat), typeof(MediaAsset), typeof(StoryAuthoringOperation), typeof(MediaAssetGenerationTask),
                 typeof(LearningArtifactGenerationBatch), typeof(StoryVocabulary), typeof(ListeningInteraction), typeof(ListeningInteractionOption),
-                typeof(StoryAiTokenUsage)];
+                typeof(StoryAiTokenUsage), typeof(SystemSetting)];
             foreach (var type in types)
                 foreach (var p in type.GetProperties().Where(p => typeof(BaseEntity).IsAssignableFrom(p.PropertyType) ||
                     p.PropertyType.IsGenericType && p.PropertyType.GetGenericArguments().Any(t => typeof(BaseEntity).IsAssignableFrom(t))))

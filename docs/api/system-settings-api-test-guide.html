@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cấu hình hệ thống — test API</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #5d6679; --line: #dfe3ea;
+    --accent: #2f5fd0; --ok: #1b8a4b; --warn: #b26a00; --bad: #c0392b;
+    --get: #1b8a4b; --post: #2f5fd0; --put: #b26a00; --delete: #c0392b;
+    --code: #eef1f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171e; --panel: #1c212b; --text: #e6e9ef; --muted: #9aa3b5; --line: #2d3442;
+      --accent: #7aa2ff; --ok: #4cc58a; --warn: #e5a23c; --bad: #ff7b6b;
+      --get: #4cc58a; --post: #7aa2ff; --put: #e5a23c; --delete: #ff7b6b;
+      --code: #232a37;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, "Segoe UI", sans-serif; }
+  header { padding: 24px 16px 8px; max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 24px; }
+  .sub { color: var(--muted); margin: 0; }
+  .layout { display: grid; grid-template-columns: 230px 1fr; gap: 24px; max-width: 1100px; margin: 0 auto; padding: 16px; }
+  nav { position: sticky; top: 12px; align-self: start; max-height: calc(100vh - 24px); overflow: auto; }
+  nav a { display: block; padding: 7px 10px; border-radius: 8px; color: var(--text); text-decoration: none; font-size: 14px; }
+  nav a:hover { background: var(--panel); }
+  nav .progress { color: var(--muted); font-size: 12px; margin: 10px 10px 0; }
+  main { min-width: 0; }
+  section.step { margin-bottom: 36px; }
+  section.step > h2 { font-size: 20px; margin: 0 0 4px; }
+  .step-desc { color: var(--muted); margin: 0 0 12px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+  .box h3 { margin: 0 0 6px; font-size: 15px; }
+  .box ul { margin: 6px 0 0; padding-left: 20px; }
+  .note { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--panel); border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 14px; }
+  .detail { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--panel); border-radius: 0 8px 8px 0; margin: 10px 0; font-size: 14px; }
+  .detail-sec + .detail-sec { margin-top: 8px; }
+  .detail ul { margin: 4px 0 0; padding-left: 20px; }
+  details.api { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; }
+  details.api > summary { cursor: pointer; padding: 11px 14px; list-style: none; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  details.api > summary::-webkit-details-marker { display: none; }
+  .m { font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 6px; color: #fff; min-width: 58px; text-align: center; }
+  .m.GET { background: var(--get); } .m.POST { background: var(--post); } .m.PUT { background: var(--put); } .m.DELETE { background: var(--delete); }
+  @media (prefers-color-scheme: dark) { .m { color: #10131a; } }
+  .path { font-family: ui-monospace, Consolas, monospace; font-size: 13.5px; word-break: break-all; }
+  .role { margin-left: auto; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+  .ctl { font: 600 12px ui-monospace, Consolas, monospace; color: var(--accent); background: var(--code); border-radius: 6px; padding: 1px 7px; }
+  .ctl-line { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .ctl-line b { color: var(--text); }
+  nav .search { width: 100%; margin: 0 0 8px; font: 13px system-ui, "Segoe UI", sans-serif; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); }
+  nav .found { color: var(--muted); font-size: 12px; margin: -4px 10px 6px; flex-basis: 100%; }
+  nav .found:empty { display: none; }
+  nav .search { flex-basis: 100%; }
+  .hidden-by-search { display: none !important; }
+  .api-body { padding: 0 16px 14px; border-top: 1px solid var(--line); }
+  .api-body p { margin: 10px 0 6px; }
+  pre { background: var(--code); border-radius: 8px; padding: 10px 12px; overflow: auto; font: 12.5px/1.5 ui-monospace, Consolas, monospace; margin: 6px 0 10px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 14px; }
+  table.tests { table-layout: fixed; }
+  table.tests th.chk { width: 34px; }
+  table.tests th.exp { width: 28%; }
+  th, td { text-align: left; padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  td.chk { width: 34px; }
+  td.exp { white-space: nowrap; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 6px; margin-right: 6px; }
+  .tag.ok { color: var(--ok); border: 1px solid var(--ok); }
+  .tag.neg { color: var(--bad); border: 1px solid var(--bad); }
+  .tag.edge { color: var(--warn); border: 1px solid var(--warn); }
+  .code { font-family: ui-monospace, Consolas, monospace; background: var(--code); border-radius: 5px; padding: 0 5px; font-size: 13px; }
+  .flow li { margin-bottom: 4px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 14px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.copy { font-size: 12px; padding: 1px 8px; margin-left: 6px; border-radius: 6px; }
+  .data { margin-top: 4px; padding: 6px 8px; background: var(--code); border-radius: 6px; font-size: 12.5px; color: var(--muted); }
+  .data b { color: var(--text); }
+  .data > b { display: block; margin-bottom: 2px; }
+  .data ul { margin: 0; padding-left: 18px; }
+  .data li { margin: 1px 0; }
+  .data .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 10px; align-items: start; }
+  .data .kv > span:nth-child(odd) { color: var(--muted); white-space: nowrap; }
+  .data .kv > span:nth-child(even), .data .kv > ul { color: var(--text); min-width: 0; word-break: break-word; }
+  @media (max-width: 760px) { .data .kv { grid-template-columns: 1fr; } }
+  .reqbar { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  pre.req { margin: 3px 0 2px; max-height: 260px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .vars-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px 12px; }
+  .vars-grid label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
+  .vars-grid input { font: 13px ui-monospace, Consolas, monospace; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--code); color: var(--text); min-width: 0; }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; max-height: none; display: flex; flex-wrap: wrap; gap: 4px; }
+    .role { margin-left: 0; }
+  }
+  .m.SQL { background: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>API và test case — Cấu hình hệ thống</h1>
+  <p class="sub">AI Storytelling Backend · 18 cấu hình vận hành do Administrator sửa · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
+</header>
+
+<div class="layout">
+  <nav id="nav"></nav>
+  <main id="main">
+
+    <section class="step" id="chung">
+      <h2>Quy ước chung</h2>
+      <div class="box">
+        <h3>Cách gọi</h3>
+        <ul>
+          <li>Địa chỉ gốc: <span class="code">{host}/api/v1/{Controller}</span>. Phản hồi bọc trong <span class="code">ApiResponse</span>: <span class="code">{ "success", "message", "data", "errors" }</span>.</li>
+          <li>Đính kèm <span class="code">Authorization: Bearer {accessToken}</span>. Token trẻ chỉ dùng được cho API đánh dấu <b>ChildSession</b>.</li>
+          <li>Lỗi nghiệp vụ: <span class="code">{ "success": false, "message": "…", "data": null }</span>. Sai kiểu dữ liệu: 400 <span class="code">"Dữ liệu đầu vào không hợp lệ."</span> kèm <span class="code">errors</span>. Sai vai trò: <b>403 body rỗng</b>; không có token: <b>401</b>.</li>
+          <li>Mã lỗi: <b>400</b> sai dữ liệu, <b>401</b> chưa đăng nhập, <b>403</b> sai vai trò / không có quyền, <b>404</b> không có, <b>409</b> xung đột trạng thái.</li>
+          <li><span class="code">group</span>: Moderation, MinorRevision, AiFix, Event, Roadmap, AiRetry. <span class="code">role</span>: User (phụ huynh), ContentCreator, Moderator. Hai bộ lọc phân biệt chữ hoa, chữ thường.</li>
+          <li>Sửa cấu hình phải gửi <span class="code">version</span> đang xem; phiên bản đã cũ thì trả 409.</li>
+        </ul>
+      </div>
+      <div class="box">
+        <h3>Dữ liệu thật trong Database/Seed (nạp bằng Seed-Database.ps1)</h3>
+        <ul>
+          <li><b>Trước hết:</b> áp hai migration <span class="code">AddSystemSettings</span> và <span class="code">AddEventAppealWindowHours</span>, chạy <span class="code">Database/Seed-Database.ps1</span>, rồi khởi động API. API tự thêm 18 cấu hình khi khởi động.</li>
+          <li><b>Mật khẩu mọi tài khoản demo: Demo@123.</b> Đăng nhập bằng <span class="code">POST /api/v1/Auth/login</span> với <span class="code">{ "identifier": "tên-đăng-nhập", "password": "Demo@123" }</span>.</li>
+          <li>Tài khoản dùng trong trang: <span class="code">admin_demo</span> (id 1, Administrator), <span class="code">moderator_demo1</span> (id 11, Moderator), <span class="code">parent_demo1</span> (id 2, phụ huynh), <span class="code">creator_demo</span> (id 13, nhà sáng tạo).</li>
+          <li>Giá trị ban đầu: mọi cấu hình ở phiên bản 1 với giá trị mặc định. Nếu <span class="code">appsettings</span> có đặt <span class="code">Moderation:MinorRevision</span> hoặc <span class="code">Moderation:AiFix</span> thì năm cấu hình tương ứng lấy giá trị đó.</li>
+          <li>Dữ liệu seed liên quan: mục kiểm duyệt 26 (truyện 18, đang chờ, chưa ai nhận) và truyện 16 (đã công khai), dùng ở Task 4.</li>
+          <li><b>Lưu ý:</b> chạy theo thứ tự trên trang từ DB vừa seed. Mỗi lần sửa thành công làm <span class="code">version</span> tăng 1, nên bỏ qua một test <span class="code">PUT</span> thì phải sửa <span class="code">version</span> ở các test sau.</li>
+        </ul>
+      </div>
+      <div class="note">Nguồn: <span class="code">docs/superpowers/specs/2026-12-25-system-settings-design.md</span>. Task 1 xem danh sách, Task 2 sửa, Task 3 xem lịch sử, Task 4 kiểm số mới có hiệu lực. Task 4 làm thủ công vì phải so nhiều phản hồi với nhau.</div>
+      <div class="box" id="vars">
+        <h3>Giá trị động (tự thay khi copy)</h3>
+        <p class="sub" style="margin:0 0 8px">Giá trị chỉ có sau khi gọi API được viết dạng <span class="code">&lt;TÊN&gt;</span>. Nhập giá trị thật vào ô dưới đây; khung JSON và nút Copy tự thay. Mặc định đúng cho DB vừa nạp seed.</p>
+        <div class="vars-grid"></div>
+      </div>
+      <div class="toolbar">
+        <button id="expand">Mở tất cả API</button>
+        <button id="collapse">Đóng tất cả</button>
+        <button id="reset">Xóa các dấu đã tích</button>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<script>
+// =====================================================================
+// FILE MẪU HƯỚNG DẪN TEST API (khung lấy từ api-test-guide-buoc-1-7.html)
+// Chỉ sửa phần DỮ LIỆU từ đây tới "HẾT PHẦN DỮ LIỆU"; không sửa phần engine bên dưới.
+// =====================================================================
+const COPY = [];
+const J = o => JSON.stringify(o, null, 2);   // object → JSON đẹp (dùng cho body / resp)
+const A = (n, c = "a") => c.repeat(n);        // chuỗi dài n ký tự (test giới hạn độ dài)
+
+// Mỗi bước (Task) = một section. Mỗi API = một khối gập/mở.
+// Test case: [loại, tình huống, kết quả mong đợi, dữ liệu?, body?]
+//   loại: "ok" (Đúng) · "neg" (Lỗi) · "edge" (Biên) · "todo" (Chưa có)
+//   dữ liệu (tùy chọn): câu dạng "Đăng nhập <username>. <METHOD> /api/v1/... với { json }".
+//     Trang tự lấy tài khoản sau "Đăng nhập", METHOD + URL đầu tiên và JSON đầu tiên làm request.
+//   body (tùy chọn): chuỗi JSON dùng làm body khi không muốn đặt JSON trong câu dữ liệu (ví dụ chuỗi rất dài).
+//   Không có dữ liệu → dùng câu trong GENERIC (theo tên tình huống) hoặc dữ liệu seed của API (SEEDAPI).
+// API có p bắt đầu bằng "(" (ví dụ "(SQL) …", "(tài liệu) …") là kiểm tra thủ công: không dựng request JSON.
+const BASE = "/api/v1/admin/system-settings";
+const CLAIM = "Moderation_ClaimTimeoutHours";
+// Câu dữ liệu cho một lần sửa của admin_demo; body đặt ở cột body của test.
+const PUT = key => `Đăng nhập admin_demo. PUT ${BASE}/${key}`;
+const B = (value, version, reason = "Thử cấu hình") => J({ value, version, reason });
+const RANGE_CLAIM = "400 \"Thời gian giữ mục đã nhận: giá trị phải từ 1 đến 24.\"";
+const REASON_ERR = "400 \"Hãy nhập lý do thay đổi, tối đa 500 ký tự.\"";
+const MISSING_ERR = "400 \"Hãy gửi đủ giá trị mới và phiên bản đang xem.\"";
+
+const STEPS = [
+{
+  id: "t1", title: "Task 1 — Xem danh sách cấu hình",
+  desc: "Admin xem 18 cấu hình: đang dùng số nào, dùng cho việc gì và ảnh hưởng tới ai.",
+  flow: [
+    "Đăng nhập admin_demo, lấy danh sách đầy đủ.",
+    "Lọc theo nhóm, theo người chịu ảnh hưởng và theo từ khóa.",
+    "Thử bằng các tài khoản khác để chắc chắn chỉ Admin xem được."
+  ],
+  apis: [
+  { m: "GET", p: BASE, role: "Administrator",
+    what: "Danh sách cấu hình theo thứ tự cố định. Có thể lọc bằng group, role, search.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["Không có token: 401.", "Không phải Administrator: 403 (body rỗng)."]],
+      ["Xử lý", ["Cấu hình nào chưa có dòng trong DB thì thêm với giá trị ban đầu.", "search tìm trong key, name và usedFor, không phân biệt chữ hoa, chữ thường."]],
+      ["Kết quả", ["min và max là khoảng nhập được lúc này. Hạn sửa lỗi nhẹ và Nhắc trước hạn sửa giới hạn lẫn nhau.", "description có câu ví dụ theo giá trị đang dùng."]]
+    ],
+    resp: J({ success: true, message: "Lấy cấu hình hệ thống thành công.", data: [{
+      key: "Moderation_ClaimTimeoutHours", group: "Moderation", groupLabel: "Hàng đợi kiểm duyệt", name: "Thời gian giữ mục đã nhận",
+      description: "Kiểm duyệt viên nhận một mục mà chưa quyết định trong thời gian này thì mục tự trả về hàng đợi. Hiện tại: giữ được 2 giờ kể từ lúc nhận. Đổi số này áp dụng cả cho mục đang được giữ.",
+      usedFor: "Nhận và xử lý mục trong hàng đợi kiểm duyệt", affectedRoles: [{ code: "Moderator", name: "Kiểm duyệt viên" }],
+      dataType: "Integer", unit: "giờ", value: 2, defaultValue: 2, min: 1, max: 24, version: 1, historyCount: 1,
+      updatedAt: "2026-12-25T09:00:00Z", updatedByName: null }], errors: null }),
+    tests: [
+      ["ok", "Lấy tất cả cấu hình", "200 \"Lấy cấu hình hệ thống thành công.\"; data có 18 mục; mục đầu là Moderation_ClaimTimeoutHours với value 2, version 1, historyCount 1, updatedByName null", `Đăng nhập admin_demo. GET ${BASE}`],
+      ["ok", "Lọc theo nhóm Roadmap", "200; data có 2 mục: Roadmap_MinStoriesPerSkill và Roadmap_MaxCategories", `Đăng nhập admin_demo. GET ${BASE}?group=Roadmap`],
+      ["ok", "Lọc theo nhà sáng tạo", "200; data có 13 mục, mục nào cũng có ContentCreator trong affectedRoles", `Đăng nhập admin_demo. GET ${BASE}?role=ContentCreator`],
+      ["ok", "Tìm theo từ khóa, gõ chữ thường", "200; data có 1 mục: Moderation_ClaimTimeoutHours", `Đăng nhập admin_demo. GET ${BASE}?search=claimtimeout`],
+      ["edge", "Nhóm không tồn tại", "200; data là mảng rỗng", `Đăng nhập admin_demo. GET ${BASE}?group=KhongCo`],
+      ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
+      ["neg", "Gọi bằng token User", "403 (body rỗng)"],
+      ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)"],
+      ["neg", "Gọi bằng token bé", "403 (body rỗng)"],
+      ["neg", "Không gửi token", "401"]
+    ] }
+  ]
+},
+{
+  id: "t2", title: "Task 2 — Sửa cấu hình",
+  desc: "Admin đổi giá trị, bắt buộc ghi lý do. Hai Admin sửa cùng lúc thì người gửi sau nhận 409.",
+  flow: [
+    "Chạy lần lượt từ trên xuống. Moderation_ClaimTimeoutHours đi từ phiên bản 1 đến 4, giá trị cuối là 4.",
+    "Thử hai cấu hình giới hạn lẫn nhau: hạn sửa 14 ngày và nhắc trước 3 ngày.",
+    "Tắt khung ưu tiên bài gửi lại bằng giá trị 0."
+  ],
+  apis: [
+  { m: "PUT", p: BASE + "/{key}", role: "Administrator",
+    what: "Đổi giá trị một cấu hình. Không tạo hay xóa được cấu hình.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["Không phải Administrator: 403.", "key không có trong danh mục: 404.", "reason trống hoặc quá 500 ký tự: 400.", "Thiếu value hoặc version: 400.", "version khác phiên bản đang lưu: 409.", "value trùng giá trị đang dùng: 400.", "value ngoài khoảng cho phép: 400."]],
+      ["Xử lý", ["Lưu giá trị, tăng version, thêm một dòng lịch sử và một dòng nhật ký thao tác SystemSettingUpdated trong cùng một transaction."]],
+      ["Kết quả", ["data là cấu hình sau khi sửa. Giá trị mới có hiệu lực ngay, không cần khởi động lại."]]
+    ],
+    body: B(3, 1, "Hàng đợi đông, cần thêm thời gian"),
+    tests: [
+      ["ok", "Đổi giá trị hợp lệ", "200 \"Đã cập nhật cấu hình.\"; data.value 3, data.version 2, data.historyCount 2, data.updatedByName \"Nguyen Van Admin\"", PUT(CLAIM), B(3, 1, "Hàng đợi đông, cần thêm thời gian")],
+      ["neg", "Gửi lại đúng body cũ", "409 \"Cấu hình vừa được người khác thay đổi. Vui lòng tải lại trang rồi sửa lại.\"", PUT(CLAIM), B(3, 1, "Hàng đợi đông, cần thêm thời gian")],
+      ["neg", "Vượt mức tối đa", RANGE_CLAIM, PUT(CLAIM), B(25, 2)],
+      ["neg", "Dưới mức tối thiểu", RANGE_CLAIM, PUT(CLAIM), B(0, 2)],
+      ["edge", "Đúng mức tối đa", "200; data.value 24, data.version 3", PUT(CLAIM), B(24, 2)],
+      ["neg", "Giá trị trùng giá trị đang dùng", "400 \"Giá trị mới giống giá trị đang dùng.\"", PUT(CLAIM), B(24, 3)],
+      ["neg", "Thiếu lý do", REASON_ERR, PUT(CLAIM), J({ value: 5, version: 3 })],
+      ["edge", "Lý do dài 500 ký tự", "200; data.value 4, data.version 4", PUT(CLAIM), B(4, 3, A(500))],
+      ["neg", "Lý do dài 501 ký tự", REASON_ERR, PUT(CLAIM), B(6, 4, A(501))],
+      ["neg", "Thiếu phiên bản", MISSING_ERR, PUT(CLAIM), J({ value: 6, reason: "Thử cấu hình" })],
+      ["neg", "Cấu hình không tồn tại", "404 \"Không tìm thấy Cấu hình với mã định danh [Khong_CoKhoaNay].\"", PUT("Khong_CoKhoaNay"), B(3, 1)],
+      ["neg", "Nhắc trước hạn không nhỏ hơn hạn sửa", "400 \"Nhắc trước hạn sửa: giá trị phải từ 0 đến 13.\"", PUT("MinorRevision_ReminderDaysBefore"), B(14, 1)],
+      ["neg", "Hạn sửa không lớn hơn số ngày nhắc", "400 \"Hạn sửa lỗi nhẹ: giá trị phải từ 4 đến 90.\"", PUT("MinorRevision_DeadlineDays"), B(3, 1)],
+      ["edge", "Đặt 0 để tắt", "200; data.value 0, data.version 2; data.description có \"đang tắt\"", PUT("Moderation_ResubmissionPriorityHours"), B(0, 1)],
+      ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
+      ["neg", "Gọi bằng token User", "403 (body rỗng)"],
+      ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)"],
+      ["neg", "Không gửi token", "401"]
+    ] }
+  ]
+},
+{
+  id: "t3", title: "Task 3 — Lịch sử thay đổi",
+  desc: "Admin xem ai đã đổi số nào, lúc nào và vì sao.",
+  flow: ["Chạy sau Task 2: Moderation_ClaimTimeoutHours đang có 4 dòng lịch sử."],
+  apis: [
+  { m: "GET", p: BASE + "/{key}/history", role: "Administrator",
+    what: "Lịch sử của một cấu hình, mới nhất trước, có phân trang.",
+    detail: [
+      ["Hệ thống kiểm lần lượt", ["Không phải Administrator: 403.", "key không có trong danh mục: 404."]],
+      ["Xử lý", ["pageIndex nhỏ hơn 1 được tính là 1.", "pageSize được đưa về khoảng 1 đến 100, mặc định 20."]],
+      ["Kết quả", ["Phiên bản 1 do hệ thống tạo nên oldValue, reason và changedByName là null."]]
+    ],
+    tests: [
+      ["ok", "Mới nhất trước", "200 \"Lấy lịch sử cấu hình thành công.\"; data.totalCount 4; dòng đầu có version 4, oldValue 24, newValue 4, reason là 500 chữ a, changedByName \"Nguyen Van Admin\"", `Đăng nhập admin_demo. GET ${BASE}/${CLAIM}/history`],
+      ["ok", "Dòng do hệ thống tạo", "200; data.totalCount 1; dòng duy nhất có version 1, newValue 48; oldValue, reason, changedByName đều null", `Đăng nhập admin_demo. GET ${BASE}/Event_AppealWindowHours/history`],
+      ["edge", "Mỗi trang một dòng", "200; data.items có 1 dòng, data.totalCount vẫn là 4", `Đăng nhập admin_demo. GET ${BASE}/${CLAIM}/history?pageIndex=1&pageSize=1`],
+      ["edge", "pageSize quá lớn", "200; data.pageSize là 100", `Đăng nhập admin_demo. GET ${BASE}/${CLAIM}/history?pageSize=1000`],
+      ["neg", "Cấu hình không tồn tại", "404 \"Không tìm thấy Cấu hình với mã định danh [Khong_CoKhoaNay].\"", `Đăng nhập admin_demo. GET ${BASE}/Khong_CoKhoaNay/history`],
+      ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
+      ["neg", "Không gửi token", "401"]
+    ] }
+  ]
+},
+{
+  id: "t4", title: "Task 4 — Số mới có hiệu lực",
+  desc: "Đổi cấu hình rồi kiểm ở đúng màn hình dùng số đó. Không khởi động lại API giữa các bước.",
+  flow: ["Chạy sau Task 2, để đúng số version ghi trong từng test."],
+  apis: [
+  { m: "SQL", p: "(thủ công) đổi cấu hình rồi kiểm kết quả", role: "Administrator, Moderator",
+    what: "Mỗi test gọi hai API trở lên và so kết quả với nhau.",
+    tests: [
+      ["ok", "Thời gian giữ mục đã nhận", "claimExpiresAt = claimedAt + 5 giờ", `Đăng nhập admin_demo, sửa ${CLAIM} thành value 5 với version 4. Sau đó đăng nhập moderator_demo1 và nhận mục 26 bằng POST /api/v1/ModerationQueue/26/claim`],
+      ["ok", "Quyền xem để rà soát", "200 \"Đã cấp quyền xem trong 3 giờ.\"", `Đăng nhập admin_demo, sửa Moderation_ReviewViewHours thành value 3 với version 1. Sau đó đăng nhập moderator_demo1 và gọi POST /api/v1/ModerationQueue/review-views với { "sourceTab": "published_content", "storyId": 16 }`],
+      ["ok", "Hạn khiếu nại chỉ áp dụng cho sự kiện mới", "Sự kiện có từ trước vẫn là 48; sự kiện vừa tạo là 72", `Đăng nhập admin_demo, sửa Event_AppealWindowHours thành value 72 với version 1. Tạo một sự kiện nháp. Chạy SQL: SELECT "Id", "AppealWindowHours" FROM events ORDER BY "Id"`],
+      ["ok", "Nhật ký thao tác ghi lại lần sửa", "200; mỗi lần sửa thành công có một dòng SystemSettingUpdated của admin_demo", `Đăng nhập admin_demo. GET /api/v1/admin/audit-logs?action=SystemSettingUpdated`]
+    ] }
+  ]
+}
+];
+
+// Body thay thế theo [phần đường dẫn, phần tên tình huống, body]; thường để trống vì đã có cột body trong test.
+const OVERRIDES = [];
+
+// ---------- DỮ LIỆU THẬT TỪ SEED (Database/Seed) ----------
+// [khóa khớp "METHOD đường-dẫn" (bắt đầu bằng "=" để khớp chính xác), { as: tài khoản, url: URL có id thật, body?: body có id thật, note: mô tả dữ liệu seed }]
+const SEEDAPI = [
+  ["=GET " + BASE, { as: "admin_demo", url: "GET " + BASE, note: "18 cấu hình do API tự thêm khi khởi động." }],
+  ["=PUT " + BASE + "/{key}", { as: "admin_demo", url: "PUT " + BASE + "/" + CLAIM, body: B(3, 1, "Hàng đợi đông, cần thêm thời gian"), note: "Giá trị ban đầu 2, phiên bản 1." }],
+  ["=GET " + BASE + "/{key}/history", { as: "admin_demo", url: "GET " + BASE + "/" + CLAIM + "/history", note: "Sau Task 2 có 4 dòng." }]
+];
+// Dữ liệu riêng theo [phần đường dẫn, phần tên tình huống, câu dữ liệu]; chỉ dùng khi không đặt dữ liệu ở cột thứ 4 của test.
+const TESTDATA = [];
+// Câu dữ liệu chung theo tên tình huống.
+const GENERIC = [
+  ["Gọi bằng token User", "Đăng nhập parent_demo1 (Demo@123), gọi cùng URL."],
+  ["Gọi bằng token Moderator", "Đăng nhập moderator_demo1 (Demo@123), gọi cùng URL."],
+  ["Gọi bằng token ContentCreator", "Đăng nhập creator_demo (Demo@123), gọi cùng URL."],
+  ["Gọi bằng token Administrator", "Đăng nhập admin_demo (Demo@123), gọi cùng URL."],
+  ["Gọi bằng token bé", "Token bé 1: lấy bằng ChildAccessCredential/easylogin/login với { \"secret\": \"demo-qr-child-01\" }, rồi gọi cùng URL."],
+  ["Không gửi token", "Bỏ header Authorization khi gọi."]
+];
+
+// ---------- GIÁ TRỊ ĐỘNG ----------
+// [khóa, mặc định trên DB vừa seed, mô tả]. Viết <KHÓA> trong URL / body / dữ liệu; trang tự thay khi người test nhập.
+const VAR_DEFS = [];
+
+// ---------- CONTROLLER ----------
+// Controller dùng route mặc định api/v1/[controller]:
+const BASE_CONTROLLERS = ["Auth"];
+// Controller có [Route] riêng / route tuyệt đối ({} = một đoạn bất kỳ):
+const CONTROLLER_ROUTES = BASE_CONTROLLERS.map(n => ["/api/v1/" + n, n + "Controller"]).concat([
+  ["/api/v1/admin/system-settings", "AdminSystemSettingsController"]
+]);
+// ======================= HẾT PHẦN DỮ LIỆU =======================
+
+function overrideBody(api, t) {
+  for (const [pathPart, namePart, body] of OVERRIDES) {
+    const pathOk = pathPart.startsWith("=") ? api.p === pathPart.slice(1) : api.p.includes(pathPart);
+    if (pathOk && t[1].includes(namePart)) return body;
+  }
+  return null;
+}
+function findBody(stepId, api, t) {
+  const ov = overrideBody(api, t);
+  if (ov) return ov;
+  const sa = seedFor(api);
+  return (sa && sa.body) || api.body || null;
+}
+// Tìm đối tượng JSON đầu tiên (cân ngoặc) trong một đoạn chữ.
+function firstJson(text) {
+  if (!text) return null;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "{") continue;
+    let depth = 0, inStr = false;
+    for (let j = i; j < text.length; j++) {
+      const c = text[j];
+      if (inStr) { if (c === "\\") j++; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true;
+      else if (c === "{") depth++;
+      else if (c === "}") { depth--; if (depth === 0) { try { const obj = JSON.parse(text.slice(i, j + 1)); return obj; } catch (e) { break; } } }
+    }
+  }
+  return null;
+}
+// Dựng "request" đầy đủ cho một test case: tài khoản, method, url, body (nếu có).
+function buildRequest(api, t, data) {
+  const sa = seedFor(api);
+  let method = api.m, url = null;
+  const mm = data && data.match(/\b(GET|POST|PUT|DELETE) (\/api\/v1\/[^\s"`,;]+)/);
+  if (mm) { method = mm[1]; url = mm[2].replace(/[.)]+$/, ""); }
+  else if (sa && sa.url) { const u = sa.url.match(/^(GET|POST|PUT|DELETE) (.+)$/); if (u) { method = u[1]; url = u[2]; } }
+  if (!url) url = api.p;
+  const am = data && data.match(/[Đđ]ăng nhập ([A-Za-z0-9_]+)/);
+  let login = am ? am[1] : (sa ? sa.as : "");
+  if (/token bé/.test(t[1]) && !t[3]) login = "bé 1 (secret demo-qr-child-01)";
+  else if (/Không gửi token|Không cần token/.test(t[1] + " " + (data || ""))) login = "(không gửi token)";
+  let bodyText = t[4] || overrideBody(api, t);
+  if (!bodyText) {
+    const fromText = data && !mm ? null : null; // body trong chữ chỉ lấy khi test có dữ liệu riêng
+    const obj = firstJson(t[3] ? data : null);
+    if (obj) bodyText = JSON.stringify(obj, null, 2);
+  }
+  if (!bodyText) bodyText = (sa && sa.body) || api.body || null;
+  const noBodyMethod = method === "GET" || method === "DELETE";
+  let body;
+  if (bodyText && !noBodyMethod) { try { body = JSON.parse(bodyText); } catch (e) { body = bodyText; } }
+  const request = { login, method, url };
+  if (body !== undefined) request.body = body;
+  return { request, bodyText: body !== undefined ? (typeof body === "string" ? body : JSON.stringify(body, null, 2)) : null, hasRequest: !t[2].startsWith("CHƯA CÓ") && !api.p.startsWith("(") };
+}
+
+function seedFor(api) {
+  const key = api.m + " " + api.p;
+  let best = null, bestLen = -1;
+  for (const [k, v] of SEEDAPI) {
+    if (k.startsWith("=")) { if (key === k.slice(1)) return v; continue; }
+    if (key.includes(k) && k.length > bestLen) { best = v; bestLen = k.length; }
+  }
+  return best;
+}
+function dataFor(api, t) {
+  const name = t[1];
+  if (t[3]) return t[3];
+  for (const [pathPart, namePart, text] of TESTDATA) {
+    const pathOk = pathPart.startsWith("=") ? api.p === pathPart.slice(1) : (api.m + " " + api.p).includes(pathPart);
+    if (pathOk && name.includes(namePart)) return text;
+  }
+  for (const [namePart, text] of GENERIC) if (name.includes(namePart)) return text + ((seedFor(api) || {}).url ? " URL: " + seedFor(api).url : "");
+  const sa = seedFor(api);
+  if (!sa) return null;
+  return `Đăng nhập ${sa.as} (mật khẩu Demo@123). ${sa.url}. ${sa.note}`;
+}
+
+let VARS = {};
+try { VARS = JSON.parse(localStorage.getItem("system-settings-guide-vars") || "{}"); } catch (e) { VARS = {}; }
+VAR_DEFS.forEach(([k, d]) => { if (VARS[k] === undefined) VARS[k] = d; });
+function subst(text) {
+  if (text == null) return text;
+  return String(text)
+    .replace(/"<([A-Z_]+)>"/g, (m, k) => { const v = VARS[k]; if (v === undefined || v === "") return m; return /^-?\d+$/.test(v) ? v : JSON.stringify(v); })
+    .replace(/<([A-Z_]+)>/g, (m, k) => { const v = VARS[k]; return v === undefined || v === "" ? m : v; });
+}
+
+function controllerFor(api) {
+  const m = api.p.match(/\/api\/v1\/[^\s?]*/);
+  if (!m) return null;
+  const segs = m[0].toLowerCase().split("/").filter(Boolean);
+  let best = null, bestLen = -1;
+  for (const [tpl, name] of CONTROLLER_ROUTES) {
+    const t = tpl.toLowerCase().split("/").filter(Boolean);
+    if (t.length > segs.length || t.length <= bestLen) continue;
+    if (t.every((x, i) => x === "{}" || x === segs[i])) { best = name; bestLen = t.length; }
+  }
+  return best;
+}
+
+// ---------- DỰNG TRANG ----------
+const main = document.getElementById("main");
+const nav = document.getElementById("nav");
+let store = {};
+try { store = JSON.parse(localStorage.getItem("system-settings-guide-checks") || "{}"); } catch (e) { store = {}; }
+function save() { try { localStorage.setItem("system-settings-guide-checks", JSON.stringify(store)); } catch (e) {} }
+function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+// Tách đoạn ghi chú thành từng ý (theo câu, dấu chấm phẩy, dấu ·) để hiển thị hàng dọc.
+function noteList(text) {
+  const parts = String(text).split(/(?<=\.)\s+(?=[\p{Lu}\d(])|;\s+|\s+·\s+/u).map(x => x.trim()).filter(Boolean);
+  return `<ul>${parts.map(x => {
+    const call = x.match(/^(GET|POST|PUT|DELETE) (\/\S+?)\.?$/);
+    return `<li>${call ? `<span class="code">${esc(call[1] + " " + call[2])}</span>` : esc(x)}</li>`;
+  }).join("")}</ul>`;
+}
+const KIND = { ok: ["ok", "Đúng"], neg: ["neg", "Lỗi"], edge: ["edge", "Biên"], todo: ["neg", "Chưa có"] };
+
+let total = 0;
+nav.innerHTML = '<a href="#chung">Quy ước chung</a>';
+STEPS.forEach(step => {
+  nav.insertAdjacentHTML("beforeend", `<a href="#${step.id}">${esc(step.title.split(" — ")[0])}: ${esc(step.title.split(" — ")[1] || "")}</a>`);
+  const sec = document.createElement("section");
+  sec.className = "step"; sec.id = step.id;
+  let html = `<h2>${esc(step.title)}</h2><p class="step-desc">${esc(step.desc)}</p>`;
+  html += `<div class="box"><h3>Luồng chạy</h3><ol class="flow">${step.flow.map(f => `<li>${esc(f)}</li>`).join("")}</ol></div>`;
+  step.apis.forEach((api, ai) => {
+    const rows = api.tests.map((t, ti) => {
+      total++;
+      const key = `${step.id}.${ai}.${ti}`;
+      const k = KIND[t[0]];
+      const data = dataFor(api, t);
+      const req = buildRequest(api, t, data);
+      const reqText = JSON.stringify(req.request, null, 2);
+      const reqBtn = ` <button class="copy" data-copy="${COPY.push(reqText) - 1}">Copy request JSON</button>`;
+      const bodyBtnT = req.bodyText ? ` <button class="copy" data-copy="${COPY.push(req.bodyText) - 1}">Copy body</button>` : "";
+      const dataHtml = data ? `<div class="data"><b>Dữ liệu</b>${noteList(data)}</div>` : "";
+      const preHtml = req.hasRequest ? `<div class="reqbar">Đầu vào (JSON)${reqBtn}${bodyBtnT}</div><pre class="req" data-ci="${COPY.length - (req.bodyText ? 2 : 1)}">${esc(subst(reqText))}</pre>` : "";
+      return `<tr><td class="chk"><input type="checkbox" data-key="${key}" ${store[key] ? "checked" : ""}></td>` +
+             `<td><span class="tag ${k[0]}">${k[1]}</span>${esc(t[1])}${dataHtml}${preHtml}</td><td>${esc(t[2])}</td></tr>`;
+    }).join("");
+    const sa = seedFor(api);
+    const shownBody = (sa && sa.body) || api.body;
+    const bodyIdx = shownBody ? COPY.push(shownBody) - 1 : -1;
+    const bodyBtn = shownBody ? ` <button class="copy" data-copy="${bodyIdx}">Copy body</button>` : "";
+    const seedNote = sa ? `<div class="data"><b>Dữ liệu seed</b><div class="kv">` +
+      `<span>Đăng nhập</span><span><b>${esc(sa.as)}</b> · mật khẩu Demo@123</span>` +
+      `<span>Gọi</span><span><span class="code">${esc(sa.url)}</span></span>` +
+      `<span>Ghi chú</span>${noteList(sa.note)}</div></div>` : "";
+    const pathText = api.p.startsWith("(") ? "" : `${api.m} ${api.p}`;
+    const pathBtn = pathText ? ` <button class="copy" data-copy="${COPY.push(pathText) - 1}">Copy đường dẫn</button>` : "";
+    const ctl = controllerFor(api);
+    const ctlChip = ctl ? `<span class="ctl" title="Controller">${esc(ctl)}</span>` : `<span class="ctl" title="Controller">chưa có Controller</span>`;
+    const ctlLine = ctl ? `<p class="ctl-line">Controller: <b>${esc(ctl)}</b> · nhóm Swagger: <b>${esc(ctl.replace(/Controller$/, ""))}</b> · file <span class="code">src/Core/StoryPlatform.Api/Controllers/${esc(ctl)}.cs</span></p>` : "";
+    html += `<details class="api" data-search="${esc((api.m + " " + api.p + " " + (ctl || "") + " " + api.role).toLowerCase())}"><summary><span class="m ${api.m}">${api.m}</span><span class="path">${esc(api.p)}</span>${ctlChip}<span class="role">${esc(api.role)}</span></summary>` +
+      `<div class="api-body">${ctlLine}<p>${esc(api.what)}${pathBtn}</p>` +
+      (api.detail ? `<div class="detail">` + api.detail.map(([h, items]) =>
+        `<div class="detail-sec"><b>${esc(h)}</b><ul>${items.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div>`).join("") + `</div>` : "") +
+      (api.warn ? `<div class="note"><b>⚠ Lưu ý:</b> ` + (Array.isArray(api.warn)
+        ? `${esc(api.warn[0])}<ol>${api.warn.slice(1).map(s => `<li>${esc(s)}</li>`).join("")}</ol>`
+        : esc(api.warn)) + `</div>` : "") +
+      seedNote +
+      (api.ui ? `<div class="detail"><div class="detail-sec"><b>Nội dung hiển thị trên màn hình (gợi ý cho frontend)</b><ul>${api.ui.map(s => `<li>${esc(s)}</li>`).join("")}</ul></div></div>` : "") +
+      (api.resp ? `<p><b>Phản hồi mẫu</b> <button class="copy" data-copy="${COPY.push(api.resp) - 1}">Copy</button></p><pre data-ci="${COPY.length - 1}">${esc(subst(api.resp))}</pre>` : "") +
+      (shownBody ? `<p><b>Body ví dụ (trường hợp đúng)</b>${bodyBtn}</p><pre data-ci="${bodyIdx}">${esc(subst(shownBody))}</pre>` : "") +
+      `<p><b>Test case</b></p><table class="tests"><thead><tr><th class="chk"></th><th>Tình huống</th><th class="exp">Kết quả mong đợi</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  });
+  sec.innerHTML = html;
+  main.appendChild(sec);
+});
+
+const varsGrid = document.querySelector("#vars .vars-grid");
+VAR_DEFS.forEach(([k, d, label]) => {
+  const lab = document.createElement("label");
+  lab.innerHTML = `<span><b>&lt;${k}&gt;</b> · ${esc(label)}</span>`;
+  const input = document.createElement("input");
+  input.value = VARS[k]; input.placeholder = d || "(chưa có)"; input.spellcheck = false;
+  input.addEventListener("input", () => {
+    VARS[k] = input.value.trim();
+    try { localStorage.setItem("system-settings-guide-vars", JSON.stringify(VARS)); } catch (e) {}
+    document.querySelectorAll("pre[data-ci]").forEach(pre => { pre.textContent = subst(COPY[Number(pre.dataset.ci)]); });
+  });
+  lab.appendChild(input);
+  varsGrid.appendChild(lab);
+});
+
+const progress = document.createElement("div");
+progress.className = "progress";
+nav.appendChild(progress);
+function updateProgress() {
+  const done = Object.values(store).filter(Boolean).length;
+  progress.textContent = `Đã chạy ${done}/${total} test case`;
+}
+updateProgress();
+
+main.addEventListener("click", e => {
+  const btn = e.target.closest && e.target.closest("button.copy");
+  if (!btn) return;
+  e.preventDefault();
+  const text = subst(COPY[Number(btn.dataset.copy)]);
+  const done = () => { const old = btn.textContent; btn.textContent = "Đã copy"; setTimeout(() => { btn.textContent = old; }, 1200); };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  } else { fallbackCopy(text, done); }
+});
+function fallbackCopy(text, done) {
+  const ta = document.createElement("textarea");
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); done(); } catch (err) {}
+  document.body.removeChild(ta);
+}
+main.addEventListener("change", e => {
+  const key = e.target.dataset && e.target.dataset.key;
+  if (!key) return;
+  store[key] = e.target.checked; save(); updateProgress();
+});
+// Ô tìm API theo đường dẫn, method, Controller hoặc vai trò (đặt đầu thanh điều hướng, luôn nhìn thấy).
+const search = document.createElement("input");
+search.className = "search"; search.type = "search"; search.placeholder = "Tìm API: đường dẫn, Controller…";
+const found = document.createElement("div");
+found.className = "found";
+nav.prepend(found); nav.prepend(search);
+search.addEventListener("input", () => {
+  const q = search.value.trim().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll("section.step").forEach(sec => {
+    if (sec.id === "chung") return;
+    let any = false;
+    sec.querySelectorAll("details.api").forEach(d => {
+      const hit = !q || d.dataset.search.includes(q);
+      d.classList.toggle("hidden-by-search", !hit);
+      if (hit) { any = true; shown++; if (q) d.open = true; }
+    });
+    sec.classList.toggle("hidden-by-search", !any);
+  });
+  found.textContent = q ? `${shown} API khớp` : "";
+});
+document.getElementById("expand").onclick = () => document.querySelectorAll("details.api").forEach(d => d.open = true);
+document.getElementById("collapse").onclick = () => document.querySelectorAll("details.api").forEach(d => d.open = false);
+document.getElementById("reset").onclick = () => {
+  store = {}; save();
+  document.querySelectorAll("input[data-key]").forEach(c => c.checked = false);
+  updateProgress();
+};
+</script>
+</body>
+</html>

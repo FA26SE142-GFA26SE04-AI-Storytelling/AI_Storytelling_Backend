@@ -3,7 +3,7 @@ using StoryPlatform.Application.Features.Moderation.DTOs;
 namespace StoryPlatform.Application.Features.Moderation.Interfaces;
 
 /// <summary>
-/// Quyền đọc tạm 2 giờ cho nội dung đã công khai, cấp khi Moderator bấm "Xem để rà soát" (ngoài hàng đợi).
+/// Quyền đọc tạm (thời hạn do Admin cấu hình) cho nội dung đã công khai, cấp khi Moderator bấm "Xem để rà soát" (ngoài hàng đợi).
 /// </summary>
 public interface IModerationReviewViewService
 {

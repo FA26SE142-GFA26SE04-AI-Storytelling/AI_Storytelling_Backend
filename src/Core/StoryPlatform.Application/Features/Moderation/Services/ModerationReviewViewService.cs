@@ -8,6 +8,9 @@ using StoryPlatform.Domain.Enums;
 using StoryPlatform.Application.Features.AccessControl;
 using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AccessControl.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
@@ -19,12 +22,15 @@ public class ModerationReviewViewService : IModerationReviewViewService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly IAccessPolicy _accessPolicy;
+    private readonly ISystemSettingsProvider _settings;
 
-    public ModerationReviewViewService(IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, IAccessPolicy? accessPolicy = null)
+    public ModerationReviewViewService(IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, IAccessPolicy? accessPolicy = null,
+        ISystemSettingsProvider? settings = null)
     {
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _unitOfWork = unitOfWork;
         _auditLogWriter = auditLogWriter;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     public async Task<ModerationReviewViewDto> GrantAsync(
@@ -44,7 +50,7 @@ public class ModerationReviewViewService : IModerationReviewViewService
         var roadmapId = request.ReadingRoadmapId;
         var tab = request.SourceTab;
 
-        // Quyền đang còn hạn thì dùng lại, không gia hạn: 2 giờ tính từ lần bấm đầu; hết hạn phải bấm lại.
+        // Quyền đang còn hạn thì dùng lại, không gia hạn: thời hạn tính từ lần bấm đầu; hết hạn phải bấm lại.
         var view = await repository.FirstOrDefaultAsync(
             existing => existing.ModeratorUserId == actorUserId
                         && existing.SourceTab == tab
@@ -64,7 +70,7 @@ public class ModerationReviewViewService : IModerationReviewViewService
                 ReadingRoadmapId = request.ReadingRoadmapId,
                 SourceTab = request.SourceTab,
                 GrantedAt = now,
-                ExpiresAt = now.Add(ModerationQueuePolicy.ReviewViewLifetime)
+                ExpiresAt = now.AddHours(await _settings.GetIntAsync(SystemSettingKeys.ModerationReviewViewHours, cancellationToken))
             };
             await repository.AddAsync(view, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);

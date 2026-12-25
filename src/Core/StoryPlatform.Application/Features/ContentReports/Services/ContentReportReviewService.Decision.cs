@@ -5,6 +5,7 @@ using StoryPlatform.Application.Features.ContentReports.DTOs;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Moderation.DTOs;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -264,7 +265,9 @@ public partial class ContentReportReviewService
         var keptPublic = story.IsPublished && !hasSafety && targetVersion is { IsCurrent: true }
             && !await HasOtherOpenModerationItemAsync(story.Id, item.Id, cancellationToken);
         var unpublishedNow = story.IsPublished && !keptPublic;
-        DateTime? revisionDueAt = keptPublic ? now.AddDays(_minorRevision.EffectiveDeadlineDays) : null;
+        DateTime? revisionDueAt = keptPublic
+            ? now.AddDays(await _settings.GetIntAsync(SystemSettingKeys.MinorRevisionDeadlineDays, cancellationToken))
+            : null;
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try

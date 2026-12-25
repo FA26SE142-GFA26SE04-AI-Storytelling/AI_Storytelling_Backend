@@ -1,5 +1,8 @@
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.RoadmapTemplates.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -8,10 +11,12 @@ namespace StoryPlatform.Application.Features.RoadmapTemplates.Services;
 public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
 {
     private readonly IUnitOfWork _unitOfWork;
+    private readonly ISystemSettingsProvider _settings;
 
-    public RoadmapSubmissionChecker(IUnitOfWork unitOfWork)
+    public RoadmapSubmissionChecker(IUnitOfWork unitOfWork, ISystemSettingsProvider? settings = null)
     {
         _unitOfWork = unitOfWork;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     public async Task<List<RoadmapCheck>> EvaluateAsync(
@@ -154,9 +159,10 @@ public class RoadmapSubmissionChecker : IRoadmapSubmissionChecker
             : Fail(RoadmapCheckCodes.SkillsCovered,
                 $"Kỹ năng chưa có truyện luyện: {string.Join(", ", uncovered.Select(skill => skill.Name))}."));
 
+        // Ít truyện hơn mức Admin cấu hình thì chỉ cảnh báo, vẫn gửi duyệt được.
+        var minStories = await _settings.GetIntAsync(SystemSettingKeys.RoadmapMinStoriesPerSkill, cancellationToken);
         var thin = skills.Where(skill => skill.Mode is SkillScoringMode.C or SkillScoringMode.D
-                                         || focusTypes.Count(skill.InteractionTypes.Contains)
-                                         < RoadmapTemplatePolicy.MinStoriesPerSkillForEvidence)
+                                         || focusTypes.Count(skill.InteractionTypes.Contains) < minStories)
             .ToList();
         result.Add(thin.Count == 0
             ? Pass(RoadmapCheckCodes.EnoughEvidence, "Đủ dữ liệu đánh giá.")

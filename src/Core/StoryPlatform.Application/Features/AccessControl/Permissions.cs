@@ -80,5 +80,6 @@ public static class Permissions
         public const string PermissionManage = "permission.manage";
         public const string EventApprove = "event.approve";
         public const string BadgeApprove = "badge.approve";
+        public const string SystemSettingManage = "system.setting.manage";
     }
 }

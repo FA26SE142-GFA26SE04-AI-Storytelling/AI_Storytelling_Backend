@@ -1,7 +1,9 @@
 using StoryPlatform.Application.Features.RoadmapTemplates.Interfaces;
 using StoryPlatform.Application.Features.RoadmapTemplates.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.RoadmapTemplates;
@@ -41,6 +43,21 @@ public class RoadmapSubmissionCheckerTests
         Assert.True(evidence.IsWarning);
         Assert.False(evidence.Passed);
         Assert.Equal("Dữ liệu đánh giá ít: Trình tự.", evidence.Message);
+    }
+
+    /// <summary>Bộ mẫu có 3 truyện luyện kỹ năng Trình tự.</summary>
+    [Theory]
+    [InlineData(3, true)]
+    [InlineData(4, false)]
+    public async Task EvaluateAsync_EvidenceWarning_UsesConfiguredMinimum(int minimum, bool passed)
+    {
+        var roadmap = _h.AddSkillReadyRoadmap(1, RoadmapTemplateStatus.Draft, RoadmapHarness.ModeratorId);
+        var sut = new RoadmapSubmissionChecker(_h.UnitOfWork.Object,
+            new StubSystemSettings((SystemSettingKeys.RoadmapMinStoriesPerSkill, minimum)));
+
+        var checks = await sut.EvaluateAsync(roadmap, _h.RoadmapItems.Where(item => item.ReadingRoadmapId == 1).ToList());
+
+        Assert.Equal(passed, Get(checks, RoadmapCheckCodes.EnoughEvidence).Passed);
     }
 
     [Fact]

@@ -48,6 +48,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         // CreateHost initializes the SQLite schema after application startup. Tests that need
         // persisted permissions seed them explicitly after the schema is ready.
         builder.UseSetting("Permissions:SeedOnStartup", "false");
+        builder.UseSetting("SystemSettings:SeedOnStartup", "false");
         builder.UseSetting("JwtSettings:SecretKey", "integration-test-signing-key-0123456789abcdef");
         builder.UseSetting("JwtSettings:Issuer", "StoryPlatform");
         builder.UseSetting("JwtSettings:Audience", "StoryPlatformClient");

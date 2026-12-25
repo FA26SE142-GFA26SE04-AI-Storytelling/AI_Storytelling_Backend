@@ -4,6 +4,7 @@ using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentReports.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -377,10 +378,10 @@ public partial class PublicStoryReviewService
                     throw new ForbiddenException("Bạn chỉ được xử lý mục đang do chính mình nhận.");
                 }
 
-                if (fresh.ClaimedAt == null || fresh.ClaimedAt.Value.Add(ModerationQueuePolicy.ClaimTimeout) <= now)
+                var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
+                if (ModerationQueuePolicy.IsClaimExpired(fresh, claimHours, now))
                 {
-                    throw new ConflictException(
-                        "Mục đã quá 2 giờ kể từ lúc nhận và sẽ được trả về hàng đợi. Vui lòng nhận lại.");
+                    throw new ConflictException(ModerationQueuePolicy.ClaimExpiredMessage(claimHours));
                 }
 
                 if (fresh.RowVersion != item.RowVersion)

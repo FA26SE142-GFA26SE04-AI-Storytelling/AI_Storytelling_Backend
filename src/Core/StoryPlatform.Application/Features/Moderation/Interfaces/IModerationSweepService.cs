@@ -1,11 +1,11 @@
 namespace StoryPlatform.Application.Features.Moderation.Interfaces;
 
 /// <summary>
-/// Việc chạy nền của hàng đợi kiểm duyệt: trả mục bị giữ quá 2 giờ và cảnh báo mục quá hạn SLA.
+/// Việc chạy nền của hàng đợi kiểm duyệt: trả mục bị giữ quá thời gian Admin cấu hình và cảnh báo mục quá hạn SLA.
 /// </summary>
 public interface IModerationSweepService
 {
-    /// <summary>Trả về Pending mọi mục Claimed quá 2 giờ. Trả số mục đã trả.</summary>
+    /// <summary>Trả về Pending mọi mục Claimed quá thời gian giữ. Trả số mục đã trả.</summary>
     Task<int> ReleaseExpiredClaimsAsync(CancellationToken cancellationToken = default);
 
     /// <summary>Trả về Pending mọi mục đang do một Moderator giữ (dùng khi vô hiệu hóa Moderator).</summary>

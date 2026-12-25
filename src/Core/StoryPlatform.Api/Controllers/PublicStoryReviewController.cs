@@ -22,7 +22,7 @@ public class PublicStoryReviewController : BaseApiController
     /// <summary>Lấy gói nội dung của đúng phiên bản đang được duyệt cùng trạng thái lượt duyệt.</summary>
     /// <remarks>
     /// Lưu ý: người gọi phải là Moderator/Administrator đang hoạt động, đang giữ chính mục
-    /// PublicStoryReview này và claim chưa quá 2 giờ. Mỗi lần mở gói đều được ghi audit.
+    /// PublicStoryReview này và claim chưa quá thời gian giữ mục. Mỗi lần mở gói đều được ghi audit.
     /// API chỉ trả dữ liệu của StoryVersion gắn với mục, không trả lịch sử phiên bản khác.
     /// </remarks>
     [HttpGet("{itemId:int}")]

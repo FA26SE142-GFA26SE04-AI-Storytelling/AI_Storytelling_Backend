@@ -26,6 +26,8 @@ public static class SentenceSplitter
             {
                 while (index + 1 < text.Length && IsTerminator(text[index + 1])) index++;
                 if (index + 1 < text.Length && text[index + 1] == '"') continue;
+                // Dấu đóng ngoặc cong thuộc câu vừa xong, không tách thành một "câu" riêng.
+                if (index + 1 < text.Length && text[index + 1] is '”' or '’') index++;
                 Add(index + 1);
             }
         }

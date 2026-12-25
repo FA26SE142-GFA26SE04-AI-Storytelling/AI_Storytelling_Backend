@@ -147,6 +147,7 @@ public static partial class UserFacingMessages
         ["READING_MEDIA_ONLY_DECISION_VERIFICATION_REQUIRED"] = "Hãy xác nhận lý do xử lý theo chế độ Chỉ đọc/nghe.",
         ["READING_MEDIA_ONLY_LEARNING_NOT_APPLICABLE"] = "Từ vựng, câu hỏi đọc hiểu và tương tác khi nghe không áp dụng cho truyện Chỉ đọc/nghe.",
         ["IDEA_REUSE_NOT_PERMITTED"] = "Bạn chưa được phép dùng lại ý tưởng từ truyện này.",
+        ["IDEA_REUSE_STORY_NOT_LOCKED"] = "Truyện này chưa bị gỡ và khóa nên chưa đánh giá được ý tưởng đầu vào.",
         ["IDEA_REUSE_CHECK_REQUIRED"] = "Kiểm duyệt viên phải xác nhận không vi phạm bản quyền và không chứa nội dung nhạy cảm bị chặn trước khi cho phép dùng lại ý tưởng.",
         ["IDEA_REUSE_INPUT_VIOLATED"] = "Ý tưởng đầu vào của truyện này từng vi phạm nên không thể cấp quyền dùng lại.",
         ["SAVED_INPUT_MISSING"] = "Truyện này không có ý tưởng đầu vào đã lưu để kiểm duyệt hoặc dùng lại.",

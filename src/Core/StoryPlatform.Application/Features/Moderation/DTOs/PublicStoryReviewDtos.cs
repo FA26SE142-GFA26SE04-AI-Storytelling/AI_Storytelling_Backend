@@ -365,6 +365,8 @@ public class PublicVersionComparisonDto
     public PublicVersionMetricsDto BaseMetrics { get; set; } = new();
     public PublicVersionMetricsDto CurrentMetrics { get; set; } = new();
     public List<string> ChangedFields { get; set; } = new();
+    /// <summary>Bản mới chưa chia cảnh (chưa chuẩn bị tranh, giọng đọc) nên không so sánh theo cảnh; không phải cảnh đã bị bỏ.</summary>
+    public bool CurrentScenesNotPrepared { get; set; }
     public List<SceneChangeDto> SceneChanges { get; set; } = new();
     public List<ArtifactChangeDto> ArtifactChanges { get; set; } = new();
 }
@@ -384,7 +386,7 @@ public class FindingChangeMarkDto
     public string Note { get; set; } = string.Empty;
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public FindingCreatorResponse? CreatorResponse { get; set; }
-    /// <summary>Changed | Unchanged | Removed | NotComparable.</summary>
+    /// <summary>Changed | Unchanged | Removed | NotComparable | NotPrepared.</summary>
     public string Status { get; set; } = string.Empty;
     public bool FixedButUnchanged { get; set; }
     public string? Before { get; set; }

@@ -56,6 +56,8 @@ public static class PublicVersionComparer
             CurrentVersionId = current.Version.Id,
             CurrentVersionNo = current.Version.VersionNo,
             IsIdentical = before.Fingerprint() == current.Fingerprint(),
+            // Bản chỉnh sửa mới tạo chỉ chép chữ và học liệu; cảnh được chia khi chuẩn bị tranh và giọng đọc.
+            CurrentScenesNotPrepared = before.Scenes.Count > 0 && current.Scenes.Count == 0,
             TextDiff = TextDiff.Compare(before.Version.Content, current.Version.Content)
                 .Select(entry => new TextDiffEntryDto { Type = entry.Type, Before = entry.Before, After = entry.After })
                 .ToList(),
@@ -70,14 +72,15 @@ public static class PublicVersionComparer
         AddChangedField(result, "outlineDevelopment", before.Version.OutlineDevelopment, current.Version.OutlineDevelopment);
         AddChangedField(result, "outlineEnding", before.Version.OutlineEnding, current.Version.OutlineEnding);
 
-        CompareScenes(result, before, current);
+        if (!result.CurrentScenesNotPrepared) CompareScenes(result, before, current);
         DiffKeyed(result.ArtifactChanges, "quiz", before.Quizzes, current.Quizzes,
             quiz => quiz.Question.Trim(), quiz => $"{quiz.Type}|{quiz.CorrectAnswer}|{quiz.Choices}|{quiz.SourceQuote}|{quiz.Explanation}|{quiz.Hint}|{quiz.LearningGoal}|{quiz.OptionFeedbackJson}");
         DiffKeyed(result.ArtifactChanges, "vocabulary", before.Vocabulary, current.Vocabulary,
             word => word.Term.Trim(), word => $"{word.Definition}|{word.SourceQuote}|{word.Example}");
         DiffKeyed(result.ArtifactChanges, "listening", before.Listening, current.Listening,
             PublicVersionSnapshot.ListeningKey,
-            interaction => ListeningValue(interaction.StoryVersionId == before.Version.Id ? before : current, interaction));
+            interaction => ListeningValue(interaction.StoryVersionId == before.Version.Id ? before : current, interaction,
+                withMedia: !result.CurrentScenesNotPrepared));
 
         foreach (var change in result.ArtifactChanges)
         {
@@ -213,6 +216,6 @@ public static class PublicVersionComparer
     }
 
     // Option và media phải lấy từ snapshot chứa tương tác tương ứng.
-    private static string ListeningValue(PublicVersionSnapshot snapshot, ListeningInteraction interaction) =>
-        $"{snapshot.ListeningValues(interaction)}#{snapshot.ListeningMediaKey(interaction)}";
+    private static string ListeningValue(PublicVersionSnapshot snapshot, ListeningInteraction interaction, bool withMedia) =>
+        withMedia ? $"{snapshot.ListeningValues(interaction)}#{snapshot.ListeningMediaKey(interaction)}" : snapshot.ListeningValues(interaction);
 }

@@ -82,6 +82,17 @@ public sealed class ListeningHttpContractTests
     }
 
     [Fact]
+    public void FindWrongDetail_prompt_explains_the_quote_rules_core_enforces()
+    {
+        var template = ListeningGenerationContract.Template("FindWrongDetail").Template;
+        Assert.Contains("one single paragraph block of narration", template);
+        Assert.Contains("afterBlockId is that same block or a later allowed one", template);
+        Assert.Contains("counts as ONE sentence", template);
+        Assert.Contains("QUOTE_AFTER_ANCHOR", template);
+        Assert.Contains("QUOTE_NOT_FOUND", template);
+    }
+
+    [Fact]
     public void Age9_band_has_a_separate_type_catalog()
     {
         Assert.Equal(["CharacterTrial", "FindWrongDetail", "RelationshipMap", "StoryEditor", "WhatIf"],

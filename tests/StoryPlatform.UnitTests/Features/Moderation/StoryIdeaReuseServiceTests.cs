@@ -228,6 +228,26 @@ public sealed class StoryIdeaReuseServiceTests
     }
 
     [Fact]
+    public async Task SavedInputReview_StoryNotRemovedAndLocked_SaysSoWithItsOwnCode()
+    {
+        _uow.Add(new Story
+        {
+            Id = 40, Title = "Truyện đang công khai", Scope = StoryScope.Creator, Source = StorySource.Ai,
+            AuthorUserId = CreatorId, Status = StoryStatus.Ready, IsPublished = true,
+            ModerationOutcome = StoryModerationOutcome.Approved
+        });
+
+        var read = await Assert.ThrowsAsync<BadRequestException>(() => _sut.GetSavedInputReviewAsync(ModeratorId, 40));
+        var write = await Assert.ThrowsAsync<BadRequestException>(() => _sut.ReviewSavedInputAsync(ModeratorId, 40,
+            new ReviewSavedInputRequestDto { Reason = "Thử đánh giá sớm" }));
+
+        // Giao diện dựa vào mã này để hiện hướng dẫn thay cho lỗi đỏ.
+        Assert.Equal("IDEA_REUSE_STORY_NOT_LOCKED", read.ErrorCode);
+        Assert.Equal("IDEA_REUSE_STORY_NOT_LOCKED", write.ErrorCode);
+        Assert.Contains("chưa bị gỡ và khóa", UserFacingMessages.Translate(read.Message));
+    }
+
+    [Fact]
     public async Task ReviewSavedInputAsync_EnforcesNotOwnContent_AndModeratorOnlyPermission()
     {
         var ownStory = SeedLockedStory(40, authorId: ModeratorId);

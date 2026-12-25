@@ -258,8 +258,8 @@ public partial class AdminStatisticsService
             ]),
             ByScope = Rows(
             [
-                ("Parent", "Phụ huynh", ScopeCost(StoryScope.Parent)),
-                ("Creator", "Nhà sáng tạo", ScopeCost(StoryScope.Creator))
+                ("Parent", "Truyện gia đình", ScopeCost(StoryScope.Parent)),
+                ("Creator", "Truyện cộng đồng", ScopeCost(StoryScope.Creator))
             ]),
             BudgetUsage = Rows(BudgetUsageBands.Select(band => (band.Key, band.Label,
                 (decimal)windowUsages.Count(usage => usage.StoryId != null && BudgetBand(UsedTokens(usage.Id), usage.TokenBudget!.Value) == band.Key))).ToList()),

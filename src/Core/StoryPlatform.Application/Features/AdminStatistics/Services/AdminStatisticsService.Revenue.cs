@@ -119,7 +119,15 @@ public partial class AdminStatisticsService
         var payoutRows = payoutEntries.Where(entry => entry.Type == CreatorBalanceEntryType.Payout && entry.CancelledAt == null
             && (entry.TransferredOn ?? entry.CreatedAt) >= window.From && (entry.TransferredOn ?? entry.CreatedAt) < window.ToExclusive).ToList();
         var balances = payoutEntries.GroupBy(entry => entry.CreatorUserId)
-            .Select(group => group.Sum(entry => entry.AmountVnd)).Where(balance => balance > 0).ToList();
+            .Select(group => (AuthorId: group.Key, AmountVnd: group.Sum(entry => entry.AmountVnd)))
+            .Where(balance => balance.AmountVnd > 0).ToList();
+        var paidAuthorIds = payoutRows.Select(entry => entry.CreatorUserId).Distinct().ToList();
+        var authorIds = paidAuthorIds.Union(balances.Select(balance => balance.AuthorId)).ToList();
+        // Tính cả tài khoản đã xóa: phụ huynh nhận tiền rồi xóa tài khoản vẫn phải đếm là phụ huynh.
+        var parentIds = authorIds.Count == 0 ? [] : (await _unitOfWork.Repository<UserAccount>().GetPagedIncludingDeletedAsync(
+            1, authorIds.Count, user => authorIds.Contains(user.Id) && user.Role == UserRole.User,
+            users => users.OrderBy(user => user.Id), cancellationToken)).Items
+            .Select(user => user.Id).ToHashSet();
         var planDetails = paid.GroupBy(item => item.PlanId).ToDictionary(group => group.Key, group => group.ToList());
         var detailPlans = planDetails.Keys.Union(planFund.Where(pair => pair.Value > 0).Select(pair => pair.Key))
             .Where(id => plans.ContainsKey(id)).Select(id =>
@@ -161,8 +169,9 @@ public partial class AdminStatisticsService
                 ClosedFundVnd = payoutPeriods.Sum(period => period.CreatorFundVnd),
                 RetainedFundVnd = payoutPeriods.Sum(period => Math.Max(0L, period.CreatorFundVnd - period.DistributedVnd)),
                 PaidOutVnd = payoutRows.Sum(entry => -entry.AmountVnd), PayoutCount = payoutRows.Count,
-                CreatorsPaid = payoutRows.Select(entry => entry.CreatorUserId).Distinct().Count(),
-                OutstandingBalanceVnd = balances.Sum(), CreatorsWithBalance = balances.Count
+                CreatorsPaid = paidAuthorIds.Count, ParentsPaid = paidAuthorIds.Count(parentIds.Contains),
+                OutstandingBalanceVnd = balances.Sum(balance => balance.AmountVnd), CreatorsWithBalance = balances.Count,
+                ParentsWithBalance = balances.Count(balance => parentIds.Contains(balance.AuthorId))
             },
             PlanDetails = detailPlans,
             TransactionHealth = new RevenueTransactionHealthDto

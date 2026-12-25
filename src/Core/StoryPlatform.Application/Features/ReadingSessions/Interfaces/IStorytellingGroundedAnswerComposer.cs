@@ -40,7 +40,7 @@ public sealed record GroundedConversationTurn(
 /// <param name="UnansweredParts">Điều bé hỏi mà lần soạn đầu bỏ cuộc; lần này phải đọc lại truyện và suy ra nếu truyện có chi tiết.</param>
 /// <param name="RefusedAnswer">Lời vừa soạn mà bộ kiểm tra không cho nói; lần soạn lại phải bám truyện chặt hơn.</param>
 /// <param name="HeardToTheEnd">Bé đã nghe hết truyện nên hỏi đoạn kết là hỏi điều đã nghe.</param>
-/// <param name="ToldAbout">Mã các câu đã nghe có nhắc tên nhân vật bé hỏi; có khi bé hỏi nhân vật đó làm gì, hoặc khi AI bỏ cuộc dù truyện đã kể về nhân vật đó.</param>
+/// <param name="ToldAbout">Mã các câu đã nghe có nhắc tên nhân vật (hay chữ) bé hỏi; có khi bé hỏi nhân vật đó làm gì, hoặc khi AI bỏ cuộc dù truyện đã kể về nhân vật đó.</param>
 /// <param name="DoubtsReply">Bé bảo câu vừa đáp sai hay hỏi vì sao lại nói vậy: đọc lại truyện và nói cho đúng, không tìm cớ.</param>
 /// <param name="At">Bé đang ở trang nào: có thì được hiểu lời xin chuyển đoạn (<see cref="GroundedAnswerStatuses.GoTo"/>).</param>
 public sealed record GroundedAnswerRequest(

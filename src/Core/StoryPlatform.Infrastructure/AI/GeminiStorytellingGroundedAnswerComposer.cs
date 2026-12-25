@@ -95,6 +95,25 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
         "Use INSUFFICIENT_EVIDENCE only when no heard sentence bears on the question. " +
         "answerFocus is picked by keywords and may not fit such a question: follow the utterance.";
 
+    /// <summary>
+    /// "Vì sao", "như thế nào", "là gì": giảng cho hiểu chứ không chỉ nhắc lại một câu truyện. AI tự nhận ra câu hỏi loại này. Mỗi câu
+    /// phải ngắn vì giọng đọc được tạo từng câu cùng lúc: thêm câu ngắn thì người nghe không phải chờ lâu hơn.
+    /// </summary>
+    private const string ExplainInstructions =
+        " When the utterance asks why, how, in what way, thanks to what, what something is or means, or what it is for, the listener wants to understand: explain it instead of repeating one sentence of the story. Judge this from the meaning, not from particular words. " +
+        "For such a question first fill behind: the s# of 1 to 4 told events, other than the answer itself, that make it understandable: what happened or was wanted, felt or said before it, how it went on, what came of it. behind stays empty for every other kind of question, and when the story truly tells nothing of the sort. " +
+        "Then use INTERPRETED (also when the story states the answer) with 2 or 3 claims of one short sentence each, at most 20 words per sentence and 55 words in total; this replaces the length rules and the rule about picking one detail. " +
+        "Claim 1 answers the question directly and completely by itself. Claim 2 tells the most telling event of behind, so whenever behind is not empty there are at least two claims: for why, the earlier event, wish or feeling behind that cause, or what it led to; for how, the next steps or what helped; for a person, their deed that shows it; for a thing, what it does or what it means to the characters. " +
+        "Claim 3 only when it tells something new that belongs to the answer, such as what came of it. " +
+        "Every claim rests on a told event of its own with its s#; never say the same thing twice, never add scenery or looks nobody asked about, and never call something a cause when the story only tells it nearby. " +
+        "Begin a later sentence with the character's name or a pronoun; a linking word such as 'nhờ vậy' or 'vì thế' only where the cause truly is so, never 'lúc ấy' or 'trước đó' as filler. Only when behind is empty is one sentence enough. " +
+        "Asked why one must or should do something ('vì sao phải …'), answer with what the story shows happening when it is done or not done. Asked what is hardest, most important or who helped most, use INTERPRETED, choose what the told events back best and say why. " +
+        "A question about who, where, when, yes or no, or what someone did keeps its one short sentence.";
+    private const string OnePartInstructions =
+        " When parts holds only one item, the rule of one claim per part does not apply: explain that one thing as described here.";
+    private const string WordMeaningInstructions =
+        " Asked what an everyday word or idea in heardSentences means ('… là gì', '… nghĩa là gì'), use CHAT with two sentences: first its meaning in simple, correct words, then what it is or does in this story with the s#; at most 40 words, and no question at the end. That is never OUT_OF_STORY.";
+
     /// <summary>Đếm và kể tên: tìm đủ từng thứ rồi mới đếm. AI tự nhận ra câu hỏi loại này, không dựa vào từ khoá.</summary>
     private const string ListInstructions =
         " listed: fill it only when the answer is a number of things or one or more names: how many there are, which ones there are (characters, animals, things, places), who it is ('ai': the main character, who came first, who helped, who else). Leave it empty for every other question. " +
@@ -166,7 +185,9 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
         if (request.AllowChat) text.Append(ChatInstructions).Append(request.MayAskBack ? AskBackInstructions : NoAskBackInstructions);
         if (request.AllowInterpretation)
         {
-            text.Append(InterpretInstructions).Append(ReferenceInstructions);
+            text.Append(InterpretInstructions);
+            text.Append(ExplainInstructions).Append(ListsParts(request) ? OnePartInstructions : string.Empty).Append(request.AllowChat ? WordMeaningInstructions : string.Empty);
+            text.Append(ReferenceInstructions);
             var asked = StorytellingIntentResolver.NormalizeText(request.Utterance);
             if (request.RecentTurns is { Count: > 0 })
                 text.Append(StorytellingChildQuestion.DidNotFollow(asked) ? DidNotFollowInstructions
@@ -201,11 +222,11 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
                 "for a lesson, look at a deed and what came of it; for two characters, list what each one did and compare those deeds; " +
                 "for an effect on others, find who was helped, warned, comforted or worried by the deed; " +
                 "for a changed mind, compare what the character did or believed before with what they do now; " +
-                "for a reason, find the event told right before the deed; for a feeling, use gestures, voice and words. " +
+                "for a reason, find the event told right before the deed; for why one must or should do something, tell what the story shows it brings or prevents; for what something is, tell what heardSentences say it does or is used for; for a feeling, use gestures, voice and words. " +
                 "Answer every part of the utterance, one claim per part, with status INTERPRETED, each resting on told events. " +
                 "Return INSUFFICIENT_EVIDENCE only when heardSentences truly hold nothing about it; never make up a detail to fill a part.");
         if (request.ToldAbout is { Count: > 0 })
-            text.Append(" toldAbout lists the sentences that name who the child asks about, so the story has told something about them: read those sentences and the ones right after. " +
+            text.Append(" toldAbout lists the sentences that tell of who or what the child asks about, so the story has told something about it: read those sentences and the ones right after. " +
                 "Asked what they did, tell what they do there with status ANSWERED: arriving, looking, saying, calling out and helping are all deeds. Never give them something another character or thing does.");
         if (!string.IsNullOrWhiteSpace(request.RefusedAnswer))
             text.Append(" refusedAnswer is your earlier try; a reviewer refused it because it was not backed by the story, or did not answer the utterance. Write a different answer that stays closer to what heardSentences say, about the right character.");
@@ -257,6 +278,8 @@ public sealed class GeminiStorytellingGroundedAnswerComposer(
                 propertyOrdering = new[] { "name", "is", "fits" }
             }
         };
+        // Chọn việc liên quan trước khi viết: viết ngay thì mô hình hay dừng ở một câu nhắc lại truyện.
+        if (mayInterpret) properties["behind"] = new { type = "ARRAY", items = new { type = "STRING" } };
         properties["claims"] = new
         {
             type = "ARRAY",

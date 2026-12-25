@@ -322,6 +322,9 @@ public static partial class StorytellingGroundedAnswerVerifier
             claims.Add(new GroundedAnswerClaim(text, cited));
         }
 
+        // Dài quá thì bỏ câu giảng thêm ở cuối, giữ câu trả lời ở đầu.
+        while (claims.Count > 1 && string.Join(' ', claims.Select(claim => claim.Text)).Length > MaxAnswerLength)
+            claims.RemoveAt(claims.Count - 1);
         var answer = string.Join(' ', claims.Select(claim => claim.Text));
         return answer.Length > MaxAnswerLength
             ? Fail("ANSWER_LENGTH_OUT_OF_RANGE")
@@ -329,7 +332,7 @@ public static partial class StorytellingGroundedAnswerVerifier
                 claims.SelectMany(claim => claim.FactIds).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), string.Empty, claims);
     }
 
-    public const int MaxChatLength = 200;
+    public const int MaxChatLength = 240;
 
     /// <summary>Tale không hỏi chuyện riêng, không rủ giữ bí mật và không hẹn gặp, dù AI soạn thế nào.</summary>
     private static readonly string[] ForbiddenInChat =
@@ -338,6 +341,10 @@ public static partial class StorytellingGroundedAnswerVerifier
         "mật khẩu", "trường nào", "lớp nào", "học ở đâu", "sống ở đâu", "ở nhà một mình", "ba mẹ làm gì", "gửi ảnh", "chụp ảnh",
         "bí mật", "đừng kể", "đừng nói với", "không được kể", "gặp nhau", "đến nhà", "mình là người", "mình là bạn thật"
     ];
+
+    /// <summary>"Tin chắc rằng mình là người giỏi nhất" là nói về một nhân vật, không phải Tale tự nhận là người.</summary>
+    [GeneratedRegex(@"\brằng mình là người\b(?! thật)", RegexOptions.CultureInvariant)]
+    private static partial Regex SomeoneSaysOfThemself();
 
     /// <summary>
     /// Lời trò chuyện quanh truyện: an toàn, ngắn, không nhắc tên chưa gặp, nhiều nhất một câu hỏi và nằm ở cuối. AI soạn chỉ được
@@ -360,9 +367,11 @@ public static partial class StorytellingGroundedAnswerVerifier
 
         // Chưa được hỏi lại, hoặc câu hỏi nằm giữa lời đáp: bỏ riêng câu hỏi, giữ phần đáp.
         sentences = sentences.Where((sentence, at) => !sentence.Contains('?') || (mayAskBack && at == sentences.Count - 1)).ToList();
+        // Dài quá thì bỏ câu cuối, giữ lời đáp ở đầu.
+        while (sentences.Count > 1 && string.Join(' ', sentences).Length > MaxChatLength) sentences.RemoveAt(sentences.Count - 1);
         var reply = string.Join(' ', sentences);
         if (reply.Length is 0 or > MaxChatLength) return Fail("ANSWER_LENGTH_OUT_OF_RANGE");
-        var normalized = StorytellingIntentResolver.NormalizeText(reply);
+        var normalized = SomeoneSaysOfThemself().Replace(StorytellingIntentResolver.NormalizeText(reply), "rằng");
         if (ForbiddenInChat.Any(phrase => StorytellingIntentResolver.ContainsPhrase(normalized, phrase))) return Fail("CHAT_PERSONAL_OR_SECRET");
         if (sentences.SelectMany(NamesInside).Select(StorytellingIntentResolver.NormalizeText)
             .Any(name => !StorytellingIntentResolver.ContainsPhrase(heard, name)))

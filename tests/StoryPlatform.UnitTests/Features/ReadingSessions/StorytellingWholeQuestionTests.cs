@@ -1444,6 +1444,88 @@ public class StorytellingWholeQuestionTests
         Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", (await Ask()).ResponseText);
     }
 
+    private static GroundedAnswerDraft Explained(params (string Text, string Cited)[] claims) => new(
+        GroundedAnswerStatuses.Interpreted, [.. claims.Select(claim => new GroundedAnswerClaim(claim.Text, [claim.Cited]))]);
+
+    [Fact]
+    public async Task AnExplanation_LosesOnlyTheSentenceThatIsMadeUp()
+    {
+        Hears("vì sao thỏ trắng khóc");
+        Drafts(Explained(("Thỏ Trắng khóc vì mất củ cà rốt.", "s1"), ("Lúc đó Hổ Vằn đã lấy trộm cà rốt.", "s1")));
+
+        var reply = await Ask();
+
+        Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", reply.ResponseText);
+        Assert.Single(_asked);
+    }
+
+    /// <summary>Câu đầu là câu trả lời: nó sai thì phần giảng thêm không đứng một mình được.</summary>
+    [Fact]
+    public async Task AnExplanation_WithoutItsAnswer_IsWrittenAgain()
+    {
+        Hears("vì sao thỏ trắng khóc");
+        Drafts(Explained(("Thỏ Trắng khóc vì Hổ Vằn lấy trộm cà rốt.", "s1"), ("Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.", "s2")),
+            Explained(("Thỏ Trắng khóc vì mất củ cà rốt.", "s1")));
+
+        Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", (await Ask()).ResponseText);
+        Assert.Equal(2, _asked.Count);
+    }
+
+    /// <summary>Gặp thật: "cỏ dại là gì" bị coi là chuyện ngoài truyện dù truyện có kể tới cỏ dại.</summary>
+    [Theory]
+    [InlineData("củ cà rốt là gì", 2)]
+    [InlineData("củ rốt là cái gì", 2)]
+    [InlineData("máy tính là gì", 1)]
+    public async Task AWordOfTheStory_IsExplained_NotCalledOffTopic(string question, int calls)
+    {
+        Hears(question);
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.OutOfStory, []), new GroundedAnswerDraft(GroundedAnswerStatuses.Chat,
+            [new GroundedAnswerClaim("Củ cà rốt là loại củ màu cam ăn rất giòn.", []), new GroundedAnswerClaim("Thỏ Trắng khóc vì mất củ cà rốt.", ["s1"])]));
+
+        var reply = await Ask();
+
+        Assert.Equal(calls, _asked.Count);
+        Assert.Equal(calls == 2, reply.ResponseText!.StartsWith("Củ cà rốt là loại củ màu cam"));
+        Assert.Equal(calls == 1, _asked[0].MayAskBack);
+    }
+
+    /// <summary>Gặp thật: "tại sao phải hít thở sâu" bị trả lời là chưa kể, dù truyện dạy hít thở để hết giận.</summary>
+    [Theory]
+    [InlineData("tại sao phải hít thở sâu", "s2,s3")]
+    [InlineData("chiếc lọ thần kỳ là gì", "s1")]
+    [InlineData("tại sao trời mưa", "")]
+    public void SentencesThatShareTheQuestionsWords_AreFound(string question, string found) =>
+        Assert.Equal(found, string.Join(',', StorytellingStoryWords.SentencesSharingWordsWith(question,
+        [
+            new("s1", 0, "Thầy đưa cho Bíp một chiếc lọ thổi bong bóng thần kỳ."), new("s2", 0, "Bíp hít vào một hơi thật sâu bằng mũi."),
+            new("s3", 0, "Thầy dạy bài tập hít thở."), new("s4", 0, "Mũi Bíp hết nóng.")
+        ]) ?? []));
+
+    /// <summary>Câu "vì sao" luôn được xét như lời giảng giải, dù AI ghi là truyện nói thẳng; câu khác vẫn xét từng chi tiết.</summary>
+    [Theory]
+    [InlineData("vì sao thỏ trắng khóc", true)]
+    [InlineData("thỏ trắng bị mất gì", false)]
+    public async Task AReason_IsReviewedAsAnExplanation(string question, bool interprets)
+    {
+        Hears(question);
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new GroundedAnswerClaim("Thỏ Trắng khóc vì mất củ cà rốt.", ["s1"])]));
+
+        await Ask();
+
+        _verifier.Verify(v => v.VerifyAsync(It.Is<ClaimVerificationRequest>(request => request.Interprets == interprets), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void ALongExplanation_KeepsItsFirstSentences()
+    {
+        var one = "Cún Bông Vàng lo lắng vì " + string.Concat(Enumerable.Repeat("bóng tối bao quanh con ngõ, ", 4)) + "và chú đã đi lạc.";
+        var check = StorytellingGroundedAnswerVerifier.VerifyInterpreted(Explained((one, "s3"), (one, "s2"), (one, "s2")), LostPuppy);
+
+        Assert.True(check.IsValid);
+        Assert.Equal(2, check.VerifiedClaims!.Count);
+        Assert.Equal(["s3", "s2"], check.CitedFactIds);
+    }
+
     private static readonly GroundedSentenceInput[] LostPuppy =
     [
         new("s1", 0, "Chú Cún Bông Vàng mải mê đuổi theo bướm."), new("s2", 0, "Chú nhận ra mình đã đi lạc quá xa ngôi nhà của mình giữa buổi hoàng hôn cuối ngày."),

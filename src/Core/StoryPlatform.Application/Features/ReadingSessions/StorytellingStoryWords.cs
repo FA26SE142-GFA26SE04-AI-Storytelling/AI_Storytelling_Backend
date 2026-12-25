@@ -47,6 +47,25 @@ public static partial class StorytellingStoryWords
             match => told.GetValueOrDefault(match.Value, match.Value), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 
+    private const int MinSharedWords = 2;
+    private const int MaxSharingSentences = 5;
+
+    /// <summary>
+    /// Các câu đã nghe có ít nhất hai chữ mang nghĩa của câu hỏi ("hít thở sâu"): chỉ chỗ cho AI đọc lại khi nó nói truyện chưa kể.
+    /// Không có câu nào thì null.
+    /// </summary>
+    public static IReadOnlyList<string>? SentencesSharingWordsWith(string question, IReadOnlyList<GroundedSentenceInput>? heard)
+    {
+        var asked = StorytellingGroundedAnswerVerifier.SubstantiveTokens(StorytellingIntentResolver.NormalizeText(question));
+        var found = (heard ?? [])
+            .Select((sentence, at) => (sentence.SentenceId, At: at, Shared: StorytellingGroundedAnswerVerifier
+                .SubstantiveTokens(StorytellingIntentResolver.NormalizeText(sentence.Text)).Count(asked.Contains)))
+            .Where(sentence => sentence.Shared >= MinSharedWords)
+            .OrderByDescending(sentence => sentence.Shared).Take(MaxSharingSentences)
+            .OrderBy(sentence => sentence.At).Select(sentence => sentence.SentenceId).ToArray();
+        return found.Length == 0 ? null : found;
+    }
+
     /// <summary>
     /// Các câu đã nghe có nhắc tên nhân vật bé hỏi. Bé hay gọi tắt ("mưa xuân", "bác nhím") nên chỉ cần trùng hai chữ liền nhau của tên;
     /// tên một chữ thì phải trùng cả tên.

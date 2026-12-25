@@ -49,7 +49,9 @@ public static partial class StorytellingChildQuestion
     [GeneratedRegex(@"\b(?:điều|việc|hành động|chuyện|chi tiết) (?:đó|ấy|này)\b|\bnhư (?:vậy|thế)\b|\b(?:chưa|không) hiểu\b|\bcách khác\b", Options)]
     private static partial Regex PointsAtTheLastAnswer();
 
-    [GeneratedRegex(@"\b(?:chưa|không) hiểu\b|\bcách khác\b|\bdễ hiểu hơn\b", Options)]
+    /// <summary>"Giải thích rõ hơn đi" không nêu điều gì khác thì cũng là xin giảng lại lời đáp vừa rồi.</summary>
+    [GeneratedRegex(@"\b(?:chưa|không) hiểu\b|\bcách khác\b|\bdễ hiểu hơn\b"
+        + @"|\b(?:(?:rõ|kỹ|chi tiết|cụ thể) hơn|giải thích thêm)(?: (?:đi|nhé|nha|ạ|nữa|một|chút|được không|cho (?:em|con|mình)))*$", Options)]
     private static partial Regex Puzzled();
 
     [GeneratedRegex(@"\b(?:chi tiết|câu|chỗ|điều) (?:nào|gì)\b.*\b(?:điều|chuyện|việc) (?:đó|ấy|này)\b|\bsao (?:(?:em|con|mình|tale) )?biết (?:thế|vậy|điều đó)\b|^(?:(?:thế|vậy|mà|vì|tại|làm) )*sao (?:(?:em|con|mình|tale) )?biết(?: được)?$", Options)]
@@ -79,6 +81,19 @@ public static partial class StorytellingChildQuestion
                 // "Mẹ ngựa vằn" là hỏi về Ngựa Vằn Nhỏ: người nghe hay gọi tắt.
                 .Any(name => StorytellingIntentResolver.ContainsPhrase(normalized, name)
                     || name.Split(' ') is { Length: > 2 } words && StorytellingIntentResolver.ContainsPhrase(normalized, $"{words[0]} {words[1]}"));
+    }
+
+    private static readonly string[] MeaningEndings = [" nghĩa là gì", " có nghĩa là gì", " là cái gì", " là gì"];
+
+    /// <summary>"Cỏ dại là gì" khi truyện có nhắc tới cỏ dại: hỏi nghĩa một chữ vừa nghe, không phải hỏi chuyện khác.</summary>
+    public static bool AsksWhatAHeardThingIs(string question, IReadOnlyList<GroundedSentenceInput> heard)
+    {
+        var normalized = StorytellingIntentResolver.NormalizeText(question);
+        if (MeaningEndings.FirstOrDefault(ending => normalized.EndsWith(ending, StringComparison.Ordinal)) is not { } asked) return false;
+        var thing = normalized[..^asked.Length].Trim();
+        // "Lọ bong bóng mây" trong truyện là "lọ thổi bong bóng mây thần kỳ": người nghe hay gọi tắt.
+        return thing.Length > 0 && heard.Any(sentence =>
+            StorytellingIntentResolver.NormalizeText(sentence.Text).Split(' ').ToHashSet(StringComparer.Ordinal).IsSupersetOf(thing.Split(' ')));
     }
 
     private static readonly string[] DayWords = ["hôm nay", "ngày mai", "thời tiết", "trời"];

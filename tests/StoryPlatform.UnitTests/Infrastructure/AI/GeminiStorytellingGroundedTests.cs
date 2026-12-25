@@ -76,6 +76,9 @@ public class GeminiStorytellingGroundedTests
     [InlineData("chi tiết nào trong truyện cho thấy điều đó", false, true)]
     [InlineData("con chưa hiểu vì sao nhân vật lại quyết định làm như vậy", false, false)]
     [InlineData("nhân vật vừa làm gì", false, false)]
+    [InlineData("giải thích rõ hơn đi", true, false)]
+    [InlineData("nói chi tiết hơn được không", true, false)]
+    [InlineData("giải thích rõ hơn về bãi biển", false, false)]
     public async Task FollowUps_AreToldToStayOnTheLastReply(string utterance, bool explains, bool proves)
     {
         var sent = string.Empty;
@@ -91,6 +94,28 @@ public class GeminiStorytellingGroundedTests
 
         Assert.Equal(GroundedAnswerStatuses.Interpreted, draft?.Status);
         Assert.Equal((explains, proves), (sent.Contains("did not follow your last reply"), sent.Contains("how one can tell")));
+    }
+
+    /// <summary>Câu khó được giảng giải, kể cả câu dài mới chỉ có vẻ hỏi nhiều ý; câu tưởng tượng đã có cách trả lời riêng.</summary>
+    [Theory]
+    [InlineData("vì sao hoa bị héo", true, true)]
+    [InlineData("Cua dọn bãi biển như thế nào", true, true)]
+    [InlineData("rạn san hô là gì", true, true)]
+    [InlineData("vì sao hoa bị héo", false, false)]
+    [InlineData("vì sao Cua buồn và Mây đã làm gì", true, true)]
+    [InlineData("nếu Cua không dọn thì sao", true, false)]
+    public async Task HardQuestions_AreExplained(string question, bool mayInterpret, bool explains)
+    {
+        var sent = string.Empty;
+        var sut = new GeminiStorytellingGroundedAnswerComposer(new HttpClient(new StubHandler(request =>
+            {
+                sent = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+                return VertexJson("{\"status\":\"INSUFFICIENT_EVIDENCE\",\"claims\":[]}");
+            })), IntentOpts(), VertexOpts(), new DeterministicMediaOutboundPrivacyGuard());
+        await sut.ComposeAsync(new GroundedAnswerRequest(question, [], [new GroundedSentenceInput("s1", 0, "Cua chào Mây.")],
+            AnswerFocus: StorytellingAnswerFocus.Of(question), AllowInterpretation: mayInterpret));
+        Assert.Equal((explains, explains), (sent.Contains("wants to understand"), sent.Contains("\"behind\"")));
+        Assert.Equal(explains && question.Contains(" và "), sent.Contains("parts holds only one item"));
     }
 
     [Theory]

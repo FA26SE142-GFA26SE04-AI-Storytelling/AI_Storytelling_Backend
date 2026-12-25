@@ -143,7 +143,8 @@ public sealed partial class ChildStorytellingService
             var personMeant = scoped ? null : PersonMeant(utterance, session, package);
             var doubtsReply = _conversationOptions.AiFirst && !imagine && StorytellingChildQuestion.DoubtsTheReply(utterance);
             var focus = doubtsReply ? [] : StorytellingAnswerFocus.Of(utterance);
-            mayAskBack &= !doubtsReply;
+            var asksMeaning = allowChat && StorytellingChildQuestion.AsksWhatAHeardThingIs(utterance, heardSentences);
+            mayAskBack &= !doubtsReply && !asksMeaning;
             var toldAbout = _conversationOptions.AiFirst && !imagine ? StorytellingStoryWords.SentencesNaming(utterance, heardSentences) : null;
             var request = new GroundedAnswerRequest(
                 _conversationOptions.AiFirst ? StorytellingStoryWords.WithNamesAsTold(utterance, heardSentences) : utterance,
@@ -213,12 +214,14 @@ public sealed partial class ChildStorytellingService
 
             // Mỗi lượt chỉ soạn lại một lần, và chỉ khi bé chưa phải chờ lâu.
             var rewritten = false;
+            var tellsOfIt = toldAbout ?? (_conversationOptions.AiFirst && !imagine ? StorytellingStoryWords.SentencesSharingWordsWith(utterance, heardSentences) : null);
             bool MayWriteAgain() => !rewritten && mayInterpret && Stopwatch.GetElapsedTime(startedAt) < RefusedRetryUntil;
             async Task<GroundedAnswerDraft?> WriteAgainAsync(GroundedAnswerRequest again)
             {
                 rewritten = true;
                 return await RecomposeAsync(again, budget)
-                    is { Status: GroundedAnswerStatuses.Answered or GroundedAnswerStatuses.Interpreted } written ? written : null;
+                    is { } written && (written.Status is GroundedAnswerStatuses.Answered or GroundedAnswerStatuses.Interpreted
+                        || asksMeaning && written.Status == GroundedAnswerStatuses.Chat) ? written : null;
             }
             // AI hay bỏ cuộc dù truyện có kể, bằng chữ khác hay ở đoạn trước: bảo nó đọc lại một lần rồi mới nhận là truyện không kể. Hỏi
             // chuyện sắp tới, hay có hay không một thứ ("có máy bay không"), thì không kể là không kể, không cần đọc lại.
@@ -226,13 +229,14 @@ public sealed partial class ChildStorytellingService
                 && request.ToldAbout is not null && request.Sections is null && focus is [StorytellingAnswerFocus.Action] && !StorytellingChildQuestion.AsksWhatComesNext(utterance)
                 && !StorytellingChildQuestion.AsksYesOrNo(utterance) && StorytellingStoryWords.DeedTold(utterance, heardSentences) is { } deed)
                 draft = deed;
-            // Nhân vật bé hỏi đã có trong truyện thì "ngoài truyện" cũng là bỏ cuộc nhầm.
-            if ((draft.Status == GroundedAnswerStatuses.InsufficientEvidence || draft.Status == GroundedAnswerStatuses.OutOfStory && toldAbout is not null)
+            // Nhân vật hay thứ bé hỏi đã có trong truyện thì "ngoài truyện" cũng là bỏ cuộc nhầm.
+            if ((draft.Status == GroundedAnswerStatuses.InsufficientEvidence
+                    || draft.Status == GroundedAnswerStatuses.OutOfStory && (tellsOfIt is not null || asksMeaning))
                 && _conversationOptions.AiFirst && _claimVerifier is not null
                 && !imagine && !StorytellingChildQuestion.AsksWhatComesNext(utterance)
                 && (needsThinking || closing is null && !StorytellingChildQuestion.AsksYesOrNo(utterance))
                 && Stopwatch.GetElapsedTime(startedAt) < RefusedRetryUntil
-                && await WriteAgainAsync(request with { UnansweredParts = [utterance], ToldAbout = toldAbout }) is { } closerLook)
+                && await WriteAgainAsync(request with { UnansweredParts = [utterance], ToldAbout = tellsOfIt }) is { } closerLook)
                 draft = closerLook;
 
             // Chỉ ghi lại trang bé xin; trang đó đã nghe tới chưa thì nơi gọi mới quyết định.
@@ -254,7 +258,9 @@ public sealed partial class ChildStorytellingService
 
             var chatting = allowChat && draft.Status == GroundedAnswerStatuses.Chat;
             bool Lists(GroundedAnswerDraft? answer) => _claimVerifier is not null && !imagine && !chatting && answer?.Listed is { Count: > 0 };
-            bool Interprets(GroundedAnswerDraft? answer) => mayInterpret && answer?.Status == GroundedAnswerStatuses.Interpreted;
+            // Câu "vì sao" thì lời đáp nào cũng là nối việc này với việc kia, dù AI ghi là truyện nói thẳng hay phải suy ra.
+            bool Interprets(GroundedAnswerDraft? answer) => mayInterpret && (answer?.Status == GroundedAnswerStatuses.Interpreted
+                || answer is { Status: GroundedAnswerStatuses.Answered, Parts: null or { Count: 1 } } && focus is [StorytellingAnswerFocus.Reason] && !Lists(answer));
             if (!chatting && !Interprets(draft) && !string.Equals(draft.Status, GroundedAnswerStatuses.Answered, StringComparison.Ordinal))
             {
                 trace.Source = "grounded_insufficient";
@@ -316,9 +322,12 @@ public sealed partial class ChildStorytellingService
                 detCheck = otherCheck;
             }
 
-            // Câu hỏi nhiều ý mà một ý không đủ căn cứ thì chỉ bỏ ý đó, không bỏ cả lời đáp.
+            // Câu hỏi nhiều ý mà một ý không đủ căn cứ thì chỉ bỏ ý đó, không bỏ cả lời đáp. Lời giảng giải cũng vậy, miễn câu đầu,
+            // là câu trả lời, đứng vững; so sánh mà mất một vế thì không còn là so sánh.
             var droppedClaim = false;
-            if (!detCheck.IsValid && !imagine && !chatting && draft is { Parts.Count: > 1, Claims.Count: > 1 }
+            if (!detCheck.IsValid && !imagine && !chatting && draft.Claims.Count > 1
+                && (draft.Parts is { Count: > 1 }
+                    || Interprets(draft) && !focus.Contains(StorytellingAnswerFocus.Comparison) && Check(draft with { Claims = [draft.Claims[0]] }).IsValid)
                 && draft.Claims.Where(claim => Check(draft with { Claims = [claim] }).IsValid).ToArray() is { Length: > 0 } sound
                 && Check(draft with { Claims = sound }) is { IsValid: true } soundCheck)
             {

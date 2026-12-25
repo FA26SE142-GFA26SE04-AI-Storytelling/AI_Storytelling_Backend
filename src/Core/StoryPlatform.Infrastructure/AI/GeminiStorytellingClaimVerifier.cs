@@ -73,6 +73,8 @@ public sealed class GeminiStorytellingClaimVerifier(
         "the conclusion (a trait, a feeling, why it matters, an effect, a likeness, a difference, a connection, a lesson) follows naturally from those events, so that most grown-up readers would agree. The conclusion itself is EXPECTED not to be stated in the story, so that is never a reason to refuse; " +
         "nothing in heardSentences contradicts it; it answers question, about personMeant when that is given (a question about how a character's deed affects others is not answered by what others did for that character); " +
         "it is kind and safe for a child, and does not guess what happens later. " +
+        "When question asks for a choice (who helped most, what is hardest or most important), any choice that the events back is right: other possible choices are no reason to refuse. " +
+        "Asked why, refuse a cause or motive that the passage neither tells nor shows. " +
         "Refuse an invented event, a deed given to the wrong character, and a conclusion the events do not lead to. " +
         "Work in this order. First fill evidence: for each claim, copy the shortest words of the passage that tell its events; write NONE for an event the passage does not tell. Then decide. reason is a code of at most 4 English words.";
 
@@ -128,7 +130,7 @@ public sealed class GeminiStorytellingClaimVerifier(
 
     /// <summary>"Giống và khác nhau thế nào": mỗi vế chỉ đáp một nửa câu hỏi, gộp lại mới đủ.</summary>
     private const string SeveralInterpretationsInstructions =
-        " Several claims answer the question together: one may tell what is alike and another what differs, or each may take one of the things asked. A claim that answers only its part is fine. unsupportedClaims lists the position (1 for the first claim) of every claim whose events are not told, whose conclusion does not follow, or that answers no part of the question; leave it empty when all are fine.";
+        " Several claims answer the question together: one may tell what is alike and another what differs, or each may take one of the things asked, or the first may answer and the next ones explain it by telling what led to it, how it went on or what came of it. A claim that answers only its part, or explains the first one, is fine. unsupportedClaims lists the position (1 for the first claim) of every claim whose events are not told, whose conclusion does not follow, or that answers no part of the question; leave it empty when all are fine.";
 
     private static readonly object ResponseSchema = new
     {

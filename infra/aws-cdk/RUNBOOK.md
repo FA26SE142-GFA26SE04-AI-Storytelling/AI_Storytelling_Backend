@@ -366,12 +366,17 @@ Both are off until the context below is set, and a media call then fails with
    image models, `gemini-3.8-flash` and `gemini-3.1-flash-image`, are not published in
    `us-central1`).
    This also turns on the `us`/`eu` image fallback locations, the narration preview and the authoring of
-   storytelling packages (creators approve them). It deliberately leaves out
-   `AI__StorytellingIntent__LiveGenerativeAiEnabled` (Google terms on apps for under-18s) and
-   `AI__StorytellingConversation__Enabled` (child-facing, pending Gate 0 sign-off): do not copy those two
-   from a development `appsettings`. `appsettings*.json` files are not in the image, so new values must be
-   added to `StoryPlatformCoreStack.cs`.
-5. **Verify**: Core `/health` is healthy; upload or generate one media asset and check it appears in
+   storytelling packages (creators approve them), and draws pictures through the Priority PayGo lane
+   (faster, higher price per picture; remove `AI__ImageGeneration__PriorityMode` to go back to the standard
+   lane). `appsettings*.json` files are not in the image, so new values must be added to
+   `StoryPlatformCoreStack.cs`.
+5. **Tale live AI** (child-facing): `taleLiveAi` in `cdk.json` lets Tale listen and answer with generative AI
+   while a child reads. Before deploying with `true`, confirm both:
+   - Google's written confirmation about its age terms, which forbid generative AI in apps directed at under-18s;
+   - the Google Cloud project has caching off and an exemption from abuse-monitoring logs, because this also sets
+     `AI__StorytellingIntent__ZeroDataRetentionConfirmed=true`.
+   To turn it off, set `taleLiveAi` to `false` and run `cdk deploy`; children then retell and ask their parents.
+6. **Verify**: Core `/health` is healthy; upload or generate one media asset and check it appears in
    the bucket. Persist the context values in `cdk.json` once verified, otherwise the next plain deploy
    removes the settings.
 

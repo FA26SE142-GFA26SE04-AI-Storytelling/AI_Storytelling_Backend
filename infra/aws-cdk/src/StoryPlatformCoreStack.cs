@@ -181,10 +181,10 @@ public sealed class StoryPlatformCoreStack : Stack
 
         ApiTaskDefinition = new FargateTaskDefinition(this, "ApiTaskDefinition", new FargateTaskDefinitionProps
         {
-            // 0.25 vCPU / 1 GB to save credits. CPU has hit 100% while the media worker runs;
-            // raise to 1024/2048 if requests start timing out.
-            Cpu = 256,
-            MemoryLimitMiB = 1024,
+            // 1 vCPU / 2 GB: 0.25 vCPU hit 100% while the media worker ran, and cutting a 4K picture sheet
+            // takes about 100 MB on top of the API itself.
+            Cpu = 1024,
+            MemoryLimitMiB = 2048,
             RuntimePlatform = new RuntimePlatform
             {
                 CpuArchitecture = CpuArchitecture.ARM64,
@@ -210,6 +210,11 @@ public sealed class StoryPlatformCoreStack : Stack
             // Nút "Đặt lại mật khẩu" trong email; thiếu thì email chỉ có mã để nhập tay.
             ["ResendSettings__PasswordResetUrl"] = "https://taletale.site/?auth=reset",
             ["Logging__LogLevel__Default"] = "Warning",
+            // Nhật ký gọi AI: chỉ có model, thời gian, số token và mã lỗi.
+            ["Logging__LogLevel__StoryPlatform.Infrastructure.AI"] = "Information",
+            // Cloudflare ngắt ở 125 giây; Core còn cần tối đa 10 giây để lưu kết quả sau khi AI trả lời.
+            ["CreatorAssistance__TimeoutSeconds"] = "100",
+            ["CreatorAssistance__LeaseSeconds"] = "120",
             ["SeedData__RunOnStartup"] = seedDatabaseOnStart ? "true" : "false",
             ["FixMigrationHistory__RunOnStartup"] = fixMigrationHistoryOnStart ? "true" : "false",
             // The only hop in front of the API is the cloudflared sidecar below, which calls it over loopback and
@@ -405,16 +410,43 @@ public sealed class StoryPlatformCoreStack : Stack
             // Hết lượt vẽ ở khu vực chính thì thử lần lượt các khu vực này (nội dung cảnh được xử lý tại đó).
             apiEnvironment["AI__ImageGeneration__FallbackLocations__0"] = "us";
             apiEnvironment["AI__ImageGeneration__FallbackLocations__1"] = "eu";
-            apiEnvironment["AI__MediaGeneration__Images__QuotaRetryMaxDelaySeconds"] = "30";
+            // Làn ưu tiên của Vertex: vẽ nhanh và ít bị 429 hơn, giá mỗi ảnh cao hơn.
+            apiEnvironment["AI__ImageGeneration__PriorityMode"] = "Always";
+            // Lượt bị từ chối không tính tiền, nên thử lại sớm.
+            apiEnvironment["AI__MediaGeneration__Images__QuotaRetryMaxDelaySeconds"] = "6";
             // Công cụ soạn cho người tạo: nghe thử diễn cảm và gói hội thoại (người tạo phải duyệt trước khi dùng).
             apiEnvironment["AI__MediaGeneration__EnableNarrationPreview"] = "true";
             apiEnvironment["AI__MediaGeneration__EnableAiNarrationDirector"] = "true";
             apiEnvironment["AI__MediaGeneration__EnableStorytellingAudio"] = "true";
             apiEnvironment["AI__MediaGeneration__EnableAiStorytellingResponses"] = "true";
-            // Bước gợi ý dữ kiện. Cố ý không bật LiveGenerativeAiEnabled (điều khoản Google về người dưới 18 tuổi)
-            // và StorytellingConversation (hội thoại cho trẻ, chờ nghiệm thu Gate 0).
-            apiEnvironment["AI__StorytellingIntent__Model"] = "gemini-2.5-flash";
-            apiEnvironment["AI__StorytellingIntent__ThinkingBudget"] = "0";
+            // Tale nghe, hiểu và trả lời bằng AI ngay lúc trẻ đọc; bật bằng --context taleLiveAi=true. Chỉ bật khi:
+            // 1. có xác nhận về điều khoản Google (cấm AI tạo sinh trong ứng dụng hướng tới người dưới 18 tuổi);
+            // 2. project Google Cloud đã tắt caching và được miễn ghi log chống lạm dụng (ZeroDataRetentionConfirmed).
+            var taleLiveAi = Node.TryGetContext("taleLiveAi") switch
+            {
+                bool b => b,
+                string text => bool.Parse(text),
+                _ => false
+            };
+            if (taleLiveAi)
+            {
+                apiEnvironment["AI__StorytellingConversation__Enabled"] = "true";
+                apiEnvironment["AI__StorytellingIntent__LiveGenerativeAiEnabled"] = "true";
+                apiEnvironment["AI__StorytellingIntent__ZeroDataRetentionConfirmed"] = "true";
+                apiEnvironment["AI__MediaGeneration__EnableAiIntentFallback"] = "true";
+                // Không đặt ThinkingBudget: nó được ưu tiên hơn ThinkingLevel.
+                apiEnvironment["AI__StorytellingIntent__Model"] = "gemini-3.5-flash-lite";
+                apiEnvironment["AI__StorytellingIntent__ThinkingLevel"] = "MINIMAL";
+                apiEnvironment["AI__StorytellingIntent__FallbackLocations__0"] = "us";
+                apiEnvironment["AI__StorytellingIntent__FallbackLocations__1"] = "eu";
+                apiEnvironment["AI__TTS__StorytellingReplyModel"] = "gemini-3.8-flash-lite-tts";
+            }
+            else
+            {
+                // Chỉ dùng cho bước gợi ý dữ kiện của người tạo.
+                // gemini-2.5-flash ngừng trên Vertex từ 2026-10-20.
+                apiEnvironment["AI__StorytellingIntent__Model"] = "gemini-3.5-flash-lite";
+            }
             // Mặc định "global": các model đang dùng (gemini-3.8-flash, gemini-3.1-flash-image) không có ở
             // us-central1 và trả 404 tại đó.
             apiEnvironment["AI__Vertex__Location"] = string.IsNullOrEmpty(vertexLocation) ? "global" : vertexLocation;

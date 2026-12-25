@@ -16,7 +16,7 @@ public partial class ChildListeningService
         if (finished)
         {
             var previous = Age10Result(context, context.Attempts[^1], context.Attempts.Count);
-            await SignAsync(previous, ct);
+            await SignAsync(previous, context.Assets, ct);
             return previous;
         }
         var interaction = context.Interaction;
@@ -51,7 +51,7 @@ public partial class ChildListeningService
         }
         await _unitOfWork.Repository<ListeningInteractionAttempt>().AddAsync(attempt, ct);
         var result = Age10Result(context, attempt, context.Attempts.Count + 1);
-        await SignAsync(result, ct);
+        await SignAsync(result, context.Assets, ct);
         return result;
     }
 

@@ -56,6 +56,12 @@ EXPOSE 8080
 USER $APP_UID
 
 FROM runtime AS core-api
+# lame creates the light MP3 copies of narration audio (Mp3PreviewEncoder).
+USER root
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends lame \
+    && rm -rf /var/lib/apt/lists/*
+USER $APP_UID
 COPY --from=publish-core /artifacts/core/ ./
 COPY Database/Seed/ ./Seed/
 ENTRYPOINT ["dotnet", "StoryPlatform.Api.dll"]

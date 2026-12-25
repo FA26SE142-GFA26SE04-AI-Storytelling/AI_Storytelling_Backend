@@ -143,6 +143,83 @@ public class ChildQuizServiceTests
         Assert.Equal(expectedKey == QuizAudioParts.Correct ? "[1]" : "[2]", result.FeedbackWordTimings);
     }
 
+    private ChildQuizService Signed(Func<string?, string?> sign)
+    {
+        var signer = new Mock<IChildMediaUrlSigner>();
+        signer.Setup(x => x.SignAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>())).ReturnsAsync(sign);
+        return new ChildQuizService(_h.UnitOfWork.Object, _rewards.Object, signer.Object);
+    }
+
+    private void WavWithPreview(MediaAsset asset, string name) =>
+        (asset.Url, asset.PreviewUrl) = ($"1/{name}.wav", $"1/{name}.wav.preview.mp3");
+
+    [Fact]
+    public async Task GetQuizAsync_SignsQuestionAndChoiceAudio_UsingPreviews()
+    {
+        TwoQuestions();
+        WavWithPreview(AddQuizAudio(1, QuizAudioParts.Question, "[1]"), "q");
+        WavWithPreview(AddQuizAudio(1, QuizAudioParts.ChoiceKey(1), "[2]"), "c");
+        AddQuizAudio(2, QuizAudioParts.Question).Url = "1/plain.wav";
+        var session = Finished();
+
+        var quiz = await Signed(path => "signed:" + path).GetQuizAsync(ReadingHarness.Child, session.Id);
+
+        Assert.Equal("signed:1/q.wav.preview.mp3", quiz.Questions[0].QuestionAudioUrl);
+        Assert.Equal("[1]", quiz.Questions[0].QuestionWordTimings);
+        var choice = Assert.Single(quiz.Questions[0].ChoiceAudios);
+        Assert.Equal((1, "signed:1/c.wav.preview.mp3", "[2]"), (choice.Index, choice.AudioUrl, choice.WordTimings));
+        Assert.Equal("signed:1/plain.wav", quiz.Questions[1].QuestionAudioUrl);
+    }
+
+    [Fact]
+    public async Task GetQuizAsync_UnsignableChoice_IsLeftOut()
+    {
+        TwoQuestions();
+        AddQuizAudio(1, QuizAudioParts.ChoiceKey(0)).Url = "1/bad.wav";
+        AddQuizAudio(1, QuizAudioParts.ChoiceKey(1)).Url = "1/good.wav";
+        var session = Finished();
+
+        var quiz = await Signed(path => path == "1/bad.wav" ? null : "signed:" + path).GetQuizAsync(ReadingHarness.Child, session.Id);
+
+        Assert.Equal(1, Assert.Single(quiz.Questions[0].ChoiceAudios).Index);
+        Assert.Equal(2, quiz.Questions[0].Choices.Count);
+        Assert.Null(quiz.Questions[1].QuestionAudioUrl);
+    }
+
+    [Fact]
+    public async Task SubmitAnswerAsync_SignsFeedbackAndHintAudio()
+    {
+        var item = AddQuiz(1, QuizType.MultipleChoice, "Nhân vật chính là ai?", "Chú Thỏ", "[\"Chú Thỏ\",\"Chú Rùa\"]");
+        (item.Hint, item.HintApproved) = ("Bạn ấy có đôi tai dài.", true);
+        WavWithPreview(AddQuizAudio(1, QuizAudioParts.NotMatched), "again");
+        WavWithPreview(AddQuizAudio(1, QuizAudioParts.Hint), "hint");
+        var session = Finished();
+
+        var result = await Signed(path => "signed:" + path).SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Rùa"));
+
+        Assert.Equal("signed:1/again.wav.preview.mp3", result.FeedbackAudioUrl);
+        Assert.Equal("signed:1/hint.wav.preview.mp3", result.HintAudioUrl);
+    }
+
+    [Fact]
+    public async Task SubmitAnswerAsync_SigningFailure_KeepsTheAnswer()
+    {
+        TwoQuestions();
+        AddQuizAudio(1, QuizAudioParts.Correct);
+        var session = Finished();
+        var signer = new Mock<IChildMediaUrlSigner>();
+        signer.Setup(x => x.SignAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("signer"));
+
+        var result = await new ChildQuizService(_h.UnitOfWork.Object, _rewards.Object, signer.Object)
+            .SubmitAnswerAsync(ReadingHarness.Child, session.Id, Answer(1, "Chú Thỏ"));
+
+        Assert.True(result.IsCorrect);
+        Assert.Null(result.FeedbackAudioUrl);
+        Assert.Single(_h.Attempts);
+        _h.UnitOfWork.Verify(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _h.UnitOfWork.Verify(x => x.RollbackTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     [Fact]
     public async Task SubmitAnswerAsync_WithoutAudio_ReturnsNullAudioFields()
     {

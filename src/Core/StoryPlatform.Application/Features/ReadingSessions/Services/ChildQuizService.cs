@@ -12,11 +12,13 @@ public class ChildQuizService : IChildQuizService
 {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IChildRewardService _rewards;
+    private readonly IChildMediaUrlSigner? _mediaUrls;
 
-    public ChildQuizService(IUnitOfWork unitOfWork, IChildRewardService rewards)
+    public ChildQuizService(IUnitOfWork unitOfWork, IChildRewardService rewards, IChildMediaUrlSigner? mediaUrls = null)
     {
         _unitOfWork = unitOfWork;
         _rewards = rewards;
+        _mediaUrls = mediaUrls;
     }
 
     public async Task<QuizDto> GetQuizAsync(int childProfileId, int sessionId, CancellationToken ct = default)
@@ -24,6 +26,10 @@ public class ChildQuizService : IChildQuizService
         var context = await LoadAsync(childProfileId, sessionId, ct);
         var runs = QuizRunCalculator.Split(context.Attempts);
         var audio = await LoadAudioAsync(context.Items, ct);
+        // Lời khen, động viên và gợi ý được ký khi bé trả lời.
+        var link = await SignAsync(audio
+            .Where(pair => pair.Key.Key is not (QuizAudioParts.Correct or QuizAudioParts.NotMatched or QuizAudioParts.Hint))
+            .Select(pair => pair.Value).ToList(), ct);
         return new QuizDto
         {
             SessionId = context.Session.Id,
@@ -39,16 +45,17 @@ public class ChildQuizService : IChildQuizService
                     Type = item.Type.ToString(),
                     Question = item.Question,
                     Choices = choices,
-                    QuestionAudioUrl = question?.Url,
+                    QuestionAudioUrl = link(question?.Url),
                     QuestionWordTimings = WordTimingsOf(question),
                     ChoiceAudios = Enumerable.Range(0, choices.Count)
                         .Where(index => audio.ContainsKey((item.Id, QuizAudioParts.ChoiceKey(index))))
                         .Select(index => new QuizChoiceAudioDto
                         {
                             Index = index,
-                            AudioUrl = audio[(item.Id, QuizAudioParts.ChoiceKey(index))].Url!,
+                            AudioUrl = link(audio[(item.Id, QuizAudioParts.ChoiceKey(index))].Url) ?? string.Empty,
                             WordTimings = WordTimingsOf(audio[(item.Id, QuizAudioParts.ChoiceKey(index))])
-                        }).ToList()
+                        })
+                        .Where(choice => choice.AudioUrl.Length > 0).ToList()
                 };
             }).ToList()
         };
@@ -69,6 +76,8 @@ public class ChildQuizService : IChildQuizService
             throw new NotFoundException("Câu hỏi", request.QuizItemId);
         }
 
+        QuizAnswerResultDto result;
+        List<MediaAsset> spoken;
         await _unitOfWork.BeginTransactionAsync(ct);
         try
         {
@@ -137,7 +146,8 @@ public class ChildQuizService : IChildQuizService
             var audio = await LoadAudioAsync([item], ct);
             audio.TryGetValue((item.Id, feedbackKey), out var feedbackAudio);
             var hint = shownCorrect ? null : QuizAudioParts.ApprovedHint(item);
-            return new QuizAnswerResultDto
+            spoken = audio.Values.ToList();
+            result = new QuizAnswerResultDto
             {
                 QuizItemId = item.Id,
                 IsCorrect = shownCorrect,
@@ -158,6 +168,18 @@ public class ChildQuizService : IChildQuizService
             await _unitOfWork.RollbackTransactionAsync(CancellationToken.None);
             throw;
         }
+
+        // Câu trả lời đã lưu: không ký được link thì chỉ thiếu tiếng, không báo lỗi cho bé.
+        try
+        {
+            var link = await SignAsync(spoken, ct);
+            (result.FeedbackAudioUrl, result.HintAudioUrl) = (link(result.FeedbackAudioUrl), link(result.HintAudioUrl));
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            (result.FeedbackAudioUrl, result.HintAudioUrl) = (null, null);
+        }
+        return result;
     }
 
     public async Task<QuizResultDto> GetResultAsync(int childProfileId, int sessionId, CancellationToken ct = default)
@@ -176,6 +198,15 @@ public class ChildQuizService : IChildQuizService
             BestPercent = QuizRunCalculator.BestPercent(runs, total),
             RunCompleted = total > 0 && current.Answered == total
         };
+    }
+
+    /// <summary>Hàm đổi đường dẫn trong kho sang link nghe được, ưu tiên bản nhẹ.</summary>
+    private async Task<Func<string?, string?>> SignAsync(IReadOnlyList<MediaAsset> assets, CancellationToken ct)
+    {
+        if (_mediaUrls is null) return path => path;
+        var display = MediaStorage.MediaPreview.DisplayPaths(assets);
+        var signed = await _mediaUrls.SignAsync(assets.Select(asset => display(asset.Url)), ct);
+        return path => path is null ? null : signed(display(path));
     }
 
     private static string? WordTimingsOf(MediaAsset? asset) =>

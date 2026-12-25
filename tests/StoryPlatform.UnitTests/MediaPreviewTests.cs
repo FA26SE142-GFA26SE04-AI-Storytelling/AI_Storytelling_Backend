@@ -19,6 +19,19 @@ public sealed class MediaPreviewTests
     public void Preview_counts_only_while_it_matches_the_original(string? url, string? previewUrl, string? expected) =>
         Assert.Equal(expected, MediaPreview.ValidKey(url, previewUrl));
 
+    [Theory]
+    [InlineData("1/a.png", "1/a.png.preview.webp")]
+    [InlineData("1/a.wav", "1/a.wav.preview.mp3")]
+    [InlineData("1/a.WAV", "1/a.WAV.preview.mp3")]
+    public void Key_follows_the_kind_of_file(string url, string expected) => Assert.Equal(expected, MediaPreview.KeyFor(url));
+
+    [Fact]
+    public void Audio_preview_must_be_an_mp3()
+    {
+        Assert.Null(MediaPreview.ValidKey("1/a.wav", "1/a.wav.preview.webp"));
+        Assert.Equal("1/a.wav.preview.mp3", MediaPreview.DisplayPaths([new MediaAsset { Url = "1/a.wav", PreviewUrl = "1/a.wav.preview.mp3" }])("1/a.wav"));
+    }
+
     [Fact]
     public void Display_paths_use_valid_previews_only()
     {

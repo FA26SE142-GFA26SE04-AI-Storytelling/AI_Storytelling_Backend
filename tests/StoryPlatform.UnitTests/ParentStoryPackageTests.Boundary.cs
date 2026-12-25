@@ -469,6 +469,23 @@ public sealed partial class ParentStoryPackageTests
     }
 
     [Fact]
+    public async Task Asset_download_uses_the_audio_preview()
+    {
+        var f = new Fixture(); await f.Initialize();
+        var (_, grant, assets) = await DeliveredAssets(f, 1);
+        (assets[0].Type, assets[0].Url, assets[0].PreviewUrl) = (MediaType.TtsAudio, "voice.wav", "voice.wav.preview.mp3");
+        var storage = AssetStorage();
+        storage.Setup(x => x.ReadAsync("voice.wav.preview.mp3", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GeneratedMedia([5, 6], "audio/mpeg"));
+
+        var file = Assert.IsType<FileContentResult>(await AssetController(f, storage).Get(grant.Id, assets[0].Id, default));
+
+        Assert.Equal("audio/mpeg", file.ContentType);
+        Assert.True(file.EnableRangeProcessing);
+        VerifyReads(storage, Times.Once());
+    }
+
+    [Fact]
     public async Task Asset_download_falls_back_to_the_original()
     {
         var f = new Fixture(); await f.Initialize();

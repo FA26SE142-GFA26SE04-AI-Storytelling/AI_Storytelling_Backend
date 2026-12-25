@@ -9,6 +9,7 @@ using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.BackgroundServices;
 using StoryPlatform.Infrastructure.Persistence;
+using StoryPlatform.Infrastructure.Storage;
 using Xunit;
 
 namespace StoryPlatform.IntegrationTests.Postgres;
@@ -38,6 +39,10 @@ public sealed class CoverPreviewPostgresTests(AuthoringGuidePostgresFixture fixt
             {
                 StoryVersionId = asset.StoryVersionId, Type = MediaType.Illustration, Status = MediaStatus.Ready, Url = "1/inside.png"
             });
+            db.Add(new MediaAsset
+            {
+                StoryVersionId = asset.StoryVersionId, Type = MediaType.LessonAudio, AudioPartKey = "message", Status = MediaStatus.Ready, Url = "1/lesson.wav"
+            });
             story.CoverImageUrl = $"scene:{asset.Id}#crop=0,0,1,0.5";
             await db.SaveChangesAsync();
         }
@@ -47,18 +52,25 @@ public sealed class CoverPreviewPostgresTests(AuthoringGuidePostgresFixture fixt
         services.AddSingleton<IMediaStorage, NoiseStorage>();
         await using var provider = services.BuildServiceProvider();
         using var worker = new CoverPreviewWorker(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<CoverPreviewWorker>.Instance, Options.Create(new CoverPreviewWorkerOptions { PauseSeconds = 0 }));
+            NullLogger<CoverPreviewWorker>.Instance, Options.Create(new CoverPreviewWorkerOptions { PauseSeconds = 0 }), new FakeEncoder());
 
         await using var check = new ApplicationDbContext(database.Options);
         var before = await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == asset.Id);
-        Assert.Equal(2, await worker.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(3, await worker.RunOnceAsync(CancellationToken.None));
         var after = await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Id == asset.Id);
 
         Assert.Equal("1/cover.png.preview.webp", after.PreviewUrl);
         before.PreviewUrl = after.PreviewUrl;
         Assert.Equivalent(before, after);
         Assert.Equal("1/inside.png.preview.webp", (await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Url == "1/inside.png")).PreviewUrl);
+        Assert.Equal("1/lesson.wav.preview.mp3", (await check.MediaAssets.AsNoTracking().SingleAsync(x => x.Url == "1/lesson.wav")).PreviewUrl);
         Assert.Equal(0, await worker.RunOnceAsync(CancellationToken.None));
+    }
+
+    private sealed class FakeEncoder : IAudioPreviewEncoder
+    {
+        public bool IsAvailable => true;
+        public Task<byte[]?> TryEncodeAsync(byte[] wav, CancellationToken ct) => Task.FromResult<byte[]?>([1]);
     }
 
     private sealed class NoiseStorage : IMediaStorage

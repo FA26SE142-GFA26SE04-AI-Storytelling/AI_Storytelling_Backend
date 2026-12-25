@@ -406,6 +406,22 @@ public sealed class Wave3StoryTrashTests
     }
 
     [Fact]
+    public async Task ExpirationService_DeletesAudioPreviewsTogetherWithTheirOriginals()
+    {
+        var h = new TrashTestHarness();
+        h.SeedStory(140, source: StorySource.Ai, status: StoryStatus.Draft);
+        h.Uow.Add(new MediaAsset { Id = 1, StoryVersionId = 1400, Type = MediaType.TtsAudio, Url = "s/voice.wav", PreviewUrl = "s/voice.wav.preview.mp3" });
+        var expiredNow = (await h.TrashService.MoveToTrashAsync(CreatorId, 140)).RestoreDeadlineAt;
+        var deleted = new List<string>();
+        h.MediaStorage.Setup(s => s.DeleteAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string path, CancellationToken _) => { deleted.Add(path); return Task.CompletedTask; });
+
+        Assert.Equal(1, await h.ExpirationService.PurgeExpiredAsync(expiredNow, 50));
+
+        Assert.Equal(["s/voice.wav", "s/voice.wav.preview.mp3"], deleted.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public async Task ExpirationService_DeletesPreviewsTogetherWithTheirOriginals()
     {
         var h = new TrashTestHarness();

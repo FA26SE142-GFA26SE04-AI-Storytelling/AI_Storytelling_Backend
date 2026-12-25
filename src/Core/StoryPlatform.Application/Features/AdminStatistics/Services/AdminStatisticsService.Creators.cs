@@ -22,6 +22,7 @@ public partial class AdminStatisticsService
         var previous = query.Compare ? StatBuckets.Previous(window) : null;
         var tiers = query.Tiers.Select(tier => tier.ToString()).ToHashSet();
         var statuses = query.Statuses.Select(status => status.ToString()).ToHashSet();
+        var authorRoles = query.AuthorRoles.Select(role => role.ToString()).ToHashSet();
 
         var current = await _creatorStatistics.GetAdminActivityAsync(window.From, window.LastDay, cancellationToken);
         var creators = Filter(current.Overview);
@@ -69,6 +70,8 @@ public partial class AdminStatisticsService
             CreditsUsedBySource = CreditsUsedBySource(
                 used.Where(usage => window.Contains(usage.CreatedAt)), lotSources, currentSummary["aiCreditsUsed"]),
             ParentAuthors = creators.Count(row => !IsContentCreator(row)),
+            EarningsByRole = ByRole(creators, row => row.EstimatedEarningsVnd),
+            ValidReadsByRole = ByRole(creators, row => row.ValidReads),
             Creators = PageCreators(creators, query),
             ByTier = creators.Where(IsContentCreator).GroupBy(row => row.Tier).OrderBy(group => group.Key, StringComparer.Ordinal)
                 .Select(group => Breakdown(group.Key, group.Key, group.Count(), creators.Count(IsContentCreator))).ToList()
@@ -92,8 +95,21 @@ public partial class AdminStatisticsService
 
         List<AdminCreatorStatisticsRowDto> Filter(AdminCreatorStatisticsDto overview) => overview.Creators
             .Where(row => (tiers.Count == 0 || (IsContentCreator(row) && tiers.Contains(row.Tier))) &&
-                          (statuses.Count == 0 || statuses.Contains(row.Status)))
+                          (statuses.Count == 0 || statuses.Contains(row.Status)) &&
+                          (authorRoles.Count == 0 || authorRoles.Contains(row.AccountRole)))
             .ToList();
+    }
+
+    private static List<StatBreakdownRowDto> ByRole(
+        List<AdminCreatorStatisticsRowDto> rows, Func<AdminCreatorStatisticsRowDto, long> valueOf)
+    {
+        var creators = rows.Where(IsContentCreator).Sum(valueOf);
+        var parents = rows.Where(row => !IsContentCreator(row)).Sum(valueOf);
+        return
+        [
+            Breakdown(nameof(UserRole.ContentCreator), "Nhà sáng tạo", creators, creators + parents),
+            Breakdown(nameof(UserRole.User), "Phụ huynh", parents, creators + parents)
+        ];
     }
 
     /// <summary>Phụ huynh có truyện chia sẻ nằm trong bảng và tổng tiền, nhưng không tính vào số nhà sáng tạo và cấp đối tác.</summary>

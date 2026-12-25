@@ -363,6 +363,25 @@ public class RevenueStatsTabTests
     }
 
     [Fact]
+    public async Task Revenue_Payouts_CountParentsWithinAuthors()
+    {
+        // Đã nhận tiền rồi xóa tài khoản: vẫn là phụ huynh.
+        _store.Seed(new UserAccount { Id = 20, Role = UserRole.User, IsDeleted = true });
+        _store.Seed(new UserAccount { Id = 21, Role = UserRole.ContentCreator });
+        _store.Seed(new UserAccount { Id = 23, Role = UserRole.User });
+        foreach (var authorId in new[] { 20, 21, 22, 23 })
+            Entry(authorId, CreatorBalanceEntryType.PeriodEarning, 100000, From);
+        // 22 không còn tài khoản: vẫn là tác giả, nhưng không đoán là phụ huynh.
+        foreach (var authorId in new[] { 20, 21, 22 })
+            Entry(authorId, CreatorBalanceEntryType.Payout, -60000, MidPeriod);
+
+        var payouts = (await _sut.GetRevenueAsync(Query())).CreatorPayouts;
+
+        Assert.Equal((3, 1), (payouts.CreatorsPaid, payouts.ParentsPaid));
+        Assert.Equal((4, 2), (payouts.CreatorsWithBalance, payouts.ParentsWithBalance));
+    }
+
+    [Fact]
     public async Task Revenue_OutstandingBalance_FollowsLedgerUntilWindowEnd()
     {
         Entry(20, CreatorBalanceEntryType.PeriodEarning, 100000, From.AddDays(-20));

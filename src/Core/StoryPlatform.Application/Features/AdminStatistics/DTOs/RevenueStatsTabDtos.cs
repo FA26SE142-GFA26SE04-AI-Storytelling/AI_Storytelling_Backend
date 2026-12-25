@@ -34,8 +34,14 @@ public class RevenueCreatorPayoutsDto
     public long PaidOutVnd { get; set; }
     public int PayoutCount { get; set; }
     public int CreatorsPaid { get; set; }
+
+    /// <summary>Số phụ huynh nằm trong CreatorsPaid.</summary>
+    public int ParentsPaid { get; set; }
     public long OutstandingBalanceVnd { get; set; }
     public int CreatorsWithBalance { get; set; }
+
+    /// <summary>Số phụ huynh nằm trong CreatorsWithBalance.</summary>
+    public int ParentsWithBalance { get; set; }
 }
 
 public class RevenuePlanDetailDto

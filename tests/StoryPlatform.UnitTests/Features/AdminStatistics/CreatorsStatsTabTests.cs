@@ -157,6 +157,69 @@ public class CreatorsStatsTabTests
         Assert.Contains(result.Creators.Items, row => row.CreatorUserId == 1 && row.AccountRole == nameof(UserRole.User));
     }
 
+    /// <summary>Gia đình 2 đọc hợp lệ truyện chia sẻ của phụ huynh 1.</summary>
+    private void SeedParentAuthor()
+    {
+        SeedStory(103, 1, From.AddDays(-30));
+        _store.Seed(new UserAccount { Id = 2, Role = UserRole.User, Status = AccountStatus.Active });
+        _store.Seed(new ChildProfile { Id = 11, OwnerUserId = 2, Status = ChildProfileStatus.Active });
+        _store.Seed(new UserSubscription
+        {
+            UserId = 2, PlanId = 2, Status = SubscriptionStatus.Active, StartAt = From, EndAt = To.AddDays(1), PaymentId = 2
+        });
+        _store.Seed(new PaymentTransaction
+        {
+            Id = 2, PlanId = 2, PayerUserId = 2, TransactionCode = "CREATORSTATS2", Amount = 49000,
+            Status = PaymentStatus.Paid, CreatedAt = From, PaidAt = From, ExpiresAt = From.AddMinutes(15)
+        });
+        Completed(103, From.AddDays(2), childProfileId: 11);
+    }
+
+    [Theory]
+    [InlineData(UserRole.User, new[] { 1 }, 1, 0)]
+    [InlineData(UserRole.ContentCreator, new[] { 50, 51, 52 }, 2, 3)]
+    public async Task AuthorRoleFilter_AppliesToRowsSummaryAndSeries(UserRole role, int[] authorIds, int validReads, int creators)
+    {
+        SeedParentAuthor();
+
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery { From = From, To = To, AuthorRoles = [role] });
+
+        Assert.Equal(authorIds, result.Creators.Items.Select(row => row.CreatorUserId).Order());
+        Assert.Equal((validReads, creators), (result.Summary["validReads"].Value, result.Summary["totalCreators"].Value));
+        Assert.Equal(validReads, result.Series.Sum(point => point.Values["validReads"]));
+        Assert.Equal(creators, result.ByTier.Sum(tier => tier.Value));
+    }
+
+    [Fact]
+    public async Task AuthorRoleFilter_ParentsHaveNoTier()
+    {
+        SeedParentAuthor();
+
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery
+        {
+            From = From, To = To, AuthorRoles = [UserRole.User], Tiers = [CreatorTier.Standard]
+        });
+
+        Assert.Empty(result.Creators.Items);
+    }
+
+    [Fact]
+    public async Task RoleBreakdowns_AlwaysHaveBothRolesAndMatchSummary()
+    {
+        var withoutParents = await _sut.GetCreatorsAsync(new CreatorsStatsQuery { From = From, To = To });
+        Assert.Equal([2m, 0m], withoutParents.ValidReadsByRole.Select(row => row.Value));
+
+        SeedParentAuthor();
+        var result = await _sut.GetCreatorsAsync(new CreatorsStatsQuery { From = From, To = To });
+
+        Assert.Equal(["ContentCreator", "User"], result.EarningsByRole.Select(row => row.Key));
+        Assert.Equal([2m, 1m], result.ValidReadsByRole.Select(row => row.Value));
+        var parentEarnings = result.Creators.Items.Single(row => row.CreatorUserId == 1).EstimatedEarningsVnd;
+        Assert.True(parentEarnings > 0);
+        Assert.Equal(parentEarnings, result.EarningsByRole[1].Value);
+        Assert.Equal(result.Summary["estimatedEarnings"].Value, result.EarningsByRole.Sum(row => row.Value));
+    }
+
     [Fact]
     public async Task AdminOverview_UnchangedAfterRefactor()
     {
@@ -259,9 +322,9 @@ public class CreatorsStatsTabTests
         _store.Seed(new StoryScene { Id = id, StoryVersionId = id, SceneIndex = 0 });
     }
 
-    private void Completed(int storyId, DateTime completedAt) => _store.Seed(new ReadingSession
+    private void Completed(int storyId, DateTime completedAt, int childProfileId = 10) => _store.Seed(new ReadingSession
     {
-        Id = _nextSessionId++, StoryId = storyId, StoryVersionId = storyId, ChildProfileId = 10,
+        Id = _nextSessionId++, StoryId = storyId, StoryVersionId = storyId, ChildProfileId = childProfileId,
         Status = SessionStatus.Completed, StartedAt = completedAt.AddMinutes(-3),
         CompletedAt = completedAt, TimeSpentSeconds = 180
     });

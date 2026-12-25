@@ -82,6 +82,10 @@ internal static partial class PcmAudioConverter
         return slices;
     }
 
+    /// <summary>Thời lượng của WAV PCM 16-bit mono; null nếu là loại khác.</summary>
+    public static double? PcmWavSeconds(byte[] wav) =>
+        TryParsePcmWav(wav, out var rate, out _, out var dataLength) ? dataLength / (rate * 2.0) : null;
+
     private static bool TryParsePcmWav(byte[] wav, out int sampleRate, out int dataOffset, out int dataLength)
     {
         sampleRate = dataOffset = dataLength = 0;

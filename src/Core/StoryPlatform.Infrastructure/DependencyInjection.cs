@@ -518,6 +518,7 @@ public static class DependencyInjection
         services.AddHostedService<StoryTrashExpirationWorker>();
         services.Configure<CoverPreviewWorkerOptions>(
             configuration.GetSection(CoverPreviewWorkerOptions.SectionName));
+        services.AddSingleton<IAudioPreviewEncoder, Mp3PreviewEncoder>();
         services.AddHostedService<CoverPreviewWorker>();
 
         return services;

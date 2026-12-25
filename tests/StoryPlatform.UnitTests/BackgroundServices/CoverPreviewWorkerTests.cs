@@ -10,6 +10,7 @@ using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.BackgroundServices;
 using StoryPlatform.Infrastructure.Persistence;
+using StoryPlatform.Infrastructure.Storage;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.BackgroundServices;
@@ -188,6 +189,111 @@ public sealed class CoverPreviewWorkerTests
         Assert.Empty(h.Storage.Reads);
     }
 
+    [Fact]
+    public async Task Creates_mp3_previews_for_audio_in_use()
+    {
+        await using var h = await Harness.CreateAsync(audio: new FakeEncoder());
+        await h.AddAsync(1, "1/read.wav", cover: null, Audio(MediaType.TtsAudio));
+        await h.AddAsync(2, "1/lesson.wav", cover: null, Audio(MediaType.LessonAudio));
+        await h.AddAsync(3, "1/ask.wav", cover: null, Audio(MediaType.ListeningAudio));
+        await h.AddAsync(4, "1/quiz.wav", cover: null, Audio(MediaType.QuizAudio));
+
+        Assert.Equal(4, await h.RunAsync());
+
+        Assert.Equal("1/read.wav.preview.mp3", await h.PreviewOfAsync(1));
+        Assert.Equal("1/quiz.wav.preview.mp3", await h.PreviewOfAsync(4));
+        Assert.All(h.Storage.Uploads, upload => Assert.Equal("audio/mpeg", upload.Mime));
+        Assert.Equal(0, await h.RunAsync());
+    }
+
+    [Fact]
+    public async Task Pictures_then_narration_then_the_rest()
+    {
+        await using var h = await Harness.CreateAsync(audio: new FakeEncoder());
+        await h.AddAsync(1, "1/cover.png");
+        await h.AddAsync(2, "1/inside.png", cover: null);
+        await h.AddAsync(3, "1/read.wav", cover: null, Audio(MediaType.TtsAudio));
+        await h.AddAsync(4, "1/lesson.wav", cover: null, Audio(MediaType.LessonAudio));
+        await h.AddAsync(5, "1/ask.wav", cover: null, Audio(MediaType.ListeningAudio));
+        await h.AddAsync(6, "1/quiz.wav", cover: null, Audio(MediaType.QuizAudio));
+
+        await h.RunAsync();
+
+        Assert.Equal(["1/cover.png", "1/inside.png", "1/lesson.wav", "1/read.wav", "1/ask.wav", "1/quiz.wav"], h.Storage.Reads);
+    }
+
+    [Fact]
+    public async Task Skips_audio_that_should_stay()
+    {
+        await using var h = await Harness.CreateAsync(audio: new FakeEncoder());
+        await h.AddAsync(1, "1/read.mp3", cover: null, Audio(MediaType.TtsAudio));
+        await h.AddAsync(2, "1/word.wav", cover: null, Audio(MediaType.VocabularyAudio));
+        await h.AddAsync(3, "1/old.wav", cover: null, asset => { Audio(MediaType.TtsAudio)(asset); asset.IsCurrent = false; });
+
+        Assert.Equal(0, await h.RunAsync());
+        Assert.Empty(h.Storage.Reads);
+    }
+
+    [Fact]
+    public async Task Without_the_tool_pictures_still_work()
+    {
+        await using var h = await Harness.CreateAsync(audio: new FakeEncoder { IsAvailable = false });
+        await h.AddAsync(1, "1/cover.png");
+        await h.AddAsync(2, "1/read.wav", cover: null, Audio(MediaType.TtsAudio));
+
+        Assert.Equal(1, await h.RunAsync());
+        Assert.Equal(["1/cover.png"], h.Storage.Reads);
+    }
+
+    [Fact]
+    public async Task Tool_lost_midway_does_not_mark_audio_as_kept()
+    {
+        var encoder = new FakeEncoder();
+        encoder.OnEncode = () => { encoder.IsAvailable = false; return null; };
+        await using var h = await Harness.CreateAsync(audio: encoder);
+        await h.AddAsync(1, "1/a.wav", cover: null, Audio(MediaType.TtsAudio));
+        await h.AddAsync(2, "1/b.wav", cover: null, Audio(MediaType.TtsAudio));
+
+        Assert.Equal(0, await h.RunAsync());
+        Assert.Equal(["1/b.wav"], h.Storage.Reads);
+
+        (encoder.IsAvailable, encoder.OnEncode) = (true, () => [1]);
+        Assert.Equal(2, await h.RunAsync());
+    }
+
+    [Fact]
+    public async Task Failed_audio_goes_last_and_is_retried()
+    {
+        var encoder = new FakeEncoder { OnEncode = () => throw new InvalidDataException() };
+        await using var h = await Harness.CreateAsync(batchSize: 1, audio: encoder);
+        await h.AddAsync(1, "1/a.wav", cover: null, Audio(MediaType.TtsAudio));
+        await h.AddAsync(2, "1/b.wav", cover: null, Audio(MediaType.TtsAudio));
+
+        Assert.Equal(0, await h.RunAsync());
+        encoder.OnEncode = () => [1];
+        Assert.Equal(1, await h.RunAsync());
+        Assert.Equal(1, await h.RunAsync());
+
+        Assert.Equal(["1/b.wav", "1/a.wav", "1/b.wav"], h.Storage.Reads);
+    }
+
+    private static Action<MediaAsset> Audio(MediaType type) => asset =>
+    {
+        asset.Type = type;
+        if (type == MediaType.TtsAudio) asset.StorySegmentId = asset.Id;
+        if (type == MediaType.VocabularyAudio) asset.StoryVocabularyId = 1;
+        if (type == MediaType.ListeningAudio) asset.ListeningInteractionId = 1;
+        if (type == MediaType.QuizAudio) asset.QuizItemId = 1;
+        if (type is MediaType.ListeningAudio or MediaType.QuizAudio or MediaType.LessonAudio) asset.AudioPartKey = "text";
+    };
+
+    private sealed class FakeEncoder : IAudioPreviewEncoder
+    {
+        public bool IsAvailable { get; set; } = true;
+        public Func<byte[]?> OnEncode { get; set; } = () => [1];
+        public Task<byte[]?> TryEncodeAsync(byte[] wav, CancellationToken ct) => Task.FromResult(OnEncode());
+    }
+
     private static void ListeningImage(MediaAsset asset) =>
         (asset.Type, asset.ListeningInteractionOptionId) = (MediaType.ListeningImage, 1);
 
@@ -199,19 +305,19 @@ public sealed class CoverPreviewWorkerTests
         public RecordingStorage Storage { get; } = new();
         public CoverPreviewWorker Worker { get; }
 
-        private Harness(bool enabled, int batchSize)
+        private Harness(bool enabled, int batchSize, IAudioPreviewEncoder? audio)
         {
             var services = new ServiceCollection();
             services.AddScoped(_ => CreateDb());
             services.AddSingleton<IMediaStorage>(Storage);
             _provider = services.BuildServiceProvider();
             Worker = new CoverPreviewWorker(_provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<CoverPreviewWorker>.Instance,
-                Options.Create(new CoverPreviewWorkerOptions { Enabled = enabled, BatchSize = batchSize, PauseSeconds = 0 }));
+                Options.Create(new CoverPreviewWorkerOptions { Enabled = enabled, BatchSize = batchSize, PauseSeconds = 0 }), audio);
         }
 
-        public static async Task<Harness> CreateAsync(bool enabled = true, int batchSize = 20)
+        public static async Task<Harness> CreateAsync(bool enabled = true, int batchSize = 20, IAudioPreviewEncoder? audio = null)
         {
-            var h = new Harness(enabled, batchSize);
+            var h = new Harness(enabled, batchSize, audio);
             await h._connection.OpenAsync();
             await using var db = h.CreateDb();
             await db.Database.EnsureCreatedAsync();

@@ -805,6 +805,25 @@ public sealed class ChildListeningServiceTests
         Assert.Single(_h.ListeningAttempts);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Answers_use_audio_previews(int interactionId)
+    {
+        foreach (var asset in _h.Assets.Where(x => x.Type == MediaType.ListeningAudio))
+            (asset.Url, asset.PreviewUrl) = ($"1/{asset.Id}.wav", $"1/{asset.Id}.wav.preview.mp3");
+        var sut = new ChildListeningService(_h.UnitOfWork.Object, new PrefixSigner());
+        var request = interactionId == 1
+            ? new SubmitListeningAttemptRequestDto { OptionId = 10 }
+            : new SubmitListeningAttemptRequestDto { Answer = "bác Gấu" };
+
+        var first = await sut.SubmitAttemptAsync(ReadingHarness.Child, _session.Id, interactionId, request);
+        var repeat = await sut.SubmitAttemptAsync(ReadingHarness.Child, _session.Id, interactionId, request);
+
+        Assert.Matches(@"^signed:1/\d+\.wav\.preview\.mp3$", first.FeedbackAudioUrl);
+        Assert.Equal(first.FeedbackAudioUrl, repeat.FeedbackAudioUrl);
+    }
+
     private sealed class PrefixSigner : Application.Features.ReadingSessions.Interfaces.IChildMediaUrlSigner
     {
         public Task<Func<string?, string?>> SignAsync(IEnumerable<string?> paths, CancellationToken cancellationToken = default) =>

@@ -130,7 +130,7 @@ public partial class ChildListeningService : IChildListeningService
                 : interaction.Type == ListeningInteractionType.EventOrdering
                     ? OrderingResult(context, context.Attempts[^1], context.Attempts)
                     : Result(context, context.Attempts[^1], context.Attempts.Count);
-            await SignAsync(previous, ct);
+            await SignAsync(previous, context.Assets, ct);
             return previous;
         }
 
@@ -236,7 +236,7 @@ public partial class ChildListeningService : IChildListeningService
                 {
                     // Thẻ này đã xong (nối đúng hoặc đã được nối sẵn): trả kết quả cũ, không ghi thêm dòng.
                     var done = Age8Result(context, tries[^1], context.Attempts);
-                    await SignAsync(done, ct);
+                    await SignAsync(done, context.Assets, ct);
                     return done;
                 }
                 attempt.SelectedOptionId = effect.Id;
@@ -322,46 +322,49 @@ public partial class ChildListeningService : IChildListeningService
                 ListeningInteractionType.FollowAction or ListeningInteractionType.SentenceBuilder
                 ? Age7Result(context, attempt, context.Attempts.Append(attempt).ToList())
                 : Result(context, attempt, context.Attempts.Count + 1);
-        await SignAsync(result, ct);
+        await SignAsync(result, context.Assets, ct);
         return result;
     }
 
-    private async Task SignAsync(ListeningAttemptResultDto result, CancellationToken ct)
+    private async Task SignAsync(ListeningAttemptResultDto result, IReadOnlyList<MediaAsset> assets, CancellationToken ct)
     {
-        result.FeedbackAudioUrl = await _mediaUrls.SignAsync(result.FeedbackAudioUrl, ct);
-        result.SentenceAudioUrl = await _mediaUrls.SignAsync(result.SentenceAudioUrl, ct);
-        result.RevealImageUrl = await _mediaUrls.SignAsync(result.RevealImageUrl, ct);
-        result.ExplanationAudioUrl = await _mediaUrls.SignAsync(result.ExplanationAudioUrl, ct);
-        result.PositiveAudioUrl = await _mediaUrls.SignAsync(result.PositiveAudioUrl, ct);
-        result.LimitationAudioUrl = await _mediaUrls.SignAsync(result.LimitationAudioUrl, ct);
+        var display = MediaStorage.MediaPreview.DisplayPaths(assets);
+        Task<string?> Sign(string? path) => _mediaUrls.SignAsync(display(path), ct);
+
+        result.FeedbackAudioUrl = await Sign(result.FeedbackAudioUrl);
+        result.SentenceAudioUrl = await Sign(result.SentenceAudioUrl);
+        result.RevealImageUrl = await Sign(result.RevealImageUrl);
+        result.ExplanationAudioUrl = await Sign(result.ExplanationAudioUrl);
+        result.PositiveAudioUrl = await Sign(result.PositiveAudioUrl);
+        result.LimitationAudioUrl = await Sign(result.LimitationAudioUrl);
         if (result.ModelSentenceAudioUrls is not null)
             result.ModelSentenceAudioUrls = (await Task.WhenAll(result.ModelSentenceAudioUrls
-                .Select(url => _mediaUrls.SignAsync(url, ct)))).Select(url => url ?? string.Empty).ToList();
+                .Select(url => Sign(url)))).Select(url => url ?? string.Empty).ToList();
         if (result.ChainSentences is not null)
             foreach (var sentence in result.ChainSentences)
-                sentence.AudioUrl = await _mediaUrls.SignAsync(sentence.AudioUrl, ct);
+                sentence.AudioUrl = await Sign(sentence.AudioUrl);
         if (result.Explanations is not null)
             result.Explanations = (await Task.WhenAll(result.Explanations.Select(async item =>
-                item with { AudioUrl = await _mediaUrls.SignAsync(item.AudioUrl, ct) }))).ToList();
+                item with { AudioUrl = await Sign(item.AudioUrl) }))).ToList();
         if (result.EdgeResults is not null)
             result.EdgeResults = (await Task.WhenAll(result.EdgeResults.Select(async edge =>
-                edge with { ExplanationAudioUrl = await _mediaUrls.SignAsync(edge.ExplanationAudioUrl, ct) }))).ToList();
-        result.CrossExplanationAudioUrl = await _mediaUrls.SignAsync(result.CrossExplanationAudioUrl, ct);
+                edge with { ExplanationAudioUrl = await Sign(edge.ExplanationAudioUrl) }))).ToList();
+        result.CrossExplanationAudioUrl = await Sign(result.CrossExplanationAudioUrl);
         if (result.CardResults is not null)
             result.CardResults = (await Task.WhenAll(result.CardResults.Select(async card =>
-                card with { FeedbackAudioUrl = await _mediaUrls.SignAsync(card.FeedbackAudioUrl, ct) }))).ToList();
+                card with { FeedbackAudioUrl = await Sign(card.FeedbackAudioUrl) }))).ToList();
         if (result.LinkResults is not null)
             result.LinkResults = (await Task.WhenAll(result.LinkResults.Select(async slot =>
-                slot with { FeedbackAudioUrl = await _mediaUrls.SignAsync(slot.FeedbackAudioUrl, ct) }))).ToList();
+                slot with { FeedbackAudioUrl = await Sign(slot.FeedbackAudioUrl) }))).ToList();
         if (result.SlotResults is not null)
             result.SlotResults = (await Task.WhenAll(result.SlotResults.Select(async slot =>
-                slot with { FeedbackAudioUrl = await _mediaUrls.SignAsync(slot.FeedbackAudioUrl, ct) }))).ToList();
+                slot with { FeedbackAudioUrl = await Sign(slot.FeedbackAudioUrl) }))).ToList();
         if (result.PlanSteps is not null)
             result.PlanSteps = (await Task.WhenAll(result.PlanSteps.Select(async step => step with
-            { PositiveAudioUrl = await _mediaUrls.SignAsync(step.PositiveAudioUrl, ct), LimitationAudioUrl = await _mediaUrls.SignAsync(step.LimitationAudioUrl, ct) }))).ToList();
+            { PositiveAudioUrl = await Sign(step.PositiveAudioUrl), LimitationAudioUrl = await Sign(step.LimitationAudioUrl) }))).ToList();
         if (result.DistractorExplanations is not null)
             result.DistractorExplanations = (await Task.WhenAll(result.DistractorExplanations.Select(async item =>
-                item with { AudioUrl = await _mediaUrls.SignAsync(item.AudioUrl, ct) }))).ToList();
+                item with { AudioUrl = await Sign(item.AudioUrl) }))).ToList();
     }
 
     private static bool IsAge8Type(ListeningInteractionType type) =>

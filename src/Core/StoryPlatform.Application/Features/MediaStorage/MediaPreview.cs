@@ -10,7 +10,13 @@ public static class MediaPreview
 {
     public const string Suffix = ".preview.webp";
 
-    public static string KeyFor(string url) => url + Suffix;
+    /// <summary>Đuôi bản nhẹ của giọng đọc WAV.</summary>
+    public const string AudioSuffix = ".preview.mp3";
+    public const string AudioSourceExtension = ".wav";
+
+    public static bool IsAudioSource(string url) => url.EndsWith(AudioSourceExtension, StringComparison.OrdinalIgnoreCase);
+
+    public static string KeyFor(string url) => url + (IsAudioSource(url) ? AudioSuffix : Suffix);
 
     /// <summary>Khóa bản nhẹ nếu nó đúng là của ảnh gốc hiện tại, ngược lại null.</summary>
     public static string? ValidKey(string? url, string? previewUrl) =>

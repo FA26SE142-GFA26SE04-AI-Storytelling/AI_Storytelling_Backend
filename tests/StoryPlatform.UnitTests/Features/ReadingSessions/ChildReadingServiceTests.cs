@@ -383,6 +383,29 @@ public class ChildReadingServiceTests
     }
 
     [Fact]
+    public async Task GetContentAsync_AudioUsesPreviewsAndKeepsWordTimings()
+    {
+        var session = _h.AddSession();
+        const string timings = "[{\"w\":\"Thỏ\",\"t\":0}]";
+        _h.AddAudio(_h.AddSegment(_h.AddScene(0, "Thỏ con ra vườn."), 1, "Thỏ con ra vườn."), "1/a.wav", timings);
+        var asset = _h.Assets.Single();
+        asset.PreviewUrl = "1/a.wav.preview.mp3";
+
+        var segment = (await _sut.GetContentAsync(ReadingHarness.Child, session.Id)).Scenes[0].Segments[0];
+
+        Assert.Equal("1/a.wav", segment.AudioUrl); // không có bộ ký thì giữ đường dẫn gốc
+        var signer = new Mock<IChildMediaUrlSigner>();
+        signer.Setup(x => x.SignAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IEnumerable<string?> _, CancellationToken _) => path => path is null ? null : "signed:" + path);
+        segment = (await new ChildReadingService(_h.UnitOfWork.Object, _eligibility.Object, _recorder.Object, _rewards.Object, mediaUrls: signer.Object)
+            .GetContentAsync(ReadingHarness.Child, session.Id)).Scenes[0].Segments[0];
+
+        Assert.Equal("signed:1/a.wav.preview.mp3", segment.AudioUrl);
+        Assert.Equal(timings, segment.WordTimingsJson);
+        Assert.Equal("1/a.wav", asset.Url);
+    }
+
+    [Fact]
     public async Task GetContentAsync_UsesPreviewsAndLeavesAssetsUntouched()
     {
         var session = _h.AddSession();

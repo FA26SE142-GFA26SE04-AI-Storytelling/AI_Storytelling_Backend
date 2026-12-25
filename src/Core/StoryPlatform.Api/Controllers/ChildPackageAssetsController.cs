@@ -27,7 +27,7 @@ public sealed class ChildPackageAssetsController(
         return File(binary.Content, binary.MimeType, enableRangeProcessing: true);
     }
 
-    /// <summary>Đọc bản nhẹ của tranh nếu có; đọc lỗi thì quay về ảnh gốc để bé vẫn thấy tranh.</summary>
+    /// <summary>Đọc bản nhẹ của tranh hoặc giọng đọc nếu có; đọc lỗi thì quay về bản gốc.</summary>
     private async Task<GeneratedMedia> ReadAsync(MediaAsset asset, CancellationToken ct)
     {
         if (MediaPreview.ValidKey(asset.Url, asset.PreviewUrl) is { } preview)
@@ -38,7 +38,7 @@ public sealed class ChildPackageAssetsController(
             }
             catch (Exception exception) when (!ct.IsCancellationRequested)
             {
-                logger?.LogWarning("Picture preview of asset {AssetId} could not be read ({ExceptionType}); using the original.",
+                logger?.LogWarning("Media preview of asset {AssetId} could not be read ({ExceptionType}); using the original.",
                     asset.Id, exception.GetType().Name);
             }
         }

@@ -155,6 +155,22 @@ public class ParentStorySummaryServiceTests
     }
 
     [Fact]
+    public async Task ListAsync_PicturesUseTheirPreviews()
+    {
+        var summary = AddSummary(audioPath: null);
+        var scene = _h.AddScene(1, "Thỏ gặp rùa.");
+        var picture = _h.AddIllustration(scene, "1/a.png");
+        picture.PreviewUrl = "1/a.png.preview.webp";
+        _h.SummaryFlags.Add(new StorySummaryFlag { Id = 1, StorySummaryId = summary.Id, StorySceneId = scene.Id, MediaAssetId = picture.Id });
+        _h.SummaryFlags.Add(new StorySummaryFlag { Id = 2, StorySummaryId = summary.Id, StorySceneId = scene.Id }); // cờ cũ, chỉ có cảnh
+
+        var page = await _sut.ListAsync(Parent, ReadingHarness.Child, new ParentStorySummaryQueryDto());
+
+        Assert.Equal(["1/a.png.preview.webp", "1/a.png.preview.webp"], Assert.Single(page.Items).Flags.Select(x => x.IllustrationUrl));
+        Assert.Equal("1/a.png", picture.Url);
+    }
+
+    [Fact]
     public async Task ListAsync_OldSceneFlag_UsesTheSessionsOwnIllustration_NotAnotherPackages()
     {
         var summary = AddSummary(audioPath: null);

@@ -311,12 +311,14 @@ public sealed class ChildListeningServiceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Age7TrueFalse_Reveal_PointsAtTheEvidenceInThePicture(bool trueStatement)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task Age7TrueFalse_Reveal_PointsAtTheEvidenceInThePicture(bool trueStatement, bool hasPreview)
     {
         var shown = TrueFalseSet();
         var picture = _h.AddIllustration(_scenes[0], "evidence.png");
+        if (hasPreview) picture.PreviewUrl = "evidence.png.preview.webp";
         picture.ValidationStatus = ValidationStatus.Passed;
         var statement = shown.First(x => x.IsMatch == trueStatement);
         statement.HotspotJson = new HotspotBox(picture.Id, 0.1, 0.2, 0.3, 0.4).ToJson();
@@ -324,7 +326,7 @@ public sealed class ChildListeningServiceTests
         await Answer(statement, !statement.IsMatch);
         var result = await Answer(statement, !statement.IsMatch);
         Assert.Equal((0.1, 0.2, 0.3, 0.4), (result.RevealHotspot!.X, result.RevealHotspot.Y, result.RevealHotspot.W, result.RevealHotspot.H));
-        Assert.Equal("evidence.png", result.RevealImageUrl);
+        Assert.Equal(hasPreview ? "evidence.png.preview.webp" : "evidence.png", result.RevealImageUrl);
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -45,7 +46,7 @@ public class ParentStoryReflectionService : IParentStoryReflectionService
         {
             var picture = reflection.FavoriteMediaAssetId is int assetId
                 ? await _unitOfWork.Repository<MediaAsset>().GetByIdAsync(assetId, ct) : null;
-            var path = picture is { IsDeleted: false } && picture.StorySceneId == scene.Id ? picture.Url : null;
+            var path = picture is { IsDeleted: false } && picture.StorySceneId == scene.Id ? MediaPreview.DisplayPath(picture) : null;
             result.FavoriteScene = new ParentFavoriteSceneDto
             {
                 SceneId = scene.Id,

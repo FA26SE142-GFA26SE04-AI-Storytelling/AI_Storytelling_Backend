@@ -1,8 +1,10 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using StoryPlatform.Application.Features.MediaStorage;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
+using StoryPlatform.Domain.Entities;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.ReadingSessions;
@@ -95,6 +97,43 @@ public class ChildMediaUrlSignerTests
         Assert.Equal("https://signed/908/practice.wav", content.ReadAloudPractice.AudioUrl);
         Assert.Equal("https://signed/908/praise.wav", content.ReadAloudPractice.PraiseAudioUrl);
         Assert.Equal("https://signed/908/lesson.wav", content.LessonAudioUrl);
+    }
+
+    [Fact]
+    public async Task Content_pictures_use_previews()
+    {
+        var content = new ReadingContentDto
+        {
+            Scenes =
+            [
+                new ReadingSceneDto
+                {
+                    IllustrationUrl = "1/scene.png",
+                    Illustrations = [new ReadingIllustrationDto { BeatOrder = 1, Url = "1/scene.png" }, new ReadingIllustrationDto { BeatOrder = 2, Url = "1/plain.png" }],
+                    Segments = [new ReadingSegmentDto { AudioUrl = "1/seg.wav" }],
+                    Interaction = new ReadingInteractionDto
+                    {
+                        SearchImageUrl = "1/scene.png",
+                        Options = [new ReadingInteractionOptionDto { ImageUrl = "1/opt.png", AudioUrl = "1/opt.wav" }]
+                    }
+                }
+            ]
+        };
+        var display = MediaPreview.DisplayPaths(
+        [
+            new MediaAsset { Url = "1/scene.png", PreviewUrl = "1/scene.png.preview.webp" },
+            new MediaAsset { Url = "1/opt.png", PreviewUrl = "1/opt.png.preview.webp" }
+        ]);
+
+        await ((Application.Features.ReadingSessions.Interfaces.IChildMediaUrlSigner)_sut).SignAsync(content, CancellationToken.None, display);
+
+        var scene = content.Scenes[0];
+        Assert.Equal("https://signed/1/scene.png.preview.webp", scene.IllustrationUrl);
+        Assert.Equal(["https://signed/1/scene.png.preview.webp", "https://signed/1/plain.png"], scene.Illustrations.Select(x => x.Url));
+        Assert.Equal("https://signed/1/scene.png.preview.webp", scene.Interaction!.SearchImageUrl);
+        Assert.Equal("https://signed/1/opt.png.preview.webp", scene.Interaction.Options[0].ImageUrl);
+        Assert.Equal("https://signed/1/seg.wav", scene.Segments[0].AudioUrl);
+        Assert.Equal("https://signed/1/opt.wav", scene.Interaction.Options[0].AudioUrl);
     }
 
     [Fact]

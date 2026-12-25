@@ -1,4 +1,5 @@
 using StoryPlatform.Application.Features.MediaStorage;
+using StoryPlatform.Domain.Entities;
 using Xunit;
 
 namespace StoryPlatform.UnitTests;
@@ -17,4 +18,24 @@ public sealed class MediaPreviewTests
     [InlineData("1/b.png", "1/a.png.preview.webp", null)]
     public void Preview_counts_only_while_it_matches_the_original(string? url, string? previewUrl, string? expected) =>
         Assert.Equal(expected, MediaPreview.ValidKey(url, previewUrl));
+
+    [Fact]
+    public void Display_paths_use_valid_previews_only()
+    {
+        const string proxy = "/api/v1/child/manual-stories/1/assets/2";
+        var path = MediaPreview.DisplayPaths(
+        [
+            new MediaAsset { Url = "1/a.png", PreviewUrl = "1/a.png.preview.webp" },
+            new MediaAsset { Url = "1/a.png" }, // bản sao cùng ảnh, worker chưa ghi tới
+            new MediaAsset { Url = "1/new.png", PreviewUrl = "1/old.png.preview.webp" },
+            new MediaAsset { Url = proxy },
+            new MediaAsset()
+        ]);
+
+        Assert.Equal("1/a.png.preview.webp", path("1/a.png"));
+        Assert.Equal("1/new.png", path("1/new.png"));
+        Assert.Equal(proxy, path(proxy));
+        Assert.Equal("1/unknown.wav", path("1/unknown.wav"));
+        Assert.Null(path(null));
+    }
 }

@@ -623,7 +623,7 @@ public class ChildReadingService : IChildReadingService
                 }).ToList()
         };
         // Media lưu bằng đường dẫn trong kho; ký link như gói media xem trước của phụ huynh để bé mở được tranh và giọng đọc.
-        await _mediaUrls.SignAsync(content, ct);
+        await _mediaUrls.SignAsync(content, ct, MediaStorage.MediaPreview.DisplayPaths(assets));
         return content;
     }
 

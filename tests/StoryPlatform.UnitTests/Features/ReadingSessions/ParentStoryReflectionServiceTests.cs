@@ -30,12 +30,15 @@ public class ParentStoryReflectionServiceTests
         _storage.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task GetAsync_SignsTheSavedIllustration_InsteadOfUsingANewerPicture()
+    [Theory]
+    [InlineData(null, "saved.png")]
+    [InlineData("saved.png.preview.webp", "saved.png.preview.webp")]
+    public async Task GetAsync_SignsTheSavedIllustration_InsteadOfUsingANewerPicture(string? previewUrl, string expected)
     {
         var session = _h.AddSession(SessionStatus.Completed);
         var scene = _h.AddScene(0, "Scene");
         var saved = _h.AddIllustration(scene, "saved.png");
+        saved.PreviewUrl = previewUrl;
         _h.AddIllustration(scene, "new.png");
         Reflection(session, scene.Id, saved.Id);
         var signer = new ChildMediaUrlSigner(_storage.Object,
@@ -44,7 +47,7 @@ public class ParentStoryReflectionServiceTests
 
         var result = await sut.GetAsync(Parent, ReadingHarness.Child, session.Id);
 
-        Assert.Equal("https://signed.test/saved.png", result.FavoriteScene!.IllustrationUrl);
+        Assert.Equal("https://signed.test/" + expected, result.FavoriteScene!.IllustrationUrl);
         _storage.Verify(s => s.GetSignedUrlAsync("new.png", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

@@ -111,7 +111,7 @@ public class SharedCreatorParentEventTests
             new EventAward { Id = 53, EventId = 10, TrackId = 20, RankOrTier = "Quà Parent", RewardType = EventRewardType.PlatformCredits, CreditGrantAmount = 2 });
 
         MockRepo(new SubscriptionPlan { Id = 80, Name = "Creator test pack", Audience = PlanAudience.Creator,
-            PlanType = PlanType.CreatorPack, AiCredits = 5, SubmitCredits = 2 });
+            PlanType = PlanType.CreatorMonthly, AiCredits = 5, SubmitCredits = 2 });
         var submitted = await svc.SubmitForApprovalAsync(1, 10);
         Assert.Equal(EventStatus.PendingApproval, submitted.Status);
     }

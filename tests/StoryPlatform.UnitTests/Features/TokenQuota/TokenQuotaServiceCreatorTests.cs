@@ -141,7 +141,7 @@ public class TokenQuotaServiceCreatorTests
         var ensure = await Assert.ThrowsAsync<ConflictException>(() => _sut.EnsureCreatorWithinQuotaAsync(CreatorId));
         await Assert.ThrowsAsync<ConflictException>(() => _sut.IncrementCreatorUsageAsync(CreatorId, null));
 
-        Assert.Contains("Gói nhà sáng tạo", ensure.Message);
+        Assert.Contains("đăng ký gói tháng", ensure.Message);
     }
 
     [Fact]
@@ -180,7 +180,7 @@ public class TokenQuotaServiceCreatorTests
 
         var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.ChargeSubmissionAsync(CreatorId, 1, null));
 
-        Assert.Contains("Gói nhà sáng tạo", error.Message);
+        Assert.Contains("đăng ký gói tháng", error.Message);
         Assert.Empty(_store.Items<CreditUsage>());
     }
 
@@ -295,5 +295,85 @@ public class TokenQuotaServiceCreatorTests
         Assert.Equal((3, 7), (Assert.Single(Lots(CreditType.AI, CreditSource.CreatorMonthly)).Total,
             Assert.Single(Lots(CreditType.Submit, CreditSource.CreatorMonthly)).Total));
         Assert.Equal((3, 7), (quota.AiCredits.MonthlyAllowance, quota.SubmitCredits.MonthlyAllowance));
+    }
+
+    // ---------- Gói tháng của Creator (2026-12-25) ----------
+
+    [Fact]
+    public async Task GetCreatorQuota_SplitsPlanAddOnAndOldPurchases()
+    {
+        var cycleEnd = DateTime.UtcNow.AddDays(20);
+        Lot(CreditType.AI, CreditSource.Cycle, 3, cycleEnd);
+        Lot(CreditType.AI, CreditSource.AddOn, 1, cycleEnd);
+        Lot(CreditType.AI, CreditSource.CreatorPack, 6);
+        Lot(CreditType.AI, CreditSource.AdminAdjust, 2);
+
+        var ai = (await _sut.GetCreatorQuotaAsync(CreatorId)).AiCredits;
+
+        Assert.Equal((2, 3, 1, 6, 2, 14),
+            (ai.MonthlyRemaining, ai.PlanRemaining, ai.AddOnRemaining, ai.PurchasedRemaining, ai.OtherRemaining, ai.TotalRemaining));
+    }
+
+    private UserSubscription Cycle(string planName, SubscriptionStatus status, DateTime startAt) => _store.Seed(new UserSubscription
+    {
+        UserId = CreatorId, Status = status, StartAt = startAt, EndAt = startAt.AddMonths(1),
+        Plan = new SubscriptionPlan { Name = planName, PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator }
+    });
+
+    [Fact]
+    public async Task GetCreatorQuota_ReturnsCurrentAndNextPlan()
+    {
+        var current = Cycle("Gói Creator", SubscriptionStatus.Active, DateTime.UtcNow.AddDays(-10));
+        var next = Cycle("Gói Gửi duyệt", SubscriptionStatus.Scheduled, current.EndAt);
+
+        var quota = await _sut.GetCreatorQuotaAsync(CreatorId);
+
+        Assert.Equal(("Gói Creator", "CreatorMonthly", current.EndAt), (quota.Plan!.PlanName, quota.Plan.PlanType, quota.Plan.EndAt));
+        Assert.Equal(("Gói Gửi duyệt", next.StartAt), (quota.NextPlan!.PlanName, quota.NextPlan.StartAt));
+    }
+
+    [Fact]
+    public async Task ExpiredPlan_IsNotShown_AndItsLotsAreNotUsable_OldPurchasesStillAre()
+    {
+        var expired = DateTime.UtcNow.AddMinutes(-1);
+        Cycle("Gói Creator", SubscriptionStatus.Active, expired.AddMonths(-1));
+        Lot(CreditType.Submit, CreditSource.Cycle, 10, expired);
+        Lot(CreditType.Submit, CreditSource.AddOn, 5, expired);
+        Lot(CreditType.Submit, CreditSource.CreatorPack, 20);
+
+        var quota = await _sut.GetCreatorQuotaAsync(CreatorId);
+
+        Assert.Null(quota.Plan);
+        Assert.Equal((5, 0, 0, 20, 25),
+            (quota.SubmitCredits.MonthlyRemaining, quota.SubmitCredits.PlanRemaining, quota.SubmitCredits.AddOnRemaining,
+                quota.SubmitCredits.PurchasedRemaining, quota.SubmitCredits.TotalRemaining));
+    }
+
+    [Fact]
+    public async Task CreatorCredits_UseSoonestExpiryFirst()
+    {
+        var pack = Lot(CreditType.AI, CreditSource.CreatorPack, 6);
+        var cycle = Lot(CreditType.AI, CreditSource.Cycle, 1, DateTime.UtcNow.AddMinutes(5));
+
+        await _sut.IncrementCreatorUsageAsync(CreatorId, null);
+        Assert.Equal((0, 2, 6), (cycle.Remaining, Assert.Single(Lots(CreditType.AI, CreditSource.CreatorMonthly)).Remaining, pack.Remaining));
+
+        await _sut.IncrementCreatorUsageAsync(CreatorId, null);
+        await _sut.IncrementCreatorUsageAsync(CreatorId, null);
+        await _sut.IncrementCreatorUsageAsync(CreatorId, null);
+        Assert.Equal((0, 5), (Assert.Single(Lots(CreditType.AI, CreditSource.CreatorMonthly)).Remaining, pack.Remaining));
+    }
+
+    [Fact]
+    public async Task OutOfCredits_MessagesPointToTheMonthlyPlanAndAddOns()
+    {
+        Lot(CreditType.AI, CreditSource.CreatorMonthly, 0, CurrentMonthEndUtc());
+        Lot(CreditType.Submit, CreditSource.CreatorMonthly, 0, CurrentMonthEndUtc());
+
+        var ai = await Assert.ThrowsAsync<ConflictException>(() => _sut.EnsureCreatorWithinQuotaAsync(CreatorId));
+        var submit = await Assert.ThrowsAsync<ConflictException>(() => _sut.ChargeSubmissionAsync(CreatorId, Item(900).Id, null));
+
+        Assert.Equal("Bạn đã hết lượt tạo truyện AI. Hãy chờ hạn mức tháng sau, đăng ký gói tháng hoặc mua thêm lượt.", ai.Message);
+        Assert.Equal("Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau, đăng ký gói tháng hoặc mua thêm lượt.", submit.Message);
     }
 }

@@ -35,6 +35,8 @@ public class PaymentTransaction : BaseEntity
     public int? AddOnChildProfiles { get; set; }
     public int? AddOnLibraryStories { get; set; }
     public int? AddOnWritingAssistPerDay { get; set; }
+    /// <summary>Tỷ lệ góp quỹ Creator của Gói bổ sung có bán lượt đọc, chốt lúc tạo giao dịch; null là không góp quỹ.</summary>
+    public int? AddOnFundPercent { get; set; }
     public PaymentStatus Status { get; set; } = PaymentStatus.Pending;
     public string? SepayTransactionId { get; set; }
     public string? QrCodeUrl { get; set; }

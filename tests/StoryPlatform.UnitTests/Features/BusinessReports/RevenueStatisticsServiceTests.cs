@@ -152,7 +152,7 @@ public class RevenueStatisticsServiceTests
             ["2:Gói Đọc:Reading:1:49000", "3:Gói Sáng tạo:Creative:2:219000", "4:Add-on:AddOn:1:29000", "5:Gói Sáng tạo Tết:Creative:1:79000"],
             result.RevenueByPlan.Select(row => $"{row.PlanId}:{row.PlanName}:{row.PlanType}:{row.TransactionCount}:{row.RevenueVnd}"));
         Assert.Equal(
-            ["Reading:1:49000", "Creative:3:298000", "AddOn:1:29000", "CreatorPack:0:0"],
+            ["Reading:1:49000", "Creative:3:298000", "AddOn:1:29000", "CreatorMonthly:0:0", "CreatorPack:0:0"],
             result.RevenueByPlanType.Select(row => $"{row.PlanType}:{row.TransactionCount}:{row.RevenueVnd}"));
     }
 
@@ -281,7 +281,7 @@ public class RevenueStatisticsServiceTests
             result.CreditsGranted, result.CreditsUsed, result.CreatorFundVnd));
         Assert.Empty(result.RevenueByPlan);
         Assert.Equal(
-            ["Reading:0:0", "Creative:0:0", "AddOn:0:0", "CreatorPack:0:0"],
+            ["Reading:0:0", "Creative:0:0", "AddOn:0:0", "CreatorMonthly:0:0", "CreatorPack:0:0"],
             result.RevenueByPlanType.Select(row => $"{row.PlanType}:{row.TransactionCount}:{row.RevenueVnd}"));
     }
 
@@ -540,5 +540,72 @@ public class RevenueStatisticsServiceTests
         var error = await Assert.ThrowsAsync<BadRequestException>(() => _sut.GetAsync(default, default));
 
         Assert.Equal(ReportPeriodTests.InvalidPeriodMessage, error.Message);
+    }
+
+    // ---------- Bộ gói tháng 2026-12-25 ----------
+
+    private PaymentTransaction PaidReadingAddOn(DateTime paidAt, int? fundPercent)
+    {
+        _store.Seed(new SubscriptionPlan { Id = 9, Name = "Thêm lượt đọc", PlanType = PlanType.AddOn, PriceVnd = 19000, AddOnLibraryStories = 20 });
+        var payment = Paid(9, 1, paidAt);
+        payment.AddOnFundPercent = fundPercent;
+        return payment;
+    }
+
+    private Task<long> FundAsync(DateTime from, DateTime toExclusive) => CreatorFundCalculator.CalculateAsync(
+        _store, new PlanSettings { ReadingFundPercent = 30, CreativeFundPercent = 20 },
+        _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id), from, toExclusive);
+
+    [Fact]
+    public async Task CreatorFund_ReadingAddOn_CountsWholeShareOnPaidDate()
+    {
+        var payment = PaidReadingAddOn(Utc(2026, 11, 28), 30);
+        _store.Seed(new UserAddOn { UserId = 1, PaymentId = payment.Id, LibraryStories = 20, StartAt = Utc(2026, 11, 28), ExpiresAt = Utc(2027, 1, 10) });
+
+        Assert.Equal((5700L, 0L),
+            (await FundAsync(Utc(2026, 11, 1), Utc(2026, 12, 1)), await FundAsync(Utc(2026, 12, 1), Utc(2027, 1, 1))));
+    }
+
+    [Fact]
+    public async Task CreatorFund_AddOnWithoutPercent_IsExcluded()
+    {
+        PaidReadingAddOn(MidPeriod, null);
+
+        Assert.Equal(0L, await FundAsync(Utc(2026, 11, 1), Utc(2026, 12, 1)));
+    }
+
+    [Fact]
+    public async Task CreatorFund_CreatorMonthly_IsExcluded_FamilyPlanUsesReadingRate()
+    {
+        _store.Seed(new SubscriptionPlan { Id = 6, Name = "Gói Đọc Gia đình", PlanType = PlanType.Reading, PriceVnd = 89000 });
+        _store.Seed(new SubscriptionPlan { Id = 7, Name = "Gói Creator", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 129000 });
+        Cycle(Paid(7, 5, Utc(2026, 11, 1)), Utc(2026, 11, 1), Utc(2026, 12, 1));
+        Cycle(Paid(6, 1, Utc(2026, 11, 1)), Utc(2026, 11, 1), Utc(2026, 12, 1));
+
+        Assert.Equal(26700L, await FundAsync(Utc(2026, 11, 1), Utc(2026, 12, 1)));
+    }
+
+    [Fact]
+    public async Task CreatorFund_ByPlan_IncludesReadingAddOn()
+    {
+        PaidReadingAddOn(MidPeriod, 30);
+
+        var byPlan = await CreatorFundCalculator.CalculateByPlanAsync(
+            _store, new PlanSettings(), _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id),
+            (Utc(2026, 11, 1), Utc(2026, 12, 1)));
+
+        Assert.Equal((9, 5700L), (Assert.Single(byPlan).Key, byPlan[9]));
+    }
+
+    [Fact]
+    public async Task GetAsync_CreatorMonthlyRevenue_IsReportedButNotCountedAsParentsBuying()
+    {
+        _store.Seed(new SubscriptionPlan { Id = 7, Name = "Gói Creator", PlanType = PlanType.CreatorMonthly, Audience = PlanAudience.Creator, PriceVnd = 129000 });
+        Paid(7, 5, MidPeriod);
+
+        var result = await _sut.GetAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal((129000L, 0), (result.TotalRevenueVnd, result.BuyingParents));
+        Assert.Contains(result.RevenueByPlanType, row => row.PlanType == "CreatorMonthly" && row.RevenueVnd == 129000);
     }
 }

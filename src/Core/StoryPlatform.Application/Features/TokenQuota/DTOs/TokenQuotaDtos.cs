@@ -66,9 +66,13 @@ public class CreditAdjustmentDto
 
 public sealed record ParentSubmitQuotaDto(int MonthlyAllowance, int Remaining, DateTime ResetsAt);
 
-/// <summary>Lượt còn lại của Content Creator (Luồng 2, 2f): lượt AI và lượt gửi duyệt, tách hạn mức tháng và lượt đã mua.</summary>
+/// <summary>Lượt còn lại của Content Creator (Luồng 2, 2f): lượt AI và lượt gửi duyệt, tách theo nguồn.</summary>
 public class CreatorQuotaDto
 {
+    /// <summary>Gói tháng đang dùng; null = mức Miễn phí.</summary>
+    public QuotaPlanDto? Plan { get; set; }
+    /// <summary>Gói đã trả tiền, bắt đầu sau chu kỳ hiện tại.</summary>
+    public QuotaPlanDto? NextPlan { get; set; }
     public CreatorCreditBalanceDto AiCredits { get; set; } = new();
     public CreatorCreditBalanceDto SubmitCredits { get; set; } = new();
     /// <summary>Thời điểm hạn mức tháng hết hạn và được cấp lại (00:00 ngày 1 tháng sau, giờ Việt Nam, lưu UTC).</summary>
@@ -79,9 +83,13 @@ public class CreatorCreditBalanceDto
 {
     /// <summary>Số lượt hạn mức mỗi tháng.</summary>
     public int MonthlyAllowance { get; set; }
-    /// <summary>Lượt hạn mức tháng còn lại (dùng trước).</summary>
+    /// <summary>Lượt hạn mức tháng còn lại.</summary>
     public int MonthlyRemaining { get; set; }
-    /// <summary>Lượt mua từ Gói Creator còn lại (không hết hạn).</summary>
+    /// <summary>Lượt còn lại trong gói tháng; hết hạn cùng chu kỳ.</summary>
+    public int PlanRemaining { get; set; }
+    /// <summary>Lượt mua thêm (Gói bổ sung) còn lại; hết hạn cùng chu kỳ.</summary>
+    public int AddOnRemaining { get; set; }
+    /// <summary>Lượt mua từ Gói Creator mua một lần trước đây còn lại (không hết hạn).</summary>
     public int PurchasedRemaining { get; set; }
     /// <summary>Lượt từ nguồn khác (ví dụ Admin cấp).</summary>
     public int OtherRemaining { get; set; }

@@ -53,6 +53,17 @@ public sealed class GeminiStorytellingClaimVerifier(
         "Then decide supported: true only when every part of every claim has evidence with the same meaning and the answer is relevant to any clear question supplied. " +
         "What the passage tells and a claim leaves out is never a reason to refuse. reason is a code of at most 4 English words.";
 
+    /// <summary>Truyện không có chữ "nhân vật" hay con số nào: phải nói rõ để không loại nhầm câu đếm đúng.</summary>
+    private const string ListsInstructions =
+        " The claims answer how many there are or which ones there are by naming them. The passage never says such a number or the word 'nhân vật' (character) itself, so that is never a reason to refuse. " +
+        "Support the claims when every one named is in the passage, is of the kind question asks for (a raindrop, wind, lamp or plant is never a 'con vật', even when it talks; insects, spiders, birds and sea creatures are); read the passage to its end before saying someone is not in it. How many there are, and whether someone else in the passage could be named too, has been checked already: never refuse for that. A 'nhân vật' is any person, animal or thing that does, says or feels something in the story. " +
+        "'Tới đoạn này', 'mình đã gặp' and an opening such as 'Mình nói thiếu rồi' are the storyteller's own words and need no evidence; a claim that tells who is there answers a question that doubts an earlier count. " +
+        "For 'ai … nhất' (who is the most …) the story need not compare anyone: support it when the passage shows that character being so. For who came first, go by the order of the sentences.";
+
+    /// <summary>"Ai làm hỏng cây cầu" khi mưa lũ làm hỏng: nói rõ không ai làm là đúng, không phải lạc câu hỏi.</summary>
+    private const string NobodyInstructions =
+        " When question asks who did something and the passage tells that it was no one but an event such as rain or wind, the claim that nobody did it and what really made it happen is a correct, supported answer.";
+
     /// <summary>Kết luận thì không có sẵn trong truyện; chỉ việc làm bằng chứng mới phải có.</summary>
     private const string InterpretedInstructions =
         "You are a careful reviewer for a children's storytelling app. " +
@@ -62,6 +73,8 @@ public sealed class GeminiStorytellingClaimVerifier(
         "the conclusion (a trait, a feeling, why it matters, an effect, a likeness, a difference, a connection, a lesson) follows naturally from those events, so that most grown-up readers would agree. The conclusion itself is EXPECTED not to be stated in the story, so that is never a reason to refuse; " +
         "nothing in heardSentences contradicts it; it answers question, about personMeant when that is given (a question about how a character's deed affects others is not answered by what others did for that character); " +
         "it is kind and safe for a child, and does not guess what happens later. " +
+        "When question asks for a choice (who helped most, what is hardest or most important), any choice that the events back is right: other possible choices are no reason to refuse. " +
+        "Asked why, refuse a cause or motive that the passage neither tells nor shows. " +
         "Refuse an invented event, a deed given to the wrong character, and a conclusion the events do not lead to. " +
         "Work in this order. First fill evidence: for each claim, copy the shortest words of the passage that tell its events; write NONE for an event the passage does not tell. Then decide. reason is a code of at most 4 English words.";
 
@@ -117,7 +130,7 @@ public sealed class GeminiStorytellingClaimVerifier(
 
     /// <summary>"Giống và khác nhau thế nào": mỗi vế chỉ đáp một nửa câu hỏi, gộp lại mới đủ.</summary>
     private const string SeveralInterpretationsInstructions =
-        " Several claims answer the question together: one may tell what is alike and another what differs, or each may take one of the things asked. A claim that answers only its part is fine. unsupportedClaims lists the position (1 for the first claim) of every claim whose events are not told, whose conclusion does not follow, or that answers no part of the question; leave it empty when all are fine.";
+        " Several claims answer the question together: one may tell what is alike and another what differs, or each may take one of the things asked, or the first may answer and the next ones explain it by telling what led to it, how it went on or what came of it. A claim that answers only its part, or explains the first one, is fine. unsupportedClaims lists the position (1 for the first claim) of every claim whose events are not told, whose conclusion does not follow, or that answers no part of the question; leave it empty when all are fine.";
 
     private static readonly object ResponseSchema = new
     {
@@ -182,7 +195,7 @@ public sealed class GeminiStorytellingClaimVerifier(
         {
             systemInstruction = new { parts = new[] { new { text = request.ConversationFor is not null ? ConversationInstructions
                 : request.ImaginedFor is not null ? ImaginedInstructions
-                : (request.Interprets ? InterpretedInstructions : Instructions)
+                : (request.Interprets ? InterpretedInstructions : Instructions) + (request.Lists ? ListsInstructions : string.Empty) + NobodyInstructions
                     + (request.Claims.Count < 2 ? string.Empty : request.Interprets ? SeveralInterpretationsInstructions : SeveralClaimsInstructions)
                     + (request.Sections is [var only] ? $" The child asks about section (đoạn) {only.Page}. The app already kept only the sentences of that section, so heardSentences ARE section {only.Page}, whatever their sceneIndex says; never refuse because of a section number." : string.Empty) } } },
             contents = new[]

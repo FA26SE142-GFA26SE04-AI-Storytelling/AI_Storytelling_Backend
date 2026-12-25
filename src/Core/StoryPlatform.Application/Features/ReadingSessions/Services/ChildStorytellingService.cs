@@ -539,7 +539,9 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             ? StorytellingHeardContext.WholeStory(catalog.Scenes, catalog.Segments)
             : heardThisTime;
         var currentSceneAccessible = heardContext.IsSceneAccessible(currentScene.SceneIndex);
-        var heardSegments = heardContext.FilterHeardSegments(catalog.Scenes, catalog.Segments, currentScene);
+        var heardSegments = _conversationOptions.AiFirst
+                ? heardContext.KnownSegments(catalog.Scenes, catalog.Segments, currentScene)
+                : heardContext.FilterHeardSegments(catalog.Scenes, catalog.Segments, currentScene);
         var futureSegments = catalog.Segments.Except(heardSegments).ToList();
         var sceneFullyHeard = catalog.Segments.Where(segment => segment.StorySceneId == currentScene.Id)
             .All(heardSegments.Contains);
@@ -663,12 +665,14 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             var asked = StorytellingSpokenRequest.Parts(normalizedQuestion);
             if (asked.Any(StorytellingTopicMatcher.AsksTitle)) info.Add(await StoryInfoAsync(StorytellingIntents.StoryTitle, topicContext, ct));
             if (asked.Any(StorytellingTopicMatcher.AsksProgress)) info.Add(await StoryInfoAsync(StorytellingIntents.StoryProgress, topicContext, ct));
-            if (asked.Any(StorytellingTopicMatcher.AsksCharacters)) info.Add(await StoryInfoAsync(StorytellingIntents.StoryCharacters, topicContext, ct));
             aboutStory = info.OfType<string>().ToArray();
             if (intent is StorytellingIntents.StoryTitle or StorytellingIntents.StoryProgress or StorytellingIntents.StoryCharacters
                 or StorytellingIntents.StoryContent)
                 (intent, targetText) = (StorytellingIntents.Unknown, spoken);
         }
+        // Danh sách nhân vật soạn sẵn hay thiếu người: AI đọc truyện mà đếm, danh sách đó chỉ dùng khi AI không đáp được.
+        var asksCharacters = _conversationOptions.AiFirst && intent == StorytellingIntents.StoryCharacters && !string.IsNullOrWhiteSpace(spoken);
+        if (asksCharacters) (intent, targetText) = (StorytellingIntents.Unknown, spoken);
         if (topicContext is not null && await ResolveTopicAsync(intent, targetText, topicContext, ct) is { } topicReply)
             return topicReply;
         // Không có sẵn danh sách nhân vật, tên truyện…: hỏi như câu hỏi nội dung bình thường.
@@ -728,6 +732,9 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                     pageLimit, currentSceneAccessible, heardContext, defaultResume, approvedPackage, ct);
             if (!byAi.IsFallback || trace.Source == "grounded_unheard") return byAi;
         }
+        if (asksCharacters && topicContext is not null
+            && await ResolveTopicAsync(StorytellingIntents.StoryCharacters, null, topicContext, ct) is { } prepared)
+            return prepared;
         if (sharesJoy)
         {
             trace.Source = FixedReplySource;

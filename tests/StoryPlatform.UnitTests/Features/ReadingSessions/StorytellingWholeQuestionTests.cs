@@ -127,7 +127,7 @@ public class StorytellingWholeQuestionTests
 
         Assert.Equal(("grounded_ai", false), (reply.AnswerSource, reply.ListenAgain));
         var sent = Assert.Single(_asked);
-        Assert.Equal("vì sao thỏ trắng khóc", sent.Utterance);
+        Assert.Equal("vì sao Thỏ Trắng khóc", sent.Utterance);
         Assert.Equal("vì sao thọ trắng khóc", sent.OtherHearing);
     }
 
@@ -183,7 +183,7 @@ public class StorytellingWholeQuestionTests
         Hears("vì sao thọ trắng khóc", ("thọ", 0.31));
 
         await Ask(audio);
-        Assert.Equal("vì sao thỏ trắng khóc", _asked[0].Utterance);
+        Assert.Equal("vì sao Thỏ Trắng khóc", _asked[0].Utterance);
         _second.Verify(w => w.TranscribeAsync(It.IsAny<byte[]>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Once);
 
         Assert.Null(_memory.TakeHearing(_session.Id, audio));
@@ -252,7 +252,7 @@ public class StorytellingWholeQuestionTests
         Assert.Equal([1], reply.ReplayPages);
         Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", reply.ResponseText);
         Assert.StartsWith("data:audio/wav", reply.ResponseAudioUrl);
-        Assert.Equal("cho em biết vì sao thỏ trắng khóc", Assert.Single(_asked).Utterance);
+        Assert.Equal("cho em biết vì sao Thỏ Trắng khóc", Assert.Single(_asked).Utterance);
     }
 
     [Fact]
@@ -373,7 +373,7 @@ public class StorytellingWholeQuestionTests
         await Ask();
         Hears("bạn ấy làm gì ở đoạn 2");
         await Ask();
-        Assert.Contains("thỏ trắng làm gì", _asked[^1].Utterance);
+        Assert.Contains("Thỏ Trắng làm gì", _asked[^1].Utterance);
     }
 
     [Fact]
@@ -411,7 +411,7 @@ public class StorytellingWholeQuestionTests
             ClientEventId = $"evt-{_turn}", TurnId = $"turn-{_turn}", PackageRevision = 0, CalledByName = true, CurrentPage = 3,
             SceneId = _scenes[2].Id, SegmentId = _segments[2].Id, HeardTextRatio = 1, Audio = [1, 2, 3]
         });
-        Assert.Contains("cảm xúc của thỏ trắng", Assert.Single(_asked).Utterance);
+        Assert.Contains("cảm xúc của thỏ trắng", Assert.Single(_asked).Utterance, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -534,7 +534,7 @@ public class StorytellingWholeQuestionTests
     }
 
     [Theory]
-    [InlineData("nếu gấu nâu không tặng cà rốt thì sao", "gấu nâu tặng cà rốt")]
+    [InlineData("nếu gấu nâu không tặng cà rốt thì sao", "Gấu Nâu tặng cà rốt")]
     [InlineData("nếu nhân vật không làm việc đó thì sao", "nhân vật làm việc đó")]
     public async Task WhatIf_TellsWhatReallyHappened_ThenSaysTheRestIsOnlySupposed(string question, string deed)
     {
@@ -806,6 +806,218 @@ public class StorytellingWholeQuestionTests
         await Ask();
         Assert.All(_asked.SkipLast(1), request => Assert.False(request.HeardToTheEnd));
         Assert.True(_asked[^1].HeardToTheEnd);
+    }
+
+    // ---- Đếm và kể tên ----
+
+    private static GroundedAnswerDraft Lists(string text, string[] listed, string status = GroundedAnswerStatuses.Answered, params string[] cited) =>
+        new(status, [new GroundedAnswerClaim(text, cited.Length > 0 ? cited : ["s1"])], Listed: listed);
+
+    [Fact]
+    public async Task ASectionTheChildFlippedPast_IsKnownToEveryQuestion_ButNotOneNeverOpened()
+    {
+        // Đoạn 2 chỉ lật qua, không nghe hết: Gấu Nâu chỉ xuất hiện lần đầu ở đó.
+        _h.Telemetry.RemoveAll(log => log.EventType == TelemetryEventType.TtsCompleted && log.EventPayload!.Contains("\"sceneIndex\":1"));
+        Hears("trong chuyện này có bao nhiêu nhân vật");
+        await Ask();
+        Assert.Contains(_asked[^1].HeardSentences!, sentence => sentence.Text.Contains("tặng Thỏ Trắng"));
+
+        // Chưa từng mở đoạn 2 thì vẫn giữ kín.
+        _h.Telemetry.RemoveAll(log => log.EventType == TelemetryEventType.PageViewed && log.EventPayload!.Contains("\"page\":2"));
+        await Ask();
+        Assert.DoesNotContain(_asked[^1].HeardSentences!, sentence => sentence.Text.Contains("tặng Thỏ Trắng"));
+    }
+
+    [Theory]
+    [InlineData("nhân vật chính là ai", "Nhân vật chính là Thỏ Trắng.", "ANSWERED", "Thỏ Trắng")]
+    [InlineData("có mấy nhân vật phụ", "Trong câu chuyện có một nhân vật phụ là Gấu Nâu.", "ANSWERED", "Gấu Nâu")]
+    [InlineData("truyện này có mấy nhân vật", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", "INTERPRETED", "Thỏ Trắng", "Gấu Nâu")]
+    public async Task NamingTheCharacters_IsNotRefusedForWordsTheStoryDoesNotUse(string question, string reply, string status, params string[] listed)
+    {
+        Hears(question);
+        Drafts(Lists(reply, listed, status));
+        var response = await Ask();
+        Assert.Equal((reply, false), (response.ResponseText, response.IsFallback));
+    }
+
+    [Theory]
+    [InlineData("Truyện có ba nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.")]
+    [InlineData("Truyện có tất cả 1 nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có tất cả hai nhân vật là Thỏ Trắng và Gấu Nâu.")]
+    public async Task TheNumberSaid_AlwaysMatchesTheNamesListed(string drafted, string reply)
+    {
+        Hears("truyện này có mấy nhân vật");
+        Drafts(Lists(drafted, ["Thỏ Trắng", "Gấu Nâu"]));
+        Assert.Equal(reply, (await Ask()).ResponseText);
+    }
+
+    [Theory]
+    // Hỏi bao nhiêu thì phải nói con số; có cả nhóm ("các em") thì không đếm bừa.
+    [InlineData("truyện này có mấy nhân vật", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Gấu Nâu")]
+    [InlineData("kể tên các nhân vật", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Gấu Nâu")]
+    [InlineData("truyện này có mấy nhân vật", "Truyện có hai nhân vật là Thỏ Trắng và các Gấu Nâu.", "Truyện có các nhân vật là Thỏ Trắng và các Gấu Nâu.", "Thỏ Trắng", "các Gấu Nâu")]
+    public async Task HowMany_IsAnsweredWithANumber_UnlessAGroupCannotBeCounted(string question, string drafted, string reply, params string[] listed)
+    {
+        _h.Scenes[1].SceneText = _h.Segments[1].TextContent = "Các Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.";
+        Hears(question);
+        Drafts(Lists(drafted, listed));
+        Assert.Equal(reply, (await Ask()).ResponseText);
+    }
+
+    [Theory]
+    [InlineData("trong truyện có những con vật nào", "Truyện có ba con vật là Thỏ Trắng, Gấu Nâu và Củ Cà Rốt.", "Củ cà rốt", "Truyện có hai con vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Gấu Nâu")]
+    [InlineData("ngoài thỏ trắng ra còn có ai nữa", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Ngoài Thỏ Trắng ra, truyện còn có Gấu Nâu.", "Gấu Nâu")]
+    [InlineData("ngoài thỏ trắng ra còn có ai nữa", "Ngoài Thỏ Trắng ra còn có Gấu Nâu.", "Thỏ Trắng", "Ngoài Thỏ Trắng ra còn có Gấu Nâu.", "Gấu Nâu")]
+    public async Task WhatIsNotOfTheKindAsked_IsTakenOutOfTheReply(string question, string drafted, string leftOut, string reply, params string[] listed)
+    {
+        Hears(question);
+        Drafts(Lists(drafted, listed) with { LeftOut = [leftOut] });
+        Assert.Equal(reply, (await Ask()).ResponseText);
+    }
+
+    [Theory]
+    [InlineData("gấu nâu đã làm gì", true, "s2", "s3")]
+    [InlineData("gấu nâu có áo màu gì", false, "s2", "s3")]
+    [InlineData("bạn nào khóc", false)]
+    public async Task TheAiIsPointedAtTheSentencesAboutWhoWasAsked_AtOnceForADeed_ElseWhenItGivesUp(string question, bool atOnce, params string[] sentences)
+    {
+        Hears(question);
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.InsufficientEvidence, []),
+            new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new GroundedAnswerClaim("Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.", ["s2"])]));
+        await Ask();
+        Assert.Equal(atOnce ? sentences : [], _asked[0].ToldAbout ?? []);
+        Assert.Equal(sentences, _asked[^1].ToldAbout ?? []);
+    }
+
+    [Fact]
+    public async Task NamesInTheQuestion_ReachTheAiSpelledAsInTheStory()
+    {
+        // "mưa xuân" viết thường dễ bị hiểu là thời tiết thay vì bạn Mưa Xuân.
+        Hears("gấu nâu đã làm gì với thỏ trắng");
+        await Ask();
+        Assert.Equal("Gấu Nâu đã làm gì với Thỏ Trắng", _asked[0].Utterance);
+    }
+
+    [Fact]
+    public async Task SomeoneAlreadyInTheStory_IsNeverOutOfStory_WithoutASecondLook()
+    {
+        Hears("gấu nâu đã làm gì");
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.OutOfStory, []),
+            new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new GroundedAnswerClaim("Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.", ["s2"])]));
+        Assert.Equal("Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.", (await Ask()).ResponseText);
+    }
+
+    [Theory]
+    // Câu gần nhất mà nhân vật đó làm gì; câu chỉ giới thiệu ("Gấu Nâu là…") thì không phải việc làm.
+    [InlineData("gấu nâu đã làm gì", "Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.")]
+    [InlineData("thỏ trắng làm gì", "Thỏ Trắng cảm ơn Gấu Nâu rồi cùng về nhà.")]
+    // Tên dài và tên gọi tắt của cùng một nhân vật vẫn là một người.
+    [InlineData("bác gấu làm gì", "Bác Gấu Nâu Hiền tặng Thỏ Trắng củ cà rốt mới.")]
+    [InlineData("bác gấu nâu đã làm gì", "Bác Gấu Nâu Hiền tặng Thỏ Trắng củ cà rốt mới.")]
+    public async Task ADeedTheAiSaysIsNotTold_IsReadStraightFromTheStory(string question, string reply)
+    {
+        if (reply.StartsWith("Bác")) _scenes[1].SceneText = _segments[1].TextContent = reply;
+        Hears(question);
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.InsufficientEvidence, []));
+        Assert.Equal((reply, false), ((await Ask()) is var said ? said.ResponseText : null, said.IsFallback));
+        Assert.Single(_asked);
+    }
+
+    [Fact]
+    public async Task NobodyDidIt_IsLeftToTheIndependentCheck()
+    {
+        Hears("ai lấy mất củ cà rốt");
+        Answers("Không ai lấy cả, Thỏ Trắng khóc vì mất củ cà rốt.", "s1");
+        Assert.False((await Ask()).IsFallback);
+    }
+
+    [Fact]
+    public async Task ANameHeardInASentenceNotCited_IsJudgedOnEverythingHeard_InsteadOfRefused()
+    {
+        ClaimVerificationRequest? check = null;
+        _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((ClaimVerificationRequest request, CancellationToken _) => check = request)
+            .ReturnsAsync(new ClaimVerificationResult(true, "supported"));
+        Hears("còn ai nữa không");
+        Answers("Hết rồi, truyện chỉ có Thỏ Trắng khóc và Gấu Nâu tặng cà rốt.", "s1");
+        Assert.False((await Ask()).IsFallback);
+        Assert.Equal(3, check!.HeardSentences!.Count);
+    }
+
+    [Fact]
+    public async Task TheMainCharacter_CanBeNamed_WithoutAList()
+    {
+        Hears("nhân vật chính là ai");
+        Answers("Nhân vật chính của câu chuyện là Thỏ Trắng.", "s1");
+        Assert.Equal("Nhân vật chính của câu chuyện là Thỏ Trắng.", (await Ask()).ResponseText);
+    }
+
+    [Theory]
+    // AI quên kê danh sách thì Core tự đọc tên trong câu đáp.
+    [InlineData("Hết rồi, truyện chỉ có ba nhân vật là Thỏ Trắng và Gấu Nâu.", "Hết rồi, truyện chỉ có hai nhân vật là Thỏ Trắng và Gấu Nâu.")]
+    [InlineData("Truyện có nhân vật chính là Thỏ Trắng.", "Truyện có nhân vật chính là Thỏ Trắng.")]
+    public async Task AListWithoutItsNotes_IsReadFromTheReply(string drafted, string reply)
+    {
+        Hears("còn ai nữa không");
+        Answers(drafted, "s1");
+        Assert.Equal(reply, (await Ask()).ResponseText);
+    }
+
+    [Fact]
+    public async Task ACharacterNotMetYet_IsNeverListed()
+    {
+        Hears("truyện này có mấy nhân vật");
+        Drafts(Lists("Truyện có hai nhân vật là Thỏ Trắng và Cáo Đỏ.", ["Thỏ Trắng", "Cáo Đỏ"]));
+        var response = await Ask();
+        Assert.True(response.IsFallback);
+        Assert.DoesNotContain("Cáo Đỏ", response.ResponseText);
+    }
+
+    [Fact]
+    public async Task AList_IsCheckedAgainstEverythingHeard()
+    {
+        ClaimVerificationRequest? check = null;
+        _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((ClaimVerificationRequest request, CancellationToken _) => check = request)
+            .ReturnsAsync(new ClaimVerificationResult(true, "supported"));
+        Hears("truyện này có mấy nhân vật");
+        Drafts(Lists("Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", ["Thỏ Trắng", "Gấu Nâu"]));
+        await Ask();
+        Assert.True(check!.Lists);
+        // Core đã đối chiếu con số với số tên; bộ kiểm tra độc lập từng đếm sai rồi loại câu đúng nên không giao cho nó đếm lại.
+        Assert.Equal("Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", check.Claims.Single().Text);
+        Assert.Equal(3, check.HeardSentences!.Count);
+    }
+
+    [Fact]
+    public async Task ThePreparedCharacterList_IsOnlyUsedWhenTheAiCannotAnswer()
+    {
+        _packages.Setup(p => p.LoadApprovedForVersionAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StorytellingPackageState(1, _session.StoryId, ReadingHarness.Version, 0, true, null, null,
+                [new StorytellingPackageItemState("char", _scenes[0].Id, 0, null, "st:char1", "Response", "X", null, "Thỏ Trắng là một bạn thỏ.", null, null, "hash",
+                    "Ready", "audio/char.wav", "audio/wav", null, ["Thỏ Trắng"])], []));
+        Hears("truyện này có mấy nhân vật");
+        Drafts(Lists("Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", ["Thỏ Trắng", "Gấu Nâu"]));
+        Assert.Contains("Gấu Nâu", (await Ask()).ResponseText);
+
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.InsufficientEvidence, []));
+        Assert.Equal("Tới giờ mình đã gặp Thỏ Trắng.", (await Ask()).ResponseText);
+    }
+
+    [Theory]
+    [InlineData("vậy tại sao bạn lại nói chỉ có hai nhân vật", true)]
+    [InlineData("bạn trả lời sai rồi", true)]
+    [InlineData("sao tale kể thiếu gấu nâu", true)]
+    [InlineData("không đúng rồi còn gấu nâu nữa mà", true)]
+    [InlineData("vì sao bạn ấy nói cảm ơn", false)]
+    [InlineData("vì sao bạn thỏ nói cảm ơn", false)]
+    [InlineData("vì sao thỏ trắng khóc", false)]
+    public async Task DoubtingTheLastReply_IsNotAskedAsAReasonInTheStory(string question, bool doubts)
+    {
+        Hears(question);
+        await Ask();
+        Assert.Equal(doubts, _asked[0].DoubtsReply);
+        if (doubts) Assert.DoesNotContain(StorytellingAnswerFocus.Reason, _asked[0].AnswerFocus ?? []);
+        if (doubts) Assert.False(_asked[0].MayAskBack);
     }
 
     private void HearsTheEnding() =>
@@ -1230,6 +1442,88 @@ public class StorytellingWholeQuestionTests
             .ReturnsAsync(new ClaimVerificationResult(false, "second", [2]));
 
         Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", (await Ask()).ResponseText);
+    }
+
+    private static GroundedAnswerDraft Explained(params (string Text, string Cited)[] claims) => new(
+        GroundedAnswerStatuses.Interpreted, [.. claims.Select(claim => new GroundedAnswerClaim(claim.Text, [claim.Cited]))]);
+
+    [Fact]
+    public async Task AnExplanation_LosesOnlyTheSentenceThatIsMadeUp()
+    {
+        Hears("vì sao thỏ trắng khóc");
+        Drafts(Explained(("Thỏ Trắng khóc vì mất củ cà rốt.", "s1"), ("Lúc đó Hổ Vằn đã lấy trộm cà rốt.", "s1")));
+
+        var reply = await Ask();
+
+        Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", reply.ResponseText);
+        Assert.Single(_asked);
+    }
+
+    /// <summary>Câu đầu là câu trả lời: nó sai thì phần giảng thêm không đứng một mình được.</summary>
+    [Fact]
+    public async Task AnExplanation_WithoutItsAnswer_IsWrittenAgain()
+    {
+        Hears("vì sao thỏ trắng khóc");
+        Drafts(Explained(("Thỏ Trắng khóc vì Hổ Vằn lấy trộm cà rốt.", "s1"), ("Gấu Nâu tặng Thỏ Trắng củ cà rốt mới.", "s2")),
+            Explained(("Thỏ Trắng khóc vì mất củ cà rốt.", "s1")));
+
+        Assert.Equal("Thỏ Trắng khóc vì mất củ cà rốt.", (await Ask()).ResponseText);
+        Assert.Equal(2, _asked.Count);
+    }
+
+    /// <summary>Gặp thật: "cỏ dại là gì" bị coi là chuyện ngoài truyện dù truyện có kể tới cỏ dại.</summary>
+    [Theory]
+    [InlineData("củ cà rốt là gì", 2)]
+    [InlineData("củ rốt là cái gì", 2)]
+    [InlineData("máy tính là gì", 1)]
+    public async Task AWordOfTheStory_IsExplained_NotCalledOffTopic(string question, int calls)
+    {
+        Hears(question);
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.OutOfStory, []), new GroundedAnswerDraft(GroundedAnswerStatuses.Chat,
+            [new GroundedAnswerClaim("Củ cà rốt là loại củ màu cam ăn rất giòn.", []), new GroundedAnswerClaim("Thỏ Trắng khóc vì mất củ cà rốt.", ["s1"])]));
+
+        var reply = await Ask();
+
+        Assert.Equal(calls, _asked.Count);
+        Assert.Equal(calls == 2, reply.ResponseText!.StartsWith("Củ cà rốt là loại củ màu cam"));
+        Assert.Equal(calls == 1, _asked[0].MayAskBack);
+    }
+
+    /// <summary>Gặp thật: "tại sao phải hít thở sâu" bị trả lời là chưa kể, dù truyện dạy hít thở để hết giận.</summary>
+    [Theory]
+    [InlineData("tại sao phải hít thở sâu", "s2,s3")]
+    [InlineData("chiếc lọ thần kỳ là gì", "s1")]
+    [InlineData("tại sao trời mưa", "")]
+    public void SentencesThatShareTheQuestionsWords_AreFound(string question, string found) =>
+        Assert.Equal(found, string.Join(',', StorytellingStoryWords.SentencesSharingWordsWith(question,
+        [
+            new("s1", 0, "Thầy đưa cho Bíp một chiếc lọ thổi bong bóng thần kỳ."), new("s2", 0, "Bíp hít vào một hơi thật sâu bằng mũi."),
+            new("s3", 0, "Thầy dạy bài tập hít thở."), new("s4", 0, "Mũi Bíp hết nóng.")
+        ]) ?? []));
+
+    /// <summary>Câu "vì sao" luôn được xét như lời giảng giải, dù AI ghi là truyện nói thẳng; câu khác vẫn xét từng chi tiết.</summary>
+    [Theory]
+    [InlineData("vì sao thỏ trắng khóc", true)]
+    [InlineData("thỏ trắng bị mất gì", false)]
+    public async Task AReason_IsReviewedAsAnExplanation(string question, bool interprets)
+    {
+        Hears(question);
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new GroundedAnswerClaim("Thỏ Trắng khóc vì mất củ cà rốt.", ["s1"])]));
+
+        await Ask();
+
+        _verifier.Verify(v => v.VerifyAsync(It.Is<ClaimVerificationRequest>(request => request.Interprets == interprets), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void ALongExplanation_KeepsItsFirstSentences()
+    {
+        var one = "Cún Bông Vàng lo lắng vì " + string.Concat(Enumerable.Repeat("bóng tối bao quanh con ngõ, ", 4)) + "và chú đã đi lạc.";
+        var check = StorytellingGroundedAnswerVerifier.VerifyInterpreted(Explained((one, "s3"), (one, "s2"), (one, "s2")), LostPuppy);
+
+        Assert.True(check.IsValid);
+        Assert.Equal(2, check.VerifiedClaims!.Count);
+        Assert.Equal(["s3", "s2"], check.CitedFactIds);
     }
 
     private static readonly GroundedSentenceInput[] LostPuppy =

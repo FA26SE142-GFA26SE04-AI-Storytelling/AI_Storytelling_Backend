@@ -747,7 +747,7 @@ public sealed class CreatorPublicationServiceTests
         finding.PartType = "cover";
         finding.TargetSnapshotJson = "{\"coverImageUrl\":\"scene:7#crop=1\"}";
         var covers = new Mock<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver>();
-        covers.Setup(x => x.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+        covers.Setup(x => x.ResolveOriginalAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Func<string?, string?>)(value => value == "scene:7#crop=1" ? "https://cover.test/7?crop=1" : value));
         var sut = new CreatorPublicationService(h.UnitOfWork.Object, queue, h.Audit.Object, covers: covers.Object);
 

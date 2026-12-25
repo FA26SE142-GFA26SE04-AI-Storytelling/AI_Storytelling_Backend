@@ -3376,6 +3376,10 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<int?>("ParentStoryPackageId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("PreviewUrl")
+                        .HasMaxLength(520)
+                        .HasColumnType("character varying(520)");
+
                     b.Property<string>("Provider")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");

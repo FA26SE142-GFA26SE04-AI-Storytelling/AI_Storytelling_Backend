@@ -59,6 +59,7 @@ public class MediaAssetConfiguration : IEntityTypeConfiguration<MediaAsset>
             .IsRequired();
 
         builder.Property(x => x.Url).HasMaxLength(500);
+        builder.Property(x => x.PreviewUrl).HasMaxLength(520);
         builder.Property(x => x.MimeType).HasMaxLength(100);
         builder.Property(x => x.Provider).HasMaxLength(50);
         builder.Property(x => x.Model).HasMaxLength(120);

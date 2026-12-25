@@ -1629,7 +1629,7 @@ public class PublicStoryReviewServiceTests
         storage.Setup(x => x.GetSignedUrlAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string p, TimeSpan _, CancellationToken _) => $"https://signed.test/{p}");
         var covers = new Mock<StoryPlatform.Application.Features.Stories.Interfaces.IStoryCoverResolver>();
-        covers.Setup(x => x.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+        covers.Setup(x => x.ResolveOriginalAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Func<string?, string?>)(value => value == "scene:7#crop=1" ? "https://cover.test/7?crop=1" : value));
         var sut = new StoryPlatform.Application.Features.Moderation.Services.PublicStoryReviewService(
             _h.UnitOfWork.Object, _h.Audit.Object, _h.Notifications.Object, storage.Object, _h.Quota, coverResolver: covers.Object);

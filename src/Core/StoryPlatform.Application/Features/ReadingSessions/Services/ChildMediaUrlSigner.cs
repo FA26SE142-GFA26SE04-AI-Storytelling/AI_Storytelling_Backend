@@ -18,12 +18,16 @@ public sealed class ChildMediaUrlSigner : IChildMediaUrlSigner
         _logger = logger;
     }
 
-    public async Task<Func<string?, string?>> SignAsync(IEnumerable<string?> paths, CancellationToken cancellationToken = default)
+    public Task<Func<string?, string?>> SignAsync(IEnumerable<string?> paths, CancellationToken cancellationToken = default) =>
+        SignForAsync(paths, Expiry, cancellationToken);
+
+    public async Task<Func<string?, string?>> SignForAsync(
+        IEnumerable<string?> paths, TimeSpan expiry, CancellationToken cancellationToken = default)
     {
         var unique = paths.Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => path!)
             .Distinct(StringComparer.Ordinal).ToList();
         // Một tranh/âm thanh lỗi không được làm hỏng cả phiên đọc: link đó là null để giao diện dùng hình/giọng mặc định.
-        var signed = await _storage.TryGetSignedUrlsAsync(unique.Where(NeedsSigning), Expiry, _logger, cancellationToken);
+        var signed = await _storage.TryGetSignedUrlsAsync(unique.Where(NeedsSigning), expiry, _logger, cancellationToken);
         return path => string.IsNullOrWhiteSpace(path) ? null
             : NeedsSigning(path) ? signed.GetValueOrDefault(path)
             : DirectUrl(path);

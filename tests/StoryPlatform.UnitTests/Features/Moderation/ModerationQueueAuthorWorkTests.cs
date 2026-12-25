@@ -213,7 +213,7 @@ public class ModerationQueueAuthorWorkTests
         Add(4, ModerationItemType.ContentReport, StoryScope.Parent, "scene:4");
         var requested = new List<string?>();
         var covers = new Mock<IStoryCoverResolver>();
-        covers.Setup(x => x.ResolveAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
+        covers.Setup(x => x.ResolveOriginalAsync(It.IsAny<IEnumerable<string?>>(), It.IsAny<CancellationToken>()))
             .Callback((IEnumerable<string?> values, CancellationToken _) => requested.AddRange(values))
             .ReturnsAsync(value => $"https://signed/{value}");
         var sut = new ModerationQueueService(_uow.Object, _audit.Object, covers: covers.Object);

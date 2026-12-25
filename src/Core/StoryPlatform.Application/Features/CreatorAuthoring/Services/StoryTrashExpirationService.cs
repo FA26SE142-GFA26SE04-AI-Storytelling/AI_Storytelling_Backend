@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.CreatorAuthoring.Interfaces;
+using StoryPlatform.Application.Features.MediaStorage;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Domain.Entities;
@@ -236,6 +237,7 @@ public sealed class StoryTrashExpirationService(
     private async Task<List<string>> CollectExclusiveStoragePathsAsync(int storyId, CancellationToken ct)
     {
         var candidates = new HashSet<string>(StringComparer.Ordinal);
+        var previewByOriginal = new Dictionary<string, string>(StringComparer.Ordinal);
         var story = await uow.Repository<Story>().GetByIdAsync(storyId, ct);
         if (story is not null && IsRelativeStorageKey(story.CoverImageUrl))
         {
@@ -255,7 +257,9 @@ public sealed class StoryTrashExpirationService(
             {
                 if (IsRelativeStorageKey(asset.Url))
                 {
-                    candidates.Add(asset.Url!.Trim().Replace('\\', '/').Trim('/'));
+                    var key = asset.Url!.Trim().Replace('\\', '/').Trim('/');
+                    candidates.Add(key);
+                    if (MediaPreview.ValidKey(asset.Url, asset.PreviewUrl) is not null) previewByOriginal[key] = MediaPreview.KeyFor(key);
                 }
             }
         }
@@ -321,7 +325,10 @@ public sealed class StoryTrashExpirationService(
             }
         }
 
-        return candidates.Where(p => !shared.Contains(p)).ToList();
+        // Bản nhẹ đi theo ảnh gốc: ảnh gốc còn nơi khác dùng thì giữ cả hai.
+        return candidates.Where(p => !shared.Contains(p))
+            .SelectMany(p => previewByOriginal.TryGetValue(p, out var preview) ? new[] { p, preview } : [p])
+            .ToList();
     }
 
     private static bool IsRelativeStorageKey(string? value)

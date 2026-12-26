@@ -46,18 +46,6 @@ public sealed class PlanSettingsServiceTests
     }
 
     [Fact]
-    public async Task Parent_submit_credits_null_keeps_value_and_negative_is_rejected()
-    {
-        Assert.Equal(2, (await _sut.GetAsync()).ParentMonthlySubmitCredits);
-        Assert.Equal(2, (await _sut.UpdateAsync(AdminId, Defaults())).ParentMonthlySubmitCredits);
-        var request = Defaults();
-        request.ParentMonthlySubmitCredits = 0;
-        Assert.Equal(0, (await _sut.UpdateAsync(AdminId, request)).ParentMonthlySubmitCredits);
-        request.ParentMonthlySubmitCredits = -1;
-        await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdateAsync(AdminId, request));
-    }
-
-    [Fact]
     public async Task Update_ValidReadLimits_AreSavedAndReturned()
     {
         var request = ValidReadLimitsRequest(4, 7, 50);

@@ -32,7 +32,7 @@ public class PlanSettings : BaseEntity
     public int PartnerMonthlyAiCredits { get; set; } = 6;
     public int PartnerMonthlySubmitCredits { get; set; } = 10;
     public const int DefaultParentMonthlySubmitCredits = 2;
-    /// <summary>Lượt gửi duyệt truyện chia sẻ của phụ huynh mỗi tháng; 0 = tạm ngừng nhận.</summary>
+    /// <summary>Không còn dùng từ khi bỏ tính năng phụ huynh chia sẻ truyện; giữ cột để phiên bản cũ còn chạy được lúc triển khai.</summary>
     public int ParentMonthlySubmitCredits { get; set; } = DefaultParentMonthlySubmitCredits;
 
     public int PartnerWindowDays { get; set; } = DefaultPartnerWindowDays;

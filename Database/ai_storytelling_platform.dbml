@@ -1031,6 +1031,7 @@ Enum ParentIncomeWindowKind {
   Approved
 }
 
+// Dữ liệu cũ của tính năng phụ huynh chia sẻ truyện (đã bỏ); không còn API ghi vào.
 Table parent_income_applications {
   ApplicantUserId int [not null]
   CreatedAt timestamptz [not null]
@@ -1053,6 +1054,7 @@ Table parent_income_applications {
   }
 }
 
+// Dữ liệu cũ; chỉ còn dùng khi chốt các kỳ có lượt đọc trước lúc bỏ tính năng.
 Table parent_income_windows {
   ClosedByUserId int
   CreatedAt timestamptz [not null]
@@ -1872,7 +1874,7 @@ Table plan_settings {
   MinimumPayoutVnd bigint [not null]
   MinimumReadSeconds int [not null]
   OutlineRegenerationLimit int [not null]
-  ParentMonthlySubmitCredits int [not null, default: 2]
+  ParentMonthlySubmitCredits int [not null, default: 2, note: 'Không còn dùng: tính năng phụ huynh chia sẻ truyện đã bỏ']
   PartnerMonthlyAiCredits int [not null]
   PartnerMonthlySubmitCredits int [not null]
   PartnerMinCompletionPercent int [not null]

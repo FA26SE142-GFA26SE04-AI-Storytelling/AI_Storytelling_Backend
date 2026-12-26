@@ -111,7 +111,4 @@ public interface ITokenQuotaService
     Task RefundSubmissionAsync(int moderationItemId, CancellationToken cancellationToken = default);
 
     Task<CreatorQuotaDto> GetCreatorQuotaAsync(int creatorUserId, CancellationToken cancellationToken = default);
-
-    /// <summary>Lượt gửi duyệt truyện chia sẻ của phụ huynh trong tháng này (giờ Việt Nam).</summary>
-    Task<ParentSubmitQuotaDto> GetParentSubmitQuotaAsync(int parentUserId, CancellationToken cancellationToken = default);
 }

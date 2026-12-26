@@ -93,7 +93,7 @@ public class CreatorPayoutService : ICreatorPayoutService
             Username = creator.Username,
             FullName = creator.FullName,
             BalanceVnd = entries.Sum(entry => entry.AmountVnd),
-            MinimumPayoutVnd = settings.MinimumPayoutVnd,
+            MinimumPayoutVnd = MinimumFor(creator.Role, settings),
             PeriodCloseDay = settings.CreatorPeriodCloseDay,
             AccountChangeHoldDays = settings.PayoutAccountChangeHoldDays,
             HasPayoutAccount = account != null,
@@ -255,9 +255,8 @@ public class CreatorPayoutService : ICreatorPayoutService
             .GroupBy(entry => entry.CreatorUserId)
             .ToDictionary(group => group.Key, group => group.Sum(entry => entry.AmountVnd));
         var settings = await GetSettingsAsync(cancellationToken);
-        var minimum = settings.MinimumPayoutVnd;
         var now = DateTime.UtcNow;
-        var dueIds = balances.Where(pair => pair.Value > 0 && pair.Value >= minimum)
+        var dueIds = balances.Where(pair => pair.Value > 0)
             .Select(pair => pair.Key)
             .ToList();
         if (dueIds.Count == 0)
@@ -275,6 +274,7 @@ public class CreatorPayoutService : ICreatorPayoutService
             .ToDictionary(account => account.CreatorUserId);
 
         return creators.Values
+            .Where(creator => balances[creator.Id] >= MinimumFor(creator.Role, settings))
             .Select(creator =>
             {
                 var account = accounts.GetValueOrDefault(creator.Id);
@@ -368,7 +368,7 @@ public class CreatorPayoutService : ICreatorPayoutService
                 throw new ConflictException("Số dư đã về 0; không ghi thêm lần chi.");
             }
 
-            var minimum = settings.MinimumPayoutVnd;
+            var minimum = MinimumFor(creator.Role, settings);
             if (balance < minimum)
             {
                 throw new ConflictException($"Số dư {balance:N0} đ chưa đạt mức chi tối thiểu {minimum:N0} đ.");
@@ -651,7 +651,7 @@ public class CreatorPayoutService : ICreatorPayoutService
         var notices = new List<(int RecipientId, NotificationDto Notice)>();
         var periodStart = period.PeriodStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var periodEnd = period.PeriodEnd.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        var minimum = (await GetSettingsAsync(cancellationToken)).MinimumPayoutVnd;
+        var settings = await GetSettingsAsync(cancellationToken);
 
         if (credited.Count > 0)
         {
@@ -664,9 +664,13 @@ public class CreatorPayoutService : ICreatorPayoutService
                     account => creatorIds.Contains(account.CreatorUserId), cancellationToken: cancellationToken))
                 .Select(account => account.CreatorUserId)
                 .ToHashSet();
+            var roles = (await _unitOfWork.Repository<UserAccount>().FindAsync(
+                    user => creatorIds.Contains(user.Id), cancellationToken: cancellationToken))
+                .ToDictionary(user => user.Id, user => user.Role);
 
             foreach (var row in credited)
             {
+                var minimum = MinimumFor(roles.GetValueOrDefault(row.CreatorUserId, UserRole.ContentCreator), settings);
                 var balance = balances.GetValueOrDefault(row.CreatorUserId);
                 var payoutStatus = !withAccount.Contains(row.CreatorUserId) ? "MissingPayoutAccount"
                     : balance < minimum ? "BelowMinimum"
@@ -681,7 +685,7 @@ public class CreatorPayoutService : ICreatorPayoutService
             }
         }
 
-        var reminded = await StoreAccountRequiredNoticesAsync(period.Id, periodStart, periodEnd, minimum, notices, cancellationToken);
+        var reminded = await StoreAccountRequiredNoticesAsync(period.Id, periodStart, periodEnd, settings, notices, cancellationToken);
 
         if (!await _accessPolicy.RoleHoldsAsync(RoleCodes.Administrator, Permissions.Admin.CreatorPayoutManage, cancellationToken))
         {
@@ -728,7 +732,7 @@ public class CreatorPayoutService : ICreatorPayoutService
     /// nhận tiền, không phụ thuộc mức chi tối thiểu hay việc kỳ này có được cộng tiền. Trả id các Creator được nhắc.
     /// </summary>
     private async Task<List<int>> StoreAccountRequiredNoticesAsync(
-        int periodId, string periodStart, string periodEnd, long minimum,
+        int periodId, string periodStart, string periodEnd, PlanSettings settings,
         List<(int RecipientId, NotificationDto Notice)> notices, CancellationToken cancellationToken)
     {
         var positive = (await _unitOfWork.Repository<CreatorBalanceEntry>().GetAllAsync(cancellationToken))
@@ -756,20 +760,19 @@ public class CreatorPayoutService : ICreatorPayoutService
                 user => missingIds.Contains(user.Id) && (user.Role == UserRole.ContentCreator || user.Role == UserRole.User)
                         && user.Status == AccountStatus.Active && !user.IsDeleted,
                 cancellationToken: cancellationToken))
-            .Select(user => user.Id)
-            .OrderBy(id => id)
+            .OrderBy(user => user.Id)
             .ToList();
-        foreach (var creatorId in creators)
+        foreach (var creator in creators)
         {
             var payload = JsonSerializer.Serialize(new
             {
-                periodId, periodStart, periodEnd, balanceVnd = positive[creatorId], minimumPayoutVnd = minimum
+                periodId, periodStart, periodEnd, balanceVnd = positive[creator.Id], minimumPayoutVnd = MinimumFor(creator.Role, settings)
             });
-            notices.Add((creatorId, await _notificationService.CreateStoredAsync(
-                creatorId, NotificationType.CreatorPayoutAccountRequired, payload, cancellationToken)));
+            notices.Add((creator.Id, await _notificationService.CreateStoredAsync(
+                creator.Id, NotificationType.CreatorPayoutAccountRequired, payload, cancellationToken)));
         }
 
-        return creators;
+        return creators.Select(creator => creator.Id).ToList();
     }
 
     /// <summary>
@@ -847,6 +850,12 @@ public class CreatorPayoutService : ICreatorPayoutService
     private static string AuthorLabel(UserAccount author) => author.Role == UserRole.User ? "Tác giả" : "Nhà sáng tạo";
 
     /// <summary>Người nhận tiền: nhà sáng tạo, hoặc phụ huynh có truyện chia sẻ được duyệt.</summary>
+    /// <summary>
+    /// Phụ huynh không còn chia sẻ truyện nên số dư không tăng thêm: chi mọi số dư lớn hơn 0 để tiền không bị kẹt.
+    /// </summary>
+    private static long MinimumFor(UserRole role, PlanSettings settings) =>
+        role == UserRole.User ? 0 : settings.MinimumPayoutVnd;
+
     private async Task<UserAccount> RequireCreatorAsync(int creatorUserId, CancellationToken cancellationToken)
     {
         var creator = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(creatorUserId, cancellationToken);

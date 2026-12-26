@@ -85,7 +85,7 @@ public class CreatorPayoutDueDto
     public int CreatorUserId { get; set; }
     public string Username { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
-    /// <summary>"ContentCreator" hoặc "User" (phụ huynh chia sẻ truyện).</summary>
+    /// <summary>"ContentCreator" hoặc "User" (phụ huynh từng chia sẻ truyện).</summary>
     public string AccountRole { get; set; } = nameof(UserRole.ContentCreator);
     public long BalanceVnd { get; set; }
     /// <summary>False: Creator chưa nhập thông tin nhận tiền; vẫn liệt kê để Admin theo dõi nhưng chưa chi được.</summary>

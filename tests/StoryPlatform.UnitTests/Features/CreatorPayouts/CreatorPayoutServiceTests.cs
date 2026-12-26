@@ -1443,4 +1443,74 @@ public sealed class CreatorPayoutServiceTests
         Assert.Equal("*****4321", CreatorPayoutService.Mask("987654321"));
         Assert.Equal("1234", CreatorPayoutService.Mask("1234"));
     }
+
+    // ---- Số dư còn lại của phụ huynh sau khi bỏ chia sẻ truyện (spec 2026-12-26-remove-parent-community-sharing) ----
+
+    private void SeedParent(int id, long balance, bool withAccount = true)
+    {
+        SeedCreator(id, balance, withAccount);
+        _store.Items<UserAccount>().Single(user => user.Id == id).Role = UserRole.User;
+    }
+
+    [Fact]
+    public async Task Parent_below_minimum_is_due_and_can_be_paid()
+    {
+        SetMinimumPayout(200_000);
+        SeedParent(CreatorA, 35_000);
+
+        Assert.Equal("User", Assert.Single(await _sut.GetDueAsync()).AccountRole);
+        await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(35_000));
+
+        Assert.Equal(0, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task Creator_below_minimum_is_not_due_and_cannot_be_paid()
+    {
+        SetMinimumPayout(200_000);
+        SeedCreator(CreatorA, 35_000);
+
+        Assert.Empty(await _sut.GetDueAsync());
+        await Assert.ThrowsAsync<ConflictException>(() => _sut.MarkPaidAsync(AdminId, CreatorA, Paid(35_000)));
+        Assert.Equal(35_000, BalanceOf(CreatorA));
+    }
+
+    [Fact]
+    public async Task Parent_with_zero_balance_is_not_due()
+    {
+        SetMinimumPayout(0);
+        SeedParent(CreatorA, 0);
+
+        Assert.Empty(await _sut.GetDueAsync());
+    }
+
+    [Fact]
+    public async Task Parent_overview_has_no_minimum()
+    {
+        SetMinimumPayout(200_000);
+        SeedParent(CreatorA, 35_000);
+        SeedCreator(CreatorB, 35_000);
+
+        Assert.Equal(0, (await _sut.GetOverviewAsync(CreatorA)).MinimumPayoutVnd);
+        Assert.Equal(200_000, (await _sut.GetOverviewAsync(CreatorB)).MinimumPayoutVnd);
+    }
+
+    [Theory]
+    [InlineData(true, "Due")]
+    [InlineData(false, "MissingPayoutAccount")]
+    public async Task Period_close_has_no_minimum_for_parents(bool withAccount, string expected)
+    {
+        SeedPeriod(1, Day(10, 1), Day(10, 31));
+        SetMinimumPayout(200_000);
+        SeedParent(CreatorA, 0, withAccount);
+        SetupEarnings((CreatorA, 28, 35_000));
+
+        await WithPublishers().CloseNowAsync(AdminId, CloseAt);
+
+        var credited = StoredFor(CreatorA, NotificationType.CreatorPeriodEarningCredited);
+        Assert.Equal(expected, credited.GetProperty("payoutStatus").GetString());
+        Assert.Equal(0, credited.GetProperty("minimumPayoutVnd").GetInt64());
+        if (!withAccount)
+            Assert.Equal(0, StoredFor(CreatorA, NotificationType.CreatorPayoutAccountRequired).GetProperty("minimumPayoutVnd").GetInt64());
+    }
 }

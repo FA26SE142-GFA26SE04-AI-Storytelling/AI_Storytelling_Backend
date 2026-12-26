@@ -63,11 +63,11 @@ public sealed class CreatorMediaUploadApiTests
         Assert.Equal("image/png",((GeneratedMedia)args[6]!).MimeType);
     }
     [Fact]
-    public async Task Moderator_cannot_upload_and_missing_rights_is_400_before_service()
+    public async Task Parent_cannot_upload_and_missing_rights_is_400_before_service()
     {
-        using var factory=new Factory(); using var moderator=await factory.ClientForNewUserAsync(UserRole.Moderator);
-        using var moderatorForm=Form();
-        Assert.Equal(HttpStatusCode.Forbidden,(await moderator.PostAsync("/api/v1/creator/stories/1/media/segments/2/upload",moderatorForm)).StatusCode);
+        using var factory=new Factory(); using var parent=await factory.ClientForNewUserAsync(UserRole.User);
+        using var parentForm=Form();
+        Assert.Equal(HttpStatusCode.Forbidden,(await parent.PostAsync("/api/v1/creator/stories/1/media/segments/2/upload",parentForm)).StatusCode);
         using var creator=await factory.ClientForNewUserAsync(UserRole.ContentCreator);
         using var invalid=Form(false);
         Assert.Equal(HttpStatusCode.BadRequest,(await creator.PostAsync("/api/v1/creator/stories/1/media/illustration-beats/2/upload",invalid)).StatusCode);

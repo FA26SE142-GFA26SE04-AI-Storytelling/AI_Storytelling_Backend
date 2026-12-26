@@ -77,8 +77,7 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddScoped<ICreatorAuthoringService, CreatorAuthoringService>();
-        services.AddScoped<Features.ParentCommunity.IParentCommunityStoryService, Features.ParentCommunity.ParentCommunityStoryService>();
-        services.AddScoped<Features.ParentCommunity.IParentCommunityAccountCleanup, Features.ParentCommunity.ParentCommunityAccountCleanup>();
+        services.AddScoped<Features.CreatorPayouts.Services.IPayoutAccountCleanup, Features.CreatorPayouts.Services.PayoutAccountCleanup>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>();
         services.AddScoped<StoryPlatform.Application.Features.ParentAuthoring.IParentManualReadingAuthority>(sp =>
             sp.GetRequiredService<StoryPlatform.Application.Features.ParentAuthoring.ParentAuthoringService>());
@@ -219,8 +218,6 @@ public static class DependencyInjection
         services.AddScoped<
             Features.CreatorApplications.Interfaces.ICreatorApplicationService,
             Features.CreatorApplications.Services.CreatorApplicationService>();
-        services.AddScoped<Features.ParentIncome.IParentIncomeService, Features.ParentIncome.ParentIncomeService>();
-        services.AddScoped<Features.ParentIncome.IParentIncomeAdminService, Features.ParentIncome.ParentIncomeAdminService>();
         services.AddScoped<IBusinessReportService, BusinessReportService>();
         services.AddScoped<IRevenueStatisticsService, RevenueStatisticsService>();
         services.AddScoped<Features.AdminStatistics.Interfaces.IAdminStatisticsService, Features.AdminStatistics.Services.AdminStatisticsService>();

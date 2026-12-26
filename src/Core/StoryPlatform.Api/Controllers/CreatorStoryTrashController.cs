@@ -10,7 +10,7 @@ namespace StoryPlatform.Api.Controllers;
 
 [Authorize]
 [Route("api/v1/creator/stories")]
-[HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+[HasPermission(Permissions.Creator.Studio)]
 public sealed class CreatorStoryTrashController(ICreatorStoryTrashService trashService) : BaseApiController
 {
     [HttpGet("trash")]

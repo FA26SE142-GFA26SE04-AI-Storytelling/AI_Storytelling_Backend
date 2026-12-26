@@ -1,21 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using StoryPlatform.Application.Common.Exceptions;
-using StoryPlatform.Application.Features.AuditLogs.Services;
-using StoryPlatform.Application.Features.Notifications.DTOs;
-using StoryPlatform.Application.Features.Notifications.Interfaces;
-using StoryPlatform.Application.Features.Notifications.Services;
-using StoryPlatform.Application.Features.ParentIncome;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.Persistence;
-using StoryPlatform.Infrastructure.Persistence.Repositories;
 using Xunit;
 
 namespace StoryPlatform.IntegrationTests.Postgres;
 
-/// <summary>Chuyển tiếp, unique index và khóa của việc duyệt phụ huynh nhận thu nhập, trên PostgreSQL thật.</summary>
+/// <summary>Migration và unique index của bảng nhận thu nhập; bảng được giữ để tính lại kỳ cũ dù tính năng đã gỡ.</summary>
 public sealed class ParentIncomePostgresTests(AuthoringGuidePostgresFixture fixture) : IClassFixture<AuthoringGuidePostgresFixture>
 {
     private const string PreviousMigration = "SellParentSubmitCreditsSingly";
@@ -88,75 +81,6 @@ public sealed class ParentIncomePostgresTests(AuthoringGuidePostgresFixture fixt
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
     }
 
-    [PostgresFact]
-    public async Task TwoAdmins_ApprovingAtOnce_OnlyOneSucceeds()
-    {
-        await using var database = await fixture.CreateDatabaseAsync();
-        var application = Application(database.ParentUserId);
-        await AddAsync(database, application, new ParentIncomeWindow
-        {
-            UserId = database.ParentUserId, Kind = ParentIncomeWindowKind.Transition, StartsAt = FirstPublished, EndsAt = DateTime.UtcNow.AddDays(9)
-        });
-
-        var results = await Task.WhenAll(Enumerable.Range(1, 2).Select(_ => ApproveAsync(database, application.Id)));
-
-        Assert.Equal(["Đơn này đã được xử lý.", null], results.OrderByDescending(x => x));
-        await using var check = new ApplicationDbContext(database.Options);
-        var windows = await check.ParentIncomeWindows.OrderBy(x => x.StartsAt).ToListAsync();
-        Assert.Equal([ParentIncomeWindowKind.Transition, ParentIncomeWindowKind.Approved], windows.Select(x => x.Kind));
-        Assert.Equal(windows[0].EndsAt, windows[1].StartsAt);
-        Assert.Null(windows[1].EndsAt);
-    }
-
-    [PostgresFact]
-    public async Task ApproveTwoParentsWithTheSamePenName_OnlyOneSucceeds()
-    {
-        await using var database = await fixture.CreateDatabaseAsync();
-        await using (var db = new ApplicationDbContext(database.Options))
-            await SetRoleAsync(db, database.ModeratorId, "User");
-        var first = Application(database.ParentUserId);
-        var second = Application(database.ModeratorId, "MẸ SÓC");
-        await AddAsync(database, first, second);
-
-        var results = await Task.WhenAll(ApproveAsync(database, first.Id), ApproveAsync(database, second.Id));
-
-        Assert.Equal([PenNameRules.TakenMessage, null], results.OrderByDescending(x => x));
-        await using var check = new ApplicationDbContext(database.Options);
-        Assert.Equal(1, await check.Users.CountAsync(x => x.CommunityPenName != null));
-        Assert.Equal(1, await check.ParentIncomeApplications.CountAsync(x => x.Status == ParentIncomeApplicationStatus.Pending));
-    }
-
-    [PostgresFact]
-    public async Task TwoSubmissionsAtOnce_CreateOneApplication()
-    {
-        await using var database = await fixture.CreateDatabaseAsync();
-        await AddAsync(database, Share(database.ParentUserId, FirstPublished));
-
-        var results = await Task.WhenAll(Enumerable.Range(1, 2).Select(_ => TryAsync(database, (uow, _) =>
-            new ParentIncomeService(uow).SubmitAsync(database.ParentUserId, new("Mẹ Sóc", "Mình viết truyện ngắn cho con mỗi tối.",
-                true, ParentIncomeService.CurrentTermsVersion, true)))));
-
-        Assert.Equal(["Bạn chưa thể nộp đơn lúc này.", null], results.OrderByDescending(x => x));
-        await using var check = new ApplicationDbContext(database.Options);
-        Assert.Single(await check.ParentIncomeApplications.ToListAsync());
-    }
-
-    private static Task<string?> ApproveAsync(TestDatabase database, int applicationId) => TryAsync(database, (uow, audit) =>
-        new ParentIncomeAdminService(uow, audit, new NotificationService(uow, new NoRealtime())).ApproveAsync(database.AdministratorId, applicationId));
-
-    /// <summary>Mỗi lần gọi là một request riêng; trả câu báo khi bị từ chối, null khi thành công.</summary>
-    private static async Task<string?> TryAsync(TestDatabase database, Func<UnitOfWork, AuditLogWriter, Task> action)
-    {
-        await using var db = new ApplicationDbContext(database.Options);
-        await using var uow = new UnitOfWork(db);
-        try
-        {
-            await action(uow, new AuditLogWriter(uow));
-            return null;
-        }
-        catch (ConflictException error) { return error.Message; }
-    }
-
     private static async Task AssertTransitionAsync(ApplicationDbContext db, int parentId, DateTime migratedAt)
     {
         var window = Assert.Single(await db.ParentIncomeWindows.AsNoTracking().ToListAsync());
@@ -195,10 +119,4 @@ public sealed class ParentIncomePostgresTests(AuthoringGuidePostgresFixture fixt
     {
         UserId = userId, StartsAt = FirstPublished, EndsAt = endsAt
     };
-
-    private sealed class NoRealtime : INotificationRealtimePublisher
-    {
-        public Task PublishAsync(int recipientUserId, NotificationDto notification, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
-    }
 }

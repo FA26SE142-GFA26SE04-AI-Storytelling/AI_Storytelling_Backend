@@ -1,5 +1,7 @@
 # Gói bổ sung lượt gửi duyệt cho phụ huynh — Thiết kế
 
+> **Đã bị thay thế** (2026-12-26): tính năng này đã bỏ, xem `2026-12-26-remove-parent-community-sharing-design.md`. Giữ lại làm lịch sử.
+
 Ngày: 2026-12-26
 Phạm vi: Backend (`AI_Storytelling_Backend`), Frontend (`AI_Storytelling_Frontend`), tài liệu. Không đụng ứng dụng Mobile.
 Trạng thái: **người dùng đã duyệt ngày 2026-12-26** (giữ cả ba đề xuất ở mục 2), đã code trên nhánh `feat/parent-submit-addon`

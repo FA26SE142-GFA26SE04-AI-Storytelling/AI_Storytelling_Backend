@@ -43,7 +43,6 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         settings.CreatorMonthlySubmitCredits = request.CreatorMonthlySubmitCredits;
         settings.PartnerMonthlyAiCredits = request.PartnerMonthlyAiCredits;
         settings.PartnerMonthlySubmitCredits = request.PartnerMonthlySubmitCredits;
-        settings.ParentMonthlySubmitCredits = request.ParentMonthlySubmitCredits ?? settings.ParentMonthlySubmitCredits;
         settings.PartnerWindowDays = request.PartnerWindowDays ?? settings.PartnerWindowDays;
         settings.PartnerMinPublishedStories = request.PartnerMinPublishedStories ?? settings.PartnerMinPublishedStories;
         settings.PartnerMinCompletionPercent = request.PartnerMinCompletionPercent ?? settings.PartnerMinCompletionPercent;
@@ -191,7 +190,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         int?[] counts =
         [
             request.CreatorMonthlyAiCredits, request.CreatorMonthlySubmitCredits, request.PartnerMonthlyAiCredits,
-            request.PartnerMonthlySubmitCredits, request.ParentMonthlySubmitCredits, request.TrialAiCredits, request.FreeWeeklyNewLibraryStories,
+            request.PartnerMonthlySubmitCredits, request.TrialAiCredits, request.FreeWeeklyNewLibraryStories,
             request.FreeReadAloudPerMonth, request.FreeWritingAssistPerDay, request.CreatorWritingAssistPerDay,
             request.PartnerWritingAssistPerDay
         ];
@@ -240,7 +239,6 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
         CreatorMonthlySubmitCredits = settings.CreatorMonthlySubmitCredits,
         PartnerMonthlyAiCredits = settings.PartnerMonthlyAiCredits,
         PartnerMonthlySubmitCredits = settings.PartnerMonthlySubmitCredits,
-        ParentMonthlySubmitCredits = settings.ParentMonthlySubmitCredits,
         PartnerWindowDays = settings.PartnerWindowDays,
         PartnerMinPublishedStories = settings.PartnerMinPublishedStories,
         PartnerMinCompletionPercent = settings.PartnerMinCompletionPercent,

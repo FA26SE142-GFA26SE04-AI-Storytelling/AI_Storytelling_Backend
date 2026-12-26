@@ -130,9 +130,8 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
     }
 
     [Fact]
-    public async Task PurchaseSubmitAddOn_WithQuantity_IncreasesParentQuota()
+    public async Task Late_payment_for_retired_submit_add_on_is_recorded_once()
     {
-        const string quotaUrl = "/api/v1/parent/community-stories/quota";
         var parent = await factory.AddUserAsync(UserRole.User);
         var client = factory.ClientFor(parent);
         await SendWebhookAsync(await CreatePendingAsync(client, ReadingPlanId), 49000, "FT-SUBMIT-READ");
@@ -149,23 +148,27 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
         });
         try
         {
-            var before = await GetDataAsync(client, quotaUrl);
-            Assert.Equal((2, 0, JsonValueKind.Null), (before.GetProperty("remaining").GetInt32(),
-                before.GetProperty("purchasedRemaining").GetInt32(), before.GetProperty("purchasedExpiresAt").ValueKind));
             var aiBefore = await client.GetStringAsync("/api/v1/TokenQuota/me");
-
             var response = await client.PostAsJsonAsync("/api/v1/Payment/transactions", new { planId, quantity = 3 });
             Assert.Equal(HttpStatusCode.Created, response.StatusCode);
             var payment = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
-            Assert.Equal(54000, payment.GetProperty("amount").GetInt32());
+            // Gói ngừng bán trong lúc phụ huynh đang chuyển khoản: tiền về vẫn phải được ghi nhận để Admin hoàn lại.
+            await factory.WithDbAsync(async db =>
+            {
+                (await db.SubscriptionPlans.SingleAsync(plan => plan.Id == planId)).IsActive = false;
+                await db.SaveChangesAsync();
+            });
+
             await SendWebhookAsync(payment, 54000, "FT-SUBMIT");
             await SendWebhookAsync(payment, 54000, "FT-SUBMIT");
 
-            var after = await GetDataAsync(client, quotaUrl);
-            var paidAt = await factory.WithDbAsync(async db => (await db.PaymentTransactions
-                .SingleAsync(item => item.PayerUserId == parent.Id && item.PlanId == planId)).PaidAt!.Value);
-            Assert.Equal((17, 15), (after.GetProperty("remaining").GetInt32(), after.GetProperty("purchasedRemaining").GetInt32()));
-            Assert.Equal(paidAt.AddDays(90), after.GetProperty("purchasedExpiresAt").GetDateTime(), TimeSpan.FromSeconds(1));
+            await factory.WithDbAsync(async db =>
+            {
+                var paid = await db.PaymentTransactions.SingleAsync(item => item.PayerUserId == parent.Id && item.PlanId == planId);
+                Assert.Equal(PaymentStatus.Paid, paid.Status);
+                var lot = await db.CreditLots.SingleAsync(item => item.UserId == parent.Id && item.CreditType == CreditType.Submit);
+                Assert.Equal((CreditSource.AddOn, 15, (int?)paid.Id), (lot.Source, lot.Total, lot.PaymentId));
+            });
             Assert.Equal(aiBefore, await client.GetStringAsync("/api/v1/TokenQuota/me"));
         }
         finally

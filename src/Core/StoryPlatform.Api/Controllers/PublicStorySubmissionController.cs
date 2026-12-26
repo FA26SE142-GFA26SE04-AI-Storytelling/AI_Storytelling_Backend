@@ -40,7 +40,7 @@ public class PublicStorySubmissionController : BaseApiController
     /// Chỉ Content Creator đã gửi yêu cầu mới được rút và chỉ khi mục còn Pending. Phiên bản sẽ trở về
     /// trạng thái chưa gửi duyệt để Creator tiếp tục chỉnh sửa hoặc gửi lại.
     /// </remarks>
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{itemId:int}/withdraw")]
     public async Task<ActionResult<ApiResponse<PublicStorySubmissionResultDto>>> Withdraw(
         int itemId, CancellationToken cancellationToken)

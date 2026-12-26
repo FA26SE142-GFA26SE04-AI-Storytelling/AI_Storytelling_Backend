@@ -45,6 +45,14 @@ public sealed class FindingInteractionOptionDto
     public string Role { get; init; } = "None";
 }
 
+/// <summary>Body tùy chọn khi nhờ AI gợi ý: Creator nói rõ muốn sửa thế nào, vì ghi chú của Moderator có thể quá ngắn để AI hiểu.</summary>
+public sealed class CreateFindingSuggestionRequest
+{
+    public const int MaxNoteLength = 1000;
+    [System.ComponentModel.DataAnnotations.StringLength(MaxNoteLength)]
+    public string? CreatorNote { get; set; }
+}
+
 /// <summary>Body tùy chọn của Apply: Creator chỉnh tay phần AI gợi ý (cùng hình dạng với <c>suggested</c>).</summary>
 public sealed class ApplyFindingSuggestionRequest
 {

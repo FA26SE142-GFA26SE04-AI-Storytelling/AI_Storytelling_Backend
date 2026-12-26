@@ -305,6 +305,8 @@ public sealed partial class MediaGenerationService
                     await EnsureIllustrationAsync(branch.Id, token, task.StoryId, task.StoryVersionId, context, scene, beat,
                         spec.ForBeat(scene.SceneText[beat.StartOffset..beat.EndOffset], beat.VisualFocus), ct);
                 }
+                // Trước khi báo xong: nhánh tranh vừa xong là gói media có thể bị kiểm tra ngay, thiếu khung đồ vật thì cả gói hỏng.
+                await LocateHotspotsBeforeFinishAsync(task, ct);
                 await FinishImageTaskAsync(task, branch, token, null, ct);
                 return MediaJobProcessResult.Completed;
             }
@@ -379,8 +381,6 @@ public sealed partial class MediaGenerationService
             if (freshBranch?.ConcurrencyToken == token && freshBranch.Status == GenerationJobStatus.Processing)
                 await AggregateImageBranchAsync(freshBranch, ct);
             await _unitOfWork.CommitTransactionAsync(ct);
-            if (error is null && task.Kind == MediaTaskKind.GenerateImage)
-                await LocateListeningHotspotsAsync(task.StoryVersionId, null, ct);
         }
         catch { await RollbackMediaAsync(CancellationToken.None); throw; }
     }

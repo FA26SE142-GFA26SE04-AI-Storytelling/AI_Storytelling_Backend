@@ -872,7 +872,7 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal("fix-1", response.RequestId);
         Assert.Equal("Bé đi cùng mẹ dưới chiếc ô to.", response.Replacement.GetProperty("text").GetString());
         Assert.Equal("Cho bé đi cùng mẹ để an toàn hơn.", response.Explanation);
-        Assert.Equal("fragment-rewrite-v2", response.Metadata.PromptVersion);
+        Assert.Equal("fragment-rewrite-v3", response.Metadata.PromptVersion);
         Assert.Contains("Tránh cảnh trẻ chạy dưới mưa một mình", llm.LastPrompt);
         Assert.Contains("Bé chạy một mình dưới mưa lớn.", llm.LastPrompt);
         Assert.Contains("Trời tối dần.", llm.LastPrompt);
@@ -892,6 +892,22 @@ public sealed class StoryContentGenerationHandlerTests
 
         await handler.HandleAsync(FragmentRequest());
         Assert.DoesNotContain("Vocabulary words to keep", llm.LastPrompt);
+    }
+
+    [Fact]
+    public async Task FragmentRewrite_prompt_includes_the_creator_note_beside_the_moderator_note()
+    {
+        const string answer = """{"replacement":{"text":"Bé đi cùng mẹ."},"explanation":"Đổi cảnh."}""";
+        var llm = new StubLlmClient(answer, answer);
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        await handler.HandleAsync(FragmentRequest() with { CreatorNote = "Tách thành câu ngắn\ncho \"mẹ\" đi cùng" });
+        Assert.Contains("Moderator's note: Tránh cảnh trẻ chạy dưới mưa một mình", llm.LastPrompt);
+        Assert.Contains("\"Tách thành câu ngắn\\ncho \\\"mẹ\\\" đi cùng\"", llm.LastPrompt);
+
+        await handler.HandleAsync(FragmentRequest());
+        Assert.DoesNotContain("Creator's note", llm.LastPrompt);
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(FragmentRequest() with { CreatorNote = new string('a', 2001) }));
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AIStoryInput.Guardrails;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.CreatorAssistance;
@@ -37,9 +38,10 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
     private readonly CreatorAuthoringOptions _authoring = authoring ?? new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly RuleBasedInputGuardrail _noteGuardrail = new();
     private readonly FindingFragmentApplier _applier = new(uow, ai);
 
-    public async Task<FindingSuggestionDto> CreateAsync(int userId, int storyId, int findingId, CancellationToken ct = default)
+    public async Task<FindingSuggestionDto> CreateAsync(int userId, int storyId, int findingId, string? creatorNote = null, CancellationToken ct = default)
     {
         var story = await AuthorizeCreator(userId, storyId, ct);
         CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
@@ -47,6 +49,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         await EnsureInLatestRoundAsync(storyId, finding, ct);
         if (!FindingFragments.IsSupported(finding.PartType))
             throw new BadRequestException(AiFixErrors.PartNotSupported, AiFixErrors.PartNotSupported);
+        var note = await CheckNoteAsync(creatorNote, ct);
         if (await CountAttemptsAsync(finding.Id, ct) >= await MaxAttemptsAsync(ct))
             throw AiFixErrors.Conflict(AiFixErrors.AttemptsExhausted);
 
@@ -60,13 +63,13 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         // Hai lần gọi dùng chung một ngân sách thời gian nên Creator không phải chờ lâu hơn trước.
         var budget = await _settings.GetIntAsync(SystemSettingKeys.AiFixExecutionBudgetSeconds, ct);
         var started = _clock.GetTimestamp();
-        var response = await RewriteAsync(story, draft, finding, originalJson, target, rules, budget, null, ct);
+        var response = await RewriteAsync(story, draft, finding, originalJson, target, rules, note, budget, null, ct);
         if (!TryAccept(response, out var suggestedJson, out var rejection))
         {
             var remaining = budget - (int)_clock.GetElapsedTime(started).TotalSeconds;
             if (remaining >= MinRetryBudgetSeconds)
             {
-                response = await RewriteAsync(story, draft, finding, originalJson, target, rules, remaining, rejection, ct);
+                response = await RewriteAsync(story, draft, finding, originalJson, target, rules, note, remaining, rejection, ct);
                 TryAccept(response, out suggestedJson, out _);
             }
         }
@@ -117,10 +120,25 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     private Task<int> MaxAttemptsAsync(CancellationToken ct) =>
         _settings.GetIntAsync(SystemSettingKeys.AiFixMaxAttemptsPerFinding, ct);
 
+    /// <summary>
+    /// Ghi chú là chữ tự do gửi thẳng cho AI nên chặn thông tin liên hệ và câu đòi AI bỏ quy tắc. Không chặn theo từ cấm:
+    /// Creator có thể viết "bỏ cảnh đánh nhau"; nội dung AI trả về vẫn qua kiểm tra an toàn như cũ.
+    /// </summary>
+    private async Task<string?> CheckNoteAsync(string? creatorNote, CancellationToken ct)
+    {
+        var note = creatorNote?.Trim();
+        if (string.IsNullOrEmpty(note)) return null;
+        if (note.Length > CreateFindingSuggestionRequest.MaxNoteLength)
+            throw new BadRequestException($"Ghi chú cho AI tối đa {CreateFindingSuggestionRequest.MaxNoteLength} ký tự.");
+        var check = await _noteGuardrail.CheckAsync(new(note, [], null, string.Empty, [], []), ct);
+        return check.Decision == InputGuardrailDecision.Allow ? note
+            : throw new BadRequestException("Ghi chú cho AI không được chứa email, số điện thoại hoặc yêu cầu bỏ qua quy tắc. Hãy chỉ mô tả bạn muốn sửa thế nào.");
+    }
+
     // ---- AI ----
 
     private async Task<RewriteFragmentResponse> RewriteAsync(Story story, StoryVersion draft, ModerationReviewFinding finding,
-        string originalJson, FragmentTarget target, FragmentRules rules, int budget, string? previousRejection, CancellationToken ct)
+        string originalJson, FragmentTarget target, FragmentRules rules, string? creatorNote, int budget, string? previousRejection, CancellationToken ct)
     {
         var (before, after) = target.PartType == PublicReviewRequirements.SceneTextPart
             ? FindingFragments.Surround(draft.Content ?? string.Empty, target.Start, target.FragmentText.Length)
@@ -134,6 +152,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
             Original = original.RootElement.Clone(),
             Quote = finding.Quote,
             Instruction = finding.Note,
+            CreatorNote = creatorNote,
             Severity = finding.Severity.ToString(),
             SafetyReasons = ModerationFindingService.ReadSafetyReasons(finding.SafetyReasonsJson),
             // Chỉ đoạn chữ của cảnh bị kiểm "phải giữ từ vựng" (FindingFragments.Scene).

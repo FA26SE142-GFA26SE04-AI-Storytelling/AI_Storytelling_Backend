@@ -4,8 +4,8 @@ namespace StoryPlatform.Application.Features.Moderation.Interfaces;
 
 public interface IModerationFindingSuggestionService
 {
-    /// <summary>Nhờ AI viết lại phần bị đánh dấu. Không đổi nội dung truyện; chỉ lưu một lượt gợi ý.</summary>
-    Task<FindingSuggestionDto> CreateAsync(int userId, int storyId, int findingId, CancellationToken ct = default);
+    /// <summary>Nhờ AI viết lại phần bị đánh dấu. Không đổi nội dung truyện; chỉ lưu một lượt gợi ý. <paramref name="creatorNote"/>: ý muốn sửa của Creator (tùy chọn).</summary>
+    Task<FindingSuggestionDto> CreateAsync(int userId, int storyId, int findingId, string? creatorNote = null, CancellationToken ct = default);
 
     /// <summary>Các lượt gợi ý của một mục lỗi + số lượt đã dùng / tối đa.</summary>
     Task<FindingSuggestionListDto> ListAsync(int userId, int storyId, int findingId, CancellationToken ct = default);

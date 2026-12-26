@@ -33,6 +33,11 @@ public static class LessonAudioParts
 public sealed partial class MediaGenerationService
 {
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> DraftNarrationLocks = new(StringComparer.Ordinal);
+    // Kho media chỉ nhận ảnh và audio nên mốc chữ của bản nghe thử giữ trong bộ nhớ; mất thì căn lại từ audio đã lưu.
+    // Giá trị null: đã nghe audio này mà không căn được, không trả tiền nghe lại.
+    private static readonly ConcurrentDictionary<string, string?> DraftNarrationTimings = new(StringComparer.Ordinal);
+    private const int MaxDraftNarrationTimings = 2_000;
+    private static readonly TimeSpan DraftNarrationAlignTimeout = TimeSpan.FromSeconds(15);
 
     /// <summary>
     /// Các phần đọc to của bản thảo: tiêu đề, từng đoạn văn, rồi bài học. Thứ tự và cách tách đoạn phải khớp listeningParts ở web.
@@ -69,25 +74,63 @@ public sealed partial class MediaGenerationService
         await gate.WaitAsync(ct);
         try
         {
-            var path = await FindDraftNarrationAsync(basePath, ct);
-            if (path is null)
+            string path;
+            string? timings;
+            if (await FindDraftNarrationAsync(basePath, ct) is { } saved)
+            {
+                path = saved.Path;
+                timings = await DraftNarrationTimingsAsync(storyId, basePath, text, saved.Audio, ct);
+            }
+            else
             {
                 var audio = await GenerateDraftNarrationAsync(text, isLesson, ct);
                 await using var content = audio.OpenReadStream();
                 path = await _mediaStorage.UploadAsync(basePath + audio.SuggestedExtension, content, audio.MimeType, ct);
+                timings = audio.GetMetadata("wordTimingsJson");
+                if (timings is not null || audio.GetMetadata("wordTimingRejected") == "true") RememberDraftTimings(basePath, timings);
             }
-            return new(version.Id, request.PartIndex, await _mediaStorage.GetSignedUrlAsync(path, TimeSpan.FromHours(1), ct));
+            return new(version.Id, request.PartIndex, await _mediaStorage.GetSignedUrlAsync(path, TimeSpan.FromHours(1), ct), timings);
         }
         finally { gate.Release(); }
     }
 
-    private async Task<string?> FindDraftNarrationAsync(string basePath, CancellationToken ct)
+    private static void RememberDraftTimings(string basePath, string? timings)
+    {
+        if (DraftNarrationTimings.Count >= MaxDraftNarrationTimings) DraftNarrationTimings.Clear();
+        DraftNarrationTimings[basePath] = timings;
+    }
+
+    /// <summary>Mốc chữ của bản nghe thử đã lưu. Chưa nhớ thì nghe lại audio bằng STT để căn; lỗi thì trả null, vẫn nghe được.</summary>
+    private async Task<string?> DraftNarrationTimingsAsync(
+        int storyId, string basePath, string text, GeneratedMedia audio, CancellationToken ct)
+    {
+        if (DraftNarrationTimings.TryGetValue(basePath, out var known)) return known;
+        if (_audioWordAligner is null || audio.SuggestedExtension != ".wav" || audio.Content.Length > WordTimingBackfillMaxBytes) return null;
+        using var usage = BeginMediaUsage(storyId, null);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(DraftNarrationAlignTimeout);
+        try
+        {
+            var heard = await _audioWordAligner.RecognizeWordsAsync(audio.Content, timeout.Token);
+            var timings = WordTimingAligner.BuildWordTimingsJson(SsmlTokenizer.Tokenize(text), heard, WordTimingBackfillMinCoverage);
+            RememberDraftTimings(basePath, timings);
+            return timings;
+        }
+        catch (Exception exception) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("Draft narration word alignment failed Error={Error}; audio kept without timings", exception.GetType().Name);
+            return null;
+        }
+    }
+
+    private async Task<(string Path, GeneratedMedia Audio)?> FindDraftNarrationAsync(string basePath, CancellationToken ct)
     {
         foreach (var extension in new[] { ".wav", ".mp3" })
         {
             try
             {
-                if ((await _mediaStorage.ReadAsync(basePath + extension, ct)).Content.Length > 0) return basePath + extension;
+                var audio = await _mediaStorage.ReadAsync(basePath + extension, ct);
+                if (audio.Content.Length > 0) return (basePath + extension, audio);
             }
             // Chưa có tệp thì kho báo lỗi: coi như chưa tạo.
             catch (Exception) when (!ct.IsCancellationRequested) { }

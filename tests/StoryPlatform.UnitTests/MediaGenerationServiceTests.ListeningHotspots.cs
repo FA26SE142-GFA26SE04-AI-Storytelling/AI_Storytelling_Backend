@@ -211,6 +211,65 @@ public sealed partial class MediaGenerationServiceTests
         Assert.NotEmpty(locator.Labels);
     }
 
+    // Bộ điều phối chạy song song có thể kiểm tra gói đúng lúc đang chờ định vị đồ vật trên tranh vẽ xong sau cùng.
+    private sealed class LocatorDuringCheck(Func<Task> check) : IPictureObjectLocator
+    {
+        public int Calls { get; private set; }
+        public async Task<LocatedObject?> LocateAsync(GeneratedMedia picture, string objectLabel, CancellationToken ct = default)
+        {
+            Calls++;
+            await check();
+            return Found;
+        }
+    }
+
+    [Fact]
+    public async Task PackageCheckedWhileTheLastPictureIsBeingLocated_WaitsForTheBox()
+    {
+        var uow = Seed();
+        var story = uow.Items<Story>().Single();
+        (story.Source, story.Scope, story.ChildProfileId) = (StorySource.Manual, StoryScope.Creator, null);
+        (story.OutputMode, story.AgeBand, story.ListeningTargetAge) = (StoryOutputMode.Learning, "6-8", 7);
+        uow.Items<UserAccount>().Single().Role = UserRole.ContentCreator;
+        // Đồ vật nằm trong tranh của đoạn cuối, tranh được vẽ sau cùng.
+        uow.Seed(new ListeningInteraction { Id = 835, StoryVersionId = 10, TargetAge = 7, Type = ListeningInteractionType.PictureSearch,
+            AnchorOffset = StoryEnd, SourceStart = FirstBlockEnd, SourceEnd = StoryEnd, TargetLabel = "B", Prompt = "Tìm B" });
+        var coordinator = Create(uow, storage: new ReadableStorage());
+        var parent = uow.Items<StoryGenerationJob>().Single();
+        var branchDuringCall = GenerationJobStatus.Pending;
+        var locator = new LocatorDuringCheck(async () =>
+        {
+            await coordinator.ProcessNextAsync();
+            branchDuringCall = uow.Items<StoryGenerationJob>().Single(x => x.Operation == GenerationJobOperation.GenerateIllustration).Status;
+        });
+        var worker = Create(uow, storage: new ReadableStorage(), locator: locator);
+
+        Assert.True((await worker.ProcessNextAsync()).Success);
+        while ((await worker.ProcessBranchNextAsync(MediaType.TtsAudio)).JobFound) { }
+        while ((await worker.ProcessBranchNextAsync(MediaType.Illustration)).JobFound) { }
+
+        Assert.Equal(1, locator.Calls);
+        Assert.Equal(GenerationJobStatus.Processing, branchDuringCall);
+        Assert.NotEqual(GenerationJobStatus.Failed, parent.Status);
+        await coordinator.ProcessNextAsync();
+        Assert.Null(parent.ErrorCode);
+        Assert.Equal(GenerationJobStatus.Completed, parent.Status);
+        Assert.NotNull(HotspotBox.TryParse(uow.Items<ListeningInteraction>().Single(x => x.Id == 835).HotspotJson));
+    }
+
+    [Fact]
+    public async Task LocatorTimesOut_ThePictureStillFinishes()
+    {
+        var uow = Seed();
+        uow.Seed(new ListeningInteraction { Id = 836, StoryVersionId = 10, TargetAge = 7, Type = ListeningInteractionType.PictureSearch,
+            AnchorOffset = FirstBlockEnd, SourceStart = 0, SourceEnd = 1, TargetLabel = "A", Prompt = "Tìm A" });
+        var locator = new LocatorDuringCheck(() => throw new TaskCanceledException());
+        Assert.True((await Create(uow, storage: new ReadableStorage(), locator: locator).RunPackageAsync()).Success);
+        Assert.NotEqual(0, locator.Calls);
+        Assert.All(uow.Items<MediaAssetGenerationTask>(), x => Assert.Equal(GenerationJobStatus.Completed, x.Status));
+        Assert.Null(uow.Items<ListeningInteraction>().Single(x => x.Id == 836).HotspotJson);
+    }
+
     // ---- Readiness: tương tác Tìm chi tiết cần khung đồ vật trên tranh hiện tại ----
     private static async Task<IReadOnlyList<string>> MissingMedia(StoryReviewServiceTests.FakeUnitOfWork uow)
     {

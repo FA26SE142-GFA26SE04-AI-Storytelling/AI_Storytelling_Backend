@@ -17,6 +17,8 @@ public sealed partial class MediaGenerationService
     private const int HotspotMaxMisses = 3;
     // Riêng Tìm trong tranh: thiếu khung thì gói media chưa đủ và truyện không đi tiếp được, nên vẫn thử lại thưa.
     private static readonly TimeSpan ExhaustedSearchRetryAfter = TimeSpan.FromHours(24);
+    // Tranh vẽ xong còn chờ định vị rồi mới báo hoàn tất, nên phải xong trước khi hết hạn giữ việc (dư ít nhất 180 giây).
+    private static readonly TimeSpan HotspotBudget = TimeSpan.FromSeconds(120);
 
     private async Task InvalidateListeningHotspotsAsync(int versionId, int retiredAssetId, CancellationToken ct)
     {
@@ -98,11 +100,25 @@ public sealed partial class MediaGenerationService
                     versions.Any(v => v.Id == i.StoryVersionId && stories.Any(s => s.Id == v.StoryId && !s.IsDeleted))))
             .OrderBy(x => x.HotspotMisses).ThenBy(x => x.Id);
 
+    // Tranh đã vẽ và lưu xong: lỗi khi định vị không được biến nó thành tranh hỏng.
+    private async Task LocateHotspotsBeforeFinishAsync(MediaAssetGenerationTask task, CancellationToken ct)
+    {
+        try { await LocateListeningHotspotsAsync(task.StoryVersionId, null, ct, budget: HotspotBudget); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Picture hotspot localization failed Task={TaskId} Version={VersionId}", task.Id, task.StoryVersionId);
+            _unitOfWork.DiscardTrackedChanges();
+        }
+    }
+
     /// <param name="retryExhausted">Id các mục Tìm trong tranh đã hết lượt nhưng đến hạn thử lại.</param>
+    /// <param name="budget">Tổng thời gian hỏi nhà cung cấp; hết giờ thì các mục còn lại coi như chưa có câu trả lời.</param>
     private async Task LocateListeningHotspotsAsync(int versionId, int? parentPackageId, CancellationToken ct,
-        IReadOnlySet<int>? retryExhausted = null)
+        IReadOnlySet<int>? retryExhausted = null, TimeSpan? budget = null)
     {
         if (_pictureObjectLocator is null) return;
+        using var providerLimit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (budget is { } limit) providerLimit.CancelAfter(limit);
         var interactions = await _unitOfWork.Repository<ListeningInteraction>().FindAsync(x =>
             x.StoryVersionId == versionId && x.ParentStoryPackageId == parentPackageId &&
             (x.Type == ListeningInteractionType.PictureSearch || x.Type == ListeningInteractionType.TrueFalse) &&
@@ -140,7 +156,7 @@ public sealed partial class MediaGenerationService
             if (!string.IsNullOrWhiteSpace(interaction.TargetLabel) &&
                 (misses < HotspotMaxMisses || retryExhausted?.Contains(interaction.Id) == true))
             {
-                var (answered, box) = await TryLocateAsync(picture, interaction.TargetLabel, interaction.Id, ct);
+                var (answered, box) = await TryLocateAsync(picture, interaction.TargetLabel, interaction.Id, providerLimit.Token, ct);
                 if (answered && PictureSearchUnchanged(interaction))
                 {
                     interaction.HotspotJson = box?.ToJson();
@@ -178,7 +194,7 @@ public sealed partial class MediaGenerationService
                 var misses = option.HotspotMissAssetId == picture.Id ? option.HotspotMisses : 0;
                 if (misses < HotspotMaxMisses)
                 {
-                    var (answered, box) = await TryLocateAsync(picture, option.ImageDescription, owner.Id, ct);
+                    var (answered, box) = await TryLocateAsync(picture, option.ImageDescription, owner.Id, providerLimit.Token, ct);
                     if (answered && EvidenceUnchanged(option))
                     {
                         option.HotspotJson = box?.ToJson();
@@ -193,12 +209,13 @@ public sealed partial class MediaGenerationService
     }
 
     /// <summary>Answered = false khi chưa có câu trả lời (lỗi kho, mạng, nhà cung cấp): không tính là một lần trượt.</summary>
-    private async Task<(bool Answered, HotspotBox? Box)> TryLocateAsync(MediaAsset picture, string label, int interactionId, CancellationToken ct)
+    private async Task<(bool Answered, HotspotBox? Box)> TryLocateAsync(MediaAsset picture, string label, int interactionId,
+        CancellationToken providerCt, CancellationToken ct)
     {
         try
         {
-            var image = await _mediaStorage.ReadAsync(picture.Url!, ct);
-            var located = await _pictureObjectLocator!.LocateAsync(image, label, ct);
+            var image = await _mediaStorage.ReadAsync(picture.Url!, providerCt);
+            var located = await _pictureObjectLocator!.LocateAsync(image, label, providerCt);
             if (located is null) return (true, null);
             var hotspot = new HotspotBox(picture.Id, located.X, located.Y, located.W, located.H);
             return (true, HotspotBox.IsValid(hotspot) ? hotspot : null);

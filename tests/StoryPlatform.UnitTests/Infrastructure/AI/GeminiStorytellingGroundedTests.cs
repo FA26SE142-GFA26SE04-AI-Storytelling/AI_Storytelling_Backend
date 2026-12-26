@@ -536,8 +536,9 @@ public class GeminiStorytellingGroundedTests
 
         var tooManyTurns = new GroundedAnswerRequest(
             "Vì sao?", facts, null,
-            Enumerable.Range(1, 7).Select(turn => new GroundedConversationTurn($"Q{turn}", $"A{turn}")).ToArray());
+            Enumerable.Range(1, 11).Select(turn => new GroundedConversationTurn($"Q{turn}", $"A{turn}")).ToArray());
         Assert.False(composer.CanDispatch(tooManyTurns));
+        Assert.True(composer.CanDispatch(tooManyTurns with { RecentTurns = [.. tooManyTurns.RecentTurns!.Take(10)] }));
 
         var piiTurns = new GroundedAnswerRequest(
             "Vì sao?", facts, null,

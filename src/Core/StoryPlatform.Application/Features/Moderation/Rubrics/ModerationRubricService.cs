@@ -30,8 +30,8 @@ public sealed class ModerationRubricService(IUnitOfWork uow, IEnumerable<IModelM
     private const int CatalogLock = int.MinValue + 1349;
     private static readonly JsonSerializerOptions Json = RubricRules.Json;
     /// <summary>
-    /// Đọc, kiểm tra, chạy thử và kích hoạt: Moderator và Administrator. Soạn, nhân bản, sửa, xoá: Administrator chỉ khi
-    /// không còn Moderator hoạt động (Luồng 5, cấu hình M4).
+    /// Moderator và Administrator có quyền RubricManage đều có thể xem, thử đánh giá,
+    /// quản lý bản nháp và kích hoạt phiên bản.
     /// </summary>
     private Task Guard(int userId, AccessMode mode, CancellationToken ct) =>
         (accessPolicy ?? AccessPolicy.Default(uow)).EnsureAsync(
@@ -166,7 +166,7 @@ public sealed class ModerationRubricService(IUnitOfWork uow, IEnumerable<IModelM
         var snapshot = Snapshot(row);
         return new { valid = true, row.Id, row.Revision, snapshot.ContentHash, snapshot.SchemaVersion };
     }
-    public Task<RubricDto> ActivateAsync(int userId, int id, int revision, CancellationToken ct) => Mutation(userId, AccessMode.Read /* kích hoạt: cả hai, không áp NoActiveModerator */, async () =>
+    public Task<RubricDto> ActivateAsync(int userId, int id, int revision, CancellationToken ct) => Mutation(userId, AccessMode.Write, async () =>
     {
         var row = await Row(id, ct);
         Snapshot(row);

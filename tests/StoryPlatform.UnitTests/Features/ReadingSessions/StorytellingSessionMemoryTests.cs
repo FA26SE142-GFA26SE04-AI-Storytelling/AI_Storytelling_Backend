@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Features.SystemSettings;
 using Moq;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
 using Xunit;
@@ -25,14 +26,27 @@ public class StorytellingSessionMemoryTests
         }
     }
 
+    [Theory]
+    [InlineData(10, 10)]
+    [InlineData(99, 10)]
+    [InlineData(0, 1)]
+    public void RecordTurn_NeverKeepsMoreThanParentsWereTold(int asked, int kept)
+    {
+        var memory = new StorytellingSessionMemory();
+        for (var turn = 1; turn <= 12; turn++) memory.RecordTurn(10, 1, 100, 3, $"Câu {turn}", $"Đáp {turn}", asked);
+
+        Assert.Equal(kept, memory.GetRecentTurns(10, 1, 100, 3).Count);
+        Assert.Equal(StorytellingSessionMemory.MaxTurnsPerSession, SystemSettingCatalog.Get(SystemSettingKeys.TaleMemoryTurns).Max);
+    }
+
     [Fact]
-    public void RecordTurn_KeepsOnlyTheSixMostRecentTurns_InChronologicalOrder()
+    public void RecordTurn_KeepsOnlyTheMostRecentTurnsAllowed_InChronologicalOrder()
     {
         var memory = new StorytellingSessionMemory();
 
-        for (var turn = 1; turn <= 5; turn++) memory.RecordTurn(10, 1, 100, 3, $"Câu {turn}", $"Đáp {turn}");
-        memory.RecordTurn(10, 1, 100, 3, "Tẩy Trắng làm gì?", "Tẩy Trắng giúp xóa vết lem.");
-        memory.RecordTurn(10, 1, 100, 3, "Thước Kẻ Vàng khuyên gì?", "Thước Kẻ Vàng khuyên mọi người đoàn kết.");
+        for (var turn = 1; turn <= 5; turn++) memory.RecordTurn(10, 1, 100, 3, $"Câu {turn}", $"Đáp {turn}", 6);
+        memory.RecordTurn(10, 1, 100, 3, "Tẩy Trắng làm gì?", "Tẩy Trắng giúp xóa vết lem.", 6);
+        memory.RecordTurn(10, 1, 100, 3, "Thước Kẻ Vàng khuyên gì?", "Thước Kẻ Vàng khuyên mọi người đoàn kết.", 6);
 
         var turns = memory.GetRecentTurns(10, 1, 100, 3);
 

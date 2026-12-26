@@ -129,6 +129,61 @@ public class RevenueStatsTabTests
         Assert.Equal(revenue.CreatorFundVnd, result.Summary["creatorFund"].Value);
     }
 
+    [Theory]
+    [InlineData("2026-11-01", "2026-11-30")] // trọn kỳ chốt
+    [InlineData("2026-11-16", "2026-11-30")] // một phần kỳ chốt
+    [InlineData("2026-11-16", "2026-12-15")] // ngày đã chốt và chưa chốt
+    public async Task CreatorFund_ClosedPeriod_MatchesRevenueStatisticsService(string fromText, string toText)
+    {
+        var from = DateTime.Parse(fromText);
+        var to = DateTime.Parse(toText);
+        ClosedPeriod(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), 88501, 60000);
+        SeedCyclePayment(3, new DateTime(2026, 11, 10), new DateTime(2026, 12, 10), 1);
+        var revenue = new RevenueStatisticsService(_store);
+
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery { From = from, To = to, Compare = true });
+
+        var days = (to - from).Days + 1;
+        Assert.Equal((await revenue.GetAsync(from, to)).CreatorFundVnd, result.Summary["creatorFund"].Value);
+        Assert.Equal((await revenue.GetAsync(from.AddDays(-days), from.AddDays(-1))).CreatorFundVnd,
+            result.Summary["creatorFund"].Previous);
+    }
+
+    [Fact]
+    public async Task CreatorFund_ClosedPeriod_SeriesUsesStoredFund()
+    {
+        ClosedPeriod(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), 88501, 60000);
+        SeedCyclePayment(3, new DateTime(2026, 11, 10), new DateTime(2026, 12, 10), 1);
+        var revenue = new RevenueStatisticsService(_store);
+
+        var result = await _sut.GetRevenueAsync(new RevenueStatsQuery
+        {
+            From = new DateTime(2026, 11, 16), To = new DateTime(2026, 12, 15), GroupBy = StatGroupBy.Week
+        });
+
+        foreach (var point in result.Series)
+        {
+            Assert.Equal((await revenue.GetAsync(point.BucketStart, point.BucketEnd)).CreatorFundVnd,
+                point.Values["creatorFund"]);
+        }
+    }
+
+    [Fact]
+    public async Task CreatorFund_PlanFilter_IgnoresStoredFund()
+    {
+        SeedCyclePayment(3, new DateTime(2026, 11, 1), new DateTime(2026, 12, 1), 1);
+        var query = new RevenueStatsQuery
+        {
+            From = new DateTime(2026, 11, 1), To = new DateTime(2026, 11, 30), PlanIds = [3]
+        };
+        var before = (await _sut.GetRevenueAsync(query)).Summary["creatorFund"].Value;
+
+        ClosedPeriod(new DateTime(2026, 11, 1), new DateTime(2026, 11, 30), 1, 1);
+
+        Assert.True(before > 1);
+        Assert.Equal(before, (await _sut.GetRevenueAsync(query)).Summary["creatorFund"].Value);
+    }
+
     [Fact]
     public async Task CreatorFund_RespectsPlanTypeFilter()
     {

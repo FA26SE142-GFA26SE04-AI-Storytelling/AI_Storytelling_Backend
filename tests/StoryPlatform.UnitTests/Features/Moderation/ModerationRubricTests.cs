@@ -84,18 +84,20 @@ public sealed class ModerationRubricTests
             return new(0, "test-provider", []) { RubricVersion = scan.RubricVersion };
         }
     }
-    [Fact]
-    public async Task LifecyclePreservesImmutableVersionsAndAudit()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task LifecyclePreservesImmutableVersionsAndAudit(int editorId)
     {
         await using var s = new Session();
-        var first = await s.Service.CreateAsync(2, Write(), default);
-        var updated = await s.Service.UpdateAsync(2, first.Id, Write() with { Revision = first.Revision, Definition = Definition("Consider consequences.") }, default);
-        await Assert.ThrowsAsync<ConflictException>(() => s.Service.UpdateAsync(2, first.Id, Write() with { Revision = first.Revision }, default));
+        var first = await s.Service.CreateAsync(editorId, Write(), default);
+        var updated = await s.Service.UpdateAsync(editorId, first.Id, Write() with { Revision = first.Revision, Definition = Definition("Consider consequences.") }, default);
+        await Assert.ThrowsAsync<ConflictException>(() => s.Service.UpdateAsync(editorId, first.Id, Write() with { Revision = first.Revision }, default));
         var active = await s.Service.ActivateAsync(1, first.Id, updated.Revision, default);
         Assert.Equal("Active", active.Status);
-        await Assert.ThrowsAsync<ConflictException>(() => s.Service.UpdateAsync(2, active.Id, Write() with { Revision = active.Revision }, default));
-        await Assert.ThrowsAsync<ConflictException>(() => s.Service.DeleteAsync(2, active.Id, active.Revision, default));
-        var clone = await s.Service.CloneAsync(2, active.Id, new("v2", "Next"), default);
+        await Assert.ThrowsAsync<ConflictException>(() => s.Service.UpdateAsync(editorId, active.Id, Write() with { Revision = active.Revision }, default));
+        await Assert.ThrowsAsync<ConflictException>(() => s.Service.DeleteAsync(editorId, active.Id, active.Revision, default));
+        var clone = await s.Service.CloneAsync(editorId, active.Id, new("v2", "Next"), default);
         await s.Service.ActivateAsync(1, clone.Id, clone.Revision, default);
         Assert.Equal("Retired", (await s.Service.GetAsync(2, first.Id, default)).Status);
         Assert.Equal(clone.Id, (await s.Service.GetActiveAsync(default)).Id);
@@ -137,12 +139,14 @@ public sealed class ModerationRubricTests
         await s.Db.SaveChangesAsync(); s.Db.ChangeTracker.Clear();
         await Assert.ThrowsAsync<ForbiddenException>(() => s.Service.CreateAsync(2, Write(), default));
     }
-    [Fact]
-    public async Task DeletedDraftRemainsAuditableAndCannotBeActivated()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task DeletedDraftRemainsAuditableAndCannotBeActivated(int editorId)
     {
         await using var s = new Session();
         var row = await s.Service.CreateAsync(2, Write(), default);
-        await s.Service.DeleteAsync(2, row.Id, row.Revision, default);
+        await s.Service.DeleteAsync(editorId, row.Id, row.Revision, default);
         await Assert.ThrowsAsync<NotFoundException>(() => s.Service.GetAsync(2, row.Id, default));
         await Assert.ThrowsAsync<NotFoundException>(() => s.Service.ActivateAsync(1, row.Id, row.Revision, default));
         Assert.True((await s.Db.ModerationRubricVersions.IgnoreQueryFilters().SingleAsync()).IsDeleted);

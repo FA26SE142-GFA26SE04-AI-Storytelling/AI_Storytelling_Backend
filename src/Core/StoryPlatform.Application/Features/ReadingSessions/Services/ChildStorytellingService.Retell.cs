@@ -19,7 +19,7 @@ public sealed partial class ChildStorytellingService
     public async Task<StorytellingRetellDto> HearRetellAsync(
         int childProfileId, int sessionId, StorytellingRetellRequest request, CancellationToken ct = default)
     {
-        EnsureEnabled();
+        await EnsureEnabledAsync(ct);
         if (request.Audio.Length == 0) throw new BadRequestException(StorySummaryPolicy.EmptyAudioMessage);
         if (request.Audio.Length > StorytellingRetellPolicy.MaxAudioBytes)
             throw new BadRequestException(StorySummaryPolicy.AudioTooLargeMessage);
@@ -31,7 +31,7 @@ public sealed partial class ChildStorytellingService
         var versionId = session.StoryVersionId ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
         var parentPackage = await ParentStoryPackageReader.ForSessionAsync(_unitOfWork, session, ct);
         var package = await LoadConversationPackageAsync(session, versionId, ct, parentPackage)
-                      ?? throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+                      ?? throw StorytellingConversationOptions.Disabled();
         var manifest = ChildListeningCatalog.ManifestOf(parentPackage);
 
         var catalog = await ChildListeningCatalog.LoadAsync(_unitOfWork, session, versionId, manifest, ct);
@@ -88,7 +88,7 @@ public sealed partial class ChildStorytellingService
             throw new ConflictException(StorytellingRetellPolicy.StoryNotFinishedMessage);
         await RequireVoicePermissionAsync(childProfileId, StorytellingInitiators.Child, ct);
         if (!(await LoadStorytellingSettingsAsync(childProfileId, ct)).ConversationEnabled)
-            throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+            throw StorytellingConversationOptions.Disabled();
         return session;
     }
 

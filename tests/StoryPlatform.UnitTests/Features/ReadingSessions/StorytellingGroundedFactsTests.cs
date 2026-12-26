@@ -1,3 +1,5 @@
+using StoryPlatform.UnitTests.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings;
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -54,7 +56,7 @@ public class StorytellingGroundedFactsTests
             .Returns(AudioQualityGateResult.Pass());
     }
 
-    private ChildStorytellingService BuildSut(bool includeVerifier = true, IStorytellingIntentClassifier? classifier = null, bool aiFirst = false) => new(
+    private ChildStorytellingService BuildSut(bool includeVerifier = true, IStorytellingIntentClassifier? classifier = null, bool aiFirst = false, int? memoryTurns = null) => new(
         _h.UnitOfWork.Object,
         _recognizer.Object,
         _turnGuard,
@@ -69,7 +71,8 @@ public class StorytellingGroundedFactsTests
         claimVerifier: includeVerifier ? _verifier.Object : null,
         ttsProvider: _tts.Object,
         audioQualityGate: _audioGate.Object,
-        sessionMemory: _sessionMemory);
+        sessionMemory: _sessionMemory,
+        settings: memoryTurns is { } turns ? new StubSystemSettings((SystemSettingKeys.TaleMemoryTurns, turns)) : null);
 
     private static IReadOnlyList<RecognizedWord> Words(string phrase, double? confidence = 0.94) =>
         phrase.Split(' ', StringSplitOptions.RemoveEmptyEntries)
@@ -1524,6 +1527,38 @@ public class StorytellingGroundedFactsTests
             Assert.DoesNotContain("bạn ấy", log.EventPayload);
             Assert.DoesNotContain("cây bút màu vàng", log.EventPayload);
         }
+    }
+
+    [Theory]
+    [InlineData(null, 6)]
+    [InlineData(2, 2)]
+    [InlineData(10, 10)]
+    public async Task FollowUpMemory_UsesTheNumberOfTurnsTheAdminSet(int? setting, int expected)
+    {
+        var (session, scene1, seg1, _, _, _) = SeedFriendshipPaintingStory();
+        MarkSegmentListened(session, scene1, seg1, playedFull: true);
+        for (var turn = 1; turn <= 10; turn++)
+            _sessionMemory.RecordTurn(session.Id, ReadingHarness.Child, ReadingHarness.Version, 3, $"Miu làm gì {turn}", $"Miu vẽ tranh {turn}.");
+        GroundedAnswerRequest? sent = null;
+        _composer.Setup(c => c.ComposeAsync(It.IsAny<GroundedAnswerRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<GroundedAnswerRequest, CancellationToken>((request, _) => sent ??= request)
+            .ReturnsAsync(new GroundedAnswerDraft(GroundedAnswerStatuses.Answered,
+                [new GroundedAnswerClaim("Miu làm gãy cây bút màu vàng nên rất buồn.", ["f2"])]));
+        _verifier.Setup(v => v.VerifyAsync(It.IsAny<ClaimVerificationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ClaimVerificationResult(true, "supported"));
+        _recognizer.Setup(r => r.RecognizeAsync(It.IsAny<byte[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Words("Vì sao bạn ấy lại buồn"));
+
+        await BuildSut(memoryTurns: setting).InteractVoiceAsync(ReadingHarness.Child, session.Id, new StorytellingVoiceInteractRequest
+        {
+            ClientEventId = "evt-mem-size", TurnId = "turn-mem-size", Initiator = StorytellingInitiators.Child,
+            PackageRevision = 3, SceneId = scene1.Id, SegmentId = seg1.Id, PlaybackTimeMs = 1200, Audio = [1, 2]
+        });
+
+        Assert.Equal(expected, sent!.RecentTurns!.Count);
+        Assert.Equal("Miu làm gì 10", sent.RecentTurns[^1].ChildUtterance);
+        // Lượt vừa xong cũng được ghi theo cùng giới hạn.
+        Assert.Equal(expected, _sessionMemory.GetRecentTurns(session.Id, ReadingHarness.Child, ReadingHarness.Version, 3).Count);
     }
 
     [Fact]

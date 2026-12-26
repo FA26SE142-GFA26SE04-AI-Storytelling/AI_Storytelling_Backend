@@ -424,6 +424,9 @@ hơn quỹ.
 Đây là số dự kiến; việc chi trả thực hiện ngoài hệ thống. Vì làm tròn xuống, tổng phần chia của các Creator có thể nhỏ
 hơn quỹ vài đồng.
 
+**Tab Doanh thu** (`GET /api/v1/AdminStatistics/revenue`): từ 26/12/2026, `creatorFund` cũng lấy quỹ đã lưu cho ngày đã
+chốt, nên bằng `creatorFundVnd` của cùng khoảng khi không lọc gói. Có lọc gói thì là số ước tính theo gói.
+
 **Cách tính `creatorFundVnd` (cập nhật 08/12/2026).** Với mỗi giao dịch Paid của Gói Đọc / Gói Sáng tạo:
 
 ```

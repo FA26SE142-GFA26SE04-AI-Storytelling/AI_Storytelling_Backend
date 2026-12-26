@@ -21,12 +21,14 @@ using StoryPlatform.Application.Features.CreatorStatistics.Services;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Moderation.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Application.Features.TokenQuota.DTOs;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.BackgroundServices;
 using StoryPlatform.Infrastructure.Security;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.CreatorAuthoring;
@@ -116,6 +118,36 @@ public sealed class Wave3StoryTrashTests
         var attr = controllerType.GetCustomAttribute<HasAnyPermissionAttribute>();
         Assert.NotNull(attr);
         Assert.Equal([Permissions.Creator.Studio, Permissions.Parent.CommunityPublish], attr!.Permissions);
+    }
+
+    [Fact]
+    public async Task MoveToTrash_UsesTheConfiguredDays_AndLaterChangesKeepTheOldDeadline()
+    {
+        var h = new TrashTestHarness();
+        h.SeedStory(160);
+        h.SeedStory(161);
+        var thirty = new CreatorStoryTrashService(h.Uow, h.Audit.Object, clock: h.Clock,
+            settings: new StubSystemSettings((SystemSettingKeys.StoryTrashRetentionDays, 30)));
+        var seven = new CreatorStoryTrashService(h.Uow, h.Audit.Object, clock: h.Clock,
+            settings: new StubSystemSettings((SystemSettingKeys.StoryTrashRetentionDays, 7)));
+
+        Assert.Equal(h.Clock.UtcNowValue.AddDays(30), (await thirty.MoveToTrashAsync(CreatorId, 160)).RestoreDeadlineAt);
+        Assert.Equal(h.Clock.UtcNowValue.AddDays(7), (await seven.MoveToTrashAsync(CreatorId, 161)).RestoreDeadlineAt);
+
+        var items = (await seven.ListTrashAsync(CreatorId)).Items;
+        Assert.Equal(h.Clock.UtcNowValue.AddDays(30), items.Single(x => x.StoryId == 160).RestoreDeadlineAt);
+    }
+
+    [Fact]
+    public async Task ListTrash_LegacyRowWithoutDeadline_ShowsTheDefault_NotTheSetting()
+    {
+        var h = new TrashTestHarness();
+        h.SeedStory(162).TrashedAt = h.Clock.UtcNowValue;
+        var service = new CreatorStoryTrashService(h.Uow, h.Audit.Object, clock: h.Clock,
+            settings: new StubSystemSettings((SystemSettingKeys.StoryTrashRetentionDays, 30)));
+
+        var item = Assert.Single((await service.ListTrashAsync(CreatorId)).Items);
+        Assert.Equal(h.Clock.UtcNowValue.AddDays(15), item.RestoreDeadlineAt);
     }
 
     [Fact]

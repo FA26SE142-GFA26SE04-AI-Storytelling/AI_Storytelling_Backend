@@ -5,9 +5,10 @@ namespace StoryPlatform.Application.Abstractions.AI;
 
 public static class AiStoryConcurrencyLimits
 {
-    public const int MaxConcurrentStories = 2;
     public const string ErrorCode = "AI_STORY_CONCURRENCY_LIMIT";
-    public const string ErrorMessage = "Bạn đang tạo 2 truyện. Hãy hoàn tất một truyện trước khi bắt đầu truyện khác.";
+
+    public static string ErrorMessage(int limit) =>
+        $"Mỗi tài khoản được làm tối đa {limit} truyện AI cùng lúc. Hãy hoàn tất hoặc bỏ bớt truyện đang làm rồi bắt đầu truyện mới.";
 }
 
 public sealed record ActiveAiStoryDto(

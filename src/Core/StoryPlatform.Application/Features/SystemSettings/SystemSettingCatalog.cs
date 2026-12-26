@@ -23,6 +23,9 @@ public static class SystemSettingKeys
     public const string AiRetryCooldownMinutes = "AiRetry_CooldownMinutes";
     public const string AiRetryMaxArtifactRetries = "AiRetry_MaxArtifactRetries";
     public const string AiRetryRefundGraceDays = "AiRetry_RefundGraceDays";
+    public const string StoryTrashRetentionDays = "Story_TrashRetentionDays";
+    public const string StoryMaxConcurrentAiStories = "Story_MaxConcurrentAiStories";
+    public const string SubscriptionRenewalReminderDaysBefore = "Subscription_RenewalReminderDaysBefore";
 }
 
 /// <param name="Code">Mã role trong <see cref="RoleCodes"/>.</param>
@@ -39,7 +42,7 @@ public sealed record SystemSettingDefinition(
         $"{Description} {(value == 0 && ZeroExample is not null ? ZeroExample : string.Format(Example, value))}";
 }
 
-/// <summary>18 cấu hình vận hành Admin sửa được. Thêm khóa ở đây thì SystemSettingSeeder tự thêm vào DB lúc khởi động.</summary>
+/// <summary>21 cấu hình vận hành Admin sửa được. Thêm khóa ở đây thì SystemSettingSeeder tự thêm vào DB lúc khởi động.</summary>
 public static class SystemSettingCatalog
 {
     public const string ModerationGroup = "Moderation";
@@ -48,6 +51,8 @@ public static class SystemSettingCatalog
     public const string EventGroup = "Event";
     public const string RoadmapGroup = "Roadmap";
     public const string AiRetryGroup = "AiRetry";
+    public const string StoryGroup = "Story";
+    public const string SubscriptionGroup = "Subscription";
 
     public static readonly IReadOnlyDictionary<string, string> GroupLabels = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -57,6 +62,8 @@ public static class SystemSettingCatalog
         [EventGroup] = "Sự kiện",
         [RoadmapGroup] = "Lộ trình mẫu",
         [AiRetryGroup] = "Thử lại AI",
+        [StoryGroup] = "Truyện",
+        [SubscriptionGroup] = "Gói dịch vụ",
     };
 
     private static readonly AffectedRole Moderator = new(RoleCodes.Moderator, "Kiểm duyệt viên");
@@ -162,6 +169,23 @@ public static class SystemSettingCatalog
             "Hoàn lượt AI khi lỗi không do người dùng",
             "Hiện tại: dùng thêm {0} ngày, tính cho lượt trả lại mới.",
             [Parent, Creator], 7, 1, 30),
+
+        new(SystemSettingKeys.StoryTrashRetentionDays, StoryGroup, "Thời gian giữ truyện trong thùng rác", "ngày",
+            "Truyện chuyển vào thùng rác được khôi phục trong thời gian này. Quá hạn thì không khôi phục được nữa, bản nháp của nhà sáng tạo bị xóa vĩnh viễn.",
+            "Khôi phục truyện đã chuyển vào thùng rác",
+            "Hiện tại: giữ {0} ngày, tính cho truyện chuyển vào từ lúc này. Truyện đang ở thùng rác giữ hạn cũ.",
+            [Parent, Creator], 15, 7, 90),
+        new(SystemSettingKeys.StoryMaxConcurrentAiStories, StoryGroup, "Số truyện AI làm cùng lúc", "truyện",
+            "Số truyện AI một tài khoản được làm cùng lúc, tính cả truyện đang chờ người dùng duyệt. Tăng số này làm tăng chi phí AI cùng thời điểm.",
+            "Bắt đầu tạo truyện bằng AI",
+            "Hiện tại: tối đa {0} truyện. Giảm số này không dừng truyện đang làm.",
+            [Parent, Creator], 2, 1, 5),
+
+        new(SystemSettingKeys.SubscriptionRenewalReminderDaysBefore, SubscriptionGroup, "Nhắc gia hạn trước khi hết gói", "ngày",
+            "Gửi thông báo cho người dùng trước khi gói tháng hết hạn. Mỗi chu kỳ chỉ nhắc một lần. Đặt 0 để không nhắc.",
+            "Nhắc gia hạn gói tháng",
+            "Hiện tại: nhắc khi gói còn {0} ngày.",
+            [Parent, Creator], 3, 0, 14, "Hiện tại: đang tắt, không gửi thông báo nhắc."),
     ];
 
     public static SystemSettingDefinition? Find(string key) => All.FirstOrDefault(x => x.Key == key);

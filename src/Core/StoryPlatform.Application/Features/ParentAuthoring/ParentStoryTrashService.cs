@@ -10,6 +10,9 @@ using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
 using StoryPlatform.Application.Features.CreatorAuthoring.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -19,7 +22,8 @@ namespace StoryPlatform.Application.Features.ParentAuthoring;
 public sealed class ParentStoryTrashService(
     IUnitOfWork uow, IAccessPolicy access, IAuditLogWriter audit, TimeProvider? clock = null,
     IReadingSessionInterruptService? interrupt = null, IRealtimeActivityPublisher? realtime = null,
-    IStoryCoverResolver? covers = null, ITokenQuotaService? tokenQuota = null)
+    IStoryCoverResolver? covers = null, ITokenQuotaService? tokenQuota = null,
+    ISystemSettingsProvider? settings = null)
 {
     private const string TrashKind = "ParentStory";
     /// <summary>Chủ đề/hành động SignalR gửi tới bé khi truyện của bé bị phụ huynh chuyển vào thùng rác.</summary>
@@ -28,6 +32,7 @@ public sealed class ParentStoryTrashService(
     public const string OwnerStoriesTopic = "parent_stories";
     public const string ChildStoryTrashedAction = "story_trashed";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
 
     public async Task<PagedResult<CreatorTrashedStoryDto>> ListAsync(int userId, int pageIndex, int pageSize, CancellationToken ct)
     {
@@ -76,7 +81,7 @@ public sealed class ParentStoryTrashService(
                 throw new ConflictException("STORY_USED_BY_CHILD", "STORY_USED_BY_CHILD");
 
             var now = _clock.GetUtcNow().UtcDateTime;
-            var deadline = now.AddDays(15);
+            var deadline = now.AddDays(await _settings.GetIntAsync(SystemSettingKeys.StoryTrashRetentionDays, ct));
             // Use the existing soft-delete visibility boundary for authoring, library and child reading.
             story.IsDeleted = true;
             story.TrashedAt = now;

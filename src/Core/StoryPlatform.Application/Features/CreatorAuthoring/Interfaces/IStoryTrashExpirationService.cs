@@ -5,7 +5,7 @@ public interface IStoryTrashExpirationService
     Task<int> PurgeExpiredAsync(DateTime utcNow, int batchSize = 50, CancellationToken ct = default);
 
     /// <summary>
-    /// Xóa ngay một truyện Creator đang trong thùng rác (không đợi hết 15 ngày). Dùng chung quy tắc dọn dẹp
+    /// Xóa ngay một truyện Creator đang trong thùng rác (không đợi hết thời hạn lưu). Dùng chung quy tắc dọn dẹp
     /// với PurgeExpiredAsync: hard-delete bản nháp chưa gửi, hoặc ẩn khỏi workspace khi còn tham chiếu lịch sử.
     /// Trả false khi chưa dọn được (có thể thử lại).
     /// </summary>

@@ -19,7 +19,7 @@ public sealed class SystemSettingSeederTests
     [Fact]
     public async Task FirstRun_AddsEveryKeyAtVersionOne_WithOneHistoryRowEach()
     {
-        Assert.Equal(18, await SeedAsync());
+        Assert.Equal(21, await SeedAsync());
 
         Assert.All(_store.Items<SystemSetting>(), row =>
         {
@@ -40,7 +40,23 @@ public sealed class SystemSettingSeederTests
         Assert.Equal(0, await SeedAsync(new MinorRevisionOptions { DeadlineDays = 7 }));
 
         Assert.Equal(30, Value(SystemSettingKeys.MinorRevisionDeadlineDays));
-        Assert.Equal(18, _store.Items<SystemSettingHistory>().Count);
+        Assert.Equal(21, _store.Items<SystemSettingHistory>().Count);
+    }
+
+    [Fact]
+    public async Task Upgrade_AddsOnlyTheMissingKeys_AndKeepsAdminValues()
+    {
+        string[] added = [SystemSettingKeys.StoryTrashRetentionDays, SystemSettingKeys.StoryMaxConcurrentAiStories,
+            SystemSettingKeys.SubscriptionRenewalReminderDaysBefore];
+        foreach (var definition in SystemSettingCatalog.All.Where(x => !added.Contains(x.Key)))
+            _store.Seed(new SystemSetting { Key = definition.Key, Value = definition.Default });
+        _store.Items<SystemSetting>().Single(x => x.Key == SystemSettingKeys.RoadmapMaxCategories).Value = 8;
+
+        Assert.Equal(3, await SeedAsync());
+
+        Assert.Equal((15, 2, 3, 8), (Value(added[0]), Value(added[1]), Value(added[2]), Value(SystemSettingKeys.RoadmapMaxCategories)));
+        Assert.Equal(3, _store.Items<SystemSettingHistory>().Count);
+        Assert.Equal(0, await SeedAsync());
     }
 
     [Fact]

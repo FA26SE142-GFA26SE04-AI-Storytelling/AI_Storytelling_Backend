@@ -11,7 +11,7 @@ public sealed record CreatorTrashEligibilityResult(
     string? RejectionCode);
 
 /// <summary>
-/// Quy tắc duy nhất quyết định truyện Creator có được chuyển vào thùng rác 15 ngày hay không.
+/// Quy tắc duy nhất quyết định truyện Creator có được chuyển vào thùng rác hay không.
 /// </summary>
 public static class CreatorStoryTrashPolicy
 {

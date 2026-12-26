@@ -14,7 +14,7 @@ public sealed class StoryTrashExpirationWorkerOptions
     public int BatchSize { get; set; } = 50;
 }
 
-/// <summary>Job định kỳ xử lý truyện hết hạn 15 ngày trong thùng rác Creator (tắt mặc định).</summary>
+/// <summary>Job định kỳ xử lý truyện hết thời hạn lưu trong thùng rác Creator (tắt mặc định).</summary>
 public sealed class StoryTrashExpirationWorker : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;

@@ -16,6 +16,8 @@ using StoryPlatform.Application.Features.Moderation.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.AiActivity;
@@ -40,7 +42,7 @@ public sealed class AccountAiActivityServiceTests
         var ex = await Assert.ThrowsAsync<ConflictException>(() =>
             service.SubmitCreatorAsync(10, CreatorRequest("idem-key-3", "Chủ đề 3")));
         Assert.Equal(AiStoryConcurrencyLimits.ErrorCode, ex.ErrorCode);
-        Assert.Equal(AiStoryConcurrencyLimits.ErrorMessage, ex.Message);
+        Assert.Equal(AiStoryConcurrencyLimits.ErrorMessage(2), ex.Message);
 
         Assert.Equal(2, uow.Items<Story>().Count);
         Assert.Equal(2, uow.Items<StoryGenerationJob>().Count);
@@ -72,6 +74,41 @@ public sealed class AccountAiActivityServiceTests
         Assert.Equal(1, cap20.ActiveCount);
         Assert.True(cap20.CanStartNewStory);
         await svc.EnsureCanAdmitNewStoryAsync(20);
+    }
+
+    private static Story ActiveStory(int id) => new()
+    {
+        Id = id, AuthorUserId = 10, Status = StoryStatus.ContentReview, AiActivityMode = AiActivityMode.FullCreation, AiActivityStartedAt = DateTime.UtcNow
+    };
+
+    private static AccountAiActivityService WithLimit(TestUnitOfWork uow, int limit) =>
+        new(uow, settings: new StubSystemSettings((SystemSettingKeys.StoryMaxConcurrentAiStories, limit)));
+
+    [Fact]
+    public async Task RaisedLimit_AdmitsTheThirdStory_AndRejectsTheFourth()
+    {
+        var uow = new TestUnitOfWork();
+        uow.Seed(ActiveStory(1), ActiveStory(2));
+        await WithLimit(uow, 3).EnsureCanAdmitNewStoryAsync(10);
+
+        uow.Seed(ActiveStory(3));
+        var ex = await Assert.ThrowsAsync<ConflictException>(() => WithLimit(uow, 3).EnsureCanAdmitNewStoryAsync(10));
+        Assert.Equal(AiStoryConcurrencyLimits.ErrorCode, ex.ErrorCode);
+        Assert.Equal("Mỗi tài khoản được làm tối đa 3 truyện AI cùng lúc. Hãy hoàn tất hoặc bỏ bớt truyện đang làm rồi bắt đầu truyện mới.", ex.Message);
+    }
+
+    [Fact]
+    public async Task LoweredLimit_KeepsRunningStories_AndBlocksOnlyNewOnes()
+    {
+        var uow = new TestUnitOfWork();
+        uow.Seed(ActiveStory(1), ActiveStory(2), new Story { Id = 3, AuthorUserId = 10, Status = StoryStatus.Draft });
+        var svc = WithLimit(uow, 1);
+
+        var capacity = await svc.GetCapacityAsync(10);
+        Assert.Equal((1, 2, false), (capacity.Limit, capacity.ActiveCount, capacity.CanStartNewStory));
+        await svc.AdmitStoryAsync(10, 1, AiActivityMode.FullCreation);
+        Assert.Equal(AiActivityMode.FullCreation, uow.Items<Story>().Single(x => x.Id == 1).AiActivityMode);
+        await Assert.ThrowsAsync<ConflictException>(() => svc.AdmitStoryAsync(10, 3, AiActivityMode.FullCreation));
     }
 
     [Fact]
@@ -182,7 +219,7 @@ public sealed class AccountAiActivityServiceTests
     public async Task ExceptionHandlingMiddleware_Returns409WithStableConcurrencyCode()
     {
         var middleware = new ExceptionHandlingMiddleware(
-            _ => throw new ConflictException(AiStoryConcurrencyLimits.ErrorMessage, AiStoryConcurrencyLimits.ErrorCode),
+            _ => throw new ConflictException(AiStoryConcurrencyLimits.ErrorMessage(2), AiStoryConcurrencyLimits.ErrorCode),
             NullLogger<ExceptionHandlingMiddleware>.Instance);
 
         var context = new DefaultHttpContext();
@@ -195,7 +232,7 @@ public sealed class AccountAiActivityServiceTests
         var json = await new StreamReader(context.Response.Body).ReadToEndAsync();
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         Assert.Contains(AiStoryConcurrencyLimits.ErrorCode, json);
-        Assert.Equal(AiStoryConcurrencyLimits.ErrorMessage, doc.RootElement.GetProperty("message").GetString());
+        Assert.Equal(AiStoryConcurrencyLimits.ErrorMessage(2), doc.RootElement.GetProperty("message").GetString());
     }
 
     [Fact]

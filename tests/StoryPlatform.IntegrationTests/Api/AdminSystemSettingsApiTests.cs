@@ -18,7 +18,7 @@ public sealed class AdminSystemSettingsApiTests(ApiFactory factory) : IClassFixt
         var admin = await factory.AddUserAsync(UserRole.Administrator);
         var client = factory.ClientFor(admin);
 
-        Assert.Equal(18, (await AdminApi.GetDataAsync(client, Url)).GetArrayLength());
+        Assert.Equal(21, (await AdminApi.GetDataAsync(client, Url)).GetArrayLength());
         var before = (await AdminApi.GetDataAsync(client, $"{Url}?search={key}"))[0];
         Assert.Equal((5, 1), (before.GetProperty("value").GetInt32(), before.GetProperty("version").GetInt32()));
         Assert.Equal("Moderator", before.GetProperty("affectedRoles")[0].GetProperty("code").GetString());
@@ -50,6 +50,35 @@ public sealed class AdminSystemSettingsApiTests(ApiFactory factory) : IClassFixt
     {
         var client = await factory.ClientForNewUserAsync(UserRole.Administrator);
         Assert.Equal(expected, (await client.PutAsJsonAsync($"{Url}/{key}", new { value, version = 1, reason = "Thử" })).StatusCode);
+    }
+
+    [Theory]
+    [InlineData("Story_TrashRetentionDays", 6, 91, 30)]
+    [InlineData("Subscription_RenewalReminderDaysBefore", -1, 15, 0)]
+    public async Task Admin_NewSettings_RejectOutOfRange_ThenSave(string key, int tooLow, int tooHigh, int valid)
+    {
+        var client = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        Task<HttpResponseMessage> Put(int value) => client.PutAsJsonAsync($"{Url}/{key}", new { value, version = 1, reason = "Thử" });
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(tooLow)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(tooHigh)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Put(valid)).StatusCode);
+    }
+
+    [Fact]
+    public async Task MaxConcurrentAiStories_ChangesTheCapacityApiImmediately()
+    {
+        const string key = "Story_MaxConcurrentAiStories";
+        const string capacityUrl = "/api/v1/ai-generation/capacity";
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        var creator = await factory.ClientForNewUserAsync(UserRole.ContentCreator);
+        Assert.Equal(2, (await AdminApi.GetDataAsync(creator, capacityUrl)).GetProperty("limit").GetInt32());
+
+        foreach (var value in new[] { 0, 6 })
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync($"{Url}/{key}", new { value, version = 1, reason = "Thử" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"{Url}/{key}", new { value = 4, version = 1, reason = "Thử" })).StatusCode);
+
+        Assert.Equal(4, (await AdminApi.GetDataAsync(creator, capacityUrl)).GetProperty("limit").GetInt32());
     }
 
     [Theory]

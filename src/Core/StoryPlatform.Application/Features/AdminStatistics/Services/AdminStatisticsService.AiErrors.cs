@@ -126,8 +126,9 @@ public partial class AdminStatisticsService
     private async Task<List<AiError>> LoadAiErrorsAsync(StatWindow span, List<StoryScope> scopes, CancellationToken ct)
     {
         var (from, to) = (span.From, span.ToExclusive);
+        // InputBlocked là bộ lọc an toàn chạy đúng, không phải lỗi; tab AI & an toàn đếm các lần đó.
         var requests = await _unitOfWork.Repository<StoryGenerationRequest>().FindAsync(
-            request => (request.Status == GenerationInputStatus.InputBlocked || request.Status == GenerationInputStatus.InputCheckFailed)
+            request => request.Status == GenerationInputStatus.InputCheckFailed
                 && (request.GuardrailCheckedAt ?? request.UpdatedAt ?? request.CreatedAt) >= from
                 && (request.GuardrailCheckedAt ?? request.UpdatedAt ?? request.CreatedAt) < to,
             cancellationToken: ct);
@@ -175,10 +176,7 @@ public partial class AdminStatisticsService
         var errors = new List<AiError>();
         foreach (var request in requests.Where(request => !AiErrorCategory.IsIgnored(request.ReasonCode)))
         {
-            var blocked = request.Status == GenerationInputStatus.InputBlocked;
-            errors.Add(new AiError(AiErrorStep.Idea,
-                blocked ? AiErrorCategory.BlockedContent : AiErrorCategory.Of(request.ReasonCode),
-                blocked ? GenerationFailureSource.User : GenerationFailureSource.System,
+            errors.Add(new AiError(AiErrorStep.Idea, AiErrorCategory.Of(request.ReasonCode), GenerationFailureSource.System,
                 AiErrorCategory.SafeCode(request.ReasonCode), request.StoryId, request.SubmittedByUserId,
                 request.GuardrailCheckedAt ?? request.UpdatedAt ?? request.CreatedAt));
         }

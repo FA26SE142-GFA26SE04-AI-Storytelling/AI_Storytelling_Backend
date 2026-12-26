@@ -148,6 +148,8 @@ Kiểm tra riêng tư phải áp dụng đúng cho phiên bản được gửi. 
 
 ## 9. Thu nhập và chi trả
 
+> Từ 26/12/2026, phụ huynh cần Admin duyệt mới được tính thu nhập. Phần này được thay một phần bởi `2026-12-26-parent-income-enrollment-design.md`.
+
 - Bản chia sẻ có `Scope = Creator` nên tự vào `GetPeriodEarningsAsync`. Dùng chung quỹ, chung luật lượt hợp lệ, chung mức phạt gỡ và khóa.
 - `ListDueAsync`, lời nhắc thiếu tài khoản nhận tiền, `MarkPaidAsync` và `RequireCreatorAsync` trong `CreatorPayoutService` chấp nhận cả `User`. Mức chi tối thiểu, thời gian tạm giữ khi đổi tài khoản và cách che số tài khoản giữ nguyên.
 - `CreatorPayoutDueDto` thêm `AccountRole` (`ContentCreator` / `User`) để admin phân biệt.

@@ -59,6 +59,11 @@ public class UserAccount : BaseEntity
     /// <summary>Thời điểm lên Creator đối tác lần gần nhất; null khi đang là Creator thường.</summary>
     public DateTime? PartnerSince { get; set; }
 
+    /// <summary>
+    /// Bút danh của phụ huynh trong thư viện cộng đồng, chỉ có sau khi Admin duyệt nhận thu nhập; null thì hiện "Phụ huynh".
+    /// </summary>
+    public string? CommunityPenName { get; set; }
+
     // Navigation properties
     public virtual ICollection<Story> Stories { get; set; } = new List<Story>();
     public virtual ICollection<ChildProfile> ChildProfiles { get; set; } = new List<ChildProfile>();

@@ -180,6 +180,58 @@ public sealed class ParentCommunityEarningsApiTests(ApiFactory factory) : IClass
         }
     }
 
+    [Theory]
+    [InlineData(ParentIncomeWindowKind.Transition)]
+    [InlineData(ParentIncomeWindowKind.Approved)]
+    public async Task Deleting_account_removes_income_application_and_pen_name(ParentIncomeWindowKind kind)
+    {
+        var (parent, client) = await ParentAsync();
+        await ShareAsync(parent.Id, published: true);
+        var startsAt = DateTime.UtcNow.AddDays(-9);
+        var approved = kind == ParentIncomeWindowKind.Approved;
+        var applicationId = await factory.WithDbAsync(async db =>
+        {
+            if (approved) (await db.Users.SingleAsync(x => x.Id == parent.Id)).CommunityPenName = "Mẹ Sóc " + parent.Id;
+            db.Add(Application(ParentIncomeApplicationStatus.Rejected));
+            var latest = Application(approved ? ParentIncomeApplicationStatus.Approved : ParentIncomeApplicationStatus.Pending);
+            db.Add(latest);
+            db.Add(new ParentIncomeWindow
+            {
+                UserId = parent.Id, Kind = kind, StartsAt = startsAt, EndsAt = approved ? null : DateTime.UtcNow.AddDays(9)
+            });
+            await db.SaveChangesAsync();
+            return latest.Id;
+        });
+
+        using var response = await DeleteAsync(client);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+
+        await factory.WithDbAsync(async db =>
+        {
+            Assert.Null((await db.Users.IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == parent.Id)).CommunityPenName);
+            var applications = await db.ParentIncomeApplications.IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.ApplicantUserId == parent.Id).ToListAsync();
+            Assert.Equal(2, applications.Count);
+            Assert.All(applications, x => Assert.Equal((string.Empty, string.Empty), (x.PenName, x.Introduction)));
+            // Khoảng được giữ để tính lại kỳ cũ cho đúng, chỉ ngừng tính từ lúc xóa.
+            var window = await db.ParentIncomeWindows.AsNoTracking().SingleAsync(x => x.UserId == parent.Id);
+            Assert.Equal(startsAt, window.StartsAt);
+            Assert.True(window.EndsAt <= DateTime.UtcNow);
+        });
+        if (approved) return;
+        var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        var pending = await DataAsync(await admin.GetAsync("/api/v1/admin/parent-income-applications?status=Pending&pageSize=100"));
+        Assert.DoesNotContain(pending.GetProperty("items").EnumerateArray(), x => x.GetProperty("id").GetInt32() == applicationId);
+        using var approve = await admin.PostAsync($"/api/v1/admin/parent-income-applications/{applicationId}/approve", null);
+        Assert.Equal(HttpStatusCode.NotFound, approve.StatusCode);
+
+        ParentIncomeApplication Application(ParentIncomeApplicationStatus status) => new()
+        {
+            ApplicantUserId = parent.Id, PenName = "Mẹ Sóc", Introduction = "Mình viết truyện ngắn cho con mỗi tối.",
+            TermsVersion = "2026-12", TermsAcceptedAt = startsAt, Status = status
+        };
+    }
+
     [Fact]
     public async Task Account_without_shares_deletes_as_before()
     {

@@ -638,6 +638,8 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     /// thuộc tài khoản đang có gói trả phí và không phải con của chính Creator. Thời gian đọc tính theo số giây nhỏ
     /// hơn giữa thời gian ứng dụng gửi và thời gian từ lúc bắt đầu đến lúc hoàn thành, làm tròn xuống và tối thiểu 0.
     /// Phiên phải đạt thời gian đọc tối thiểu và có PageViewed cho mọi trang của phiên bản truyện trừ trang đầu.
+    /// Truyện của phụ huynh chỉ có lượt hợp lệ trong <see cref="ParentIncomeWindow"/> của họ; kiểm trước các giới hạn để lượt
+    /// không được trả tiền không chiếm chỗ của lượt được trả.
     /// Truyện bị gỡ vì vi phạm trong kỳ mất hết lượt của kỳ. Giữ lượt sớm nhất theo thứ tự áp giới hạn cấu hình:
     /// mỗi truyện của mỗi trẻ mỗi ngày, mỗi trẻ mỗi ngày, rồi mỗi gia đình mỗi tháng. Ngày và tháng tính theo giờ
     /// Việt Nam, kể cả khi chốt giữa tháng.
@@ -667,6 +669,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             .ToLookup(subscription => subscription.UserId);
 
         settings ??= await GetPlanSettingsAsync(cancellationToken);
+        var parentIncome = await GetParentIncomeWindowsAsync(creatorStories, cancellationToken);
         var eligible = new List<ValidRead>();
         foreach (var session in completed)
         {
@@ -678,6 +681,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
                 || !WasPublishedAt(story, completedAt, budgetStart, toExclusive, ignoreViolationRemoval)
                 || !ownerByChild.TryGetValue(session.ChildProfileId, out var ownerUserId)
                 || ownerUserId == story.AuthorUserId
+                || parentIncome.TryGetValue(story.AuthorUserId, out var windows) && !windows.Any(window => window.Covers(completedAt))
                 || !plansByUser[ownerUserId].Any(plan => plan.StartAt <= completedAt && completedAt < plan.EndAt)
                 || session.StoryVersionId is not int versionId)
             {
@@ -704,6 +708,26 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             // Lượt trước kỳ chỉ dùng để trừ hạn mức của tháng.
             .Where(read => read.CompletedAt >= from)
             .ToList();
+    }
+
+    /// <summary>Khoảng được tính tiền của từng tác giả là phụ huynh; phụ huynh chưa được duyệt có danh sách rỗng, Creator không có mặt.</summary>
+    private async Task<Dictionary<int, List<ParentIncomeWindow>>> GetParentIncomeWindowsAsync(
+        IReadOnlyList<Story> creatorStories, CancellationToken cancellationToken)
+    {
+        var authorIds = creatorStories.Select(story => story.AuthorUserId).Distinct().ToList();
+        if (authorIds.Count == 0) return [];
+
+        // Tính cả tài khoản đã xóa: nếu bị bộ lọc ẩn đi thì lượt đọc cũ của phụ huynh đó sẽ được coi như của Creator.
+        var (parents, _) = await _unitOfWork.Repository<UserAccount>().GetPagedIncludingDeletedAsync(
+            1, authorIds.Count, user => authorIds.Contains(user.Id) && user.Role == UserRole.User,
+            users => users.OrderBy(user => user.Id), cancellationToken);
+        var parentIds = parents.Select(user => user.Id).ToList();
+        if (parentIds.Count == 0) return [];
+
+        var windows = (await _unitOfWork.Repository<ParentIncomeWindow>().FindAsync(
+                window => parentIds.Contains(window.UserId), cancellationToken: cancellationToken))
+            .ToLookup(window => window.UserId);
+        return parentIds.ToDictionary(id => id, id => windows[id].ToList());
     }
 
     private async Task<HashSet<int>> GetFullyReadSessionIdsAsync(

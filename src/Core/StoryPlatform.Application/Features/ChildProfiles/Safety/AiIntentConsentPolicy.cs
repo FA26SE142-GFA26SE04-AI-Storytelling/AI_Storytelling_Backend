@@ -5,7 +5,8 @@ namespace StoryPlatform.Application.Features.ChildProfiles.Safety;
 
 public static class AiIntentConsentPolicy
 {
-    public const int CurrentVersion = 2;
+    /// <summary>Tăng khi đổi nội dung xin phép (kèm AI_INTENT_CONSENT_VERSION ở Frontend); đồng ý bản cũ hết hiệu lực. Bản 3: Tale nhớ tạm tối đa 10 lượt, nêu rõ Google có thể giữ dữ liệu.</summary>
+    public const int CurrentVersion = 3;
 
     public static bool HasEffectiveVoice(SafetyPolicy policy) =>
         policy.VoiceAnswersEnabled && policy.VoiceConsentAt.HasValue

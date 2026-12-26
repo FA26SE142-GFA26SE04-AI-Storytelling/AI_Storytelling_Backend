@@ -18,7 +18,7 @@ using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.AccessControl;
 
-/// <summary>Luồng 5, cấu hình M4: Administrator xem được, chỉ sửa khi không còn Moderator hoạt động; kích hoạt rubric cả hai.</summary>
+/// <summary>So sánh quyền quản lý rubric, hướng dẫn sáng tác và bộ truyện mẫu của nhân viên.</summary>
 public sealed class ModerationConfigAccessTests
 {
     private const int AdminId = 1, ModeratorId = 11;
@@ -70,18 +70,14 @@ public sealed class ModerationConfigAccessTests
     }
 
     [Fact]
-    public async Task Rubric_AdminEditsOnlyWithoutActiveModerator_ButActivatesAnyTime()
+    public async Task Rubric_AdminCanEditAndActivateWhileModeratorActive()
     {
         var sut = new ModerationRubricService(_uow.Object, Array.Empty<IModelModerationProvider>());
         var request = new RubricWriteRequest("v1", "Rubric", null!);
 
-        var error = await Assert.ThrowsAsync<ForbiddenException>(() => sut.UpdateAsync(AdminId, 3, request, CancellationToken.None));
-        Assert.Equal(AccessPolicy.NoActiveModeratorMessage, error.Message);
+        await AssertPassesAccessGate(() => sut.UpdateAsync(AdminId, 3, request, CancellationToken.None));
         await AssertPassesAccessGate(() => sut.ActivateAsync(AdminId, 3, 1, CancellationToken.None));
         await AssertPassesAccessGate(() => sut.GetAsync(AdminId, 3, CancellationToken.None));
-
-        NoActiveModerator();
-        await AssertPassesAccessGate(() => sut.UpdateAsync(AdminId, 3, request, CancellationToken.None));
     }
 
     [Fact]

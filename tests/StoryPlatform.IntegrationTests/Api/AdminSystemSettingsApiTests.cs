@@ -18,7 +18,7 @@ public sealed class AdminSystemSettingsApiTests(ApiFactory factory) : IClassFixt
         var admin = await factory.AddUserAsync(UserRole.Administrator);
         var client = factory.ClientFor(admin);
 
-        Assert.Equal(21, (await AdminApi.GetDataAsync(client, Url)).GetArrayLength());
+        Assert.Equal(22, (await AdminApi.GetDataAsync(client, Url)).GetArrayLength());
         var before = (await AdminApi.GetDataAsync(client, $"{Url}?search={key}"))[0];
         Assert.Equal((5, 1), (before.GetProperty("value").GetInt32(), before.GetProperty("version").GetInt32()));
         Assert.Equal("Moderator", before.GetProperty("affectedRoles")[0].GetProperty("code").GetString());

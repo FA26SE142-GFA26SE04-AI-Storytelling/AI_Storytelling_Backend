@@ -13,12 +13,12 @@ namespace StoryPlatform.UnitTests.Features.SystemSettings;
 public sealed class SystemSettingCatalogTests
 {
     [Fact]
-    public void Catalog_HasTwentyOneUniqueKeys_MatchingTheConstants()
+    public void Catalog_HasTwentyThreeUniqueKeys_MatchingTheConstants()
     {
         var constants = typeof(SystemSettingKeys).GetFields(BindingFlags.Public | BindingFlags.Static)
             .Select(field => (string)field.GetRawConstantValue()!).OrderBy(key => key, StringComparer.Ordinal);
 
-        Assert.Equal(21, SystemSettingCatalog.All.Count);
+        Assert.Equal(23, SystemSettingCatalog.All.Count);
         Assert.Equal(constants, SystemSettingCatalog.All.Select(x => x.Key).OrderBy(key => key, StringComparer.Ordinal));
     }
 
@@ -58,6 +58,8 @@ public sealed class SystemSettingCatalogTests
     [InlineData(SystemSettingKeys.AiRetryRefundGraceDays, 7, 1, 30)]
     [InlineData(SystemSettingKeys.StoryTrashRetentionDays, 15, 7, 90)]
     [InlineData(SystemSettingKeys.StoryMaxConcurrentAiStories, 2, 1, 5)]
+    [InlineData(SystemSettingKeys.TaleEnabled, 1, 0, 1)]
+    [InlineData(SystemSettingKeys.TaleMemoryTurns, 6, 1, 10)]
     [InlineData(SystemSettingKeys.SubscriptionRenewalReminderDaysBefore, 3, 0, 14)]
     public void Definition_MatchesTheApprovedSpec(string key, int value, int min, int max)
     {

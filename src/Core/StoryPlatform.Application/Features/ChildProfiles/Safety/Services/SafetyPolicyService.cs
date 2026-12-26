@@ -10,6 +10,7 @@ using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
 using StoryPlatform.Application.Features.ReadingSessions;
+using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Application.Features.ReadingSessions.Services;
 
 namespace StoryPlatform.Application.Features.ChildProfiles.Safety.Services;
@@ -21,19 +22,22 @@ public class SafetyPolicyService : ISafetyPolicyService
     private readonly IAuditLogWriter _auditLogWriter;
     private readonly LearningBatchOptions _learningOptions;
     private readonly StorytellingSessionMemory? _sessionMemory;
+    private readonly ITaleAvailability? _taleAvailability;
 
     public SafetyPolicyService(
         IUnitOfWork unitOfWork,
         IChildProfileAccessGuard accessGuard,
         IAuditLogWriter auditLogWriter,
         LearningBatchOptions? learningOptions = null,
-        StorytellingSessionMemory? sessionMemory = null)
+        StorytellingSessionMemory? sessionMemory = null,
+        ITaleAvailability? taleAvailability = null)
     {
         _unitOfWork = unitOfWork;
         _accessGuard = accessGuard;
         _auditLogWriter = auditLogWriter;
         _learningOptions = learningOptions ?? new LearningBatchOptions();
         _sessionMemory = sessionMemory;
+        _taleAvailability = taleAvailability;
     }
 
     public async Task<SafetyPolicyDto> SetSafetyPolicyAsync(
@@ -156,7 +160,7 @@ public class SafetyPolicyService : ISafetyPolicyService
                 cancellationToken);
         }
 
-        return MapToDto(policy, categoryDtos, currentUserId, child);
+        return await MapToDtoAsync(policy, categoryDtos, currentUserId, child, cancellationToken);
     }
 
     public async Task<SafetyPolicyDto> GetSafetyPolicyAsync(
@@ -174,7 +178,7 @@ public class SafetyPolicyService : ISafetyPolicyService
         var categories = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
             value => value.SafetyPolicyId == policy.Id, cancellationToken: cancellationToken);
 
-        return MapToDto(policy, categories.Select(ToCategoryDto).ToList(), currentUserId, child);
+        return await MapToDtoAsync(policy, categories.Select(ToCategoryDto).ToList(), currentUserId, child, cancellationToken);
     }
 
     public async Task<SafetyPolicyDto> ReconsentAsync(
@@ -197,7 +201,7 @@ public class SafetyPolicyService : ISafetyPolicyService
         var categoryDtos = categories.Select(ToCategoryDto).ToList();
         if (!ConsentPolicy.IsOutdated(policy.ConsentPolicyVersion))
         {
-            return MapToDto(policy, categoryDtos, currentUserId, child);
+            return await MapToDtoAsync(policy, categoryDtos, currentUserId, child, cancellationToken);
         }
 
         var previousVersion = policy.ConsentPolicyVersion;
@@ -212,7 +216,7 @@ public class SafetyPolicyService : ISafetyPolicyService
             new { consentPolicyVersion = policy.ConsentPolicyVersion },
             cancellationToken);
 
-        return MapToDto(policy, categoryDtos, currentUserId, child);
+        return await MapToDtoAsync(policy, categoryDtos, currentUserId, child, cancellationToken);
     }
 
     public async Task<AgePresetDto> GetAgePresetAsync(
@@ -283,7 +287,7 @@ public class SafetyPolicyService : ISafetyPolicyService
             currentUserId, "APPLY_AGE_PRESET", nameof(SafetyPolicy), policy.Id,
             before, Snapshot(policy, resultCategories), cancellationToken);
 
-        return MapToDto(policy, resultCategories, currentUserId, child);
+        return await MapToDtoAsync(policy, resultCategories, currentUserId, child, cancellationToken);
     }
 
     public async Task DeleteSafetyPolicyAsync(
@@ -439,6 +443,14 @@ public class SafetyPolicyService : ISafetyPolicyService
         policy.StorytellingSettings,
         Categories = categories.Select(c => new { c.ContentCategoryId, c.Rule }).ToList()
     };
+
+    private async Task<SafetyPolicyDto> MapToDtoAsync(
+        SafetyPolicy policy, List<SafetyPolicyCategoryDto> categories, int ownerUserId, ChildProfile? child, CancellationToken cancellationToken)
+    {
+        var dto = MapToDto(policy, categories, ownerUserId, child);
+        if (_taleAvailability is not null) dto.StorytellingAvailable = await _taleAvailability.IsOpenAsync(cancellationToken);
+        return dto;
+    }
 
     private static SafetyPolicyDto MapToDto(
         SafetyPolicy policy, List<SafetyPolicyCategoryDto> categories, int ownerUserId, ChildProfile? child)

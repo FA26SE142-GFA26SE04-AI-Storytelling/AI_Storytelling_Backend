@@ -38,7 +38,8 @@ public sealed class SystemSettingAdminServiceTests
 
         var items = await _sut.ListAsync(null, null, null);
 
-        Assert.Equal(SystemSettingCatalog.All.Select(x => x.Key), items.Select(x => x.Key));
+        // Khóa có trang riêng không lẫn vào danh sách chung.
+        Assert.Equal(SystemSettingCatalog.All.Where(x => x.Key != SystemSettingKeys.TaleEnabled).Select(x => x.Key), items.Select(x => x.Key));
         var item = items[0];
         Assert.Equal((Claim, "Moderation", "Hàng đợi kiểm duyệt", "Integer", "giờ"), (item.Key, item.Group, item.GroupLabel, item.DataType, item.Unit));
         Assert.Equal((5, 2, 1, 24, 2, 2), (item.Value, item.DefaultValue, item.Min, item.Max, item.Version, item.HistoryCount));
@@ -55,7 +56,7 @@ public sealed class SystemSettingAdminServiceTests
     [InlineData(null, null, "khiếu nại kết quả", 1)]
     [InlineData("Event", "Moderator", null, 1)]
     [InlineData("AiFix", "Moderator", null, 0)]
-    [InlineData(" ", " ", " ", 21)]
+    [InlineData(" ", " ", " ", 22)]
     public async Task List_FiltersByGroupRoleAndText(string? group, string? role, string? search, int expected) =>
         Assert.Equal(expected, (await _sut.ListAsync(group, role, search)).Count);
 

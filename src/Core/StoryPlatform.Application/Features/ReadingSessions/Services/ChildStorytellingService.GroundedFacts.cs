@@ -99,8 +99,10 @@ public sealed partial class ChildStorytellingService
             // Hỏi về một đoạn thì không gửi kèm các lượt trước, nên "bạn ấy" phải được thay bằng tên từ đây.
             if (scoped) utterance = WithPersonMeant(utterance, session, package);
             trace.SanitizedUtteranceForMemory = utterance;
-            var earlierTurns = _sessionMemory.GetRecentTurns(
+            var keptTurns = _sessionMemory.GetRecentTurns(
                 session.Id, session.ChildProfileId, session.StoryVersionId ?? package.StoryVersionId, package.PackageRevision);
+            // Cắt cả lúc đọc để Admin giảm số lượt thì phiên đang nghe cũng theo ngay.
+            IReadOnlyList<GroundedConversationTurn> earlierTurns = keptTurns.Count == 0 ? [] : [.. keptTurns.TakeLast(await MemoryTurnsAsync(budget))];
             var recentTurns = sentencesOnly || scoped ? [] : earlierTurns;
 
             var selection = StorytellingFactSelector.Select(
@@ -683,7 +685,7 @@ public sealed partial class ChildStorytellingService
         await RequireVoicePermissionAsync(session.ChildProfileId, initiator, ct);
         var settings = await LoadStorytellingSettingsAsync(session.ChildProfileId, ct);
         if (!settings.ConversationEnabled)
-            throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+            throw StorytellingConversationOptions.Disabled();
         var currentPackage = await LoadConversationPackageAsync(session, package.StoryVersionId, ct);
         if (currentPackage is null || currentPackage.PackageRevision != package.PackageRevision)
             throw new ConflictException("STALE_STORYTELLING_PACKAGE");

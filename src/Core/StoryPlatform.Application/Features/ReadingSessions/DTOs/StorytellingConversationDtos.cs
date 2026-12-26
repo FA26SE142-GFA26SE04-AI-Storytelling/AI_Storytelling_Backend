@@ -1,3 +1,4 @@
+using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Domain.Entities;
@@ -12,6 +13,11 @@ public sealed class StorytellingConversationOptions
 {
     public const string SectionName = "AI:StorytellingConversation";
     public const string DisabledMessage = "Tính năng trò chuyện cùng người kể chưa được bật.";
+
+    /// <summary>Màn đọc nhận mã này thì ẩn Tale và kể tiếp, không báo lỗi cho bé.</summary>
+    public const string DisabledCode = "STORYTELLING_UNAVAILABLE";
+
+    public static ForbiddenException Disabled() => new(DisabledMessage, DisabledCode);
 
     public bool Enabled { get; set; }
 

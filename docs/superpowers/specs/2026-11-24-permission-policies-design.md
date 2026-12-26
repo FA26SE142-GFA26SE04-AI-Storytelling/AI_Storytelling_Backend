@@ -26,6 +26,8 @@ Mục tiêu dài hạn: mỗi quyền = **Hành động + Phạm vi + Điều ki
 | L5-O1 | Mở nội dung đã công khai: cả hai, mỗi lần mở ghi audit | Đã có audit |
 | L5-A | Tài khoản thao tác phải đang hoạt động (không xoá, không khoá, không bị tạm khoá đăng nhập) | Lặp lại trong từng service |
 
+> **Cập nhật 2026-12-26 (L5-C1):** riêng bộ tiêu chí vùng xám (`rubric.manage`), Administrator xem, sửa và kích hoạt được bất cứ lúc nào, không còn điều kiện `NoActiveModerator`. Kích hoạt nay là thao tác ghi (`Write`); chạy thử vẫn là `Read`. Các cấu hình M4 khác giữ nguyên.
+
 ## 3. Mục tiêu, không phải mục tiêu, điều cấm
 
 **Mục tiêu**

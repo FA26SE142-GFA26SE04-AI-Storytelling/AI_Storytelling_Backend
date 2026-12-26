@@ -83,6 +83,9 @@
   "AdminSystemSettingsController.Update#PUT {key}": [
     "Administrator"
   ],
+  "AdminTaleOperationsController.Get#GET ": [
+    "Administrator"
+  ],
   "AiGenerationCapacityController.GetCapacity#GET capacity": [
     "ContentCreator",
     "User"

@@ -325,12 +325,12 @@ const STEPS = [
     what: "Lượt đã gửi ở Task 3 được trừ.",
     tests: [["ok", "Còn một lượt", "200; monthlyAllowance = 2, remaining = 1", `Đăng nhập parent_demo1. GET ${SHARE}/quota`]] },
   { m: "POST", p: "/api/v1/Payment/transactions", role: "User (phụ huynh)",
-    what: "Mua thêm lượt gửi duyệt (gói 12: 5 lượt, 19.000 đ, dùng trong 90 ngày). Cần đang có gói tháng.",
-    detail: [["Kiểm tra", ["Số lượng từ 1 đến 5; mua 3 giảm 5%, mua 5 giảm 10%.", "Quyền chia sẻ cộng đồng của phụ huynh đang tắt thì trả 409 \"Chia sẻ truyện lên cộng đồng đang tạm tắt.\""]], ["Sau khi thanh toán", ["Cộng 5 × quantity lượt; GET /quota trả purchasedRemaining và purchasedExpiresAt."]]],
-    body: J({ planId: 12, quantity: 3 }),
+    what: "Mua thêm lượt gửi duyệt (gói 12: bán từng lượt, 4.000 đ mỗi lượt, dùng trong 90 ngày). Cần đang có gói tháng.",
+    detail: [["Kiểm tra", ["Số lượng từ 1 đến 25; từ 5 lượt giảm 5%, từ 15 giảm 10%, từ 25 giảm 14%.", "Quyền chia sẻ cộng đồng của phụ huynh đang tắt thì trả 409 \"Chia sẻ truyện lên cộng đồng đang tạm tắt.\""]], ["Sau khi thanh toán", ["Cộng đúng quantity lượt; GET /quota trả purchasedRemaining và purchasedExpiresAt."]]],
+    body: J({ planId: 12, quantity: 7 }),
     tests: [
-      ["neg", "Mua quá số lượng tối đa", "400 \"Số lượng phải từ 1 đến 5.\"", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 6 }`],
-      ["ok", "Mua 15 lượt", "201; amount = 54000, quantity = 3, discountPercent = 5, status = Pending", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 3 }`],
+      ["neg", "Mua quá số lượng tối đa", "400 \"Số lượng phải từ 1 đến 25.\"", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 26 }`],
+      ["ok", "Mua lẻ 7 lượt", "201; amount = 26000, quantity = 7, discountPercent = 5, status = Pending", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 7 }`],
       ["neg", "Mua tiếp khi giao dịch trên còn chờ (chạy sau test trên)", "409 \"Bạn đang có một giao dịch Gói bổ sung chờ thanh toán. Hãy hoàn tất hoặc chờ giao dịch đó hết hạn.\"", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 1 }`],
       ["neg", "Chưa có gói tháng", "409 \"Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.\"", `Đăng nhập parent_demo3. POST /api/v1/Payment/transactions với { "planId": 12 }`]
     ] },

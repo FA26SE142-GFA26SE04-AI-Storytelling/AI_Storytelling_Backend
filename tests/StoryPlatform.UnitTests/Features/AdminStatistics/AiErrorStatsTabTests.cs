@@ -37,7 +37,7 @@ public class AiErrorStatsTabTests
     public async Task EverySource_IsCountedWithItsStepUserAndTime()
     {
         AddStory(1, author: 10);
-        Request(1, GenerationInputStatus.InputBlocked, "BLOCKED_TERM", user: 11, at: At);
+        Request(1, GenerationInputStatus.InputCheckFailed, "INPUT_CHECK_TIMEOUT", user: 11, at: At);
         Job(1, GenerationJobOperation.GenerateContent, "AI_TIMEOUT", at: At.AddHours(1));
         Step(1, "Failed", "AI_TIMEOUT", owner: 12, at: At.AddHours(2));
         Expansion(1, "Failed", "AI_SERVICE_UNAVAILABLE", owner: 13, at: At.AddHours(3));
@@ -155,14 +155,33 @@ public class AiErrorStatsTabTests
     }
 
     [Fact]
-    public async Task IdeaSource_BlockedIsUser_CheckFailedIsSystem()
+    public async Task IdeaSource_CheckFailedIsSystem()
     {
         AddStory(1);
-        Request(1, GenerationInputStatus.InputBlocked, "SOME_NEW_REASON");
         Request(1, GenerationInputStatus.InputCheckFailed, "INPUT_GUARDRAIL_UNAVAILABLE");
 
-        Assert.Equal([("blockedContent", "user"), ("providerUnavailable", "system")],
-            (await GetStats()).Rows.Select(row => (row.Category, row.Source)).OrderBy(row => row.Category, StringComparer.Ordinal));
+        Assert.Equal([("providerUnavailable", "system")],
+            (await GetStats()).Rows.Select(row => (row.Category, row.Source)));
+    }
+
+    [Fact]
+    public async Task BlockedInput_IsNotAnError_ButBlockedOutputIs()
+    {
+        AddStory(1);
+        Request(1, GenerationInputStatus.InputBlocked, "BLOCKED_TERM");
+        Request(1, GenerationInputStatus.InputBlocked, "BLOCKED_TERM", at: Day.AddDays(-1));
+        Request(1, GenerationInputStatus.InputCheckFailed, "INPUT_GUARDRAIL_UNAVAILABLE");
+        Job(1, GenerationJobOperation.GenerateContent, "CONTENT_SAFETY_BLOCKED", source: GenerationFailureSource.User);
+        Job(1, GenerationJobOperation.GrayZoneCheck, "GRAY_ZONE_BLOCKED");
+
+        var result = await GetStats(compare: true);
+
+        Assert.Equal((3m, 0m), (result.Summary["totalErrors"].Value, result.Summary["totalErrors"].Previous));
+        Assert.Equal(3m, Assert.Single(result.Series).Values["totalErrors"]);
+        Assert.Equal(3m, result.BySource.Sum(row => row.Value));
+        Assert.Equal(3m, result.ByStep.Sum(row => row.Value));
+        Assert.Equal([("content", "blockedContent"), ("idea", "providerUnavailable"), ("safetyCheck", "blockedContent")],
+            result.Rows.Select(row => (row.Step, row.Category)).OrderBy(row => row.Step, StringComparer.Ordinal));
     }
 
     [Fact]
@@ -190,7 +209,7 @@ public class AiErrorStatsTabTests
         AddStory(2, author: 20, scope: StoryScope.Creator);
         Job(1, GenerationJobOperation.GenerateQuiz, "AI_TIMEOUT");
         Job(2, GenerationJobOperation.GenerateTts, "AI_TIMEOUT");
-        Request(2, GenerationInputStatus.InputBlocked, "BLOCKED_TERM");
+        Job(2, GenerationJobOperation.GenerateContent, "CONTENT_SAFETY_BLOCKED", source: GenerationFailureSource.User);
         Job(99, GenerationJobOperation.GenerateQuiz, "AI_TIMEOUT", user: 30); // Truyện không còn.
 
         Assert.Equal(4m, (await GetStats()).Summary["totalErrors"].Value);

@@ -305,6 +305,8 @@ public class CreatorsStatsTabTests
 
         Assert.Null(result.Summary["favorites"].Previous);
         Assert.Null(result.Summary["activeCreators"].Previous);
+        Assert.Null(result.Summary["publishedStories"].Previous);
+        Assert.Null(result.Summary["publishedStories"].ChangePercent);
         Assert.Equal(1m, result.Summary["views"].Previous);
     }
 

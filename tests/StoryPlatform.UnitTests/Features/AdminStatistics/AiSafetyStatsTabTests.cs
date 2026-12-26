@@ -48,7 +48,7 @@ public class AiSafetyStatsTabTests
     }
 
     [Fact]
-    public async Task GuardrailBlocked_OnlyBlockOnAiStories()
+    public async Task GuardrailBlocked_CountsEverySource_PipelineOnlyAi()
     {
         AddRequest(AddStory(1), "Block");
         AddRequest(AddStory(2, source: StorySource.Manual), "Block");
@@ -57,8 +57,17 @@ public class AiSafetyStatsTabTests
 
         var result = await GetStats();
 
-        Assert.Equal(1m, result.Summary["guardrailBlocked"].Value);
+        Assert.Equal(2m, result.Summary["guardrailBlocked"].Value);
         Assert.Equal(3m, result.Pipeline[0].Value);
+    }
+
+    [Fact]
+    public async Task GuardrailBlocked_MissingStory_CountsOnlyWithoutScopeFilter()
+    {
+        _store.Seed(new StoryGenerationRequest { StoryId = 99, CreatedAt = Day, GuardrailDecision = "Block" });
+
+        Assert.Equal(1m, (await GetStats()).Summary["guardrailBlocked"].Value);
+        Assert.Equal(0m, (await GetStats(scopes: [StoryScope.Parent])).Summary["guardrailBlocked"].Value);
     }
 
     [Fact]
@@ -144,6 +153,7 @@ public class AiSafetyStatsTabTests
         var manual = AddStory(3, source: StorySource.Manual);
         AddRequest(parent, "Block");
         AddRequest(creator, "Block");
+        AddRequest(manual, "Block");
         AddReview(4, story: manual);
         AddReview(20, story: creator).Status = ModerationItemStatus.Rejected;
         AddReview(10);
@@ -154,7 +164,7 @@ public class AiSafetyStatsTabTests
         var result = await GetStats(scopes: [StoryScope.Parent]);
 
         Assert.Equal(1m, result.Summary["aiStoriesCreated"].Value);
-        Assert.Equal(1m, result.Summary["guardrailBlocked"].Value);
+        Assert.Equal(2m, result.Summary["guardrailBlocked"].Value);
         Assert.Equal(1m, result.Pipeline[0].Value);
         Assert.Equal(7m, result.Summary["avgReviewHours"].Value);
         Assert.Equal(2m, Assert.Single(result.ByReviewOutcome).Value);

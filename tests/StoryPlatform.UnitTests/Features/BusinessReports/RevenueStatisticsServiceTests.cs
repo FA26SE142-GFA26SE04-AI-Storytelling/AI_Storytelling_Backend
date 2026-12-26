@@ -430,6 +430,39 @@ public class RevenueStatisticsServiceTests
     }
 
     [Fact]
+    public async Task CalculateWithClosedPeriods_ManyWindows_MatchesSingleWindow()
+    {
+        _store.Seed(new CreatorEarningPeriod { PeriodStart = Utc(2026, 11, 16), PeriodEnd = Utc(2026, 11, 30), CreatorFundVnd = 50_000 });
+        _store.Seed(new CreatorEarningPeriod { PeriodStart = Utc(2026, 11, 1), PeriodEnd = Utc(2026, 11, 15), CreatorFundVnd = 30_000 });
+        _store.Seed(new CreatorEarningPeriod { PeriodStart = Utc(2026, 12, 1), PeriodEnd = Utc(2026, 12, 31), CreatorFundVnd = 999_999, IsDeleted = true });
+        var payment = Paid(ReadingPlanId, 1, Utc(2026, 11, 25));
+        Cycle(payment, Utc(2026, 11, 25), Utc(2026, 12, 25));
+        var plans = _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id);
+        (DateTime, DateTime)[] windows =
+        [
+            (Utc(2026, 11, 10), Utc(2026, 11, 20)),
+            (Utc(2026, 11, 25), Utc(2026, 12, 5)),
+            (Utc(2026, 11, 1), Utc(2026, 12, 1)),
+            (Utc(2026, 12, 1), Utc(2027, 1, 1))
+        ];
+
+        var actual = await CreatorFundCalculator.CalculateWithClosedPeriodsAsync(_store, new PlanSettings(), plans, windows);
+
+        var december = await CreatorFundCalculator.CalculateAsync(
+            _store, new PlanSettings(), plans, Utc(2026, 12, 1), Utc(2027, 1, 1));
+        var firstDecemberDays = await CreatorFundCalculator.CalculateAsync(
+            _store, new PlanSettings(), plans, Utc(2026, 12, 1), Utc(2026, 12, 5));
+        // 10–15/11 là 6/15 kỳ đầu, 16–19/11 là 4/15 kỳ sau; 25–30/11 là 6/15 kỳ sau.
+        Assert.Equal(new[] { 12_000L + 13_333L, 20_000L + firstDecemberDays, 80_000L, december }, actual);
+        Assert.True(december > 0);
+        foreach (var (window, index) in windows.Select((window, index) => (window, index)))
+        {
+            Assert.Equal(actual[index], Assert.Single(await CreatorFundCalculator.CalculateWithClosedPeriodsAsync(
+                _store, new PlanSettings(), plans, [window])));
+        }
+    }
+
+    [Fact]
     public async Task CreatorFund_ExcludesNonFundPlansAndUnpaid()
     {
         _store.Seed(new SubscriptionPlan { Id = 5, Name = "Creator", PlanType = PlanType.CreatorPack, PriceVnd = 99000 });

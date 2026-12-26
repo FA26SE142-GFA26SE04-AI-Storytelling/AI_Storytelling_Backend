@@ -149,7 +149,6 @@ public sealed class AccessPolicyTests
 
     [Theory]
     [InlineData(Permissions.Review.GuideManage)]
-    [InlineData(Permissions.Review.RubricManage)]
     [InlineData(Permissions.Review.RoadmapTemplateAuthor)]
     public async Task Admin_WriteModerationConfig_OnlyWhenNoActiveModerator(string permission)
     {
@@ -184,6 +183,7 @@ public sealed class AccessPolicyTests
 
         Assert.Equal(("Blocked", AccessPolicy.NoActiveModeratorMessage), access[Permissions.Review.GuideManage]);
         Assert.Equal(("Blocked", AccessPolicy.NoActiveModeratorMessage), access[Permissions.Review.RoadmapTemplateAuthor]);
+        Assert.Equal(("Allowed", null), access[Permissions.Review.RubricManage]);
         Assert.Equal(("Limited", AccessPolicy.AdminFallbackLimitedReason), access[Permissions.Review.GrayZone]);
         Assert.Equal(("Allowed", null), access[Permissions.Admin.AuditView]);
         Assert.False(access.ContainsKey(Permissions.Moderation.ReportReview));
@@ -202,14 +202,14 @@ public sealed class AccessPolicyTests
     {
         var permissions = new Mock<IPermissionService>();
         permissions.Setup(p => p.GetForRoleAsync(RoleCodes.Administrator, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new HashSet<string> { Permissions.Review.GuideManage, Permissions.Review.RubricManage });
-        permissions.Setup(p => p.RoleHasAsync(RoleCodes.Moderator, Permissions.Review.RubricManage, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string> { Permissions.Review.GuideManage, Permissions.Review.RoadmapTemplateAuthor });
+        permissions.Setup(p => p.RoleHasAsync(RoleCodes.Moderator, Permissions.Review.RoadmapTemplateAuthor, It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
         var access = await Describe(RoleCodes.Administrator, permissions.Object);
 
         Assert.Equal("Allowed", access[Permissions.Review.GuideManage].State);
-        Assert.Equal("Blocked", access[Permissions.Review.RubricManage].State);
+        Assert.Equal("Blocked", access[Permissions.Review.RoadmapTemplateAuthor].State);
     }
 
     [Theory]

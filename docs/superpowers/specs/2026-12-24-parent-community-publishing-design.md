@@ -35,6 +35,7 @@ Các quy tắc khác trong tài liệu là đề xuất thiết kế; những đ
 **Không làm (đợt này)**
 - Không thêm câu đố, từ vựng hoặc hoạt động nghe vào bản chia sẻ. Bản chia sẻ chỉ có chữ, tranh và giọng đọc.
 - Không có cấp Đối tác, bán gói lượt gửi duyệt, hoặc AI gợi ý sửa lỗi cho phụ huynh.
+  - Cập nhật 2026-12-26: phần "không bán gói lượt gửi duyệt" đã được thay bằng `2026-12-26-parent-submit-addon-design.md`.
 - Không chép tranh và giọng đọc của truyện gốc, vì chúng có thể chứa tên hoặc hình của bé.
 - Không tự đồng bộ bản chia sẻ khi truyện gốc thay đổi.
 - Không đổi công thức chia quỹ, luật lượt đọc hợp lệ, hoặc mức phạt vi phạm.

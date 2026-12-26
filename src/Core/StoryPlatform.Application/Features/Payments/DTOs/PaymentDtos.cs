@@ -12,7 +12,7 @@ public class SubscriptionPlanDto
     public string Audience { get; set; } = string.Empty;
     public int PriceVnd { get; set; }
     public int AiCredits { get; set; }
-    /// <summary>Số lượt gửi duyệt (chỉ gói của Creator).</summary>
+    /// <summary>Số lượt gửi duyệt (gói của Creator và Gói bổ sung của phụ huynh).</summary>
     public int SubmitCredits { get; set; }
     /// <summary>
     /// Việc mua gói tháng này là gì so với gói đang dùng: New | Renew (nối sau) | Upgrade (dùng ngay) | Switch (nối sau);
@@ -27,12 +27,15 @@ public class SubscriptionPlanDto
     /// <summary>Phần cộng thêm của Gói bổ sung; null với gói khác.</summary>
     public AddOnBenefitsDto? AddOnBenefits { get; set; }
     /// <summary>
-    /// Ngày các phần mua thêm hết hạn cùng chu kỳ; lượt AI của phụ huynh theo <see cref="AiCreditsValidDays"/>.
+    /// Ngày các phần mua thêm hết hạn cùng chu kỳ; lượt AI và lượt gửi duyệt của phụ huynh theo
+    /// <see cref="AiCreditsValidDays"/> và <see cref="SubmitCreditsValidDays"/>.
     /// Chỉ có với Gói bổ sung đang mua được.
     /// </summary>
     public DateTime? AddOnExpiresAt { get; set; }
     /// <summary>Số ngày dùng được của lượt AI mua thêm, tính từ lúc thanh toán; null khi lượt hết hạn cùng chu kỳ.</summary>
     public int? AiCreditsValidDays { get; set; }
+    /// <summary>Số ngày dùng được của lượt gửi duyệt mua thêm, tính từ lúc thanh toán; null khi lượt hết hạn cùng chu kỳ.</summary>
+    public int? SubmitCreditsValidDays { get; set; }
     /// <summary>Số đơn vị tối đa mỗi lần mua; một đơn vị là toàn bộ lượt ghi trên gói. 1 là không cho mua nhiều.</summary>
     public int MaxQuantity { get; set; } = 1;
     /// <summary>Bậc giảm giá theo số lượng, tăng dần; rỗng là không giảm.</summary>

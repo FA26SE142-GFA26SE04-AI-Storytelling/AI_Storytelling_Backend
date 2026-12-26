@@ -1,6 +1,7 @@
 using Moq;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.CreatorTiers.Interfaces;
+using StoryPlatform.Application.Features.PlanBenefits.Services;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -57,7 +58,7 @@ public sealed class TokenQuotaServiceParentShareTests
         await _sut.ChargeSubmissionAsync(ParentId, 1, null);
         await _sut.ChargeSubmissionAsync(ParentId, 2, null);
         var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.ChargeSubmissionAsync(ParentId, 3, null));
-        Assert.Equal("Bạn đã hết lượt gửi duyệt của tháng này. Hãy chờ hạn mức tháng sau.", error.Message);
+        Assert.Equal("Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau hoặc mua thêm lượt ở trang Nâng cấp gói.", error.Message);
 
         await _sut.ChargeSubmissionAsync(ParentId, 4, changesRequestedItemId: 1);
         await _sut.RefundSubmissionAsync(4);
@@ -102,5 +103,91 @@ public sealed class TokenQuotaServiceParentShareTests
     {
         _store.Seed(new UserAccount { Id = 61, Role = UserRole.ContentCreator, Status = AccountStatus.Active });
         await Assert.ThrowsAsync<ForbiddenException>(() => _sut.GetParentSubmitQuotaAsync(61));
+    }
+
+    // ---------- Lượt mua thêm (spec 2026-12-26-parent-submit-addon) ----------
+
+    private CreditLot Purchased(int remaining, DateTime expiresAt) => _store.Seed(new CreditLot
+    {
+        UserId = ParentId, CreditType = CreditType.Submit, Source = CreditSource.AddOn,
+        Total = remaining, Remaining = remaining, ExpiresAt = expiresAt
+    });
+
+    private CreditLot FreeLot() => _store.Items<CreditLot>().Single(lot => lot.Source == CreditSource.CreatorMonthly);
+
+    [Fact]
+    public async Task Quota_without_purchase_has_no_purchased_part()
+    {
+        var quota = await _sut.GetParentSubmitQuotaAsync(ParentId);
+
+        Assert.Equal((2, 0, (DateTime?)null), (quota.Remaining, quota.PurchasedRemaining, quota.PurchasedExpiresAt));
+    }
+
+    [Fact]
+    public async Task Quota_reports_purchased_lots_and_earliest_expiry()
+    {
+        var soonest = DateTime.UtcNow.AddDays(20);
+        Purchased(5, DateTime.UtcNow.AddDays(80));
+        Purchased(3, soonest);
+        Purchased(4, DateTime.UtcNow.AddDays(-1));
+
+        var quota = await _sut.GetParentSubmitQuotaAsync(ParentId);
+
+        Assert.Equal((10, 8, (DateTime?)soonest), (quota.Remaining, quota.PurchasedRemaining, quota.PurchasedExpiresAt));
+    }
+
+    [Fact]
+    public async Task Quota_ignores_the_expiry_of_a_used_up_lot()
+    {
+        var later = DateTime.UtcNow.AddDays(80);
+        Purchased(0, DateTime.UtcNow.AddDays(20));
+        Purchased(5, later);
+
+        var quota = await _sut.GetParentSubmitQuotaAsync(ParentId);
+
+        Assert.Equal((5, (DateTime?)later), (quota.PurchasedRemaining, quota.PurchasedExpiresAt));
+    }
+
+    [Fact]
+    public async Task Free_lot_is_charged_before_a_later_purchased_lot_and_withdraw_refunds_it()
+    {
+        Item(1); Item(2); Item(3);
+        var lot = Purchased(5, (await _sut.GetParentSubmitQuotaAsync(ParentId)).ResetsAt.AddDays(30));
+
+        await _sut.ChargeSubmissionAsync(ParentId, 1, null);
+        await _sut.ChargeSubmissionAsync(ParentId, 2, null);
+        Assert.Equal((0, 5), (FreeLot().Remaining, lot.Remaining));
+        await _sut.ChargeSubmissionAsync(ParentId, 3, null);
+        Assert.Equal(4, lot.Remaining);
+
+        await _sut.RefundSubmissionAsync(3);
+        Assert.Equal((0, 5), (FreeLot().Remaining, lot.Remaining));
+    }
+
+    [Fact]
+    public async Task Purchased_lot_expiring_before_month_end_is_charged_first()
+    {
+        Item(1);
+        var now = DateTime.UtcNow;
+        var resetsAt = (await _sut.GetParentSubmitQuotaAsync(ParentId)).ResetsAt;
+        var lot = Purchased(5, now + (resetsAt - now) / 2);
+
+        await _sut.ChargeSubmissionAsync(ParentId, 1, null);
+
+        Assert.Equal((2, 4), (FreeLot().Remaining, lot.Remaining));
+    }
+
+    [Fact]
+    public async Task Zero_monthly_allowance_can_still_use_purchased_credits()
+    {
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ParentMonthlySubmitCredits = 0 });
+        var sut = new TokenQuotaService(_store, creatorTiers: _tiers.Object, planSettings: new PlanSettingsProvider(_store));
+        Item(1);
+        var lot = Purchased(5, DateTime.UtcNow.AddDays(80));
+
+        await sut.ChargeSubmissionAsync(ParentId, 1, null);
+
+        var quota = await sut.GetParentSubmitQuotaAsync(ParentId);
+        Assert.Equal((0, 4, 4, 4), (quota.MonthlyAllowance, quota.Remaining, quota.PurchasedRemaining, lot.Remaining));
     }
 }

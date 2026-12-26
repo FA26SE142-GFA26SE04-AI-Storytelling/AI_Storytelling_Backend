@@ -16,7 +16,7 @@ Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
 | 4 | Thêm truyện AI | `AddOn` | 45.000 đ (39.000 đ trước 25/12/2026) | 1 | Chỉ mua khi đang có gói; mua 1–20 đơn vị một lần, giảm 5% từ 3, 8% từ 5, 10% từ 10; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
 | 6 | Gói Đọc Gia đình | `Reading` | 89.000 đ / tháng | 0 | 120 lượt đọc, 6 hồ sơ trẻ |
 | 9 | Thêm lượt đọc | `AddOn` | 19.000 đ | 0 | +20 lượt đọc thư viện trong chu kỳ; mua 1–10 đơn vị một lần, giảm 5% từ 3, 10% từ 5; có góp quỹ Creator (mục 6.1) |
-| 12 | Thêm lượt gửi duyệt truyện | `AddOn` | 19.000 đ | 0 | Từ 26/12/2026. `submitCredits = 5`: 5 lượt gửi truyện cho kiểm duyệt viên, dùng trong 90 ngày từ lúc thanh toán; mua 1–5 đơn vị một lần, giảm 5% từ 3, 10% từ 5. Không gồm lượt AI làm tranh và giọng đọc cho bản chia sẻ. Migration `AddParentSubmitAddOn` thêm gói này nếu chưa có gói cùng tên |
+| 12 | Thêm lượt gửi duyệt truyện | `AddOn` | 4.000 đ | 0 | Từ 26/12/2026. `submitCredits = 1`: bán từng lượt gửi truyện cho kiểm duyệt viên, dùng trong 90 ngày từ lúc thanh toán; mua 1–25 lượt một lần, giảm 5% từ 5, 10% từ 15, 14% từ 25 (5 lượt = 19.000 đ, 15 lượt = 54.000 đ, 25 lượt = 86.000 đ). Không gồm lượt AI làm tranh và giọng đọc cho bản chia sẻ. Migration `AddParentSubmitAddOn` thêm gói này nếu chưa có gói cùng tên; `SellParentSubmitCreditsSingly` đổi từ phần 5 lượt sang từng lượt nếu Admin chưa chỉnh |
 
 Gói của Creator (Id 5, 7, 8, 10, 11) ở mục 8. Id trên là của dữ liệu seed; database đã có gói do Admin tạo thì Id gói mới có thể khác,
 nên client không ghi cứng Id. Giao dịch đã tạo trước khi đổi giá giữ giá và số lượt đã chốt.
@@ -77,7 +77,7 @@ Mua theo số lượng (bổ sung 25/12/2026, có ở mọi gói):
 
 | Trường | Ý nghĩa |
 |---|---|
-| `maxQuantity` | Số đơn vị tối đa mỗi lần mua. Một đơn vị là toàn bộ lượt ghi trên gói (1 truyện AI, 20 lượt đọc, hoặc 5 lượt gửi duyệt). `1` = chỉ mua từng đơn vị |
+| `maxQuantity` | Số đơn vị tối đa mỗi lần mua. Một đơn vị là toàn bộ lượt ghi trên gói (1 truyện AI, 20 lượt đọc, hoặc 1 lượt gửi duyệt). `1` = chỉ mua từng đơn vị |
 | `quantityDiscounts[]` | Bậc giảm giá tăng dần: mua từ `minQuantity` đơn vị thì giảm `discountPercent` phần trăm. Rỗng = không giảm |
 
 Tổng tiền: `priceVnd × quantity`; nếu có giảm thì trừ phần trăm rồi làm tròn xuống nghìn đồng. Ví dụ 5 truyện AI:

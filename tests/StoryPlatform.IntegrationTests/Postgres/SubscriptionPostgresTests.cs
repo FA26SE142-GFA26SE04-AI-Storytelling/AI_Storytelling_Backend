@@ -80,7 +80,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                     "6:Reading:User:89000:0:0:True", "7:CreatorMonthly:Creator:129000:3:10:True",
                     "8:CreatorMonthly:Creator:49000:0:20:True", "9:AddOn:User:19000:0:0:True",
                     "10:AddOn:Creator:39000:1:0:True", "11:AddOn:Creator:19000:0:5:True",
-                    "12:AddOn:User:19000:0:5:True"],
+                    "12:AddOn:User:4000:0:1:True"],
                 (await db.SubscriptionPlans.OrderBy(plan => plan.Id).ToListAsync())
                     .Select(plan => $"{plan.Id}:{plan.PlanType}:{plan.Audience}:{plan.PriceVnd}:{plan.AiCredits}:{plan.SubmitCredits}:{plan.IsActive}"));
 
@@ -477,6 +477,55 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         var id = await db.Database.SqlQueryRaw<int>("""SELECT MAX("Id") AS "Value" FROM subscription_plans""").SingleAsync();
         Assert.Equal([.. plans, $"{id}|Thêm lượt gửi duyệt truyện|AddOn|User|19000|0|5|t|0|-|0|0"], await PlanRowsAsync(db));
         Assert.Equal([.. quantities, $"{id}|19000|5|{ParentSubmitTiers}"], await QuantityRowsAsync(db));
+    }
+
+    private const string SingleSubmitMigration = "SellParentSubmitCreditsSingly";
+
+    [PostgresFact]
+    public async Task Migration_SingleSubmitCredit_ConvertsDefaultPlanAndDownRestoresIt()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        await MigrateToBeforeParentSubmitAsync(db);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        var (plans, quantities) = (await PlanRowsAsync(db), await QuantityRowsAsync(db));
+        var id = await db.Database.SqlQueryRaw<int>("""SELECT MAX("Id") AS "Value" FROM subscription_plans""").SingleAsync();
+        await InsertPaymentAsync(db, id, database.ParentUserId, "SEPAYOLDSUBMIT01", "Pending", 19000, 0, 5);
+
+        await migrator.MigrateAsync(SingleSubmitMigration);
+
+        Assert.Equal([.. plans[..^1], $"{id}|Thêm lượt gửi duyệt truyện|AddOn|User|4000|0|1|t|0|-|0|0"], await PlanRowsAsync(db));
+        Assert.Equal(
+            [.. quantities[..^1], $"{id}|4000|25|[{{\"minQuantity\": 5, \"discountPercent\": 5}}, {{\"minQuantity\": 15, \"discountPercent\": 10}}, {{\"minQuantity\": 25, \"discountPercent\": 14}}]"],
+            await QuantityRowsAsync(db));
+        // Giao dịch đang chờ giữ số tiền và số lượt đã chốt.
+        Assert.Equal("19000|5", await db.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT_WS('|', "Amount", "SubmitCredits") AS "Value" FROM payment_transactions
+            """).SingleAsync());
+
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        Assert.Equal(plans, await PlanRowsAsync(db));
+        Assert.Equal(quantities, await QuantityRowsAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Migration_SingleSubmitCredit_KeepsAdminValues()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        await MigrateToBeforeParentSubmitAsync(db);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE subscription_plans SET "PriceVnd" = 25000 WHERE "Name" = 'Thêm lượt gửi duyệt truyện'
+            """);
+        var (plans, quantities) = (await PlanRowsAsync(db), await QuantityRowsAsync(db));
+
+        await migrator.MigrateAsync(SingleSubmitMigration);
+
+        Assert.Equal(plans, await PlanRowsAsync(db));
+        Assert.Equal(quantities, await QuantityRowsAsync(db));
     }
 
     [PostgresFact]

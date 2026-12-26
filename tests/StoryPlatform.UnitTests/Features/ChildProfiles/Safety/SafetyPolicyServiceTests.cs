@@ -64,6 +64,37 @@ public class SafetyPolicyServiceTests
         Assert.False(AiIntentConsentPolicy.IsGranted(policy, 2));
     }
 
+    /// <summary>Bản 2 ghi Tale nhớ tối đa 2 lượt hỏi–đáp, bản 3 ghi tối đa 10 lượt: ai đồng ý bản 2 phải đồng ý lại.</summary>
+    [Fact]
+    public async Task AiIntentConsent_GivenOnTheTwoTurnText_NeedsTheParentToAcceptAgain()
+    {
+        AllowPermission();
+        var now = DateTime.UtcNow;
+        var policy = new SafetyPolicy
+        {
+            Id = 5, ChildProfileId = 1, ConsentRecorded = true, ConsentPolicyVersion = ConsentPolicy.CurrentVersion,
+            VoiceAnswersEnabled = true, VoiceConsentAt = now, AiIntentUnderstandingEnabled = true,
+            AiIntentConsentAt = now, AiIntentConsentByUserId = 2, StorytellingSettings = "{\"aiIntentConsentVersion\":2}"
+        };
+        SetupExistingPolicy(policy);
+        Assert.False(AiIntentConsentPolicy.IsGranted(policy, 2));
+
+        // Lưu cài đặt khác không được tự coi là đã đồng ý bản mới; lựa chọn cũ vẫn giữ để trang phụ huynh nhắc.
+        var request = ValidRequest();
+        request.VoiceAnswersEnabled = true;
+        var saved = await _sut.SetSafetyPolicyAsync(1, 2, request);
+        Assert.Equal((true, false), (saved.AiIntentUnderstandingEnabled, saved.EffectiveAiIntentUnderstandingEnabled));
+
+        // Trang cũ còn mở gửi bản 2 thì bị từ chối.
+        request.AiIntentUnderstandingEnabled = true;
+        request.AiIntentConsentAccepted = true;
+        request.AiIntentConsentVersion = 2;
+        await Assert.ThrowsAsync<BadRequestException>(() => _sut.SetSafetyPolicyAsync(1, 2, request));
+
+        request.AiIntentConsentVersion = 3;
+        Assert.True((await _sut.SetSafetyPolicyAsync(1, 2, request)).EffectiveAiIntentUnderstandingEnabled);
+    }
+
     [Fact]
     public async Task SetSafetyPolicyAsync_WithoutPermission_StopsBeforeWrite()
     {

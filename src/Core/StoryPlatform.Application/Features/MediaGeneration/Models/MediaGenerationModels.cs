@@ -231,7 +231,8 @@ public sealed record DraftNarrationRequest(
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,
     [System.ComponentModel.DataAnnotations.Range(0, int.MaxValue)] int PartIndex);
 
-public sealed record DraftNarrationAudio(int StoryVersionId, int PartIndex, string AudioUrl);
+/// <summary><c>WordTimings</c>: JSON mốc từng chữ <c>[{word,start,end}]</c> tính bằng giây; null nếu chưa căn được.</summary>
+public sealed record DraftNarrationAudio(int StoryVersionId, int PartIndex, string AudioUrl, string? WordTimings = null);
 
 public sealed record RegenerateMediaRequest(
     [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)] int StoryVersionId,

@@ -72,6 +72,65 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(["Thỏ ra vườn.", "Thỏ ra đồng."], tts.Inputs);
     }
 
+    // Giọng trả WAV, có hoặc không kèm mốc từng chữ.
+    private sealed class DraftTts(string? timings) : StoryPlatform.Application.Features.MediaGeneration.Interfaces.ITtsProvider
+    {
+        public int Calls;
+        public string ConfigurationFingerprint => "draft-timing-voice";
+        public Task<StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia> GenerateAsync(string exactSceneText, CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new StoryPlatform.Application.Features.MediaStorage.Models.GeneratedMedia([1, 2, 3], "audio/wav",
+                timings is null ? null : new Dictionary<string, string> { ["wordTimingsJson"] = timings }));
+        }
+    }
+
+    [Fact]
+    public async Task DraftNarration_ReturnsTheWordTimings_FirstTimeAndWhenListeningAgain()
+    {
+        const string timings = "[{\"word\":\"Sóc\",\"start\":0,\"end\":0.4}]";
+        var uow = SeedDraft();
+        uow.Items<StoryVersion>().Single().Content = "Sóc nhặt hạt dẻ.";
+        var tts = new DraftTts(timings);
+        var aligner = new FakeWordAligner("Sóc", "nhặt", "hạt", "dẻ");
+        var service = Create(uow, tts: tts, storage: new KeepingStorage(), aligner: aligner);
+
+        Assert.Equal(timings, (await service.GetDraftNarrationAsync(1, 1, new(10, 1))).WordTimings);
+        Assert.Equal(timings, (await service.GetDraftNarrationAsync(1, 1, new(10, 1))).WordTimings);
+        Assert.Equal((1, 0), (tts.Calls, aligner.Calls));
+    }
+
+    [Fact]
+    public async Task DraftNarration_SavedAudioWithoutTimings_IsAlignedOnce_WithoutReadingAgain()
+    {
+        var uow = SeedDraft();
+        uow.Items<StoryVersion>().Single().Content = "Nhím con qua cầu.";
+        var tts = new DraftTts(null);
+        var aligner = new FakeWordAligner("Nhím", "con", "qua", "cầu");
+        var service = Create(uow, tts: tts, storage: new KeepingStorage(), aligner: aligner);
+
+        Assert.Null((await service.GetDraftNarrationAsync(1, 1, new(10, 1))).WordTimings);
+        var again = await service.GetDraftNarrationAsync(1, 1, new(10, 1));
+        Assert.Contains("\"start\":1.5", again.WordTimings);
+        Assert.Equal(again, await service.GetDraftNarrationAsync(1, 1, new(10, 1)));
+        Assert.Equal((1, 1), (tts.Calls, aligner.Calls));
+    }
+
+    [Fact]
+    public async Task DraftNarration_AlignmentFailure_StillReturnsTheAudio()
+    {
+        var uow = SeedDraft();
+        uow.Items<StoryVersion>().Single().Content = "Rùa đi chậm rãi.";
+        var service = Create(uow, tts: new DraftTts(null), storage: new KeepingStorage(),
+            aligner: new ScriptedWordAligner(() => throw new HttpRequestException("503")));
+
+        await service.GetDraftNarrationAsync(1, 1, new(10, 1));
+        var again = await service.GetDraftNarrationAsync(1, 1, new(10, 1));
+
+        Assert.StartsWith("https://media.test/1/draft-narration/", again.AudioUrl);
+        Assert.Null(again.WordTimings);
+    }
+
     [Fact]
     public async Task DraftNarration_RejectsAStaleVersion_AMissingPart_AndSomeoneElse_WithoutCallingTts()
     {

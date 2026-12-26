@@ -24,7 +24,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     private const double RateStep = 0.15;
     private const int MaxPagesPerScene = 20;
     private const string ButtonInputMode = "Button";
-    private const string VoiceInputMode = "Voice";
+    internal const string VoiceInputMode = "Voice";
 
     private static readonly string[] GenericExplainInputs =
     [
@@ -35,7 +35,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     private readonly ISpeechRecognizer _recognizer;
     private readonly StorytellingTurnGuard _turnGuard;
     private readonly IChildMediaUrlSigner? _mediaUrls;
-    private readonly bool _enabled;
+    private readonly ITaleAvailability? _availability;
     private readonly IStorytellingPackageService? _storytellingPackages;
     private readonly IStorytellingIntentClassifier? _intentClassifier;
     private readonly IStorytellingAiDispatchLimiter? _aiDispatchLimiter;
@@ -69,11 +69,12 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         IStorytellingSpeechSynthesizer? groundedSpeechSynthesizer = null,
         StorytellingSessionMemory? sessionMemory = null,
         IWakePhraseRecognizer? wakePhraseRecognizer = null,
-        IStorytellingRetellAssessor? retellAssessor = null)
+        IStorytellingRetellAssessor? retellAssessor = null,
+        ITaleAvailability? availability = null)
     {
         // Không có cấu hình thì coi như tắt: hội thoại chỉ chạy khi môi trường bật rõ ràng.
         _conversationOptions = options ?? new StorytellingConversationOptions();
-        _enabled = _conversationOptions.Enabled;
+        _availability = availability;
         _unitOfWork = unitOfWork;
         _recognizer = recognizer;
         _turnGuard = turnGuard;
@@ -93,9 +94,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         _aiIntentEnabled = mediaOptions?.EnableAiIntentFallback == true;
     }
 
-    public Task<StorytellingInteractResponseDto> InteractAsync(
-        int childProfileId, int sessionId, StorytellingInteractRequestDto request, CancellationToken ct = default) =>
-        ProcessAsync(
+    public async Task<StorytellingInteractResponseDto> InteractAsync(
+        int childProfileId, int sessionId, StorytellingInteractRequestDto request, CancellationToken ct = default)
+    {
+        await EnsureEnabledAsync(ct);
+        return await ProcessAsync(
             childProfileId,
             sessionId,
             ButtonInputMode,
@@ -125,6 +128,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                 return Task.FromResult((intent, target));
             },
             ct);
+    }
 
     public async Task<StorytellingInteractResponseDto> InteractVoiceAsync(
         int childProfileId, int sessionId, StorytellingVoiceInteractRequest request, CancellationToken ct = default)
@@ -133,7 +137,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         string? transcript = null;
         var spoken = new HeardTurn();
         using var hearings = new Hearings(ct);
-        EnsureEnabled();
+        await EnsureEnabledAsync(ct);
         if (request.Audio.Length > ReadAloudPolicy.MaxAudioBytes)
         {
             throw new BadRequestException(ReadAloudPolicy.AudioTooLargeMessage);
@@ -271,7 +275,6 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         HeardTurn? heard = null,
         Func<int, Task>? beginHearing = null)
     {
-        EnsureEnabled();
         var startedAt = voiceStartedAt ?? Stopwatch.GetTimestamp();
         if (string.IsNullOrWhiteSpace(clientEventId) || clientEventId.Length > 100
             || string.IsNullOrWhiteSpace(turnId) || turnId.Length > 100
@@ -291,7 +294,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         if (!settings.ConversationEnabled)
         {
             _sessionMemory.ClearSession(session.Id);
-            throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+            throw StorytellingConversationOptions.Disabled();
         }
         // Gửi lại một sự kiện đã xử lý xong (mất phản hồi trên đường về) thì trả lại kết quả cũ, trước khi kiểm gói/lời mời:
         // gói đổi bản hoặc bật giờ ngủ sau lượt đó không được biến lần gửi lại thành 409.
@@ -317,7 +320,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
 
         // Không có gói đã duyệt và AI trực tiếp không bật thì không có hội thoại: không phát câu mẫu chưa ai duyệt cho bé.
         var approvedPackage = await LoadConversationPackageAsync(session, versionId, ct, parentPackage)
-                              ?? throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+                              ?? throw StorytellingConversationOptions.Disabled();
         if (packageRevision != approvedPackage?.PackageRevision)
         {
             _sessionMemory.ClearSession(session.Id);
@@ -1170,9 +1173,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         return session;
     }
 
-    private void EnsureEnabled()
+    /// <summary>Đọc công tắc ở mỗi lượt để Admin tắt là có hiệu lực ngay từ lượt kế tiếp, trước khi nghe giọng hay gọi AI.</summary>
+    private async Task EnsureEnabledAsync(CancellationToken ct)
     {
-        if (!_enabled) throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+        if (_availability is null ? !_conversationOptions.Enabled : !await _availability.IsOpenAsync(ct))
+            throw StorytellingConversationOptions.Disabled();
     }
 
     public async Task<StorytellingPreferencesDto> UpdatePreferencesAsync(

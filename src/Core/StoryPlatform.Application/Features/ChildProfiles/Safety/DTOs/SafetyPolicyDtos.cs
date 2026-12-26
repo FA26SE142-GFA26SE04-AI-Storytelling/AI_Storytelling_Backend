@@ -32,6 +32,8 @@ public class SafetyPolicyDto
     public DateTime? AiIntentConsentAt { get; set; }
     /// <summary>Cài đặt kể chuyện của phụ huynh (EP-07).</summary>
     public bool StorytellingConversationEnabled { get; set; } = true;
+    /// <summary>Trợ lý kể chuyện có đang mở trên hệ thống không; false thì lựa chọn của phụ huynh vẫn giữ nhưng chưa có tác dụng.</summary>
+    public bool StorytellingAvailable { get; set; } = true;
     public string StorytellingVoiceInputMode { get; set; } = nameof(ReadingSessions.StorytellingVoiceInputMode.WindowAndPushToTalk);
     public bool StorytellingBedtimeMode { get; set; }
     /// <summary>Sở thích bé đã tự chọn, phụ huynh xem và đặt lại được; null = chưa chọn.</summary>

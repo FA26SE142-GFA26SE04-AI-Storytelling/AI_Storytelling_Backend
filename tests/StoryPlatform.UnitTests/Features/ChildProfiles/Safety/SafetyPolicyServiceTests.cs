@@ -11,6 +11,7 @@ using StoryPlatform.Application.Features.ChildProfiles.Safety.Services;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
 using StoryPlatform.Application.Features.ContentGeneration;
 using StoryPlatform.Application.Features.ReadingSessions;
+using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using Xunit;
@@ -319,6 +320,24 @@ public class SafetyPolicyServiceTests
         Assert.Equal(1500, result.MaxStoryLength);
         Assert.Equal(62m, result.ReadabilityScoreThreshold);
         Assert.Single(result.Categories);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetSafetyPolicyAsync_TellsWhetherTaleIsOpen_AndKeepsTheParentsChoice(bool open)
+    {
+        _guard.Setup(g => g.EnsureOwnerAsync(1, 2, It.IsAny<CancellationToken>())).ReturnsAsync(new ChildProfile { Id = 1, OwnerUserId = 2 });
+        _policyRepo.Setup(r => r.FirstOrDefaultAsync(It.IsAny<Expression<Func<SafetyPolicy, bool>>>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new SafetyPolicy { Id = 5, ChildProfileId = 1, StorytellingSettings = "{\"conversationEnabled\":true,\"voiceInputMode\":\"HandsFree\"}" });
+        _categoryRepo.Setup(r => r.FindAsync(It.IsAny<Expression<Func<SafetyPolicyCategory, bool>>>(), null, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        var tale = new Mock<ITaleAvailability>();
+        tale.Setup(x => x.IsOpenAsync(It.IsAny<CancellationToken>())).ReturnsAsync(open);
+        var service = new SafetyPolicyService(_unitOfWork.Object, _guard.Object, _auditLogWriter.Object, taleAvailability: tale.Object);
+
+        var result = await service.GetSafetyPolicyAsync(1, 2);
+
+        Assert.Equal((open, true, "HandsFree"), (result.StorytellingAvailable, result.StorytellingConversationEnabled, result.StorytellingVoiceInputMode));
     }
 
     [Fact]

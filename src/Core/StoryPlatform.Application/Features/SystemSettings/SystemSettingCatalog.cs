@@ -26,6 +26,7 @@ public static class SystemSettingKeys
     public const string StoryTrashRetentionDays = "Story_TrashRetentionDays";
     public const string StoryMaxConcurrentAiStories = "Story_MaxConcurrentAiStories";
     public const string SubscriptionRenewalReminderDaysBefore = "Subscription_RenewalReminderDaysBefore";
+    public const string TaleEnabled = "Tale_Enabled";
 }
 
 /// <param name="Code">Mã role trong <see cref="RoleCodes"/>.</param>
@@ -34,15 +35,17 @@ public sealed record AffectedRole(string Code, string Name);
 
 /// <param name="Example">Câu ví dụ, "{0}" được thay bằng giá trị đang áp dụng.</param>
 /// <param name="ZeroExample">Câu dùng thay Example khi giá trị là 0 (0 = tắt).</param>
+/// <param name="HasOwnPage">Có API và phần hiển thị riêng (như Trợ lý kể chuyện) nên không trả trong danh sách cấu hình chung.</param>
 public sealed record SystemSettingDefinition(
     string Key, string Group, string Name, string Unit, string Description, string UsedFor, string Example,
-    IReadOnlyList<AffectedRole> AffectedRoles, int Default, int Min, int Max, string? ZeroExample = null)
+    IReadOnlyList<AffectedRole> AffectedRoles, int Default, int Min, int Max, string? ZeroExample = null,
+    bool HasOwnPage = false)
 {
     public string DescribeWith(int value) =>
         $"{Description} {(value == 0 && ZeroExample is not null ? ZeroExample : string.Format(Example, value))}";
 }
 
-/// <summary>21 cấu hình vận hành Admin sửa được. Thêm khóa ở đây thì SystemSettingSeeder tự thêm vào DB lúc khởi động.</summary>
+/// <summary>22 cấu hình vận hành Admin sửa được. Thêm khóa ở đây thì SystemSettingSeeder tự thêm vào DB lúc khởi động.</summary>
 public static class SystemSettingCatalog
 {
     public const string ModerationGroup = "Moderation";
@@ -53,6 +56,7 @@ public static class SystemSettingCatalog
     public const string AiRetryGroup = "AiRetry";
     public const string StoryGroup = "Story";
     public const string SubscriptionGroup = "Subscription";
+    public const string TaleGroup = "Tale";
 
     public static readonly IReadOnlyDictionary<string, string> GroupLabels = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -64,6 +68,7 @@ public static class SystemSettingCatalog
         [AiRetryGroup] = "Thử lại AI",
         [StoryGroup] = "Truyện",
         [SubscriptionGroup] = "Gói dịch vụ",
+        [TaleGroup] = "Trợ lý kể chuyện",
     };
 
     private static readonly AffectedRole Moderator = new(RoleCodes.Moderator, "Kiểm duyệt viên");
@@ -186,6 +191,12 @@ public static class SystemSettingCatalog
             "Nhắc gia hạn gói tháng",
             "Hiện tại: nhắc khi gói còn {0} ngày.",
             [Parent, Creator], 3, 0, 14, "Hiện tại: đang tắt, không gửi thông báo nhắc."),
+
+        new(SystemSettingKeys.TaleEnabled, TaleGroup, "Trợ lý kể chuyện", "(1 = bật, 0 = tắt)",
+            "Cho bé hỏi trợ lý kể chuyện trong lúc nghe truyện. Chỉ có tác dụng khi cấu hình deploy đã mở và phụ huynh cho phép.",
+            "Bé hỏi trợ lý kể chuyện",
+            "Hiện tại: đang bật ({0}).",
+            [Parent], 1, 0, 1, "Hiện tại: đang tắt, bé vẫn nghe truyện bình thường.", HasOwnPage: true),
     ];
 
     public static SystemSettingDefinition? Find(string key) => All.FirstOrDefault(x => x.Key == key);

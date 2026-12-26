@@ -193,6 +193,8 @@ public static class DependencyInjection
         services.AddSingleton<StorytellingSessionMemory>();
         services.AddScoped<IChildStorytellingService, ChildStorytellingService>();
         services.AddScoped<IStorytellingAiConsent, StorytellingAiConsent>();
+        services.AddScoped<ITaleAvailability, TaleAvailability>();
+        services.AddScoped<ITaleOperationsService, TaleOperationsService>();
         services.AddScoped<IChildRewardService, ChildRewardService>();
         services.AddScoped<IParentReadingFeedbackService, ParentReadingFeedbackService>();
         services.AddScoped<IChildStoryProgressReader, ParentReadingFeedbackService>();

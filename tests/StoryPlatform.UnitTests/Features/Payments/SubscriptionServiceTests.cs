@@ -1101,4 +1101,53 @@ public class SubscriptionServiceTests
 
         Assert.Equal((1, (DateTime?)Now.AddDays(80)), (lot.Remaining, lot.ExpiresAt));
     }
+
+    // ---------- Lượt gửi duyệt phụ huynh mua thêm dùng 90 ngày (spec 2026-12-26-parent-submit-addon) ----------
+
+    private const int ParentSubmitAddOnPlanId = 12;
+
+    private PaymentTransaction PaidSubmitAddOn(int submits = 15)
+    {
+        _store.Seed(new SubscriptionPlan
+        {
+            Id = ParentSubmitAddOnPlanId, Name = "Thêm lượt gửi duyệt truyện", PlanType = PlanType.AddOn, PriceVnd = 19000, SubmitCredits = 5, MaxQuantity = 5
+        });
+        var transaction = PaidTransaction(ParentSubmitAddOnPlanId, paidAt: Now.AddHours(-1));
+        (transaction.AiCredits, transaction.SubmitCredits) = (0, submits);
+        return transaction;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Apply_ParentSubmitAddOn_GrantsOneSubmitLotValid90Days(bool hasActivePlan)
+    {
+        if (hasActivePlan)
+        {
+            SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-5), Now.AddDays(25));
+        }
+
+        var transaction = PaidSubmitAddOn();
+
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(ParentSubmitAddOnPlanId), Now);
+        await _sut.ApplyPaidTransactionAsync(transaction, Plan(ParentSubmitAddOnPlanId), Now.AddDays(1));
+
+        var lot = Assert.Single(Lots);
+        Assert.Equal(
+            (CreditSource.AddOn, CreditType.Submit, 15, 15, (DateTime?)Now.AddHours(-1).AddDays(90), (int?)transaction.Id),
+            (lot.Source, lot.CreditType, lot.Total, lot.Remaining, lot.ExpiresAt, lot.PaymentId));
+        Assert.Empty(AddOns);
+    }
+
+    [Fact]
+    public async Task Apply_Upgrade_DoesNotShortenParentSubmitLot()
+    {
+        SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddDays(-10), Now.AddDays(20));
+        var lot = SeedLot(CreditSource.AddOn, 5, Now.AddDays(80));
+        lot.CreditType = CreditType.Submit;
+
+        await _sut.ApplyPaidTransactionAsync(PaidTransaction(CreativePlanId), Plan(CreativePlanId), Now);
+
+        Assert.Equal((5, (DateTime?)Now.AddDays(80)), (lot.Remaining, lot.ExpiresAt));
+    }
 }

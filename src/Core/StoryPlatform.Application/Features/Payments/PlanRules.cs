@@ -19,6 +19,17 @@ public static class PlanRules
             ? ParentAiAddOnValidDays
             : null;
 
+    /// <summary>Số ngày dùng được của lượt gửi duyệt phụ huynh mua thêm, tính từ lúc thanh toán.</summary>
+    public const int ParentSubmitAddOnValidDays = 90;
+
+    /// <summary>
+    /// Số ngày dùng được của phần lượt gửi duyệt trong Gói bổ sung; cùng quy tắc với <see cref="AiCreditsValidDays"/>.
+    /// </summary>
+    public static int? SubmitCreditsValidDays(SubscriptionPlan plan, int submitCredits) =>
+        plan.PlanType == PlanType.AddOn && plan.Audience == PlanAudience.User && submitCredits > 0
+            ? ParentSubmitAddOnValidDays
+            : null;
+
     /// <summary>Mua từ <paramref name="MinQuantity"/> đơn vị thì giảm <paramref name="DiscountPercent"/> phần trăm.</summary>
     public sealed record QuantityDiscount(int MinQuantity, int DiscountPercent);
 

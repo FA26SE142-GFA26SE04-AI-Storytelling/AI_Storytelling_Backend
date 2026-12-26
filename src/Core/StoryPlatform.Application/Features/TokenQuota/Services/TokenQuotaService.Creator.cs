@@ -18,7 +18,7 @@ public partial class TokenQuotaService
         "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau, đăng ký gói tháng hoặc mua thêm lượt.";
 
     private const string ParentOutOfSubmitCreditsMessage =
-        "Bạn đã hết lượt gửi duyệt của tháng này. Hãy chờ hạn mức tháng sau.";
+        "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau hoặc mua thêm lượt ở trang Nâng cấp gói.";
 
     public async Task EnsureCreatorWithinQuotaAsync(int creatorUserId, CancellationToken cancellationToken = default)
     {
@@ -184,7 +184,10 @@ public partial class TokenQuotaService
             var lots = await GetUsableLotsAsync(parentUserId, now, cancellationToken, CreditType.Submit);
             var allowance = (await SettingsAsync(cancellationToken)).ParentMonthlySubmitCredits;
             if (ownsTransaction) await _unitOfWork.CommitTransactionAsync(cancellationToken);
-            return new ParentSubmitQuotaDto(allowance, lots.Sum(lot => lot.Remaining), CurrentCreatorMonthEnd(now));
+            var purchased = lots.Where(lot => lot.Source == CreditSource.AddOn).ToList();
+            return new ParentSubmitQuotaDto(
+                allowance, lots.Sum(lot => lot.Remaining), CurrentCreatorMonthEnd(now),
+                purchased.Sum(lot => lot.Remaining), purchased.Min(lot => lot.ExpiresAt));
         }
         catch
         {

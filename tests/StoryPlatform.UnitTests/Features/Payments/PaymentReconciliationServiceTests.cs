@@ -227,6 +227,27 @@ public class PaymentReconciliationServiceTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Detect_ParentSubmitAddOn_ReportsOnlyWhenNotApplied(bool applied)
+    {
+        _store.Seed(new SubscriptionPlan
+        {
+            Id = 12, Name = "Thêm lượt gửi duyệt truyện", PlanType = PlanType.AddOn, PriceVnd = 19000, SubmitCredits = 5
+        });
+        var transaction = SeedTransaction(12);
+        transaction.SubmitCredits = 5;
+        if (applied)
+        {
+            await RealSubscriptionService().ApplyPaidTransactionAsync(transaction, Plan(12), Now.AddHours(-1));
+        }
+
+        await _sut.DetectAsync(Now);
+
+        Assert.Equal(applied ? [] : [transaction.Id], Exceptions.Select(item => item.PaymentId));
+    }
+
+    [Theory]
     [InlineData(20)]
     [InlineData(null)]
     public async Task Detect_CreatorPackSellingOnlySubmitCredits_NotApplied_CreatesOpenException(int? snapshot)

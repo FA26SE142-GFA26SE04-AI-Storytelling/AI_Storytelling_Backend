@@ -74,18 +74,22 @@ public class SubscriptionService : ISubscriptionService
                         break;
                     case PlanType.AddOn:
                         // Add-on hết hạn cùng chu kỳ hiện tại; gói đã hết lúc tiền về thì dùng được 1 tháng từ lúc trả.
-                        // Riêng lượt AI của phụ huynh có hạn riêng tính từ lúc trả, không phụ thuộc chu kỳ.
+                        // Riêng lượt AI và lượt gửi duyệt của phụ huynh có hạn riêng tính từ lúc trả, không phụ thuộc chu kỳ.
                         var active = await GetActiveAsync(userId, now, cancellationToken);
                         var addOnExpiresAt = active?.EndAt ?? paidAt.AddMonths(1);
                         var addOnAiCredits = CreditsFor(transaction, plan);
                         var aiExpiresAt = PlanRules.AiCreditsValidDays(plan, addOnAiCredits) is { } validDays
                             ? paidAt.AddDays(validDays)
                             : addOnExpiresAt;
+                        var addOnSubmitCredits = SubmitCreditsFor(transaction, plan);
+                        var submitExpiresAt = PlanRules.SubmitCreditsValidDays(plan, addOnSubmitCredits) is { } submitValidDays
+                            ? paidAt.AddDays(submitValidDays)
+                            : addOnExpiresAt;
                         await _tokenQuotaService.GrantAsync(
                             userId, CreditSource.AddOn, addOnAiCredits, aiExpiresAt,
                             transaction.Id, cancellationToken: cancellationToken);
                         await _tokenQuotaService.GrantAsync(
-                            userId, CreditSource.AddOn, SubmitCreditsFor(transaction, plan), addOnExpiresAt,
+                            userId, CreditSource.AddOn, addOnSubmitCredits, submitExpiresAt,
                             transaction.Id, CreditType.Submit, cancellationToken);
                         await AddUserAddOnAsync(transaction, active, now, addOnExpiresAt, cancellationToken);
                         break;
@@ -405,7 +409,7 @@ public class SubscriptionService : ISubscriptionService
     private static int CreditsFor(PaymentTransaction transaction, SubscriptionPlan plan) =>
         transaction.AiCredits ?? plan.AiCredits;
 
-    /// <summary>Chỉ gói của Creator bán lượt gửi duyệt; giao dịch chưa chốt số thì theo gói.</summary>
+    /// <summary>Theo số chốt trên giao dịch; giao dịch cũ chưa chốt thì chỉ gói của Creator tính theo gói.</summary>
     private static int SubmitCreditsFor(PaymentTransaction? transaction, SubscriptionPlan? plan) =>
         transaction?.SubmitCredits ?? (plan?.Audience == PlanAudience.Creator ? plan.SubmitCredits : 0);
 

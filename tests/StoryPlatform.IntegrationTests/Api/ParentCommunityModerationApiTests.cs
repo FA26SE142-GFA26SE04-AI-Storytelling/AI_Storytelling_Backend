@@ -297,7 +297,7 @@ public sealed class ParentCommunityModerationApiTests(ApiFactory factory) : ICla
         await SubmitOkAsync(client, shares[1].Id, shares[1].VersionId, categoryId);
         using var third = await SubmitAsync(client, shares[2].Id, shares[2].VersionId, categoryId);
         await AssertErrorAsync(third, HttpStatusCode.Conflict);
-        Assert.Contains("hết lượt gửi duyệt của tháng này", System.Text.RegularExpressions.Regex.Unescape(await third.Content.ReadAsStringAsync()));
+        Assert.Contains("mua thêm lượt ở trang Nâng cấp gói", System.Text.RegularExpressions.Regex.Unescape(await third.Content.ReadAsStringAsync()));
         Assert.False(await factory.WithDbAsync(db => db.ModerationItems.AnyAsync(x => x.StoryId == shares[2].Id)));
 
         await DataAsync(await client.PostAsync($"/api/v1/PublicStorySubmission/{first}/withdraw", null));

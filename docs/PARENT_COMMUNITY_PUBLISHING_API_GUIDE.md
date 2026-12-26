@@ -85,7 +85,12 @@ Trả 200 "Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong t
 
 ### `GET /quota`
 
-`{ monthlyAllowance, remaining, resetsAt }`. Hạn mức riêng của phụ huynh, mặc định 2 lượt mỗi tháng theo giờ Việt Nam. Rút yêu cầu thì được hoàn lượt.
+`{ monthlyAllowance, remaining, resetsAt, purchasedRemaining, purchasedExpiresAt }`. Hạn mức riêng của phụ huynh, mặc định 2 lượt mỗi tháng theo giờ Việt Nam. Rút yêu cầu thì được hoàn lượt.
+
+Từ 26/12/2026 phụ huynh đang có gói tháng mua thêm được lượt gửi duyệt (gói `Thêm lượt gửi duyệt truyện`, xem `PARENT_PLANS_PAYMENT_API_GUIDE.md`):
+- `remaining` gồm cả lượt của tháng và lượt mua thêm.
+- `purchasedRemaining`: phần mua thêm còn dùng được. `purchasedExpiresAt`: hạn sớm nhất của phần đó (UTC), `null` khi không có.
+- `resetsAt` chỉ áp dụng cho lượt của tháng. Lượt mua thêm dùng trong 90 ngày từ lúc thanh toán, kể cả khi gói tháng đã hết.
 
 ## 4. Bảng lỗi
 
@@ -106,6 +111,7 @@ Trả 200 "Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong t
 | 409 | Còn email, số điện thoại | `PERSONAL_INFO_BLOCKED` |
 | 409 | Còn tên, chưa xác nhận | `PERSONAL_INFO_ACKNOWLEDGEMENT_REQUIRED` |
 | 409 | Chưa kiểm tra an toàn | `CONTENT_MODERATION_CHECK_REQUIRED`, `SAFETY_MODERATION_REQUIRED` |
+| 409 | Hết lượt gửi duyệt | "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau hoặc mua thêm lượt ở trang Nâng cấp gói." |
 | 409 | Đang có yêu cầu mở | "Phiên bản này đang chờ duyệt." hoặc "Truyện đang có yêu cầu duyệt chưa xong." |
 
 ## 5. Thu nhập

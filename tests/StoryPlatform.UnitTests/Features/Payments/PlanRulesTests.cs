@@ -1,4 +1,6 @@
 using StoryPlatform.Application.Features.Payments;
+using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Payments;
@@ -33,6 +35,28 @@ public class PlanRulesTests
         Assert.Equal(percent, PlanRules.DiscountPercentFor(Reads, quantity));
         Assert.Equal(total, PlanRules.TotalPrice(19_000, quantity, percent));
     }
+
+    [Theory]
+    [InlineData(1, 0, 19_000)]
+    [InlineData(2, 0, 38_000)]
+    [InlineData(3, 5, 54_000)]
+    [InlineData(4, 5, 72_000)]
+    [InlineData(5, 10, 85_000)]
+    public void SubmitPack_DiscountAndTotal(int quantity, int percent, long total)
+    {
+        PlanRules.QuantityDiscount[] tiers = [new(3, 5), new(5, 10)];
+
+        Assert.Equal(percent, PlanRules.DiscountPercentFor(tiers, quantity));
+        Assert.Equal(total, PlanRules.TotalPrice(19_000, quantity, percent));
+    }
+
+    [Theory]
+    [InlineData(PlanType.AddOn, PlanAudience.User, 5, 90)]
+    [InlineData(PlanType.AddOn, PlanAudience.User, 0, null)]
+    [InlineData(PlanType.AddOn, PlanAudience.Creator, 5, null)]
+    [InlineData(PlanType.Reading, PlanAudience.User, 5, null)]
+    public void SubmitCreditsValidDays_OnlyForParentAddOns(PlanType type, PlanAudience audience, int credits, int? expected) =>
+        Assert.Equal(expected, PlanRules.SubmitCreditsValidDays(new SubscriptionPlan { PlanType = type, Audience = audience }, credits));
 
     [Fact]
     public void TotalPrice_NoDiscount_IsNotRounded_AndDoesNotOverflow()

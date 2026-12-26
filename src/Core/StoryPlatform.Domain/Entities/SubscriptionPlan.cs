@@ -9,7 +9,7 @@ public class SubscriptionPlan : BaseEntity
     public PlanAudience Audience { get; set; } = PlanAudience.User;
     public int PriceVnd { get; set; }
     public int AiCredits { get; set; }
-    /// <summary>Số lượt gửi duyệt của gói (chỉ Gói Creator).</summary>
+    /// <summary>Số lượt gửi duyệt của gói (gói của Creator và Gói bổ sung của phụ huynh).</summary>
     public int SubmitCredits { get; set; }
     public bool IsActive { get; set; } = true;
 

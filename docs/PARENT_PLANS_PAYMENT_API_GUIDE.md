@@ -16,6 +16,7 @@ Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
 | 4 | Thêm truyện AI | `AddOn` | 45.000 đ (39.000 đ trước 25/12/2026) | 1 | Chỉ mua khi đang có gói; mua 1–20 đơn vị một lần, giảm 5% từ 3, 8% từ 5, 10% từ 10; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
 | 6 | Gói Đọc Gia đình | `Reading` | 89.000 đ / tháng | 0 | 120 lượt đọc, 6 hồ sơ trẻ |
 | 9 | Thêm lượt đọc | `AddOn` | 19.000 đ | 0 | +20 lượt đọc thư viện trong chu kỳ; mua 1–10 đơn vị một lần, giảm 5% từ 3, 10% từ 5; có góp quỹ Creator (mục 6.1) |
+| 12 | Thêm lượt gửi duyệt truyện | `AddOn` | 19.000 đ | 0 | Từ 26/12/2026. `submitCredits = 5`: 5 lượt gửi truyện cho kiểm duyệt viên, dùng trong 90 ngày từ lúc thanh toán; mua 1–5 đơn vị một lần, giảm 5% từ 3, 10% từ 5. Không gồm lượt AI làm tranh và giọng đọc cho bản chia sẻ. Migration `AddParentSubmitAddOn` thêm gói này nếu chưa có gói cùng tên |
 
 Gói của Creator (Id 5, 7, 8, 10, 11) ở mục 8. Id trên là của dữ liệu seed; database đã có gói do Admin tạo thì Id gói mới có thể khác,
 nên client không ghi cứng Id. Giao dịch đã tạo trước khi đổi giá giữ giá và số lượt đã chốt.
@@ -61,18 +62,22 @@ Bổ sung 12/12/2026 (chỉ có ở gói `AddOn`, gói khác trả `null`):
 | `addOnBenefits.childProfiles` | Số hồ sơ trẻ cộng thêm |
 | `addOnBenefits.libraryStories` | Số lượt đọc thư viện cộng thêm vào hạn mức của chu kỳ đang dùng |
 | `addOnBenefits.writingAssistPerDay` | Số lượt trợ lý viết cộng thêm mỗi ngày |
-| `addOnExpiresAt` | Ngày các phần cộng thêm hết hạn cùng chu kỳ (UTC) = ngày kết thúc chu kỳ đang dùng; lượt AI của phụ huynh theo `aiCreditsValidDays`. `null` khi chưa mua được |
+| `addOnExpiresAt` | Ngày các phần cộng thêm hết hạn cùng chu kỳ (UTC) = ngày kết thúc chu kỳ đang dùng; lượt AI và lượt gửi duyệt của phụ huynh theo `aiCreditsValidDays`, `submitCreditsValidDays`. `null` khi chưa mua được |
 | `aiCreditsValidDays` | Từ 25/12/2026. Số ngày dùng được của lượt AI mua thêm, tính từ lúc thanh toán: `90` với Gói bổ sung của phụ huynh có `aiCredits > 0`. `null` với mọi gói khác, gồm gói bổ sung của Creator (lượt vẫn hết hạn cùng chu kỳ) |
+| `submitCreditsValidDays` | Từ 26/12/2026. Như trên cho lượt gửi duyệt: `90` với Gói bổ sung của phụ huynh có `submitCredits > 0`, `null` với mọi gói khác |
 
 Lượt AI cộng thêm vẫn là `aiCredits`. Khi chu kỳ đang dùng còn không quá 15 phút (`EndAt <= now + 15 phút`), Gói bổ sung có
 `isPurchasable = false` và `lockedReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung."`
 Mục đích là không để tiền về sau khi chu kỳ đã hết.
 
+Từ 26/12/2026, khi Admin tắt quyền `parent.community.publish` của phụ huynh, gói phụ huynh có `submitCredits > 0` có
+`isPurchasable = false` và `lockedReason = "Chia sẻ truyện lên cộng đồng đang tạm tắt."` Chưa có gói tháng thì lý do "cần gói tháng" được trả trước.
+
 Mua theo số lượng (bổ sung 25/12/2026, có ở mọi gói):
 
 | Trường | Ý nghĩa |
 |---|---|
-| `maxQuantity` | Số đơn vị tối đa mỗi lần mua. Một đơn vị là toàn bộ lượt ghi trên gói (1 truyện AI, hoặc 20 lượt đọc). `1` = chỉ mua từng đơn vị |
+| `maxQuantity` | Số đơn vị tối đa mỗi lần mua. Một đơn vị là toàn bộ lượt ghi trên gói (1 truyện AI, 20 lượt đọc, hoặc 5 lượt gửi duyệt). `1` = chỉ mua từng đơn vị |
 | `quantityDiscounts[]` | Bậc giảm giá tăng dần: mua từ `minQuantity` đơn vị thì giảm `discountPercent` phần trăm. Rỗng = không giảm |
 
 Tổng tiền: `priceVnd × quantity`; nếu có giảm thì trừ phần trăm rồi làm tròn xuống nghìn đồng. Ví dụ 5 truyện AI:
@@ -92,6 +97,7 @@ Body `{ "planId": 3 }`, hoặc `{ "planId": 4, "quantity": 5 }` để mua nhiề
 | Mua Add-on khi đang có một giao dịch Add-on Pending còn hạn | 409 |
 | Mua Add-on khi chu kỳ đang dùng còn không quá 15 phút (bổ sung 12/12/2026) | 409, "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung." |
 | `quantity` nhỏ hơn 1 hoặc lớn hơn `maxQuantity` của gói (gói không cho mua nhiều có tối đa là 1) | 400, "Số lượng phải từ 1 đến {maxQuantity}." |
+| Mua gói phụ huynh có lượt gửi duyệt khi quyền chia sẻ cộng đồng đang tắt (từ 26/12/2026) | 409, "Chia sẻ truyện lên cộng đồng đang tạm tắt." |
 
 Từ 12/12/2026, giao dịch chốt quyền lợi của gói lúc tạo: Gói Đọc / Gói Sáng tạo chốt số hồ sơ, quyền sao chép lộ trình mẫu,
 đọc to mỗi tháng và trợ lý viết mỗi ngày (cờ `BenefitsSnapshotted = true`); Gói bổ sung chốt 3 phần cộng thêm. Admin sửa gói
@@ -188,8 +194,8 @@ không còn được đọc. Admin cấp / điều chỉnh lượt cho từng t�
 | Gói Sáng tạo khi đang có gói loại `Reading`, hoặc gói khác cùng loại giá cao hơn (Gói Đọc lên Gói Đọc Gia đình) | Đang có gói | Nâng gói ngay: chu kỳ mới 1 tháng; ngày còn lại không quy đổi; lượt chưa dùng của chu kỳ cũ vẫn dùng được tới ngày hết hạn ban đầu; phần mua thêm còn hiệu lực chuyển sang chu kỳ mới, riêng lượt AI có hạn muộn hơn ngày kết thúc chu kỳ mới thì giữ hạn cũ |
 | Gói Đọc | Đang có Gói Đọc **đã hết lượt đọc thư viện** của chu kỳ | Kích hoạt ngay (mục 4.1): chu kỳ cũ `Superseded`, chu kỳ vừa mua chạy 1 tháng từ lúc Paid với hạn mức của giao dịch mới |
 | Các trường hợp khác khi đang có gói | Gia hạn sớm khi còn lượt, hạ Gói Sáng tạo xuống Gói Đọc | Chu kỳ kế tiếp nối ngay sau chu kỳ cuối đã trả; lượt hiện tại không đổi |
-| Add-on | Đang có gói | Cộng phần đã chốt trên giao dịch. Lượt AI của phụ huynh dùng trong 90 ngày từ lúc Paid; các phần khác và Add-on của Creator hết hạn cùng ngày kết thúc chu kỳ |
-| Add-on | Gói vừa hết lúc tiền về | Cộng phần đã chốt trên giao dịch. Lượt AI của phụ huynh dùng trong 90 ngày từ lúc Paid; các phần khác và Add-on của Creator dùng trong 1 tháng từ lúc Paid |
+| Add-on | Đang có gói | Cộng phần đã chốt trên giao dịch. Lượt AI và lượt gửi duyệt của phụ huynh dùng trong 90 ngày từ lúc Paid; các phần khác và Add-on của Creator hết hạn cùng ngày kết thúc chu kỳ |
+| Add-on | Gói vừa hết lúc tiền về | Cộng phần đã chốt trên giao dịch. Lượt AI và lượt gửi duyệt của phụ huynh dùng trong 90 ngày từ lúc Paid; các phần khác và Add-on của Creator dùng trong 1 tháng từ lúc Paid |
 | Add-on có phần cộng thêm (từ 12/12/2026) | Bất kỳ | Ngoài lượt AI, tạo một dòng `user_add_ons` với số chốt trên giao dịch, hết hạn cùng chu kỳ (không theo hạn 90 ngày của lượt AI); vòng đời ở mục 10.5. Add-on chỉ có lượt AI không tạo dòng này |
 
 Một giao dịch chỉ được áp một lần: webhook gửi lại hoặc mark-paid sau đó không tạo thêm chu kỳ hay lượt.
@@ -589,7 +595,7 @@ cột `child_profiles.ReadingSlotSelectedAt`). Seed: `37_subscription_plans.sql`
 - `Reading` / `Creative` bắt buộc có `benefits` với `maxChildProfiles >= 1`; các số lần không âm.
   `weeklyNewLibraryStories` là số lượt đọc thư viện mỗi chu kỳ thanh toán cho giao dịch mới, `null` là không giới hạn.
   Add-on và gói của Creator bỏ qua `benefits`.
-- `submitCredits` chỉ dùng cho gói có `audience = Creator`. Ghi audit `SubscriptionPlanCreated`.
+- `submitCredits` dùng cho gói có `audience = Creator` và, từ 26/12/2026, Gói bổ sung của phụ huynh. Ghi audit `SubscriptionPlanCreated`.
 - Gói `AddOn` của phụ huynh nhận `addOnBenefits` (bổ sung 12/12/2026), ví dụ thêm 1 hồ sơ trẻ:
 
 ```json
@@ -611,13 +617,13 @@ Quy tắc kiểm tra khi tạo và sửa gói (bổ sung 12/12/2026). Khi sửa,
 | R3 | `aiCredits` và `submitCredits` ≤ 100.000 | 400, "Số lượt không được vượt quá 100.000." |
 | R4 | Gói chu kỳ: `maxChildProfiles` 1–20; `weeklyNewLibraryStories` và `readAloudPerMonth` (nếu có) ≤ 10.000; `writingAssistPerDay` ≤ 1.000 | 400, "Quyền lợi vượt giới hạn cho phép." |
 | R5 | `AddOn`: mỗi số cộng thêm ≥ 0; `childProfiles` ≤ 10; `libraryStories` ≤ 10.000; `writingAssistPerDay` ≤ 1.000 | 400, "Số lần trong quyền lợi không được âm." hoặc "Quyền lợi cộng thêm vượt giới hạn cho phép." |
-| R6 | `AddOn`: phụ huynh `aiCredits` + 3 số cộng thêm > 0; Creator `aiCredits` + `submitCredits` > 0 | 400, "Gói bổ sung phải cộng thêm ít nhất một quyền lợi." |
+| R6 | `AddOn`: phụ huynh `aiCredits` + `submitCredits` + 3 số cộng thêm > 0; Creator `aiCredits` + `submitCredits` > 0 | 400, "Gói bổ sung phải cộng thêm ít nhất một quyền lợi." |
 | R7 | `CreatorMonthly`, `CreatorPack`: `aiCredits + submitCredits` > 0 | 400, "Gói nhà sáng tạo phải có lượt AI hoặc lượt gửi duyệt." |
-| R8 | `addOnBenefits` gửi với gói không phải `AddOn` của phụ huynh, hoặc `submitCredits > 0` với gói không phải của Creator | 400, "{tên loại gói} không có trường AddOnBenefits." / "... không có trường SubmitCredits." |
+| R8 | `addOnBenefits` gửi với gói không phải `AddOn` của phụ huynh, hoặc `submitCredits > 0` với Gói Đọc / Gói Sáng tạo | 400, "{tên loại gói} không có trường AddOnBenefits." / "... không có trường SubmitCredits." |
 | R9 | Mua nhiều (từ 25/12/2026), xem bảng dưới | 400 |
 
 `benefits` gửi kèm Gói bổ sung hoặc gói của Creator vẫn bị bỏ qua, không báo lỗi. Khi sửa, `submitCredits` chỉ được ghi với
-gói của Creator; gửi `0` hoặc bỏ trống với gói khác thì bỏ qua.
+gói của Creator và Gói bổ sung; gửi `0` hoặc bỏ trống với gói khác thì bỏ qua.
 
 R9, bổ sung 25/12/2026: tạo và sửa gói nhận thêm `maxQuantity` và `quantityDiscounts`. Khi tạo, bỏ trống là `1` và không giảm.
 Khi sửa, bỏ trống là giữ nguyên, gửi `[]` là xóa hết bậc giảm. Kiểm lần lượt, lỗi đầu tiên được trả:
@@ -625,14 +631,14 @@ Khi sửa, bỏ trống là giữ nguyên, gửi `[]` là xóa hết bậc giả
 | Quy tắc | Lỗi |
 |---|---|
 | `maxQuantity` 1–100 | "Số lượng tối đa phải từ 1 đến 100." |
-| Lớn hơn 1 hoặc có bậc giảm: chỉ `AddOn` của phụ huynh bán đúng một loại lượt (AI hoặc đọc), không kèm hồ sơ hay trợ lý viết | "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI hoặc lượt đọc) mới cho mua nhiều." |
+| Lớn hơn 1 hoặc có bậc giảm: chỉ `AddOn` của phụ huynh bán đúng một loại lượt (AI, đọc hoặc gửi duyệt), không kèm hồ sơ hay trợ lý viết | "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI, lượt đọc hoặc lượt gửi duyệt) mới cho mua nhiều." |
 | Tối đa 5 bậc | "Gói chỉ có tối đa 5 bậc giảm giá." |
 | `minQuantity` từ 2 đến `maxQuantity` | "Số lượng của bậc giảm phải từ 2 đến số lượng tối đa." |
 | `discountPercent` 1–50 | "Mức giảm phải từ 1% đến 50%." |
 | Bậc sau lớn hơn bậc trước ở cả hai số | "Bậc sau phải có số lượng và mức giảm lớn hơn bậc trước." |
 | Mua nhiều hơn không được có tổng tiền thấp hơn | "Mức giảm này làm mua {n} rẻ hơn mua {n-1}." |
 | Tổng tiền ở số lượng tối đa ≤ 100.000.000 | "Tổng tiền một lần mua không được vượt quá 100.000.000đ." |
-| Tổng lượt ở số lượng tối đa: AI ≤ 100.000, lượt đọc ≤ 10.000 | "Tổng số lượt một lần mua vượt giới hạn cho phép." |
+| Tổng lượt ở số lượng tối đa: AI ≤ 100.000, gửi duyệt ≤ 100.000, lượt đọc ≤ 10.000 | "Tổng số lượt một lần mua vượt giới hạn cho phép." |
 
 `PUT /api/v1/Payment/admin/plans/{id}` nhận thêm `benefits` và `addOnBenefits` (tuỳ chọn, bỏ trống thì giữ nguyên). Giá, số lượt và hạn mức
 thư viện được chốt trên giao dịch cùng quy tắc tính. Thay đổi hạn mức chỉ áp dụng cho giao dịch tạo sau khi lưu.
@@ -755,7 +761,7 @@ Cần migration `AddPlanAddOnBenefits`: 3 cột `AddOn*` trên `subscription_pla
 chỉ có lượt AI, vẫn nằm trong `credit_lots`.
 
 Mỗi Gói bổ sung đã Paid có ít nhất một phần cộng thêm lớn hơn 0 tạo **một** dòng `user_add_ons` (unique theo giao dịch,
-áp lại không tạo thêm). Dòng này còn hiệu lực khi `StartAt <= now < ExpiresAt`.
+áp lại không tạo thêm). Dòng này còn hiệu lực khi `StartAt <= now < ExpiresAt`. Lượt AI và lượt gửi duyệt nằm trong `credit_lots`, không tạo dòng này.
 
 | Sự kiện | Phần cộng thêm |
 |---|---|

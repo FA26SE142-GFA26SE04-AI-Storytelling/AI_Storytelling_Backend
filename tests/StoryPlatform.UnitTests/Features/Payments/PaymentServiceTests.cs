@@ -1,6 +1,8 @@
 using Moq;
 using StoryPlatform.Application.Abstractions.Payments;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Notifications.DTOs;
 using StoryPlatform.Application.Features.Notifications.Interfaces;
@@ -1271,13 +1273,11 @@ public class PaymentServiceTests
     }
 
     [Fact]
-    public async Task UpdatePlan_AddOnWithSubmitCredits_ThrowsAndPlanUnchanged()
+    public async Task UpdatePlan_ParentAddOn_AcceptsSubmitCredits()
     {
-        var error = await Assert.ThrowsAsync<BadRequestException>(
-            () => _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 5, submit: 5)));
+        await _sut.UpdatePlanAsync(AdminId, AddOnPlanId, AddOnUpdate(credits: 5, submit: 5));
 
-        Assert.Equal("Gói bổ sung không có trường SubmitCredits.", error.Message);
-        Assert.Equal((2, 0), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).SubmitCredits));
+        Assert.Equal((5, 5), (Plan(AddOnPlanId).AiCredits, Plan(AddOnPlanId).SubmitCredits));
     }
 
     [Fact]
@@ -1799,7 +1799,7 @@ public class PaymentServiceTests
     private const int AiPlanId = 30;
     private const int ReadsPlanId = 31;
     private const string SingleKindMessage =
-        "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI hoặc lượt đọc) mới cho mua nhiều.";
+        "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI, lượt đọc hoặc lượt gửi duyệt) mới cho mua nhiều.";
 
     private void SeedQuantityPlans()
     {
@@ -2048,5 +2048,181 @@ public class PaymentServiceTests
         Assert.Contains("\"MaxQuantity\":20", beforeJson);
         Assert.Contains("\"MaxQuantity\":8", afterJson);
         Assert.Contains("QuantityDiscounts", afterJson);
+    }
+
+    // ---------- Phụ huynh mua thêm lượt gửi duyệt (spec 2026-12-26-parent-submit-addon) ----------
+
+    private const int SubmitsPlanId = 32;
+    private const string SharingDisabledReason = "Chia sẻ truyện lên cộng đồng đang tạm tắt.";
+    private const string SubmitTiers = """[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":10}]""";
+
+    private void SeedSubmitsPlan() => _store.Seed(new SubscriptionPlan
+    {
+        Id = SubmitsPlanId, Name = "Thêm lượt gửi duyệt truyện", PlanType = PlanType.AddOn, PriceVnd = 19000, SubmitCredits = 5,
+        MaxQuantity = 5, QuantityDiscounts = SubmitTiers
+    });
+
+    private PaymentService WithSharingDisabled()
+    {
+        var policy = new Mock<IAccessPolicy>();
+        policy.Setup(item => item.RoleHoldsAsync(RoleCodes.User, Permissions.Parent.CommunityPublish, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        return new PaymentService(
+            _store, _auditLogWriter.Object, _notificationService.Object,
+            _qrUrlBuilder.Object, _webhookAuthenticator.Object, _subscriptionService.Object, policy.Object);
+    }
+
+    private static CreateSubscriptionPlanRequestDto NewSubmitAddOn(
+        int submits = 5, int credits = 0, int reads = 0, int max = 5, string audience = "User") => new()
+    {
+        Name = "Gói lượt gửi duyệt thử", Audience = audience, PlanType = "AddOn", PriceVnd = 19000, AiCredits = credits,
+        SubmitCredits = submits, IsActive = true, MaxQuantity = max,
+        AddOnBenefits = reads > 0 ? new AddOnBenefitsDto { LibraryStories = reads } : null
+    };
+
+    [Fact]
+    public async Task CreatePlan_ParentAddOnSellingOnlySubmits_WithQuantity_Succeeds()
+    {
+        var request = NewSubmitAddOn();
+        request.QuantityDiscounts = Tiers((3, 5), (5, 10));
+
+        var plan = Plan((await _sut.CreatePlanAsync(AdminId, request)).Id);
+
+        Assert.Equal((5, 5, SubmitTiers), (plan.SubmitCredits, plan.MaxQuantity, plan.QuantityDiscounts));
+    }
+
+    [Fact]
+    public async Task CreatePlan_ParentAddOnSellingSubmitsAndAi_SingleUnit_Succeeds()
+    {
+        var plan = Plan((await _sut.CreatePlanAsync(AdminId, NewSubmitAddOn(credits: 1, max: 1))).Id);
+
+        Assert.Equal((1, 5, 1), (plan.AiCredits, plan.SubmitCredits, plan.MaxQuantity));
+    }
+
+    [Theory]
+    [InlineData(1, 0, "User")]
+    [InlineData(0, 20, "User")]
+    [InlineData(1, 20, "User")]
+    [InlineData(0, 0, "Creator")]
+    public async Task CreatePlan_SubmitsNotTheOnlyKind_OrCreator_WithQuantity_Throws(int credits, int reads, string audience)
+    {
+        var error = await Assert.ThrowsAsync<BadRequestException>(
+            () => _sut.CreatePlanAsync(AdminId, NewSubmitAddOn(credits: credits, reads: reads, audience: audience)));
+
+        Assert.Equal(SingleKindMessage, error.Message);
+    }
+
+    [Fact]
+    public async Task SubmitsTotalOverCap_ThrowsOnCreateAndUpdate()
+    {
+        const string message = "Tổng số lượt một lần mua vượt giới hạn cho phép.";
+        SeedSubmitsPlan();
+
+        var create = await Assert.ThrowsAsync<BadRequestException>(() => _sut.CreatePlanAsync(AdminId, NewSubmitAddOn(submits: 30_000)));
+        var request = QuantityUpdate(null, null, 19000, 0, name: "Thêm lượt gửi duyệt truyện");
+        request.SubmitCredits = 30_000;
+        var update = await Assert.ThrowsAsync<BadRequestException>(() => _sut.UpdatePlanAsync(AdminId, SubmitsPlanId, request));
+
+        Assert.Equal((message, message, 5), (create.Message, update.Message, Plan(SubmitsPlanId).SubmitCredits));
+    }
+
+    [Fact]
+    public async Task UpdatePlan_SubmitsPriceOnly_KeepsSubmitsAndTiers()
+    {
+        SeedSubmitsPlan();
+
+        await _sut.UpdatePlanAsync(
+            AdminId, SubmitsPlanId, QuantityUpdate(null, null, 25000, 0, name: "Thêm lượt gửi duyệt truyện"));
+
+        var plan = Plan(SubmitsPlanId);
+        Assert.Equal((25000, 5, 5, SubmitTiers), (plan.PriceVnd, plan.SubmitCredits, plan.MaxQuantity, plan.QuantityDiscounts));
+    }
+
+    [Fact]
+    public async Task ListActivePlans_Submits_ReturnsValidDays()
+    {
+        SeedMonthlyLineup();
+        SeedSubmitsPlan();
+        HasActivePlan();
+        HasActivePlan(CreatorId, SubmitPlanId);
+
+        var parent = (await _sut.ListActivePlansAsync(ParentId)).Single(plan => plan.Id == SubmitsPlanId);
+        var creator = (await _sut.ListActivePlansAsync(CreatorId)).Single(plan => plan.Id == CreatorAddOnPlanId);
+
+        Assert.Equal((true, 5, (int?)90, (int?)null),
+            (parent.IsPurchasable, parent.SubmitCredits, parent.SubmitCreditsValidDays, parent.AiCreditsValidDays));
+        Assert.Null(creator.SubmitCreditsValidDays);
+    }
+
+    [Fact]
+    public async Task ListActivePlans_SharingDisabled_LocksOnlySubmits()
+    {
+        SeedSubmitsPlan();
+        HasActivePlan();
+
+        var plans = await WithSharingDisabled().ListActivePlansAsync(ParentId);
+
+        var submits = plans.Single(plan => plan.Id == SubmitsPlanId);
+        Assert.Equal((false, SharingDisabledReason, (DateTime?)null), (submits.IsPurchasable, submits.LockedReason, submits.AddOnExpiresAt));
+        Assert.True(plans.Single(plan => plan.Id == AddOnPlanId).IsPurchasable);
+    }
+
+    [Fact]
+    public async Task ListActivePlans_NoPlanAndSharingDisabled_ReportsMissingPlanFirst()
+    {
+        SeedSubmitsPlan();
+
+        var submits = (await WithSharingDisabled().ListActivePlansAsync(ParentId)).Single(plan => plan.Id == SubmitsPlanId);
+
+        Assert.Equal(AddOnLockedReason, submits.LockedReason);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_Submits_SnapshotsQuantity()
+    {
+        SeedSubmitsPlan();
+        HasActivePlan();
+
+        var stored = Stored((await BuyAsync(SubmitsPlanId, 3)).Id);
+
+        Assert.Equal((54000, 3, 5), (stored.Amount, stored.Quantity, stored.DiscountPercent));
+        Assert.Equal(((int?)15, (int?)0, (int?)null), (stored.SubmitCredits, stored.AiCredits, stored.AddOnFundPercent));
+    }
+
+    [Fact]
+    public async Task CreateTransaction_SubmitsOverMax_Throws()
+    {
+        SeedSubmitsPlan();
+        HasActivePlan();
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => BuyAsync(SubmitsPlanId, 6));
+
+        Assert.Equal("Số lượng phải từ 1 đến 5.", error.Message);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_SharingDisabled_Throws()
+    {
+        SeedSubmitsPlan();
+        HasActivePlan();
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => WithSharingDisabled().CreateTransactionAsync(
+            ParentId, new CreatePaymentTransactionRequestDto { PlanId = SubmitsPlanId }));
+
+        Assert.Equal(SharingDisabledReason, error.Message);
+        Assert.Empty(_store.Items<PaymentTransaction>());
+    }
+
+    [Fact]
+    public async Task Webhook_SharingDisabledAfterCheckout_StillAppliesPlan()
+    {
+        SeedSubmitsPlan();
+        var transaction = SeedTransaction(SubmitsPlanId);
+
+        await WithSharingDisabled().HandleWebhookAsync(
+            "ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+
+        Assert.Equal(PaymentStatus.Paid, transaction.Status);
+        VerifyPlanApplied(transaction, Times.Once());
     }
 }

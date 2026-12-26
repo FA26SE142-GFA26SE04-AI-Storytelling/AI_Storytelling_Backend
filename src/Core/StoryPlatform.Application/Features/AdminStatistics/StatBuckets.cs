@@ -81,10 +81,11 @@ public static class StatBuckets
     public static StatWindow Previous(StatWindow window) =>
         new(window.From.AddDays(-window.Days), window.From);
 
+    /// <summary>Chia cho trị tuyệt đối của kỳ trước để chiều tăng/giảm vẫn đúng khi kỳ trước âm.</summary>
     public static decimal? ChangePercent(decimal value, decimal? previous) =>
         previous is null or 0m
             ? null
-            : Math.Round((value - previous.Value) / previous.Value * 100m, 1, MidpointRounding.AwayFromZero);
+            : Math.Round((value - previous.Value) / Math.Abs(previous.Value) * 100m, 1, MidpointRounding.AwayFromZero);
 
     public static StatMetricDto Metric(decimal value, decimal? previous) => new()
     {

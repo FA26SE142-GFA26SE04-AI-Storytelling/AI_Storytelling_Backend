@@ -124,6 +124,8 @@ public interface IMediaGenerationService
         CreatorMediaCommand command, CreatorMediaUploadCommand? upload, GeneratedMedia? file, CancellationToken ct = default);
     Task<MediaGenerationProgress> GetProgressAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<StoryMediaPackage> GetPackageAsync(int userId, int storyId, CancellationToken cancellationToken = default);
+    /// <summary>Ảnh và âm thanh tương tác lúc nghe của bản hiện tại, kèm link có hạn. Chỉ người tạo truyện xem được.</summary>
+    Task<ListeningMediaPreview> GetListeningMediaAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<StoryMediaPackage> GetPublishedCreatorPackageAsync(int storyId, CancellationToken cancellationToken = default);
     Task<MediaGenerationProgress> RetryAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<MediaGenerationProgress> SkipListeningInteractionAsync(int userId, int storyId, int interactionId, CancellationToken cancellationToken = default);

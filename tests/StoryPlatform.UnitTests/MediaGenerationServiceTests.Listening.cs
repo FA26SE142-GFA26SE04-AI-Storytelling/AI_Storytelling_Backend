@@ -104,6 +104,53 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task ListeningMedia_ReturnsEveryPictureAndSoundWithASignedLink()
+    {
+        var uow = Seed();
+        SeedPicturePrediction(uow);
+        var service = Create(uow);
+        Assert.True((await service.RunPackageAsync()).Success);
+
+        var preview = await service.GetListeningMediaAsync(1, 1);
+
+        var item = Assert.Single(preview.Items);
+        Assert.Equal((71, "PicturePrediction", 0, "Ai đến giúp Thỏ?"), (item.InteractionId, item.Type, item.SceneIndex, item.Prompt));
+        Assert.Equal(["Bác Gấu", "Chim Sẻ"], item.Images.Select(x => x.Text));
+        Assert.Equal(["prompt:Ai đến giúp Thỏ?", "wait:Nghe tiếp nhé!", "text:Bác Gấu", "feedback:Đúng là bác Gấu.", "text:Chim Sẻ", "feedback:Hóa ra là bác Gấu."],
+            item.Audio.Where(x => x.PartKey != ListeningAudioParts.Instruction).Select(x => $"{x.PartKey}:{x.Text}"));
+        Assert.All(item.Images, x => Assert.True(x is { Status: "Ready", Url.Length: > 0 }));
+        Assert.All(item.Audio, x => Assert.True(x is { Status: "Ready", Url.Length: > 0 }));
+        // Link trả về phải là link đã ký, không phải đường dẫn trong kho.
+        var stored = uow.Items<MediaAsset>().Select(x => x.Url).ToHashSet();
+        Assert.DoesNotContain(item.Images.Select(x => x.Url).Concat(item.Audio.Select(x => x.Url)), stored.Contains);
+    }
+
+    [Fact]
+    public async Task ListeningMedia_ShowsTheStatusOfAFileThatFailed_WithoutALink()
+    {
+        var uow = Seed();
+        SeedPicturePrediction(uow);
+        var service = Create(uow);
+        Assert.True((await service.RunPackageAsync()).Success);
+        uow.Items<MediaAsset>().Single(x => x.Type == MediaType.ListeningImage && x.ListeningInteractionOptionId == 90).Status = MediaStatus.Failed;
+        uow.Items<MediaAsset>().Single(x => x.Type == MediaType.ListeningAudio && x.AudioPartKey == ListeningAudioParts.Wait).IsCurrent = false;
+
+        var item = Assert.Single((await service.GetListeningMediaAsync(1, 1)).Items);
+
+        Assert.Equal(("Failed", null), (item.Images[0].Status, item.Images[0].Url));
+        var wait = item.Audio.Single(x => x.PartKey == ListeningAudioParts.Wait);
+        Assert.Equal(("Queued", null), (wait.Status, wait.Url));
+    }
+
+    [Fact]
+    public async Task ListeningMedia_IsOnlyForTheAuthor()
+    {
+        var uow = Seed();
+        SeedPicturePrediction(uow);
+        await Assert.ThrowsAsync<StoryPlatform.Application.Common.Exceptions.ForbiddenException>(() => Create(uow).GetListeningMediaAsync(999, 1));
+    }
+
+    [Fact]
     public async Task ProcessNext_RelationshipAudio_UsesStorageSafePathAndPreservesPartKey()
     {
         var uow = Seed();

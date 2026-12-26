@@ -159,7 +159,7 @@ public static partial class UserFacingMessages
         ["PARENT_TRASH_PACKAGE_RUNNING"] = "Truyện đang kiểm tra hoặc tạo học liệu cho bé nên chưa bỏ được. Hãy đợi xong rồi bỏ sau.",
         ["PARENT_TRASH_NOT_ELIGIBLE"] = "Truyện còn việc đang chạy nền (hoặc đang chờ xử lý) nên chưa thể chuyển vào thùng rác.",
         ["TRASH_OPEN_RECORDS"] = "Truyện đang có yêu cầu kiểm duyệt, báo cáo hoặc khiếu nại chưa xử lý xong nên chưa thể chuyển vào thùng rác.",
-        ["TRASH_RESTORE_EXPIRED"] = "Truyện đã hết hạn 15 ngày lưu giữ trong thùng rác hoặc đang được dọn dẹp vĩnh viễn nên không thể khôi phục.",
+        ["TRASH_RESTORE_EXPIRED"] = "Truyện đã hết hạn lưu trong thùng rác hoặc đang được dọn dẹp vĩnh viễn nên không thể khôi phục.",
         ["TRASH_ALREADY_ACTIVE"] = "Truyện đang ở ngoài thùng rác rồi.",
         ["STORY_USED_BY_CHILD"] = "Truyện này đã được bé đọc hoặc đã được chọn cho bé. Hãy xác nhận nếu bạn vẫn muốn xóa.",
         ["STORY_NOT_IN_TRASH"] = "Truyện chưa nằm trong thùng rác nên không thể xóa ngay. Hãy chuyển vào thùng rác trước.",
@@ -346,7 +346,7 @@ public static partial class UserFacingMessages
         ["FAMILY_STORY_TEXT_ONLY"] = "Truyện này chỉ có chữ, bé đọc ở trang truyện gia đình nhé.",
 
         // Báo cáo, tạo truyện AI
-        ["AI_STORY_CONCURRENCY_LIMIT"] = "Bạn đang tạo 2 truyện. Hãy hoàn tất một truyện trước khi bắt đầu truyện khác.",
+        ["AI_STORY_CONCURRENCY_LIMIT"] = "Bạn đã đạt số truyện AI được làm cùng lúc. Hãy hoàn tất hoặc bỏ bớt truyện đang làm rồi bắt đầu truyện mới.",
     };
 
     private const string ValidationFailedSuffix = "_VALIDATION_FAILED";

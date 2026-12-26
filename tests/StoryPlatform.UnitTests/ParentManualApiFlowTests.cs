@@ -24,9 +24,11 @@ using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Application.Features.Stories.Interfaces;
 using StoryPlatform.Application.Features.Stories.Services;
+using StoryPlatform.Application.Features.SystemSettings;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.Infrastructure.Security;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests;
@@ -433,6 +435,22 @@ public sealed class ParentManualApiFlowTests
             realtime.Verify(r => r.PublishToChildAsync(childId, It.Is<StoryPlatform.Application.Abstractions.Realtime.RealtimeActivityEvent>(e =>
                 e.Topic == ParentStoryTrashService.ChildStoryTopic && e.Action == ParentStoryTrashService.ChildStoryTrashedAction && e.StoryId == storyId),
                 It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ParentTrash_UsesTheConfiguredDays()
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 93;
+        host.Store.Items<Story>().Add(new Story { Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1 });
+        var service = new ParentStoryTrashService(host.Store.Uow.Object,
+            StoryPlatform.Application.Features.AccessControl.Services.AccessPolicy.Default(host.Store.Uow.Object),
+            new Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object,
+            settings: new StubSystemSettings((SystemSettingKeys.StoryTrashRetentionDays, 30)));
+
+        var result = await service.MoveAsync(1, storyId, CancellationToken.None, confirm: true);
+
+        Assert.Equal(result.TrashedAt.AddDays(30), result.RestoreDeadlineAt);
     }
 
     [Theory]

@@ -12,6 +12,9 @@ using StoryPlatform.Application.Features.CreatorAuthoring.Interfaces;
 using StoryPlatform.Application.Features.ManualAuthoring.Services;
 using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.Stories.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
@@ -27,10 +30,12 @@ public sealed class CreatorStoryTrashService(
     IAccessPolicy? accessPolicy = null,
     TimeProvider? clock = null,
     IStoryTrashExpirationService? expiration = null,
-    IRealtimeActivityPublisher? realtime = null) : ICreatorStoryTrashService
+    IRealtimeActivityPublisher? realtime = null,
+    ISystemSettingsProvider? settings = null) : ICreatorStoryTrashService
 {
     private readonly IAccessPolicy _accessPolicy = accessPolicy ?? AccessPolicy.Default(uow);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
 
     public async Task<PagedResult<CreatorTrashedStoryDto>> ListTrashAsync(
         int userId, int pageIndex = 1, int pageSize = 20, CancellationToken ct = default)
@@ -86,7 +91,9 @@ public sealed class CreatorStoryTrashService(
                 : (isLocked ? StoryModerationOutcome.RemoveAndLock.ToString() : "None");
             var trashKind = (s.TrashKind ?? (isLocked ? StoryTrashKind.RemovedAndLocked : StoryTrashKind.UnsentDraft)).ToString();
             var trashedAt = s.TrashedAt ?? utcNow;
-            var deadline = s.RestoreDeadlineAt ?? trashedAt.AddDays(15);
+            // Dòng cũ thiếu hạn: dùng mặc định, không theo cấu hình đang đặt.
+            var deadline = s.RestoreDeadlineAt
+                ?? trashedAt.AddDays(SystemSettingCatalog.Get(SystemSettingKeys.StoryTrashRetentionDays).Default);
             var canRestore = s.WorkspaceRemovedAt == null && s.TrashPurgeStartedAt == null && deadline > utcNow;
             return new CreatorTrashedStoryDto(
                 s.Id,
@@ -127,7 +134,7 @@ public sealed class CreatorStoryTrashService(
             }
 
             var utcNow = _clock.GetUtcNow().UtcDateTime;
-            var deadline = utcNow.AddDays(15);
+            var deadline = utcNow.AddDays(await _settings.GetIntAsync(SystemSettingKeys.StoryTrashRetentionDays, ct));
             var trashKind = eval.TrashKind!.Value;
 
             story.TrashedAt = utcNow;

@@ -102,7 +102,7 @@
 <body>
 <header>
   <h1>API và test case — Cấu hình hệ thống</h1>
-  <p class="sub">AI Storytelling Backend · 18 cấu hình vận hành do Administrator sửa · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
+  <p class="sub">AI Storytelling Backend · 21 cấu hình vận hành do Administrator sửa · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
 </header>
 
 <div class="layout">
@@ -125,7 +125,7 @@
       <div class="box">
         <h3>Dữ liệu thật trong Database/Seed (nạp bằng Seed-Database.ps1)</h3>
         <ul>
-          <li><b>Trước hết:</b> áp hai migration <span class="code">AddSystemSettings</span> và <span class="code">AddEventAppealWindowHours</span>, chạy <span class="code">Database/Seed-Database.ps1</span>, rồi khởi động API. API tự thêm 18 cấu hình khi khởi động.</li>
+          <li><b>Trước hết:</b> áp hai migration <span class="code">AddSystemSettings</span> và <span class="code">AddEventAppealWindowHours</span>, chạy <span class="code">Database/Seed-Database.ps1</span>, rồi khởi động API. API tự thêm 21 cấu hình khi khởi động.</li>
           <li><b>Mật khẩu mọi tài khoản demo: Demo@123.</b> Đăng nhập bằng <span class="code">POST /api/v1/Auth/login</span> với <span class="code">{ "identifier": "tên-đăng-nhập", "password": "Demo@123" }</span>.</li>
           <li>Tài khoản dùng trong trang: <span class="code">admin_demo</span> (id 1, Administrator), <span class="code">moderator_demo1</span> (id 11, Moderator), <span class="code">parent_demo1</span> (id 2, phụ huynh), <span class="code">creator_demo</span> (id 13, nhà sáng tạo).</li>
           <li>Giá trị ban đầu: mọi cấu hình ở phiên bản 1 với giá trị mặc định. Nếu <span class="code">appsettings</span> có đặt <span class="code">Moderation:MinorRevision</span> hoặc <span class="code">Moderation:AiFix</span> thì năm cấu hình tương ứng lấy giá trị đó.</li>
@@ -178,7 +178,7 @@ const MISSING_ERR = "400 \"Hãy gửi đủ giá trị mới và phiên bản đ
 const STEPS = [
 {
   id: "t1", title: "Task 1 — Xem danh sách cấu hình",
-  desc: "Admin xem 18 cấu hình: đang dùng số nào, dùng cho việc gì và ảnh hưởng tới ai.",
+  desc: "Admin xem 21 cấu hình: đang dùng số nào, dùng cho việc gì và ảnh hưởng tới ai.",
   flow: [
     "Đăng nhập admin_demo, lấy danh sách đầy đủ.",
     "Lọc theo nhóm, theo người chịu ảnh hưởng và theo từ khóa.",
@@ -199,9 +199,10 @@ const STEPS = [
       dataType: "Integer", unit: "giờ", value: 2, defaultValue: 2, min: 1, max: 24, version: 1, historyCount: 1,
       updatedAt: "2026-12-25T09:00:00Z", updatedByName: null }], errors: null }),
     tests: [
-      ["ok", "Lấy tất cả cấu hình", "200 \"Lấy cấu hình hệ thống thành công.\"; data có 18 mục; mục đầu là Moderation_ClaimTimeoutHours với value 2, version 1, historyCount 1, updatedByName null", `Đăng nhập admin_demo. GET ${BASE}`],
+      ["ok", "Lấy tất cả cấu hình", "200 \"Lấy cấu hình hệ thống thành công.\"; data có 21 mục; mục đầu là Moderation_ClaimTimeoutHours với value 2, version 1, historyCount 1, updatedByName null", `Đăng nhập admin_demo. GET ${BASE}`],
       ["ok", "Lọc theo nhóm Roadmap", "200; data có 2 mục: Roadmap_MinStoriesPerSkill và Roadmap_MaxCategories", `Đăng nhập admin_demo. GET ${BASE}?group=Roadmap`],
-      ["ok", "Lọc theo nhà sáng tạo", "200; data có 13 mục, mục nào cũng có ContentCreator trong affectedRoles", `Đăng nhập admin_demo. GET ${BASE}?role=ContentCreator`],
+      ["ok", "Lọc theo nhóm Truyện", "200; data có 2 mục: Story_TrashRetentionDays và Story_MaxConcurrentAiStories", `Đăng nhập admin_demo. GET ${BASE}?group=Story`],
+      ["ok", "Lọc theo nhà sáng tạo", "200; data có 16 mục, mục nào cũng có ContentCreator trong affectedRoles", `Đăng nhập admin_demo. GET ${BASE}?role=ContentCreator`],
       ["ok", "Tìm theo từ khóa, gõ chữ thường", "200; data có 1 mục: Moderation_ClaimTimeoutHours", `Đăng nhập admin_demo. GET ${BASE}?search=claimtimeout`],
       ["edge", "Nhóm không tồn tại", "200; data là mảng rỗng", `Đăng nhập admin_demo. GET ${BASE}?group=KhongCo`],
       ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
@@ -244,6 +245,9 @@ const STEPS = [
       ["neg", "Nhắc trước hạn không nhỏ hơn hạn sửa", "400 \"Nhắc trước hạn sửa: giá trị phải từ 0 đến 13.\"", PUT("MinorRevision_ReminderDaysBefore"), B(14, 1)],
       ["neg", "Hạn sửa không lớn hơn số ngày nhắc", "400 \"Hạn sửa lỗi nhẹ: giá trị phải từ 4 đến 90.\"", PUT("MinorRevision_DeadlineDays"), B(3, 1)],
       ["edge", "Đặt 0 để tắt", "200; data.value 0, data.version 2; data.description có \"đang tắt\"", PUT("Moderation_ResubmissionPriorityHours"), B(0, 1)],
+      ["neg", "Thời gian giữ thùng rác dưới mức tối thiểu", "400 \"Thời gian giữ truyện trong thùng rác: giá trị phải từ 7 đến 90.\"", PUT("Story_TrashRetentionDays"), B(6, 1)],
+      ["neg", "Số truyện AI vượt mức tối đa", "400 \"Số truyện AI làm cùng lúc: giá trị phải từ 1 đến 5.\"", PUT("Story_MaxConcurrentAiStories"), B(6, 1)],
+      ["edge", "Tắt nhắc gia hạn bằng 0", "200; data.value 0, data.version 2; data.description có \"đang tắt\"", PUT("Subscription_RenewalReminderDaysBefore"), B(0, 1)],
       ["neg", "Gọi bằng token Moderator", "403 (body rỗng)"],
       ["neg", "Gọi bằng token User", "403 (body rỗng)"],
       ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)"],
@@ -285,6 +289,8 @@ const STEPS = [
       ["ok", "Thời gian giữ mục đã nhận", "claimExpiresAt = claimedAt + 5 giờ", `Đăng nhập admin_demo, sửa ${CLAIM} thành value 5 với version 4. Sau đó đăng nhập moderator_demo1 và nhận mục 26 bằng POST /api/v1/ModerationQueue/26/claim`],
       ["ok", "Quyền xem để rà soát", "200 \"Đã cấp quyền xem trong 3 giờ.\"", `Đăng nhập admin_demo, sửa Moderation_ReviewViewHours thành value 3 với version 1. Sau đó đăng nhập moderator_demo1 và gọi POST /api/v1/ModerationQueue/review-views với { "sourceTab": "published_content", "storyId": 16 }`],
       ["ok", "Hạn khiếu nại chỉ áp dụng cho sự kiện mới", "Sự kiện có từ trước vẫn là 48; sự kiện vừa tạo là 72", `Đăng nhập admin_demo, sửa Event_AppealWindowHours thành value 72 với version 1. Tạo một sự kiện nháp. Chạy SQL: SELECT "Id", "AppealWindowHours" FROM events ORDER BY "Id"`],
+      ["ok", "Hạn thùng rác chỉ áp dụng cho truyện chuyển vào sau", "Truyện vừa chuyển có restoreDeadlineAt = trashedAt + 30 ngày; truyện đã ở thùng rác từ trước giữ hạn cũ", `Đăng nhập admin_demo, sửa Story_TrashRetentionDays thành value 30 với version 1. Sau đó đăng nhập creator_demo, chuyển một truyện nháp bằng POST /api/v1/creator/stories/{storyId}/trash rồi xem GET /api/v1/creator/stories/trash`],
+      ["ok", "Số truyện AI làm cùng lúc", "200; data.limit là 3", `Đăng nhập admin_demo, sửa Story_MaxConcurrentAiStories thành value 3 với version 1. Sau đó đăng nhập creator_demo và gọi GET /api/v1/ai-generation/capacity`],
       ["ok", "Nhật ký thao tác ghi lại lần sửa", "200; mỗi lần sửa thành công có một dòng SystemSettingUpdated của admin_demo", `Đăng nhập admin_demo. GET /api/v1/admin/audit-logs?action=SystemSettingUpdated`]
     ] }
   ]
@@ -297,7 +303,7 @@ const OVERRIDES = [];
 // ---------- DỮ LIỆU THẬT TỪ SEED (Database/Seed) ----------
 // [khóa khớp "METHOD đường-dẫn" (bắt đầu bằng "=" để khớp chính xác), { as: tài khoản, url: URL có id thật, body?: body có id thật, note: mô tả dữ liệu seed }]
 const SEEDAPI = [
-  ["=GET " + BASE, { as: "admin_demo", url: "GET " + BASE, note: "18 cấu hình do API tự thêm khi khởi động." }],
+  ["=GET " + BASE, { as: "admin_demo", url: "GET " + BASE, note: "21 cấu hình do API tự thêm khi khởi động." }],
   ["=PUT " + BASE + "/{key}", { as: "admin_demo", url: "PUT " + BASE + "/" + CLAIM, body: B(3, 1, "Hàng đợi đông, cần thêm thời gian"), note: "Giá trị ban đầu 2, phiên bản 1." }],
   ["=GET " + BASE + "/{key}/history", { as: "admin_demo", url: "GET " + BASE + "/" + CLAIM + "/history", note: "Sau Task 2 có 4 dòng." }]
 ];

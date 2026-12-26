@@ -50,6 +50,8 @@ public partial class AdminStatisticsService
         var aiStories = stories.Where(story => story.Source == StorySource.Ai).ToList();
         var aiRequests = requests.Where(request => storiesById.TryGetValue(request.StoryId, out var story)
             && story.Source == StorySource.Ai).ToList();
+        // Truyện phụ huynh tải lên (Manual) cũng qua bộ lọc nên cũng được đếm khi bị chặn.
+        var scopedRequests = requests.Where(request => !filterByScope || storiesById.ContainsKey(request.StoryId)).ToList();
         var scopedReviews = reviews.Where(review => !filterByScope || review.StoryId is not int storyId
             || storiesById.ContainsKey(storyId)).ToList();
         var scopedReports = reports.Where(report => !filterByScope || storiesById.ContainsKey(report.StoryId)).ToList();
@@ -73,7 +75,7 @@ public partial class AdminStatisticsService
                 ["aiStoriesCreated"] = created.Count,
                 ["humanApproved"] = approved,
                 ["approvalRate"] = StatSeries.Rate(approved, approved + rejected),
-                ["guardrailBlocked"] = aiRequests.Count(request => request.GuardrailDecision == block
+                ["guardrailBlocked"] = scopedRequests.Count(request => request.GuardrailDecision == block
                     && period.Contains(request.CreatedAt)),
                 ["avgReviewHours"] = Math.Round(averageHours, 1, MidpointRounding.AwayFromZero),
                 ["contentReports"] = scopedReports.Count(report => period.Contains(report.CreatedAt))

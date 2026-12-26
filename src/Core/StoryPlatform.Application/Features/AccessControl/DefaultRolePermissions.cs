@@ -97,7 +97,6 @@ public static class DefaultRolePermissions
 
     private static readonly string[] ModerationConfigPermissions =
     [
-        Permissions.Review.RubricManage,
         Permissions.Review.GuideManage,
         Permissions.Review.RoadmapTemplateAuthor,
     ];

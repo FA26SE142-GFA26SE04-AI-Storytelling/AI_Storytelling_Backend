@@ -1,6 +1,6 @@
 # Phụ huynh chia sẻ truyện lên cộng đồng: hướng dẫn API
 
-Phụ huynh (`UserRole.User`) sao chép truyện của gia đình thành một **bản chia sẻ**, soạn lại, gửi kiểm duyệt viên và nhận thu nhập khi gia đình khác đọc. Bản chia sẻ chỉ vào thư viện cộng đồng sau khi kiểm duyệt viên duyệt.
+Phụ huynh (`UserRole.User`) sao chép truyện của gia đình thành một **bản chia sẻ**, soạn lại, gửi kiểm duyệt viên. Muốn nhận thu nhập khi gia đình khác đọc thì cần Admin duyệt riêng ([hướng dẫn](PARENT_INCOME_ENROLLMENT_API_GUIDE.md)). Bản chia sẻ chỉ vào thư viện cộng đồng sau khi kiểm duyệt viên duyệt.
 
 Trang bấm thử: [parent-community-publishing-api-test-guide.html](api/parent-community-publishing-api-test-guide.html). Thiết kế: [spec](superpowers/specs/2026-12-24-parent-community-publishing-design.md).
 
@@ -11,7 +11,7 @@ Trang bấm thử: [parent-community-publishing-api-test-guide.html](api/parent-
 3. `GET {id}/personal-info` cho biết email, số điện thoại và tên người trong gia đình còn trong truyện.
 4. `POST {id}/submit` gửi kiểm duyệt viên. `isPublished` vẫn là `false`.
 5. Kiểm duyệt viên xử lý:
-   - **Duyệt**: truyện vào thư viện, tên tác giả là "Phụ huynh".
+   - **Duyệt**: truyện vào thư viện, tên tác giả là bút danh nếu phụ huynh đã được duyệt nhận thu nhập, nếu chưa là "Phụ huynh".
    - **Yêu cầu sửa**: phụ huynh tạo bản chỉnh sửa rồi gửi lại, không tốn lượt.
    - **Từ chối**: truyện không công khai.
 6. Muốn gỡ hoặc sửa truyện đang đăng: gửi yêu cầu gỡ và chờ kiểm duyệt viên.
@@ -85,7 +85,12 @@ Trả 200 "Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong t
 
 ### `GET /quota`
 
-`{ monthlyAllowance, remaining, resetsAt }`. Hạn mức riêng của phụ huynh, mặc định 2 lượt mỗi tháng theo giờ Việt Nam. Rút yêu cầu thì được hoàn lượt.
+`{ monthlyAllowance, remaining, resetsAt, purchasedRemaining, purchasedExpiresAt }`. Hạn mức riêng của phụ huynh, mặc định 2 lượt mỗi tháng theo giờ Việt Nam. Rút yêu cầu thì được hoàn lượt.
+
+Từ 26/12/2026 phụ huynh đang có gói tháng mua thêm được lượt gửi duyệt (gói `Thêm lượt gửi duyệt truyện`, xem `PARENT_PLANS_PAYMENT_API_GUIDE.md`):
+- `remaining` gồm cả lượt của tháng và lượt mua thêm.
+- `purchasedRemaining`: phần mua thêm còn dùng được. `purchasedExpiresAt`: hạn sớm nhất của phần đó (UTC), `null` khi không có.
+- `resetsAt` chỉ áp dụng cho lượt của tháng. Lượt mua thêm dùng trong 90 ngày từ lúc thanh toán, kể cả khi gói tháng đã hết.
 
 ## 4. Bảng lỗi
 
@@ -106,10 +111,12 @@ Trả 200 "Đã gửi kiểm duyệt viên. Truyện chỉ xuất hiện trong t
 | 409 | Còn email, số điện thoại | `PERSONAL_INFO_BLOCKED` |
 | 409 | Còn tên, chưa xác nhận | `PERSONAL_INFO_ACKNOWLEDGEMENT_REQUIRED` |
 | 409 | Chưa kiểm tra an toàn | `CONTENT_MODERATION_CHECK_REQUIRED`, `SAFETY_MODERATION_REQUIRED` |
+| 409 | Hết lượt gửi duyệt | "Bạn đã hết lượt gửi duyệt. Hãy chờ hạn mức tháng sau hoặc mua thêm lượt ở trang Nâng cấp gói." |
 | 409 | Đang có yêu cầu mở | "Phiên bản này đang chờ duyệt." hoặc "Truyện đang có yêu cầu duyệt chưa xong." |
 
 ## 5. Thu nhập
 
+- Từ 26/12/2026, lượt đọc chỉ được tính khi phụ huynh đã được Admin duyệt nhận thu nhập hoặc còn thời gian chuyển tiếp 30 ngày. Xem [PARENT_INCOME_ENROLLMENT_API_GUIDE.md](PARENT_INCOME_ENROLLMENT_API_GUIDE.md).
 - Dùng chung quỹ và luật lượt đọc hợp lệ với nhà sáng tạo. Con của chính tác giả đọc thì không được tính.
 - Danh sách chi của admin (`GET /admin/creator-payouts/due`) có `accountRole = "User"` cho phụ huynh.
 - `GET /AdminStatistics/creators` có dòng của phụ huynh và `parentAuthors`; số nhà sáng tạo đếm riêng.

@@ -1,4 +1,6 @@
 using StoryPlatform.Application.Features.Payments;
+using StoryPlatform.Domain.Entities;
+using StoryPlatform.Domain.Enums;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Payments;
@@ -33,6 +35,39 @@ public class PlanRulesTests
         Assert.Equal(percent, PlanRules.DiscountPercentFor(Reads, quantity));
         Assert.Equal(total, PlanRules.TotalPrice(19_000, quantity, percent));
     }
+
+    private static readonly PlanRules.QuantityDiscount[] Submits = [new(5, 5), new(15, 10), new(25, 14)];
+
+    [Theory]
+    [InlineData(1, 0, 4_000)]
+    [InlineData(4, 0, 16_000)]
+    [InlineData(5, 5, 19_000)]
+    [InlineData(7, 5, 26_000)]
+    [InlineData(15, 10, 54_000)]
+    [InlineData(25, 14, 86_000)]
+    public void SubmitCredit_DiscountAndTotal(int quantity, int percent, long total)
+    {
+        Assert.Equal(percent, PlanRules.DiscountPercentFor(Submits, quantity));
+        Assert.Equal(total, PlanRules.TotalPrice(4_000, quantity, percent));
+    }
+
+    [Fact]
+    public void SubmitCredit_BuyingMoreNeverCostsLess()
+    {
+        var totals = Enumerable.Range(1, 25)
+            .Select(quantity => PlanRules.TotalPrice(4_000, quantity, PlanRules.DiscountPercentFor(Submits, quantity)))
+            .ToList();
+
+        Assert.Equal(totals.Order(), totals);
+    }
+
+    [Theory]
+    [InlineData(PlanType.AddOn, PlanAudience.User, 5, 90)]
+    [InlineData(PlanType.AddOn, PlanAudience.User, 0, null)]
+    [InlineData(PlanType.AddOn, PlanAudience.Creator, 5, null)]
+    [InlineData(PlanType.Reading, PlanAudience.User, 5, null)]
+    public void SubmitCreditsValidDays_OnlyForParentAddOns(PlanType type, PlanAudience audience, int credits, int? expected) =>
+        Assert.Equal(expected, PlanRules.SubmitCreditsValidDays(new SubscriptionPlan { PlanType = type, Audience = audience }, credits));
 
     [Fact]
     public void TotalPrice_NoDiscount_IsNotRounded_AndDoesNotOverflow()

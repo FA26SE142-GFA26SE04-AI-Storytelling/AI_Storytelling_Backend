@@ -79,7 +79,8 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                     "4:AddOn:User:45000:1:0:True", "5:CreatorPack:Creator:99000:6:20:False",
                     "6:Reading:User:89000:0:0:True", "7:CreatorMonthly:Creator:129000:3:10:True",
                     "8:CreatorMonthly:Creator:49000:0:20:True", "9:AddOn:User:19000:0:0:True",
-                    "10:AddOn:Creator:39000:1:0:True", "11:AddOn:Creator:19000:0:5:True"],
+                    "10:AddOn:Creator:39000:1:0:True", "11:AddOn:Creator:19000:0:5:True",
+                    "12:AddOn:User:4000:0:1:True"],
                 (await db.SubscriptionPlans.OrderBy(plan => plan.Id).ToListAsync())
                     .Select(plan => $"{plan.Id}:{plan.PlanType}:{plan.Audience}:{plan.PriceVnd}:{plan.AiCredits}:{plan.SubmitCredits}:{plan.IsActive}"));
 
@@ -87,7 +88,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             var added = new SubscriptionPlan { Name = "Gói thử", PlanType = PlanType.Reading, PriceVnd = 1000 };
             db.SubscriptionPlans.Add(added);
             await db.SaveChangesAsync();
-            Assert.Equal(12, added.Id);
+            Assert.Equal(13, added.Id);
         }
         finally
         {
@@ -449,6 +450,123 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
             WHERE table_name IN ('subscription_plans', 'payment_transactions')
               AND column_name IN ('MaxQuantity', 'QuantityDiscounts', 'Quantity', 'DiscountPercent')
             """).SingleAsync());
+    }
+
+    private const string ParentSubmitMigration = "AddParentSubmitAddOn";
+    private const string ParentSubmitTiers = "[{\"minQuantity\": 3, \"discountPercent\": 5}, {\"minQuantity\": 5, \"discountPercent\": 10}]";
+
+    private static async Task<IMigrator> MigrateToBeforeParentSubmitAsync(ApplicationDbContext db)
+    {
+        var migrations = db.Database.GetMigrations().ToList();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(migrations[migrations.FindIndex(id => id.EndsWith("_" + ParentSubmitMigration)) - 1]);
+        return migrator;
+    }
+
+    [PostgresFact]
+    public async Task Migration_ParentSubmitAddOn_AddsOnePlan()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeParentSubmitAsync(db);
+        var (plans, quantities) = (await PlanRowsAsync(db), await QuantityRowsAsync(db));
+
+        await migrator.MigrateAsync(ParentSubmitMigration);
+
+        // Hạ rồi nâng lại migration làm sequence nhảy số, nên không ghi cứng Id.
+        var id = await db.Database.SqlQueryRaw<int>("""SELECT MAX("Id") AS "Value" FROM subscription_plans""").SingleAsync();
+        Assert.Equal([.. plans, $"{id}|Thêm lượt gửi duyệt truyện|AddOn|User|19000|0|5|t|0|-|0|0"], await PlanRowsAsync(db));
+        Assert.Equal([.. quantities, $"{id}|19000|5|{ParentSubmitTiers}"], await QuantityRowsAsync(db));
+    }
+
+    private const string SingleSubmitMigration = "SellParentSubmitCreditsSingly";
+
+    [PostgresFact]
+    public async Task Migration_SingleSubmitCredit_ConvertsDefaultPlanAndDownRestoresIt()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        await MigrateToBeforeParentSubmitAsync(db);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        var (plans, quantities) = (await PlanRowsAsync(db), await QuantityRowsAsync(db));
+        var id = await db.Database.SqlQueryRaw<int>("""SELECT MAX("Id") AS "Value" FROM subscription_plans""").SingleAsync();
+        await InsertPaymentAsync(db, id, database.ParentUserId, "SEPAYOLDSUBMIT01", "Pending", 19000, 0, 5);
+
+        await migrator.MigrateAsync(SingleSubmitMigration);
+
+        Assert.Equal([.. plans[..^1], $"{id}|Thêm lượt gửi duyệt truyện|AddOn|User|4000|0|1|t|0|-|0|0"], await PlanRowsAsync(db));
+        Assert.Equal(
+            [.. quantities[..^1], $"{id}|4000|25|[{{\"minQuantity\": 5, \"discountPercent\": 5}}, {{\"minQuantity\": 15, \"discountPercent\": 10}}, {{\"minQuantity\": 25, \"discountPercent\": 14}}]"],
+            await QuantityRowsAsync(db));
+        // Giao dịch đang chờ giữ số tiền và số lượt đã chốt.
+        Assert.Equal("19000|5", await db.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT_WS('|', "Amount", "SubmitCredits") AS "Value" FROM payment_transactions
+            """).SingleAsync());
+
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        Assert.Equal(plans, await PlanRowsAsync(db));
+        Assert.Equal(quantities, await QuantityRowsAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Migration_SingleSubmitCredit_KeepsAdminValues()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        await MigrateToBeforeParentSubmitAsync(db);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE subscription_plans SET "PriceVnd" = 25000 WHERE "Name" = 'Thêm lượt gửi duyệt truyện'
+            """);
+        var (plans, quantities) = (await PlanRowsAsync(db), await QuantityRowsAsync(db));
+
+        await migrator.MigrateAsync(SingleSubmitMigration);
+
+        Assert.Equal(plans, await PlanRowsAsync(db));
+        Assert.Equal(quantities, await QuantityRowsAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Migration_ParentSubmitAddOn_SkipsExistingName()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeParentSubmitAsync(db);
+        db.SubscriptionPlans.Add(new SubscriptionPlan
+        {
+            Name = "thêm lượt gửi duyệt truyện", PlanType = PlanType.AddOn, PriceVnd = 25000, AiCredits = 1
+        });
+        await db.SaveChangesAsync();
+        var before = await PlanRowsAsync(db);
+
+        await migrator.MigrateAsync(ParentSubmitMigration);
+
+        Assert.Equal(before, await PlanRowsAsync(db));
+    }
+
+    [PostgresFact]
+    public async Task Migration_ParentSubmitAddOn_Down_RemovesUnsoldAndKeepsSold()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeParentSubmitAsync(db);
+        var before = await PlanRowsAsync(db);
+
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        await MigrateToBeforeParentSubmitAsync(db);
+        Assert.Equal(before, await PlanRowsAsync(db));
+
+        await migrator.MigrateAsync(ParentSubmitMigration);
+        var planId = await db.Database.SqlQueryRaw<int>(
+            """SELECT MAX("Id") AS "Value" FROM subscription_plans""").SingleAsync();
+        await InsertPaymentAsync(db, planId, database.ParentUserId, "SEPAYSOLDSUBMIT1", "Paid", 19000, 0, 5);
+        await MigrateToBeforeParentSubmitAsync(db);
+
+        Assert.Equal(
+            [.. before, $"{planId}|Thêm lượt gửi duyệt truyện|AddOn|User|19000|0|5|f|0|-|0|0"], await PlanRowsAsync(db));
+        Assert.Equal(1, await db.PaymentTransactions.CountAsync(item => item.PlanId == planId));
     }
 
     [PostgresFact]

@@ -24,6 +24,7 @@ public class PaymentService : IPaymentService
     private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
     private const string CreatorAddOnLockedReason = "Hãy đăng ký Gói Creator hoặc Gói Gửi duyệt trước khi mua thêm lượt.";
     private const string CreatorPackRetiredMessage = "Gói nhà sáng tạo mua một lần đã ngừng bán.";
+    private const string SharingDisabledReason = "Chia sẻ truyện lên cộng đồng đang tạm tắt.";
     private const string AddOnCycleEndingReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung.";
 
     private readonly IUnitOfWork _unitOfWork;
@@ -75,6 +76,7 @@ public class PaymentService : IPaymentService
             ? null
             : await _unitOfWork.Repository<SubscriptionPlan>().GetByIdAsync(active.PlanId, cancellationToken);
         var addOnLockedReason = AddOnLockReason(audience.Value, active, now);
+        var sharingLockedReason = plans.Any(IsParentSubmitAddOn) ? await SharingLockReasonAsync(cancellationToken) : null;
 
         return plans
             .OrderBy(plan => PlanRules.IsMonthly(plan.PlanType) ? 0 : 1)
@@ -84,7 +86,8 @@ public class PaymentService : IPaymentService
             {
                 // Add-on chỉ mua được khi đang có gói tháng còn hiệu lực và chưa sắp hết.
                 var isAddOn = plan.PlanType == PlanType.AddOn;
-                var locked = isAddOn && addOnLockedReason != null;
+                var lockedReason = !isAddOn ? null
+                    : addOnLockedReason ?? (IsParentSubmitAddOn(plan) ? sharingLockedReason : null);
                 return new SubscriptionPlanDto
                 {
                     Id = plan.Id,
@@ -98,12 +101,13 @@ public class PaymentService : IPaymentService
                     ChangeType = active != null && currentPlan == null && PlanRules.IsMonthly(plan.PlanType)
                         ? "Switch"
                         : PlanRules.ChangeType(currentPlan, plan),
-                    IsPurchasable = !locked,
-                    LockedReason = locked ? addOnLockedReason : null,
+                    IsPurchasable = lockedReason == null,
+                    LockedReason = lockedReason,
                     Benefits = BenefitsOf(plan),
                     AddOnBenefits = AddOnBenefitsOf(plan),
-                    AddOnExpiresAt = isAddOn && !locked ? active?.EndAt : null,
+                    AddOnExpiresAt = isAddOn && lockedReason == null ? active?.EndAt : null,
                     AiCreditsValidDays = PlanRules.AiCreditsValidDays(plan, plan.AiCredits),
+                    SubmitCreditsValidDays = PlanRules.SubmitCreditsValidDays(plan, plan.SubmitCredits),
                     MaxQuantity = plan.MaxQuantity,
                     QuantityDiscounts = QuantityDiscountsOf(plan)
                 };
@@ -118,6 +122,18 @@ public class PaymentService : IPaymentService
         active == null ? audience == PlanAudience.Creator ? CreatorAddOnLockedReason : AddOnLockedReason
         : active.EndAt <= now.Add(TransactionTtl) ? AddOnCycleEndingReason
         : null;
+
+    private static bool IsParentSubmitAddOn(SubscriptionPlan plan) =>
+        plan.PlanType == PlanType.AddOn && plan.Audience == PlanAudience.User && plan.SubmitCredits > 0;
+
+    /// <summary>
+    /// Admin đang tắt quyền chia sẻ thì không bán lượt gửi duyệt: phụ huynh trả tiền mà không dùng được. Chỉ chặn lúc
+    /// mua; giao dịch đã tạo thì tiền về vẫn cộng lượt.
+    /// </summary>
+    private async Task<string?> SharingLockReasonAsync(CancellationToken cancellationToken) =>
+        await _accessPolicy.RoleHoldsAsync(RoleCodes.User, Permissions.Parent.CommunityPublish, cancellationToken)
+            ? null
+            : SharingDisabledReason;
 
     public async Task<PaymentTransactionDto> CreateTransactionAsync(
         int payerUserId, CreatePaymentTransactionRequestDto request, CancellationToken cancellationToken = default)
@@ -165,6 +181,11 @@ public class PaymentService : IPaymentService
             throw new ConflictException(lockReason);
         }
 
+        if (IsParentSubmitAddOn(plan) && await SharingLockReasonAsync(cancellationToken) is { } sharingLockReason)
+        {
+            throw new ConflictException(sharingLockReason);
+        }
+
         // Mỗi tài khoản chỉ có 1 giao dịch chờ thanh toán cho mỗi nhóm: gói tháng và Gói bổ sung.
         // Giao dịch Pending đã quá hạn mà worker chưa quét không được chặn giao dịch mới.
         var planTypes = await GetPlanTypesAsync(cancellationToken);
@@ -199,7 +220,7 @@ public class PaymentService : IPaymentService
             Quantity = quantity,
             DiscountPercent = discountPercent,
             AiCredits = plan.AiCredits * quantity,
-            SubmitCredits = SellsSubmitCredits(plan.PlanType, plan.Audience) ? plan.SubmitCredits * quantity : null,
+            SubmitCredits = SellsSubmitCredits(plan.PlanType) ? plan.SubmitCredits * quantity : null,
             NewLibraryStoriesLimit = plan.PlanType is PlanType.Reading or PlanType.Creative
                 ? plan.WeeklyNewLibraryStories
                 : null,
@@ -441,7 +462,7 @@ public class PaymentService : IPaymentService
             throw new BadRequestException("Gói Đọc và Gói Sáng tạo phải có quyền lợi.");
         }
 
-        var submitCredits = SellsSubmitCredits(planType, audience) ? request.SubmitCredits : 0;
+        var submitCredits = SellsSubmitCredits(planType) ? request.SubmitCredits : 0;
         var addOn = planType == PlanType.AddOn ? request.AddOnBenefits ?? new AddOnBenefitsDto() : null;
         EnsureSellsSomething(planType, request.AiCredits, submitCredits, addOn);
 
@@ -481,10 +502,9 @@ public class PaymentService : IPaymentService
     /// <summary>Gói tháng của phụ huynh: loại duy nhất có quyền lợi (Benefits).</summary>
     private static bool IsCyclePlan(PlanType planType) => planType is PlanType.Reading or PlanType.Creative;
 
-    /// <summary>Loại gói có bán lượt gửi duyệt: các gói của Creator, gồm cả gói mua một lần đã ngừng bán.</summary>
-    private static bool SellsSubmitCredits(PlanType planType, PlanAudience audience) =>
-        planType is PlanType.CreatorMonthly or PlanType.CreatorPack
-        || (planType == PlanType.AddOn && audience == PlanAudience.Creator);
+    /// <summary>Loại gói có bán lượt gửi duyệt: các gói của Creator và Gói bổ sung của phụ huynh.</summary>
+    private static bool SellsSubmitCredits(PlanType planType) =>
+        planType is PlanType.CreatorMonthly or PlanType.CreatorPack or PlanType.AddOn;
 
     /// <summary>Chốt quyền lợi lúc tạo giao dịch để sửa gói sau đó không ảnh hưởng người đã mua.</summary>
     private static void SnapshotBenefits(PaymentTransaction transaction, SubscriptionPlan plan, int quantity)
@@ -575,7 +595,7 @@ public class PaymentService : IPaymentService
             throw new BadRequestException("Gói bổ sung của nhà sáng tạo chỉ có lượt AI và lượt gửi duyệt.");
         }
 
-        if (submitCredits > 0 && !SellsSubmitCredits(planType, audience))
+        if (submitCredits > 0 && !SellsSubmitCredits(planType))
         {
             throw new BadRequestException($"{PlanTypeLabel(planType)} không có trường SubmitCredits.");
         }
@@ -618,7 +638,8 @@ public class PaymentService : IPaymentService
             .ToList();
 
     /// <summary>
-    /// Quy tắc mua nhiều, kiểm trên giá trị cuối cùng của gói (spec 2026-12-25-addon-quantity-discount, mục 5.3).
+    /// Quy tắc mua nhiều, kiểm trên giá trị cuối cùng của gói (spec 2026-12-25-addon-quantity-discount, mục 5.3;
+    /// lượt gửi duyệt: spec 2026-12-26-parent-submit-addon, mục 4.5).
     /// </summary>
     private static void EnsureQuantityRules(SubscriptionPlan plan)
     {
@@ -630,11 +651,11 @@ public class PaymentService : IPaymentService
 
         var sellsOneKind = plan.PlanType == PlanType.AddOn && plan.Audience == PlanAudience.User
             && plan.AddOnChildProfiles == 0 && plan.AddOnWritingAssistPerDay == 0
-            && plan.AiCredits > 0 != plan.AddOnLibraryStories > 0;
+            && new[] { plan.AiCredits, plan.AddOnLibraryStories, plan.SubmitCredits }.Count(credits => credits > 0) == 1;
         if (!sellsOneKind && (plan.MaxQuantity > 1 || tiers.Count > 0))
         {
             throw new BadRequestException(
-                "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI hoặc lượt đọc) mới cho mua nhiều.");
+                "Chỉ Gói bổ sung của phụ huynh bán một loại lượt (truyện AI, lượt đọc hoặc lượt gửi duyệt) mới cho mua nhiều.");
         }
 
         if (tiers.Count > MaxDiscountTiers)
@@ -676,6 +697,7 @@ public class PaymentService : IPaymentService
         }
 
         if ((long)plan.AiCredits * plan.MaxQuantity > MaxCredits
+            || (long)plan.SubmitCredits * plan.MaxQuantity > MaxCredits
             || (long)plan.AddOnLibraryStories * plan.MaxQuantity > MaxMonthlyCountCap)
         {
             throw new BadRequestException("Tổng số lượt một lần mua vượt giới hạn cho phép.");
@@ -776,7 +798,7 @@ public class PaymentService : IPaymentService
         }
 
         EnsureFieldsBelongToType(plan.PlanType, plan.Audience, request.AddOnBenefits, request.SubmitCredits);
-        var submitCredits = SellsSubmitCredits(plan.PlanType, plan.Audience)
+        var submitCredits = SellsSubmitCredits(plan.PlanType)
             ? request.SubmitCredits ?? plan.SubmitCredits
             : plan.SubmitCredits;
         var addOn = plan.PlanType == PlanType.AddOn ? request.AddOnBenefits ?? AddOnBenefitsOf(plan) : null;
@@ -794,7 +816,7 @@ public class PaymentService : IPaymentService
         EnsureQuantityRules(new SubscriptionPlan
         {
             PlanType = plan.PlanType, Audience = plan.Audience, PriceVnd = request.PriceVnd, AiCredits = request.AiCredits,
-            AddOnChildProfiles = addOn?.ChildProfiles ?? 0, AddOnLibraryStories = addOn?.LibraryStories ?? 0,
+            SubmitCredits = submitCredits, AddOnChildProfiles = addOn?.ChildProfiles ?? 0, AddOnLibraryStories = addOn?.LibraryStories ?? 0,
             AddOnWritingAssistPerDay = addOn?.WritingAssistPerDay ?? 0,
             MaxQuantity = maxQuantity, QuantityDiscounts = quantityDiscounts
         });

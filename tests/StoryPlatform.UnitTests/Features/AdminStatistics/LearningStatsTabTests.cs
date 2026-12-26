@@ -150,6 +150,32 @@ public class LearningStatsTabTests
         Assert.Equal(2, result.TopStories[0].CompletedReadings);
     }
 
+    [Theory]
+    [InlineData(StoryScope.Creator, UserRole.ContentCreator, "Lan Anh", "lananh", "Lan Anh")]
+    [InlineData(StoryScope.Creator, UserRole.ContentCreator, "  ", "lananh", "lananh")]
+    [InlineData(StoryScope.Creator, UserRole.User, "Tên Thật", "phuhuynh1", "Phụ huynh")]
+    [InlineData(StoryScope.Parent, UserRole.User, "Tên Thật", "phuhuynh1", null)]
+    public async Task TopStories_AuthorName(
+        StoryScope scope, UserRole role, string fullName, string username, string? expected)
+    {
+        var author = _store.Seed(new UserAccount { Id = 9, Role = role, FullName = fullName, Username = username });
+        Read(story: new Story { Id = 1, Scope = scope, AuthorUserId = author.Id });
+
+        var result = await Service().GetLearningAsync(Query());
+
+        Assert.Equal(expected, Assert.Single(result.TopStories).AuthorName);
+    }
+
+    [Fact]
+    public async Task TopStories_MissingAuthor_ReturnsNull()
+    {
+        Read(story: new Story { Id = 1, Scope = StoryScope.Creator, AuthorUserId = 99 });
+
+        var result = await Service().GetLearningAsync(Query());
+
+        Assert.Null(Assert.Single(result.TopStories).AuthorName);
+    }
+
     private ReadingSession Read(ChildProfile? child = null, Story? story = null)
     {
         child ??= new ChildProfile { Id = 1, AgeBand = AgeBand.Age_6_8 };

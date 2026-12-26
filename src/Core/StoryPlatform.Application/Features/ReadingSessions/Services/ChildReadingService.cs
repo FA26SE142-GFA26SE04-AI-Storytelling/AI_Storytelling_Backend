@@ -42,7 +42,7 @@ public class ChildReadingService : IChildReadingService
     private readonly TimeProvider _clock;
     private readonly ISubscriptionService? _subscriptions;
     private readonly StorytellingConversationOptions _storytellingConversation;
-    private readonly bool _storytellingConversationEnabled;
+    private readonly ITaleAvailability? _taleAvailability;
     private readonly string _storytellingWakePhrase;
     private readonly IStorytellingPackageService? _storytellingPackages;
     private readonly IParentManualReadingAuthority? _manualReading;
@@ -66,12 +66,13 @@ public class ChildReadingService : IChildReadingService
         StorytellingConversationOptions? storytellingConversation = null,
         IStorytellingPackageService? storytellingPackages = null,
         IParentManualReadingAuthority? manualReading = null,
-        StorytellingSessionMemory? sessionMemory = null)
+        StorytellingSessionMemory? sessionMemory = null,
+        ITaleAvailability? taleAvailability = null)
     {
         _sessionMemory = sessionMemory;
         _manualReading = manualReading;
         _storytellingConversation = storytellingConversation ?? new StorytellingConversationOptions();
-        _storytellingConversationEnabled = _storytellingConversation.Enabled;
+        _taleAvailability = taleAvailability;
         _storytellingWakePhrase = storytellingConversation?.WakePhrase ?? StorytellingWakeWord.NamePhrase;
         _storytellingPackages = storytellingPackages;
         _clock = clock ?? TimeProvider.System;
@@ -524,7 +525,8 @@ public class ChildReadingService : IChildReadingService
             policy => policy.ChildProfileId == childProfileId && !policy.IsDeleted, cancellationToken: ct);
         var storytellingSettings = StorytellingSettings.Parse(storytellingPolicy?.StorytellingSettings);
         var storytellingPreferences = StorytellingPreferences.Parse(profile.StorytellingPreferences);
-        var conversationOn = _storytellingConversationEnabled && storytellingSettings.ConversationEnabled;
+        var conversationOn = storytellingSettings.ConversationEnabled
+                             && (_taleAvailability is null ? _storytellingConversation.Enabled : await _taleAvailability.IsOpenAsync(ct));
         StorytellingPackageState? approvedStorytelling =
             conversationOn
                 ? _storytellingConversation.PackageFor(

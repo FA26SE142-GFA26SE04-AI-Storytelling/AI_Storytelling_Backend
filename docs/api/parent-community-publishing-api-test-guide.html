@@ -171,10 +171,10 @@ const STEPS = [
   apis: [
   { m: "GET", p: SHARE + "/quota", role: "User (phụ huynh)",
     what: "Số lượt gửi duyệt còn lại trong tháng (giờ Việt Nam).",
-    detail: [["Kết quả", ["monthlyAllowance: hạn mức admin đặt (seed: 2).", "remaining: lượt còn lại.", "resetsAt: 0 giờ ngày 1 tháng sau, giờ Việt Nam (trả về UTC)."]]],
-    resp: J({ success: true, message: "Thao tác thành công.", data: { monthlyAllowance: 2, remaining: 2, resetsAt: "2026-12-31T17:00:00Z" }, errors: null }),
+    detail: [["Kết quả", ["monthlyAllowance: hạn mức admin đặt (seed: 2).", "remaining: lượt còn lại, gồm cả lượt mua thêm.", "purchasedRemaining: phần mua thêm còn dùng được; purchasedExpiresAt: hạn sớm nhất của phần đó, null khi không có.", "resetsAt: 0 giờ ngày 1 tháng sau, giờ Việt Nam (trả về UTC)."]]],
+    resp: J({ success: true, message: "Thao tác thành công.", data: { monthlyAllowance: 2, remaining: 2, resetsAt: "2026-12-31T17:00:00Z", purchasedRemaining: 0, purchasedExpiresAt: null }, errors: null }),
     tests: [
-      ["ok", "Phụ huynh xem hạn mức", "200; monthlyAllowance = 2, remaining = 2", `Đăng nhập parent_demo1. GET ${SHARE}/quota`],
+      ["ok", "Phụ huynh xem hạn mức", "200; monthlyAllowance = 2, remaining = 2, purchasedRemaining = 0, purchasedExpiresAt = null", `Đăng nhập parent_demo1. GET ${SHARE}/quota`],
       ["neg", "Gọi bằng token ContentCreator", "403 (body rỗng)", `Đăng nhập creator_demo. GET ${SHARE}/quota`],
       ["neg", "Gọi bằng token Moderator", "403 (body rỗng)", `Đăng nhập moderator_demo1. GET ${SHARE}/quota`],
       ["neg", "Gọi bằng token Administrator", "403 (body rỗng)", `Đăng nhập admin_demo. GET ${SHARE}/quota`],
@@ -324,6 +324,16 @@ const STEPS = [
   { m: "GET", p: SHARE + "/quota (sau khi gửi)", role: "User (phụ huynh)",
     what: "Lượt đã gửi ở Task 3 được trừ.",
     tests: [["ok", "Còn một lượt", "200; monthlyAllowance = 2, remaining = 1", `Đăng nhập parent_demo1. GET ${SHARE}/quota`]] },
+  { m: "POST", p: "/api/v1/Payment/transactions", role: "User (phụ huynh)",
+    what: "Mua thêm lượt gửi duyệt (gói 12: bán từng lượt, 4.000 đ mỗi lượt, dùng trong 90 ngày). Cần đang có gói tháng.",
+    detail: [["Kiểm tra", ["Số lượng từ 1 đến 25; từ 5 lượt giảm 5%, từ 15 giảm 10%, từ 25 giảm 14%.", "Quyền chia sẻ cộng đồng của phụ huynh đang tắt thì trả 409 \"Chia sẻ truyện lên cộng đồng đang tạm tắt.\""]], ["Sau khi thanh toán", ["Cộng đúng quantity lượt; GET /quota trả purchasedRemaining và purchasedExpiresAt."]]],
+    body: J({ planId: 12, quantity: 7 }),
+    tests: [
+      ["neg", "Mua quá số lượng tối đa", "400 \"Số lượng phải từ 1 đến 25.\"", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 26 }`],
+      ["ok", "Mua lẻ 7 lượt", "201; amount = 26000, quantity = 7, discountPercent = 5, status = Pending", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 7 }`],
+      ["neg", "Mua tiếp khi giao dịch trên còn chờ (chạy sau test trên)", "409 \"Bạn đang có một giao dịch Gói bổ sung chờ thanh toán. Hãy hoàn tất hoặc chờ giao dịch đó hết hạn.\"", `Đăng nhập parent_demo1. POST /api/v1/Payment/transactions với { "planId": 12, "quantity": 1 }`],
+      ["neg", "Chưa có gói tháng", "409 \"Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.\"", `Đăng nhập parent_demo3. POST /api/v1/Payment/transactions với { "planId": 12 }`]
+    ] },
   { m: "GET", p: "/api/v1/Payment/admin/settings", role: "Administrator",
     what: "Cài đặt gói. Sửa bằng PUT cùng đường dẫn với toàn bộ data vừa đọc; bỏ trống parentMonthlySubmitCredits thì giữ giá trị cũ.",
     tests: [

@@ -62,7 +62,7 @@ public partial class AdminStatisticsService
             Period = ToPeriod(window),
             PreviousPeriod = previous is null ? null : ToPeriod(previous),
             GroupBy = StatBuckets.ToApiString(groupBy),
-            Summary = currentSummary.ToDictionary(metric => metric.Key, metric => metric.Key is "activeCreators" or "favorites"
+            Summary = currentSummary.ToDictionary(metric => metric.Key, metric => metric.Key is "activeCreators" or "favorites" or "publishedStories"
                 ? StatBuckets.Metric(metric.Value, null)
                 : StatBuckets.Metric(metric.Value, previousSummary?[metric.Key])),
             Series = series,

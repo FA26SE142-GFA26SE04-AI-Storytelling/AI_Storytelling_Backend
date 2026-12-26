@@ -83,6 +83,9 @@
   "AdminSystemSettingsController.Update#PUT {key}": [
     "Administrator"
   ],
+  "AdminTaleOperationsController.Get#GET ": [
+    "Administrator"
+  ],
   "AiGenerationCapacityController.GetCapacity#GET capacity": [
     "ContentCreator",
     "User"
@@ -1622,6 +1625,30 @@
   ],
   "ParentCommunityStoriesController.UpdateDescription#PUT {storyId:int}/description": [
     "User"
+  ],
+  "ParentIncomeController.Approve#POST /api/v1/admin/parent-income-applications/{id:int}/approve": [
+    "Administrator"
+  ],
+  "ParentIncomeController.Get#GET /api/v1/admin/parent-income-applications/{id:int}": [
+    "Administrator"
+  ],
+  "ParentIncomeController.GetMine#GET ": [
+    "User"
+  ],
+  "ParentIncomeController.List#GET /api/v1/admin/parent-income-applications": [
+    "Administrator"
+  ],
+  "ParentIncomeController.Reject#POST /api/v1/admin/parent-income-applications/{id:int}/reject": [
+    "Administrator"
+  ],
+  "ParentIncomeController.Resume#POST /api/v1/admin/parent-income-accounts/{userId:int}/resume": [
+    "Administrator"
+  ],
+  "ParentIncomeController.Submit#POST ": [
+    "User"
+  ],
+  "ParentIncomeController.Suspend#POST /api/v1/admin/parent-income-accounts/{userId:int}/suspend": [
+    "Administrator"
   ],
   "ParentOutlineExpansionController.Cancel#POST {expansionId:int}/cancel": [
     "User"

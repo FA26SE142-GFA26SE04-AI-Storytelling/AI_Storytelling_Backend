@@ -58,9 +58,14 @@ public partial class AdminStatisticsService
         var closedPeriods = (await _unitOfWork.Repository<CreatorEarningPeriod>().GetAllAsync(cancellationToken))
             .Where(period => !period.IsDeleted).ToList();
         var allFundWindows = currentBuckets.Concat(previousBuckets).Concat([window]).Concat(previous is null ? [] : [previous]).ToList();
-        var fundValues = await CreatorFundCalculator.CalculateManyAsync(
-            _unitOfWork, settings, plans, allFundWindows.Select(bucket => (bucket.From, bucket.ToExclusive)).ToList(),
-            includePlan, cancellationToken);
+        var fundRanges = allFundWindows.Select(bucket => (bucket.From, bucket.ToExclusive)).ToList();
+        // Quỹ đã chốt không lưu theo gói: chỉ khi không lọc gói mới lấy được số đã chốt, còn lại là số ước tính.
+        var coversAllPlans = planIds.Count == 0 && planTypes.Count == 0;
+        var fundValues = coversAllPlans
+            ? await CreatorFundCalculator.CalculateWithClosedPeriodsAsync(
+                _unitOfWork, settings, plans, fundRanges, cancellationToken)
+            : await CreatorFundCalculator.CalculateManyAsync(
+                _unitOfWork, settings, plans, fundRanges, includePlan, cancellationToken);
         var fundByBucket = currentBuckets.Concat(previousBuckets).Select((bucket, index) => (bucket, fundValues[index]))
             .ToDictionary(item => (item.bucket.From, item.bucket.ToExclusive), item => (decimal)item.Item2);
         var summaryFundByWindow = new Dictionary<(DateTime From, DateTime ToExclusive), decimal>
@@ -69,16 +74,15 @@ public partial class AdminStatisticsService
         };
         if (previous is not null)
             summaryFundByWindow[(previous.From, previous.ToExclusive)] = fundValues[^1];
-        var useRetainedFund = planIds.Count == 0 && planTypes.Count == 0;
-        var currentSummary = await SummarizeAsync(window, paid, summaryFundByWindow);
+        var currentSummary = Summarize(window, paid, summaryFundByWindow);
         var previousSummary = previous is null
             ? null
-            : await SummarizeAsync(previous, PaidInWindow(filtered, previous).ToList(), summaryFundByWindow);
+            : Summarize(previous, PaidInWindow(filtered, previous).ToList(), summaryFundByWindow);
         var paidByDay = PaidInWindow(filtered, new StatWindow(previous?.From ?? window.From, window.ToExclusive))
             .ToLookup(item => item.PaidAt!.Value.Date);
         decimal Retained(StatWindow period)
         {
-            if (!useRetainedFund) return 0m;
+            if (!coversAllPlans) return 0m;
             decimal total = 0;
             foreach (var item in closedPeriods)
             {
@@ -188,15 +192,12 @@ public partial class AdminStatisticsService
             }
         };
 
-        async Task<Dictionary<string, decimal>> SummarizeAsync(StatWindow period, List<PaymentTransaction> periodPaid,
-            IReadOnlyDictionary<(DateTime From, DateTime ToExclusive), decimal>? currentFund = null)
+        Dictionary<string, decimal> Summarize(StatWindow period, List<PaymentTransaction> periodPaid,
+            IReadOnlyDictionary<(DateTime From, DateTime ToExclusive), decimal> fundByWindow)
         {
             var metrics = SalesMetrics(period, periodPaid, out var repeatBuyingParents);
             metrics["repeatBuyingParents"] = repeatBuyingParents;
-            metrics["creatorFund"] = currentFund is null
-                ? await CreatorFundCalculator.CalculateAsync(
-                    _unitOfWork, settings, plans, period.From, period.ToExclusive, includePlan, cancellationToken)
-                : currentFund[(period.From, period.ToExclusive)];
+            metrics["creatorFund"] = fundByWindow[(period.From, period.ToExclusive)];
             metrics["undistributedFund"] = Retained(period);
             metrics["platformProfit"] = metrics["revenue"] - metrics["creatorFund"] + metrics["undistributedFund"];
             return metrics;

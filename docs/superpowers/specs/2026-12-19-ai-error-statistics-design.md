@@ -2,6 +2,8 @@
 
 Ngày: 2026-12-19. Trạng thái: đã duyệt và đã làm (2026-12-19, Claude code theo yêu cầu người dùng). Ảnh hưởng: Backend và Frontend (Admin).
 
+Cập nhật 26/12/2026: không còn tính yêu cầu bị chặn ở bước nhập là lỗi, và bỏ khối "Theo bước", thẻ "Truyện bị ảnh hưởng". Xem `2026-12-26-admin-stats-misleading-and-redundant-design.md`.
+
 ## 1. Lý do
 
 Admin muốn biết người dùng hay gặp lỗi AI nào. Tab "Chi phí AI" hiện chỉ có biểu đồ "Lỗi theo nguồn" với 3 dòng (Hệ thống, Người dùng, Chưa rõ) và:

@@ -161,6 +161,7 @@ public class CreatorsStatsTabTests
     private void SeedParentAuthor()
     {
         SeedStory(103, 1, From.AddDays(-30));
+        _store.Seed(new ParentIncomeWindow { UserId = 1, StartsAt = From.AddDays(-30) });
         _store.Seed(new UserAccount { Id = 2, Role = UserRole.User, Status = AccountStatus.Active });
         _store.Seed(new ChildProfile { Id = 11, OwnerUserId = 2, Status = ChildProfileStatus.Active });
         _store.Seed(new UserSubscription
@@ -305,6 +306,8 @@ public class CreatorsStatsTabTests
 
         Assert.Null(result.Summary["favorites"].Previous);
         Assert.Null(result.Summary["activeCreators"].Previous);
+        Assert.Null(result.Summary["publishedStories"].Previous);
+        Assert.Null(result.Summary["publishedStories"].ChangePercent);
         Assert.Equal(1m, result.Summary["views"].Previous);
     }
 

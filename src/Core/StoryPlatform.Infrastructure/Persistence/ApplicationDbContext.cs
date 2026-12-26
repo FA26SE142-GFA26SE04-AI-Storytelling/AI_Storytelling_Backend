@@ -111,6 +111,8 @@ public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<UserAddOn> UserAddOns => Set<UserAddOn>();
     public DbSet<CreditAdjustment> CreditAdjustments => Set<CreditAdjustment>();
     public DbSet<CreatorApplication> CreatorApplications => Set<CreatorApplication>();
+    public DbSet<ParentIncomeApplication> ParentIncomeApplications => Set<ParentIncomeApplication>();
+    public DbSet<ParentIncomeWindow> ParentIncomeWindows => Set<ParentIncomeWindow>();
     public DbSet<CreatorTierEvaluation> CreatorTierEvaluations => Set<CreatorTierEvaluation>();
     public DbSet<CreatorPayoutAccount> CreatorPayoutAccounts => Set<CreatorPayoutAccount>();
     public DbSet<CreatorEarningPeriod> CreatorEarningPeriods => Set<CreatorEarningPeriod>();

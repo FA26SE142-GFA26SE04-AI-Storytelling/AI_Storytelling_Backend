@@ -9,12 +9,13 @@ public sealed record StorytellingFocus(string? ItemId, string? Name, IReadOnlyDi
 
 /// <summary>
 /// Trí nhớ hội thoại tạm thời trong RAM cho từng phiên đọc:
-/// chỉ giữ tối đa 6 lượt hỏi–đáp gần nhất (đã lọc PII), không ghi xuống DB hay telemetry,
+/// chỉ giữ số lượt hỏi–đáp gần nhất Admin đặt, không quá 10 (đã lọc PII), không ghi xuống DB hay telemetry,
 /// và tự hết hạn hoặc bị xóa khi kết thúc phiên, đổi bản truyện/gói hoặc thu hồi quyền.
 /// </summary>
 public sealed class StorytellingSessionMemory : IDisposable
 {
-    public const int MaxTurnsPerSession = 6;
+    /// <summary>Trần cứng, bằng con số ghi trong lời xin phép phụ huynh; số đang dùng do Admin đặt trong khoảng này.</summary>
+    public const int MaxTurnsPerSession = 10;
     private const int MaxSessions = 4096;
     private const int MaxUtteranceLength = StorytellingUtterancePrivacy.MaxLength;
     private const int MaxReplyLength = 440;
@@ -91,7 +92,8 @@ public sealed class StorytellingSessionMemory : IDisposable
         int storyVersionId,
         int packageRevision,
         string sanitizedUtterance,
-        string narratorReply)
+        string narratorReply,
+        int maxTurns = MaxTurnsPerSession)
     {
         var q = Clamp(sanitizedUtterance, MaxUtteranceLength);
         var a = Clamp(narratorReply, MaxReplyLength);
@@ -113,7 +115,7 @@ public sealed class StorytellingSessionMemory : IDisposable
                                   && existing.StoryVersionId == storyVersionId
                                   && existing.PackageRevision == packageRevision;
                 var updatedTurns = sameContext
-                    ? existing.Turns.Append(turn).TakeLast(MaxTurnsPerSession).ToArray()
+                    ? existing.Turns.Append(turn).TakeLast(Math.Clamp(maxTurns, 1, MaxTurnsPerSession)).ToArray()
                     : [turn];
                 return new SessionMemoryEntry(childProfileId, storyVersionId, packageRevision, updatedTurns, expiresAt);
             });

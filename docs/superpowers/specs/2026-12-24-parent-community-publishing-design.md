@@ -35,6 +35,7 @@ Các quy tắc khác trong tài liệu là đề xuất thiết kế; những đ
 **Không làm (đợt này)**
 - Không thêm câu đố, từ vựng hoặc hoạt động nghe vào bản chia sẻ. Bản chia sẻ chỉ có chữ, tranh và giọng đọc.
 - Không có cấp Đối tác, bán gói lượt gửi duyệt, hoặc AI gợi ý sửa lỗi cho phụ huynh.
+  - Cập nhật 2026-12-26: phần "không bán gói lượt gửi duyệt" đã được thay bằng `2026-12-26-parent-submit-addon-design.md`.
 - Không chép tranh và giọng đọc của truyện gốc, vì chúng có thể chứa tên hoặc hình của bé.
 - Không tự đồng bộ bản chia sẻ khi truyện gốc thay đổi.
 - Không đổi công thức chia quỹ, luật lượt đọc hợp lệ, hoặc mức phạt vi phạm.
@@ -146,6 +147,8 @@ Kiểm tra riêng tư phải áp dụng đúng cho phiên bản được gửi. 
 - Tổng lượt AI của phụ huynh (`MyQuotaDto`) không được thay đổi do lô gửi duyệt mới.
 
 ## 9. Thu nhập và chi trả
+
+> Từ 26/12/2026, phụ huynh cần Admin duyệt mới được tính thu nhập. Phần này được thay một phần bởi `2026-12-26-parent-income-enrollment-design.md`.
 
 - Bản chia sẻ có `Scope = Creator` nên tự vào `GetPeriodEarningsAsync`. Dùng chung quỹ, chung luật lượt hợp lệ, chung mức phạt gỡ và khóa.
 - `ListDueAsync`, lời nhắc thiếu tài khoản nhận tiền, `MarkPaidAsync` và `RequireCreatorAsync` trong `CreatorPayoutService` chấp nhận cả `User`. Mức chi tối thiểu, thời gian tạm giữ khi đổi tài khoản và cách che số tài khoản giữ nguyên.

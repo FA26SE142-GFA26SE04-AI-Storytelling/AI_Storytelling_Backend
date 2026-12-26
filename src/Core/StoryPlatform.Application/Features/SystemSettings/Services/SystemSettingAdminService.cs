@@ -27,6 +27,7 @@ public sealed class SystemSettingAdminService(
         var names = await LoadNamesAsync(rows.Values.Select(x => x.UpdatedByUserId), cancellationToken);
         var term = search?.Trim();
         return SystemSettingCatalog.All
+            .Where(x => !x.HasOwnPage)
             .Where(x => string.IsNullOrWhiteSpace(group) || x.Group == group.Trim())
             .Where(x => string.IsNullOrWhiteSpace(role) || x.AffectedRoles.Any(affected => affected.Code == role.Trim()))
             .Where(x => string.IsNullOrEmpty(term) || new[] { x.Key, x.Name, x.UsedFor }

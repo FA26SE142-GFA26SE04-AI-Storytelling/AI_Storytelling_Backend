@@ -80,6 +80,10 @@ public class UserAccountConfiguration : IEntityTypeConfiguration<UserAccount>
             .HasSentinel((CreatorTier)0)
             .IsRequired();
 
+        // Không trùng nhau dù khác hoa thường: unique index trên lower(...) tạo bằng SQL trong migration AddParentIncomeEnrollment.
+        builder.Property(u => u.CommunityPenName)
+            .HasMaxLength(40);
+
         builder.HasIndex(u => u.Email)
             .IsUnique();
 

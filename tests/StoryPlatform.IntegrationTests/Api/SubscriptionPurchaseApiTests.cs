@@ -130,6 +130,56 @@ public sealed class SubscriptionPurchaseApiTests(ApiFactory factory) : IClassFix
     }
 
     [Fact]
+    public async Task PurchaseSubmitAddOn_WithQuantity_IncreasesParentQuota()
+    {
+        const string quotaUrl = "/api/v1/parent/community-stories/quota";
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var client = factory.ClientFor(parent);
+        await SendWebhookAsync(await CreatePendingAsync(client, ReadingPlanId), 49000, "FT-SUBMIT-READ");
+        var planId = await factory.WithDbAsync(async db =>
+        {
+            var plan = new SubscriptionPlan
+            {
+                Name = "Thêm lượt gửi duyệt theo số lượng", PlanType = PlanType.AddOn, PriceVnd = 19000, SubmitCredits = 5, MaxQuantity = 5,
+                QuantityDiscounts = """[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":10}]"""
+            };
+            db.SubscriptionPlans.Add(plan);
+            await db.SaveChangesAsync();
+            return plan.Id;
+        });
+        try
+        {
+            var before = await GetDataAsync(client, quotaUrl);
+            Assert.Equal((2, 0, JsonValueKind.Null), (before.GetProperty("remaining").GetInt32(),
+                before.GetProperty("purchasedRemaining").GetInt32(), before.GetProperty("purchasedExpiresAt").ValueKind));
+            var aiBefore = await client.GetStringAsync("/api/v1/TokenQuota/me");
+
+            var response = await client.PostAsJsonAsync("/api/v1/Payment/transactions", new { planId, quantity = 3 });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            var payment = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+            Assert.Equal(54000, payment.GetProperty("amount").GetInt32());
+            await SendWebhookAsync(payment, 54000, "FT-SUBMIT");
+            await SendWebhookAsync(payment, 54000, "FT-SUBMIT");
+
+            var after = await GetDataAsync(client, quotaUrl);
+            var paidAt = await factory.WithDbAsync(async db => (await db.PaymentTransactions
+                .SingleAsync(item => item.PayerUserId == parent.Id && item.PlanId == planId)).PaidAt!.Value);
+            Assert.Equal((17, 15), (after.GetProperty("remaining").GetInt32(), after.GetProperty("purchasedRemaining").GetInt32()));
+            Assert.Equal(paidAt.AddDays(90), after.GetProperty("purchasedExpiresAt").GetDateTime(), TimeSpan.FromSeconds(1));
+            Assert.Equal(aiBefore, await client.GetStringAsync("/api/v1/TokenQuota/me"));
+        }
+        finally
+        {
+            // Test khác trong lớp so đúng danh sách gói đang bán.
+            await factory.WithDbAsync(async db =>
+            {
+                (await db.SubscriptionPlans.SingleAsync(plan => plan.Id == planId)).IsActive = false;
+                await db.SaveChangesAsync();
+            });
+        }
+    }
+
+    [Fact]
     public async Task Parent_RenewsEarly_NextCycleIsScheduledRightAfterCurrentOne()
     {
         var parent = await factory.AddUserAsync(UserRole.User);

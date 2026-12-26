@@ -567,6 +567,7 @@ Administrator không xử lý report nội dung: ContentReportReview chỉ cho M
 | AI & an toàn | GET /api/v1/AdminStatistics/ai-safety | `scopes` (Parent/Creator) | `pipeline` (5 bước), `byReportReason`, `byReviewOutcome`, `byAgeBand` |
 | Doanh thu | GET /api/v1/AdminStatistics/revenue | `planIds`, `planTypes` | `byPlan`, `byPlanType`, `planOptions` |
 | Nhà sáng tạo | GET /api/v1/AdminStatistics/creators | `tiers` (Standard/Partner), `statuses`, `search`, `sortBy`, `sortDir`, `pageIndex`, `pageSize` (≤ 100) | `creators` (phân trang), `byTier`, `creditsUsedBySource` |
+| Lỗi AI | GET /api/v1/AdminStatistics/ai-errors | `scopes`, `steps`, `sources` (System/User/Unknown) | `bySource`, `byStep`, `rows` |
 
 **Mốc dữ liệu:** GET /api/v1/AdminStatistics/meta (không tham số) trả `{ dataStartDate, today }` dạng `yyyy-MM-dd`. Frontend dùng cho kỳ "Toàn thời gian": `from = max(dataStartDate, today − 730 ngày)`.
 
@@ -592,7 +593,10 @@ Mọi tab có chung các trường sau:
 - `groupBy`
 - `summary`: map tên chỉ số → `{ value, previous, changePercent }`.
   - `changePercent` là null khi kỳ trước bằng 0. Frontend hiện "mới".
-  - `activeCreators` và `favorites` của tab Nhà sáng tạo luôn có `previous` null.
+  - `changePercent` chia cho trị tuyệt đối của kỳ trước, nên kỳ trước âm vẫn đúng chiều: −158.000 → −86.900 là `45.0` (cập nhật 26/12/2026).
+  - Chỉ số là tỉ lệ (`repeatRate`, `approvalRate`, `quizAccuracy`): frontend hiện mức thay đổi theo điểm phần trăm, tính từ `value − previous`.
+  - `activeCreators`, `favorites` và `publishedStories` của tab Nhà sáng tạo luôn có `previous` null vì là số tại thời điểm xem.
+  - Frontend không gửi `compare=true` cho kỳ "Toàn thời gian", và ẩn phần so sánh khi `previous` null.
 - `series`: mỗi điểm là `{ bucketStart, bucketEnd, values }`. Trả đủ mọi điểm, kể cả điểm có giá trị 0. Tập khoá của `values` theo từng tab (spec mục 5); khoá chỉ tính được cho cả kỳ (`creatorFund`, `publishedStories`…) không có trong `series`.
 - `previousSeries`: chỉ có khi `compare=true`, chia kỳ trước theo cùng `groupBy`. Số điểm có thể lệch 1 so với `series`; ghép theo thứ tự điểm.
 - `funnel` / `pipeline`: danh sách `{ key, label, value }`, nhãn tiếng Việt.
@@ -606,7 +610,9 @@ Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. F
 - Tham số cũ `statuses`, `confirmation` của tab Doanh thu bị bỏ qua (vẫn 200).
 - Thu nhập dự kiến từng Creator là phần chia quỹ của cả kỳ trên mọi Creator. Bộ lọc chỉ thay đổi danh sách hiện ra, không thay đổi số tiền của ai.
 - Quỹ nhà sáng tạo (`creatorFund` / `creatorFundVnd`, cập nhật 08/12/2026) không theo ngày tiền về như doanh thu: phần trích của mỗi gói Đọc / Sáng tạo được chia đều theo những ngày gói còn hạn, kỳ chỉ nhận phần của các ngày trong kỳ. Vì vậy kỳ có thể có quỹ dù không có giao dịch nào, và doanh thu cao chưa chắc quỹ cao. Chi tiết ở `PARENT_PLANS_PAYMENT_API_GUIDE.md` mục 7.2. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
-- Khối "Cần xử lý" ở frontend lấy từ các API của `adminTodo`, không thuộc AdminStatistics.
+- Từ 26/12/2026, `creatorFund` của tab Doanh thu (tổng kỳ, kỳ trước và từng điểm biểu đồ) lấy quỹ đã lưu cho ngày đã chốt, giống tab Nhà sáng tạo. Khi lọc `planIds` / `planTypes`, và ở `planDetails`, quỹ vẫn là số ước tính vì quỹ đã chốt không lưu theo gói.
+- Từ 26/12/2026, `ai-errors` không tính yêu cầu bị bộ lọc an toàn chặn ở bước nhập (`InputBlocked`). Các lần này nằm ở `guardrailBlocked` của `ai-safety`, gồm cả truyện phụ huynh tải lên; `pipeline` vẫn chỉ gồm truyện AI.
+- `topStories[]` của tab Bé học tập gồm `storyId`, `title`, `source`, `scope`, `authorName`, `completedReadings`. `authorName` là tên nhà sáng tạo (trống thì username), "Phụ huynh" với truyện phụ huynh chia sẻ, và null với truyện gia đình.
 - Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 
 <a id="he-thong"></a>

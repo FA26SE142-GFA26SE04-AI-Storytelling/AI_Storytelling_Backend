@@ -87,5 +87,20 @@ public enum NotificationType
     ContentRevisionDueSoon = 57,
 
     /// <summary>Báo Creator truyện đã bị gỡ khỏi thư viện vì quá hạn sửa lỗi Nhẹ.</summary>
-    ContentRevisionExpiredUnpublished = 58
+    ContentRevisionExpiredUnpublished = 58,
+
+    /// <summary>Phụ huynh đang có truyện chia sẻ cần đăng ký trước hạn để tiếp tục nhận thu nhập (payload: transitionEndsAt).</summary>
+    ParentIncomeEnrollmentRequired = 59,
+
+    /// <summary>Admin duyệt đơn nhận thu nhập của phụ huynh.</summary>
+    ParentIncomeApproved = 60,
+
+    /// <summary>Admin từ chối đơn nhận thu nhập (payload: reason).</summary>
+    ParentIncomeRejected = 61,
+
+    /// <summary>Admin tạm dừng tính thu nhập mới (payload: reason).</summary>
+    ParentIncomeSuspended = 62,
+
+    /// <summary>Admin mở lại việc tính thu nhập.</summary>
+    ParentIncomeResumed = 63
 }

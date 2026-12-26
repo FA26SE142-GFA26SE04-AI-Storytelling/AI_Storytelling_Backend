@@ -18,7 +18,7 @@ public sealed partial class ChildStorytellingService
     public async Task<StorytellingWakeCheckDto> CheckWakeWordAsync(
         int childProfileId, int sessionId, byte[] audio, bool afterReplay = false, CancellationToken ct = default)
     {
-        EnsureEnabled();
+        await EnsureEnabledAsync(ct);
         if (audio.Length > ReadAloudPolicy.MaxAudioBytes)
             throw new BadRequestException(ReadAloudPolicy.AudioTooLargeMessage);
 
@@ -26,7 +26,7 @@ public sealed partial class ChildStorytellingService
         await RequireHandsFreeAsync(childProfileId, session, ct);
         var versionId = session.StoryVersionId ?? throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
         var package = await LoadConversationPackageAsync(session, versionId, ct)
-                      ?? throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+                      ?? throw StorytellingConversationOptions.Disabled();
         if (audio.Length == 0 || _wakePhraseRecognizer is null) return NotAddressed;
 
         IReadOnlyList<string> heard;
@@ -103,7 +103,7 @@ public sealed partial class ChildStorytellingService
     {
         await RequireVoicePermissionAsync(childProfileId, StorytellingInitiators.Child, ct);
         var settings = await LoadStorytellingSettingsAsync(childProfileId, ct);
-        if (!settings.ConversationEnabled) throw new ForbiddenException(StorytellingConversationOptions.DisabledMessage);
+        if (!settings.ConversationEnabled) throw StorytellingConversationOptions.Disabled();
         if (settings.VoiceInputMode != StorytellingVoiceInputMode.HandsFree || settings.BedtimeMode
             || await IsListenOnlyAsync(session, ct))
             throw new ForbiddenException(ReadAloudPolicy.VoiceOffMessage);

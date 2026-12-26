@@ -205,7 +205,7 @@ public class AdminCreatorStatisticsRowDto
     public string Username { get; set; } = string.Empty;
     public string FullName { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
-    /// <summary>"ContentCreator" hoặc "User" (phụ huynh chia sẻ truyện).</summary>
+    /// <summary>"ContentCreator" hoặc "User" (phụ huynh từng chia sẻ truyện).</summary>
     public string AccountRole { get; set; } = nameof(UserRole.ContentCreator);
     /// <summary>Standard hoặc Partner.</summary>
     public string Tier { get; set; } = string.Empty;

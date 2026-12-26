@@ -13,7 +13,7 @@ public class CommunityAuthorAccessTests
 
     [Theory]
     [InlineData(UserRole.ContentCreator, true)]
-    [InlineData(UserRole.User, true)]
+    [InlineData(UserRole.User, false)]
     [InlineData(UserRole.Moderator, false)]
     [InlineData(UserRole.Administrator, false)]
     public void IsActiveAuthor_by_role(UserRole role, bool expected) =>
@@ -24,18 +24,18 @@ public class CommunityAuthorAccessTests
     {
         Assert.False(CommunityAuthorAccess.IsActiveAuthor(null, Now));
 
-        var deleted = User(UserRole.User);
+        var deleted = User(UserRole.ContentCreator);
         deleted.IsDeleted = true;
         Assert.False(CommunityAuthorAccess.IsActiveAuthor(deleted, Now));
 
         foreach (var status in Enum.GetValues<AccountStatus>().Where(x => x != AccountStatus.Active))
         {
-            var inactive = User(UserRole.User);
+            var inactive = User(UserRole.ContentCreator);
             inactive.Status = status;
             Assert.False(CommunityAuthorAccess.IsActiveAuthor(inactive, Now));
         }
 
-        var locked = User(UserRole.User);
+        var locked = User(UserRole.ContentCreator);
         locked.LockedUntil = Now.AddMinutes(1);
         Assert.False(CommunityAuthorAccess.IsActiveAuthor(locked, Now));
         locked.LockedUntil = Now;

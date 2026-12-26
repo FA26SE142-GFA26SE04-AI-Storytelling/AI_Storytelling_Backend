@@ -170,9 +170,7 @@ public sealed class CreatorStatisticsApiTests(ApiFactory factory) : IClassFixtur
         foreach (var role in new[] { UserRole.User, UserRole.Moderator, UserRole.Administrator })
         {
             var client = await factory.ClientForNewUserAsync(role);
-            // Phụ huynh có truyện chia sẻ xem được lượt đọc và thu nhập của mình, không xem được tab nội dung của Creator.
-            var expected = role == UserRole.User && !url.Contains("/content?") ? HttpStatusCode.OK : HttpStatusCode.Forbidden;
-            Assert.Equal(expected, (await client.GetAsync(url)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(url)).StatusCode);
         }
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync(url)).StatusCode);

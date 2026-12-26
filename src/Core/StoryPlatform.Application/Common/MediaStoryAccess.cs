@@ -20,7 +20,7 @@ public static class MediaStoryAccess
     }
 
     /// <summary>
-    /// Chỉ tác giả được thao tác trên truyện: Creator hoặc phụ huynh chia sẻ là tác giả truyện cộng đồng, phụ huynh là chủ truyện bản nháp thủ công
+    /// Chỉ tác giả được thao tác trên truyện: Creator là tác giả truyện cộng đồng, phụ huynh là chủ truyện bản nháp thủ công
     /// hoặc chủ hồ sơ bé của truyện AI. Dùng chung cho gói media và ảnh bìa để hai nơi không lệch quy tắc.
     /// </summary>
     public static async Task AuthorizeAuthorAsync(IUnitOfWork uow, IChildProfileAccessGuard? supervision,

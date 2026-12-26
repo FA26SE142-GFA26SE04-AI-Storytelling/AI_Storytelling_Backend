@@ -1819,6 +1819,23 @@ public class CreatorStatisticsServiceTests
         Assert.Equal(2, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
+    /// <summary>Migration gỡ tính năng đặt UnpublishedAt và đóng khoảng nhận thu nhập cùng một mốc.</summary>
+    [Fact]
+    public async Task Reads_before_takedown_are_still_paid()
+    {
+        var share = PublishedStory(ShareId, FreeParentId, "Đã gỡ khi bỏ tính năng");
+        share.IsPublished = false;
+        share.UnpublishedAt = Morning.AddDays(1);
+        IncomeWindow(FreeParentId, BeforePeriod, Morning.AddDays(1));
+        PaidRevenue(2, 49000, Morning);
+        Completed(ShareId, PaidChildId, Morning);
+        Completed(ShareId, SecondPaidChildId, Morning.AddDays(2));
+
+        var row = Assert.Single((await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).Creators);
+        Assert.Equal((FreeParentId, 1), (row.CreatorUserId, row.ValidReads));
+        Assert.True(row.EarningsVnd > 0);
+    }
+
     [Fact]
     public async Task SuspendedGap_IsNotPaid_AfterResume()
     {

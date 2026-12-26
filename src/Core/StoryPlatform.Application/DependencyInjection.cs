@@ -219,6 +219,8 @@ public static class DependencyInjection
         services.AddScoped<
             Features.CreatorApplications.Interfaces.ICreatorApplicationService,
             Features.CreatorApplications.Services.CreatorApplicationService>();
+        services.AddScoped<Features.ParentIncome.IParentIncomeService, Features.ParentIncome.ParentIncomeService>();
+        services.AddScoped<Features.ParentIncome.IParentIncomeAdminService, Features.ParentIncome.ParentIncomeAdminService>();
         services.AddScoped<IBusinessReportService, BusinessReportService>();
         services.AddScoped<IRevenueStatisticsService, RevenueStatisticsService>();
         services.AddScoped<Features.AdminStatistics.Interfaces.IAdminStatisticsService, Features.AdminStatistics.Services.AdminStatisticsService>();

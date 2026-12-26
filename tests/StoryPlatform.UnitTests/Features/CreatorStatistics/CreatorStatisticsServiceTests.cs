@@ -1751,6 +1751,8 @@ public class CreatorStatisticsServiceTests
     {
         PublishedStory(ShareId, PaidParentId, "Truyện phụ huynh trả phí");
         PublishedStory(ShareId + 1, FreeParentId, "Truyện phụ huynh miễn phí");
+        IncomeWindow(PaidParentId, BeforePeriod);
+        IncomeWindow(FreeParentId, BeforePeriod);
         PaidRevenue(2, 49000, Morning);
         Completed(StoryId, PaidChildId, Morning);
         Completed(ShareId, PaidChildId, Morning);               // con của chính tác giả
@@ -1761,6 +1763,131 @@ public class CreatorStatisticsServiceTests
         Assert.Equal([(FreeParentId, 1), (CreatorId, 1)], result.Creators.Select(row => (row.CreatorUserId, row.ValidReads)));
         Assert.True(result.Creators.Sum(row => row.EarningsVnd) <= result.CreatorFundVnd);
         Assert.True(result.Creators.Single(row => row.CreatorUserId == FreeParentId).EarningsVnd > 0);
+    }
+
+    private void IncomeWindow(int userId, DateTime startsAt, DateTime? endsAt = null) => _store.Seed(new ParentIncomeWindow
+    {
+        UserId = userId, StartsAt = startsAt, EndsAt = endsAt
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnenrolledParent_DoesNotDiluteTheFund(bool accountDeleted)
+    {
+        PublishedStory(ShareId, FreeParentId, "Chưa đăng ký nhận thu nhập");
+        PaidRevenue(2, 49000, Morning);
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(ShareId, SecondPaidChildId, Morning);
+        // Tài khoản đã xóa bị bộ lọc ẩn đi; lượt đọc cũ của họ không được coi như của Creator.
+        _store.Items<UserAccount>().Single(user => user.Id == FreeParentId).IsDeleted = accountDeleted;
+
+        var result = await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal(1, result.TotalValidReads);
+        var row = Assert.Single(result.Creators);
+        Assert.True(result.CreatorFundVnd > 0);
+        Assert.Equal((CreatorId, result.CreatorFundVnd), (row.CreatorUserId, row.EarningsVnd));
+    }
+
+    [Fact]
+    public async Task EnrolledMidPeriod_CountsOnlyLaterReads_AndSplitsTheFundByThem()
+    {
+        PublishedStory(ShareId, FreeParentId, "Được duyệt giữa kỳ");
+        IncomeWindow(FreeParentId, Morning);
+        PaidRevenue(2, 49000, Morning);
+        Completed(ShareId, PaidChildId, Morning.AddDays(-1));
+        Completed(ShareId, PaidChildId, Morning.AddDays(1));
+        Completed(StoryId, PaidChildId, Morning);
+
+        var result = await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd);
+
+        Assert.Equal([(FreeParentId, 1), (CreatorId, 1)], result.Creators.Select(row => (row.CreatorUserId, row.ValidReads)));
+        Assert.All(result.Creators, row => Assert.Equal(result.CreatorFundVnd / 2, row.EarningsVnd));
+    }
+
+    [Fact]
+    public async Task IncomeWindow_IncludesStartAndExcludesEnd()
+    {
+        PublishedStory(ShareId, FreeParentId, "Biên");
+        IncomeWindow(FreeParentId, Morning, Morning.AddDays(2));
+        Completed(ShareId, PaidChildId, Morning.AddTicks(-1));
+        Completed(ShareId, SecondPaidChildId, Morning);
+        Completed(ShareId, PaidChildId, Morning.AddDays(2).AddTicks(-1));
+        Completed(ShareId, SecondPaidChildId, Morning.AddDays(2));
+
+        Assert.Equal(2, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+    }
+
+    [Fact]
+    public async Task SuspendedGap_IsNotPaid_AfterResume()
+    {
+        PublishedStory(ShareId, FreeParentId, "Tạm dừng rồi mở lại");
+        IncomeWindow(FreeParentId, BeforePeriod, Morning);
+        IncomeWindow(FreeParentId, Morning.AddDays(4));
+        foreach (var day in new[] { -1, 2, 5 }) Completed(ShareId, PaidChildId, Morning.AddDays(day));
+
+        Assert.Equal(2, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+    }
+
+    [Fact]
+    public async Task AdjacentWindows_NeitherLoseNorDoubleCount()
+    {
+        PublishedStory(ShareId, FreeParentId, "Duyệt khi còn chuyển tiếp");
+        IncomeWindow(FreeParentId, BeforePeriod, Morning);
+        IncomeWindow(FreeParentId, Morning);
+        foreach (var day in new[] { -1, 0, 1 }) Completed(ShareId, PaidChildId, Morning.AddDays(day));
+
+        Assert.Equal(3, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UnpaidParentReads_DoNotUseUpDailyOrMonthlyLimits(bool daily)
+    {
+        PublishedStory(ShareId, FreeParentId, "Chưa đăng ký");
+        Completed(ShareId, PaidChildId, Morning);
+        Completed(StoryId, PaidChildId, Morning.AddHours(1));
+        var sut = RevenueSut(PeriodEnd.AddDays(9), settings =>
+        {
+            if (daily) settings.ValidReadsPerChildPerDay = 1;
+            else settings.ValidReadsPerFamilyPerMonth = 1;
+        });
+
+        var row = Assert.Single((await sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).Creators);
+        Assert.Equal((CreatorId, 1), (row.CreatorUserId, row.ValidReads));
+    }
+
+    [Fact]
+    public async Task ClosedPeriod_KeepsReadsAndMoney_AfterSuspension()
+    {
+        PublishedStory(ShareId, FreeParentId, "Bị tạm dừng sau khi chốt");
+        Completed(ShareId, PaidChildId, Morning);
+        ClosedPeriod(1, PeriodStart, PeriodEnd);
+        _store.Seed(new CreatorBalanceEntry
+        {
+            CreatorUserId = FreeParentId, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 11_500, EarningPeriodId = 1
+        });
+        IncomeWindow(FreeParentId, BeforePeriod, PeriodEnd.AddDays(5));
+        var sut = RevenueSut(PeriodEnd.AddDays(9));
+
+        var own = await sut.GetRevenueAsync(FreeParentId, PeriodStart, PeriodEnd, null);
+        var admin = (await sut.GetAdminOverviewAsync(PeriodStart, PeriodEnd)).Creators.Single(row => row.CreatorUserId == FreeParentId);
+
+        Assert.Equal((1, 11_500L), (own.MyValidReads, own.ClosedEarningsVnd));
+        Assert.Equal((1, 11_500L), (admin.ValidReads, admin.ClosedEarningsVnd));
+    }
+
+    [Fact]
+    public async Task Reading_ShowsViewsButNoValidReads_ForUnenrolledParent()
+    {
+        PublishedStory(ShareId, FreeParentId, "Chưa đăng ký");
+        Completed(ShareId, PaidChildId, Morning);
+
+        var result = await _sut.GetReadingAsync(FreeParentId, PeriodStart, PeriodEnd, null);
+
+        Assert.Equal((1, 1, 0), (result.Views, result.CompletedReadings, result.ValidReads));
     }
 
     [Fact]

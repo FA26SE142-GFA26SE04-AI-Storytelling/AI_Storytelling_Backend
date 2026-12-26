@@ -21,7 +21,7 @@ public interface IParentCommunityAccountCleanup
     /// </summary>
     Task LockAsync(int userId, CancellationToken ct = default);
 
-    /// <summary>Gỡ truyện, đóng yêu cầu duyệt, xóa thông tin ngân hàng. Trả id các truyện vừa rời thư viện.</summary>
+    /// <summary>Gỡ truyện, đóng yêu cầu duyệt, xóa thông tin ngân hàng và đơn nhận thu nhập. Trả id các truyện vừa rời thư viện.</summary>
     /// <param name="expectedForfeitVnd">Số dư phụ huynh đã thấy khi đồng ý bỏ; phải đúng bằng số dư hiện tại.</param>
     Task<IReadOnlyList<int>> CleanUpAsync(
         int userId, bool forfeitBalance, long? expectedForfeitVnd, DateTime now, CancellationToken ct = default);
@@ -83,6 +83,7 @@ public sealed class ParentCommunityAccountCleanup(
         // Sổ CreatorBalanceEntry giữ nguyên để đối soát; chỉ xóa hẳn thông tin ngân hàng.
         foreach (var account in await uow.Repository<CreatorPayoutAccount>().FindAsync(x => x.CreatorUserId == userId, cancellationToken: ct))
             uow.Repository<CreatorPayoutAccount>().Delete(account);
+        await ClearIncomeEnrollmentAsync(userId, now, ct);
         await uow.SaveChangesAsync(ct);
         if (shares.Count > 0 || balance > 0)
             await audit.LogAsync(userId, "ParentCommunitySharesUnpublished", nameof(UserAccount), userId, null,
@@ -104,6 +105,33 @@ public sealed class ParentCommunityAccountCleanup(
             {
                 logger.LogWarning(ex, "Không đẩy được story_unpublished real-time cho truyện {StoryId}.", storyId);
             }
+        }
+    }
+
+    /// <summary>Xóa bút danh và lời giới thiệu; chỉ giữ mốc thời gian được tính tiền để đếm lại kỳ cũ cho đúng.</summary>
+    private async Task ClearIncomeEnrollmentAsync(int userId, DateTime now, CancellationToken ct)
+    {
+        foreach (var window in await uow.Repository<ParentIncomeWindow>().FindAsync(
+                     x => x.UserId == userId && (x.EndsAt == null || x.EndsAt > now), cancellationToken: ct))
+        {
+            window.EndsAt = now;
+            window.UpdatedAt = now;
+            uow.Repository<ParentIncomeWindow>().Update(window);
+        }
+
+        foreach (var application in await uow.Repository<ParentIncomeApplication>().FindAsync(x => x.ApplicantUserId == userId, cancellationToken: ct))
+        {
+            application.PenName = string.Empty;
+            application.Introduction = string.Empty;
+            application.IsDeleted |= application.Status == ParentIncomeApplicationStatus.Pending;
+            application.UpdatedAt = now;
+            uow.Repository<ParentIncomeApplication>().Update(application);
+        }
+
+        if (await uow.Repository<UserAccount>().GetByIdAsync(userId, ct) is { CommunityPenName: not null } parent)
+        {
+            parent.CommunityPenName = null;
+            uow.Repository<UserAccount>().Update(parent);
         }
     }
 

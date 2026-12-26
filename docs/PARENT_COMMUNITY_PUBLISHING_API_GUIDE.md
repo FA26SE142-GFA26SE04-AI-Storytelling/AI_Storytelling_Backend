@@ -1,6 +1,6 @@
 # Phụ huynh chia sẻ truyện lên cộng đồng: hướng dẫn API
 
-Phụ huynh (`UserRole.User`) sao chép truyện của gia đình thành một **bản chia sẻ**, soạn lại, gửi kiểm duyệt viên và nhận thu nhập khi gia đình khác đọc. Bản chia sẻ chỉ vào thư viện cộng đồng sau khi kiểm duyệt viên duyệt.
+Phụ huynh (`UserRole.User`) sao chép truyện của gia đình thành một **bản chia sẻ**, soạn lại, gửi kiểm duyệt viên. Muốn nhận thu nhập khi gia đình khác đọc thì cần Admin duyệt riêng ([hướng dẫn](PARENT_INCOME_ENROLLMENT_API_GUIDE.md)). Bản chia sẻ chỉ vào thư viện cộng đồng sau khi kiểm duyệt viên duyệt.
 
 Trang bấm thử: [parent-community-publishing-api-test-guide.html](api/parent-community-publishing-api-test-guide.html). Thiết kế: [spec](superpowers/specs/2026-12-24-parent-community-publishing-design.md).
 
@@ -11,7 +11,7 @@ Trang bấm thử: [parent-community-publishing-api-test-guide.html](api/parent-
 3. `GET {id}/personal-info` cho biết email, số điện thoại và tên người trong gia đình còn trong truyện.
 4. `POST {id}/submit` gửi kiểm duyệt viên. `isPublished` vẫn là `false`.
 5. Kiểm duyệt viên xử lý:
-   - **Duyệt**: truyện vào thư viện, tên tác giả là "Phụ huynh".
+   - **Duyệt**: truyện vào thư viện, tên tác giả là bút danh nếu phụ huynh đã được duyệt nhận thu nhập, nếu chưa là "Phụ huynh".
    - **Yêu cầu sửa**: phụ huynh tạo bản chỉnh sửa rồi gửi lại, không tốn lượt.
    - **Từ chối**: truyện không công khai.
 6. Muốn gỡ hoặc sửa truyện đang đăng: gửi yêu cầu gỡ và chờ kiểm duyệt viên.
@@ -116,6 +116,7 @@ Từ 26/12/2026 phụ huynh đang có gói tháng mua thêm được lượt g�
 
 ## 5. Thu nhập
 
+- Từ 26/12/2026, lượt đọc chỉ được tính khi phụ huynh đã được Admin duyệt nhận thu nhập hoặc còn thời gian chuyển tiếp 30 ngày. Xem [PARENT_INCOME_ENROLLMENT_API_GUIDE.md](PARENT_INCOME_ENROLLMENT_API_GUIDE.md).
 - Dùng chung quỹ và luật lượt đọc hợp lệ với nhà sáng tạo. Con của chính tác giả đọc thì không được tính.
 - Danh sách chi của admin (`GET /admin/creator-payouts/due`) có `accountRole = "User"` cho phụ huynh.
 - `GET /AdminStatistics/creators` có dòng của phụ huynh và `parentAuthors`; số nhà sáng tạo đếm riêng.

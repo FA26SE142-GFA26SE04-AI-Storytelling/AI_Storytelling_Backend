@@ -405,6 +405,11 @@ Enum NotificationType {
   CreatorApplicationApproved
   CreatorApplicationRejected
   CreatorTierChanged
+  ParentIncomeEnrollmentRequired
+  ParentIncomeApproved
+  ParentIncomeRejected
+  ParentIncomeSuspended
+  ParentIncomeResumed
   CreatorPayoutPaid
   CreatorPayoutCancelled
   StoryCreditReleased
@@ -1012,6 +1017,59 @@ Table content_reports {
     ReviewedByUserId
     StoryId
     StoryVersionId
+  }
+}
+
+Enum ParentIncomeApplicationStatus {
+  Pending
+  Approved
+  Rejected
+}
+
+Enum ParentIncomeWindowKind {
+  Transition
+  Approved
+}
+
+Table parent_income_applications {
+  ApplicantUserId int [not null]
+  CreatedAt timestamptz [not null]
+  Id int [pk, not null, increment]
+  Introduction varchar(1000) [not null]
+  IsDeleted boolean [not null]
+  PenName varchar(40) [not null]
+  RejectionReason varchar(500)
+  ReviewedAt timestamptz
+  ReviewedByUserId int
+  Status ParentIncomeApplicationStatus [not null, note: 'EF PostgreSQL type: character varying(20)']
+  TermsAcceptedAt timestamptz [not null]
+  TermsVersion varchar(20) [not null]
+  UpdatedAt timestamptz
+  Indexes {
+    ReviewedByUserId
+    (Status, CreatedAt)
+    ApplicantUserId
+    ApplicantUserId [unique, note: '"Status" = \'Pending\' AND NOT "IsDeleted"']
+  }
+}
+
+Table parent_income_windows {
+  ClosedByUserId int
+  CreatedAt timestamptz [not null]
+  EndReason varchar(500)
+  EndsAt timestamptz
+  Id int [pk, not null, increment]
+  IsDeleted boolean [not null]
+  Kind ParentIncomeWindowKind [not null, note: 'EF PostgreSQL type: character varying(20)']
+  OpenedByUserId int
+  StartsAt timestamptz [not null]
+  UpdatedAt timestamptz
+  UserId int [not null]
+  Indexes {
+    ClosedByUserId
+    OpenedByUserId
+    UserId
+    UserId [unique, note: '"EndsAt" IS NULL AND NOT "IsDeleted"']
   }
 }
 
@@ -2739,6 +2797,7 @@ Table token_quota_configs {
 Table user_accounts {
   AvatarUrl varchar(500)
   CommitmentAcceptedAt timestamptz
+  CommunityPenName varchar(40) [note: 'unique lower(CommunityPenName) khi khác null']
   CreatedAt timestamptz [not null]
   CreatorTier CreatorTier [not null, note: 'EF PostgreSQL type: character varying(20)']
   Email varchar(150) [not null]
@@ -2849,6 +2908,11 @@ Ref: content_reports.StoryId > stories.Id
 Ref: content_reports.StoryVersionId > story_versions.Id
 Ref: creator_applications.ApplicantUserId > user_accounts.Id
 Ref: creator_applications.ReviewedByUserId > user_accounts.Id
+Ref: parent_income_applications.ApplicantUserId > user_accounts.Id
+Ref: parent_income_applications.ReviewedByUserId > user_accounts.Id
+Ref: parent_income_windows.UserId > user_accounts.Id
+Ref: parent_income_windows.OpenedByUserId > user_accounts.Id
+Ref: parent_income_windows.ClosedByUserId > user_accounts.Id
 Ref: creator_balance_entries.CreatorUserId > user_accounts.Id
 Ref: creator_balance_entries.EarningPeriodId > creator_earning_periods.Id
 Ref: creator_balance_entries.ReversedEntryId > creator_balance_entries.Id

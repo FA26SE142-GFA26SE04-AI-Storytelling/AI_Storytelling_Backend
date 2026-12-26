@@ -218,6 +218,13 @@ JOIN user_accounts u ON u."Id" = s."AuthorUserId"
 WHERE s."Scope" = 'Creator' AND u."Role" = 'User' AND s."IsPublished";
 ```
 
+6. Khi mọi phiên bản cũ đã dừng hẳn, câu này cũng phải trả 0. Trong lúc hai phiên bản chạy cùng nhau, admin còn mở lại được khoảng nhận thu nhập bằng API cũ. Nếu khác 0, chạy lại toàn bộ `TakeDownSql` của migration (chạy lại không đổi thêm gì), rồi chạy lại cả hai câu kiểm:
+
+```sql
+SELECT COUNT(*) FROM parent_income_windows
+WHERE "EndsAt" IS NULL OR ("EndsAt" > NOW() AND "EndsAt" > "StartsAt");
+```
+
 ## 12. Ràng buộc
 
 - Codex sửa source code theo plan đã duyệt. Claude viết tài liệu, review và chạy kiểm chứng. Nếu Codex hết hạn mức, Claude chỉ code khi người dùng cho phép riêng cho việc này.

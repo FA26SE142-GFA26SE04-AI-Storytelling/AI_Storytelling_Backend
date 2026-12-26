@@ -190,6 +190,9 @@ public sealed class RemoveParentCommunitySharingPostgresTests(AuthoringGuidePost
 
         var window = await db.ParentIncomeWindows.AsNoTracking().SingleAsync();
         Assert.Equal((DateTime?)window.StartsAt, window.EndsAt);
+
+        await db.Database.ExecuteSqlRawAsync(RemoveParentCommunitySharing.TakeDownSql);
+        Assert.Equal(window.UpdatedAt, (await db.ParentIncomeWindows.AsNoTracking().SingleAsync()).UpdatedAt);
     }
 
     [PostgresFact]

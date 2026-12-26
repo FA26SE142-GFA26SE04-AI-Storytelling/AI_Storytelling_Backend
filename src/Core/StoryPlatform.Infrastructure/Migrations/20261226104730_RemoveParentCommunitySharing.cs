@@ -46,7 +46,7 @@ namespace StoryPlatform.Infrastructure.Migrations
             WHERE "PlanType" = 'AddOn' AND "Audience" = 'User' AND "SubmitCredits" > 0 AND "IsActive";
 
             UPDATE parent_income_windows SET "EndsAt" = GREATEST(NOW(), "StartsAt"), "UpdatedAt" = NOW()
-            WHERE "EndsAt" IS NULL OR "EndsAt" > NOW();
+            WHERE "EndsAt" IS NULL OR ("EndsAt" > NOW() AND "EndsAt" > "StartsAt");
 
             UPDATE parent_income_applications SET "IsDeleted" = TRUE, "UpdatedAt" = NOW()
             WHERE "Status" = 'Pending' AND NOT "IsDeleted";

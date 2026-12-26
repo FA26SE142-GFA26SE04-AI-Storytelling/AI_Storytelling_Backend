@@ -26,6 +26,60 @@ public static class CreatorFundCalculator
         return shares.Select(window => (long)decimal.Floor(window.Total)).ToList();
     }
 
+    /// <summary>
+    /// Quỹ Creator của nhiều cửa sổ, mọi gói: ngày đã chốt lấy quỹ đã lưu (chia theo ngày, làm tròn xuống),
+    /// ngày chưa chốt tính bằng <see cref="CalculateManyAsync"/>.
+    /// </summary>
+    public static async Task<IReadOnlyList<long>> CalculateWithClosedPeriodsAsync(
+        IUnitOfWork unitOfWork, PlanSettings settings, IReadOnlyDictionary<int, SubscriptionPlan> plans,
+        IReadOnlyList<(DateTime From, DateTime ToExclusive)> windows, CancellationToken cancellationToken = default)
+    {
+        if (windows.Count == 0) return [];
+
+        var minFrom = windows.Min(window => window.From);
+        var maxToExclusive = windows.Max(window => window.ToExclusive);
+        var periods = (await unitOfWork.Repository<CreatorEarningPeriod>().FindAsync(
+                period => !period.IsDeleted && period.PeriodStart < maxToExclusive && period.PeriodEnd >= minFrom,
+                cancellationToken: cancellationToken))
+            .OrderBy(period => period.PeriodStart).ToList();
+
+        var totals = new long[windows.Count];
+        var openRanges = new List<(DateTime From, DateTime ToExclusive)>();
+        var openRangeOwners = new List<int>();
+        for (var index = 0; index < windows.Count; index++)
+        {
+            var (from, toExclusive) = windows[index];
+            var lastDay = toExclusive.AddDays(-1);
+            var cursor = from;
+            foreach (var period in periods.Where(period => period.PeriodStart <= lastDay && period.PeriodEnd >= from))
+            {
+                var overlapStart = period.PeriodStart > from ? period.PeriodStart : from;
+                var overlapEnd = period.PeriodEnd < lastDay ? period.PeriodEnd : lastDay;
+                AddOpenRange(index, cursor, overlapStart);
+
+                var overlapDays = (overlapEnd - overlapStart).Days + 1;
+                var periodDays = (period.PeriodEnd - period.PeriodStart).Days + 1;
+                totals[index] += overlapDays == periodDays
+                    ? period.CreatorFundVnd
+                    : (long)((decimal)period.CreatorFundVnd * overlapDays / periodDays);
+                cursor = overlapEnd.AddDays(1);
+            }
+
+            AddOpenRange(index, cursor, toExclusive);
+        }
+
+        var openFunds = await CalculateManyAsync(unitOfWork, settings, plans, openRanges, includePlan: null, cancellationToken);
+        for (var index = 0; index < openFunds.Count; index++) totals[openRangeOwners[index]] += openFunds[index];
+        return totals;
+
+        void AddOpenRange(int owner, DateTime from, DateTime toExclusive)
+        {
+            if (from >= toExclusive) return;
+            openRanges.Add((from, toExclusive));
+            openRangeOwners.Add(owner);
+        }
+    }
+
     /// <summary>Quỹ Creator của một cửa sổ, tách theo gói; làm tròn xuống theo từng gói nên tổng có thể nhỏ hơn
     /// <see cref="CalculateAsync"/> vài đồng.</summary>
     public static async Task<IReadOnlyDictionary<int, long>> CalculateByPlanAsync(

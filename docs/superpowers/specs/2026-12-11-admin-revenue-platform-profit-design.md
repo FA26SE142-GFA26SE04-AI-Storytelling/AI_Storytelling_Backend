@@ -3,6 +3,7 @@
 Ngày: 2026-12-11
 
 > **Cập nhật:** công thức `platformProfit` đã đổi thành `revenue − creatorFund + undistributedFund` theo spec `2026-12-11-admin-revenue-profit-details-design.md` (mục 3.1).
+> Từ 26/12/2026, `creatorFund` lấy quỹ đã lưu cho ngày đã chốt, xem mục 4.1 của `2026-12-26-admin-stats-fix-and-declutter-design.md`.
 Phạm vi: Backend (`AI_Storytelling_Backend`) và Frontend (`AI_Storytelling_Frontend/src`)
 
 ## 1. Lý do

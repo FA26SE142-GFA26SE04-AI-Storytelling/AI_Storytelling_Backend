@@ -1,6 +1,8 @@
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AdminStatistics.DTOs;
+using StoryPlatform.Application.Features.Moderation;
 using StoryPlatform.Application.Features.RoadmapTemplates;
+using StoryPlatform.Application.Features.Stories.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -86,6 +88,11 @@ public partial class AdminStatisticsService
                 cancellationToken: cancellationToken);
         var feelings = completed.ToLookup(session => session.Feeling);
 
+        var topStories = stories.OrderByDescending(story => storyCounts[story.Id]).ThenBy(story => story.Id).Take(10).ToList();
+        var authorIds = topStories.Select(story => story.AuthorUserId).Distinct().ToList();
+        var authors = (await _unitOfWork.Repository<UserAccount>().FindAsync(
+            user => authorIds.Contains(user.Id), cancellationToken: cancellationToken)).ToDictionary(user => user.Id);
+
         return new LearningStatsTabDto
         {
             Period = ToPeriod(window),
@@ -107,17 +114,24 @@ public partial class AdminStatisticsService
                     return new StatBreakdownRowDto { Key = key, Label = key, Value = feelings[feeling].Count() };
                 }).ToList(),
             QuizScoreBands = BuildQuizScoreBands(attempts.Where(attempt => window.Contains(attempt.AnsweredAt))),
-            TopStories = stories.OrderByDescending(story => storyCounts[story.Id]).ThenBy(story => story.Id).Take(10)
+            TopStories = topStories
                 .Select(story => new TopStoryDto
                 {
                     StoryId = story.Id,
                     Title = story.Title ?? "",
                     Source = story.Source.ToString(),
                     Scope = story.Scope.ToString(),
+                    AuthorName = TopStoryAuthorName(story, authors.GetValueOrDefault(story.AuthorUserId)),
                     CompletedReadings = storyCounts[story.Id]
                 }).ToList()
         };
     }
+
+    /// <summary>Danh sách này Moderator cũng xem nên không trả tên thật của phụ huynh.</summary>
+    private static string? TopStoryAuthorName(Story story, UserAccount? author) =>
+        story.Scope != StoryScope.Creator || author is null ? null
+        : author.Role == UserRole.User ? StoryService.CommunityParentAuthorName
+        : ModerationQueuePolicy.DisplayName(author);
 
     private static List<StatBreakdownRowDto> BuildQuizScoreBands(IEnumerable<QuizAttempt> attempts)
     {

@@ -36,18 +36,29 @@ public class PlanRulesTests
         Assert.Equal(total, PlanRules.TotalPrice(19_000, quantity, percent));
     }
 
-    [Theory]
-    [InlineData(1, 0, 19_000)]
-    [InlineData(2, 0, 38_000)]
-    [InlineData(3, 5, 54_000)]
-    [InlineData(4, 5, 72_000)]
-    [InlineData(5, 10, 85_000)]
-    public void SubmitPack_DiscountAndTotal(int quantity, int percent, long total)
-    {
-        PlanRules.QuantityDiscount[] tiers = [new(3, 5), new(5, 10)];
+    private static readonly PlanRules.QuantityDiscount[] Submits = [new(5, 5), new(15, 10), new(25, 14)];
 
-        Assert.Equal(percent, PlanRules.DiscountPercentFor(tiers, quantity));
-        Assert.Equal(total, PlanRules.TotalPrice(19_000, quantity, percent));
+    [Theory]
+    [InlineData(1, 0, 4_000)]
+    [InlineData(4, 0, 16_000)]
+    [InlineData(5, 5, 19_000)]
+    [InlineData(7, 5, 26_000)]
+    [InlineData(15, 10, 54_000)]
+    [InlineData(25, 14, 86_000)]
+    public void SubmitCredit_DiscountAndTotal(int quantity, int percent, long total)
+    {
+        Assert.Equal(percent, PlanRules.DiscountPercentFor(Submits, quantity));
+        Assert.Equal(total, PlanRules.TotalPrice(4_000, quantity, percent));
+    }
+
+    [Fact]
+    public void SubmitCredit_BuyingMoreNeverCostsLess()
+    {
+        var totals = Enumerable.Range(1, 25)
+            .Select(quantity => PlanRules.TotalPrice(4_000, quantity, PlanRules.DiscountPercentFor(Submits, quantity)))
+            .ToList();
+
+        Assert.Equal(totals.Order(), totals);
     }
 
     [Theory]

@@ -11,45 +11,29 @@ using Xunit;
 
 namespace StoryPlatform.IntegrationTests.Api;
 
-/// <summary>Dữ liệu và lệnh gọi dùng chung cho các test phụ huynh chia sẻ truyện.</summary>
+/// <summary>Truyện phụ huynh từng chia sẻ (tính năng đã gỡ) và các lệnh gọi dùng chung; ghi thẳng DB vì không còn API tạo.</summary>
 internal static class ParentCommunitySeed
 {
-    public const string Url = "/api/v1/parent/community-stories";
     public const string Content = "Ếch con ngồi bên hồ. Ếch con ngắm trăng tròn.";
 
-    /// <summary>Truyện phụ huynh tự viết, không gắn bé, vẫn ở Draft.</summary>
-    public static Task<Story> EditorStoryAsync(ApiFactory factory, int parentId, Action<Story>? edit = null,
-        string content = Content, string title = "Chú ếch ngắm trăng") => factory.WithDbAsync(async db =>
+    /// <summary>Bản chia sẻ cũ: Scope Creator nhưng tác giả là phụ huynh.</summary>
+    public static Task<int> ShareAsync(ApiFactory factory, int parentId) => factory.WithDbAsync(async db =>
     {
         var story = new Story
         {
-            AuthorUserId = parentId, Scope = StoryScope.Parent, Source = StorySource.Manual, Status = StoryStatus.Draft,
-            CreateOperationId = Guid.NewGuid().ToString("N"), Title = title, Description = "Mô tả riêng của nhà mình",
-            Language = "vi", AgeBand = "6-8", TargetAge = 7, ReadingLevel = 2, Genre = "Đồng thoại",
-            MoralLesson = "Kiên nhẫn", WritingPurpose = "bedtime", CoverImageUrl = "https://example.test/cover.png",
-            OutputMode = StoryOutputMode.Learning, ExperienceMode = "combined", AuthoringLastVersionNo = 1
+            AuthorUserId = parentId, Scope = StoryScope.Creator, Source = StorySource.Manual, Status = StoryStatus.Draft,
+            CreateOperationId = Guid.NewGuid().ToString("N"), Title = "Chú ếch ngắm trăng", Description = "Truyện về chú ếch",
+            Language = "vi", AgeBand = "6-8", TargetAge = 7, ReadingLevel = 2,
+            OutputMode = StoryOutputMode.ReadingMediaOnly, ExperienceMode = "reading", AuthoringLastVersionNo = 1
         };
-        edit?.Invoke(story);
         db.Stories.Add(story);
         await db.SaveChangesAsync();
-        var version = new StoryVersion { StoryId = story.Id, VersionNo = 1, IsCurrent = true, Title = title, Content = content, Lesson = "Riêng" };
+        var version = new StoryVersion { StoryId = story.Id, VersionNo = 1, IsCurrent = true, Title = story.Title, Content = Content };
         version.AuthoringMetadata.StoryId = story.Id;
         db.StoryVersions.Add(version);
         await db.SaveChangesAsync();
-        return story;
+        return story.Id;
     });
-
-    public static object Body(int sourceId, string? operationId = null, string description = "Truyện về chú ếch") => new
-    {
-        sourceStoryId = sourceId, operationId = operationId ?? Guid.NewGuid().ToString("N"), description,
-        sourceDeclaration = "Tôi tự viết", rightsDeclaration = "Tôi giữ bản quyền"
-    };
-
-    public static async Task<int> ShareAsync(HttpClient client, int sourceId)
-    {
-        using var response = await client.PostAsJsonAsync(Url, Body(sourceId));
-        return (await DataAsync(response, HttpStatusCode.Created)).GetProperty("storyId").GetInt32();
-    }
 
     public static async Task<JsonElement> DataAsync(HttpResponseMessage response, HttpStatusCode expected = HttpStatusCode.OK)
     {
@@ -102,18 +86,22 @@ internal static class ParentCommunitySeed
         return version.Id;
     });
 
-    public static Task<HttpResponseMessage> SubmitAsync(HttpClient client, int storyId, int versionId, int categoryId,
-        bool consent = true, bool acknowledge = false) =>
-        client.PostAsJsonAsync($"{Url}/{storyId}/submit", new
+    /// <summary>Yêu cầu duyệt đang chờ, còn sót từ trước khi gỡ tính năng.</summary>
+    public static Task<int> PendingReviewAsync(ApiFactory factory, int parentId, int storyId, int versionId, int categoryId) =>
+        factory.WithDbAsync(async db =>
         {
-            storyVersionId = versionId, contentCategoryIds = new[] { categoryId }, consentToPublish = consent, acknowledgePersonalInfo = acknowledge
+            var version = await db.StoryVersions.SingleAsync(x => x.Id == versionId);
+            version.Moderation.ReviewStatus = VersionReviewStatus.Pending;
+            version.Moderation.ReviewSubmittedAt = DateTime.UtcNow;
+            var item = new ModerationItem
+            {
+                ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.Pending, StoryId = storyId,
+                StoryVersionId = versionId, CreatedByUserId = parentId, ProposedContentCategoryIds = $"[{categoryId}]"
+            };
+            db.ModerationItems.Add(item);
+            await db.SaveChangesAsync();
+            return item.Id;
         });
-
-    public static async Task<int> SubmitOkAsync(HttpClient client, int storyId, int versionId, int categoryId)
-    {
-        using var response = await SubmitAsync(client, storyId, versionId, categoryId);
-        return (await DataAsync(response)).GetProperty("itemId").GetInt32();
-    }
 
     /// <summary>Moderator nhận mục và xem đủ phần bắt buộc qua API thật.</summary>
     public static async Task ClaimAndViewAsync(ApiFactory factory, HttpClient moderator, int itemId)
@@ -129,12 +117,12 @@ internal static class ParentCommunitySeed
             await DataAsync(await moderator.PostAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/views", new { partType = type, partId = id }));
     }
 
-    public static async Task ApproveAsync(ApiFactory factory, HttpClient moderator, int itemId)
+    /// <summary>Lưu đủ checklist rồi bấm duyệt; trả nguyên phản hồi để test tự kiểm.</summary>
+    public static async Task<HttpResponseMessage> ApproveAsync(HttpClient moderator, int itemId)
     {
-        await ClaimAndViewAsync(factory, moderator, itemId);
         await DataAsync(await moderator.PutAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/checklist",
             new { safety = true, ageFit = true, education = true, language = true, copyright = true, image = true, audio = true, interaction = true }));
-        await DataAsync(await moderator.PostAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/approve", new { }));
+        return await moderator.PostAsJsonAsync($"/api/v1/PublicStoryReview/{itemId}/approve", new { });
     }
 
     public static async Task<HttpClient> ChildClientAsync(ApiFactory factory, int childProfileId, int ownerUserId)

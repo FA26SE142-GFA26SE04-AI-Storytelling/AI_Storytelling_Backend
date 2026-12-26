@@ -177,8 +177,6 @@ public class OwnedChildProfileSummaryDto
 public class DeleteAccountPreviewDto
 {
     public List<OwnedChildProfileSummaryDto> ChildProfiles { get; set; } = new();
-    /// <summary>Số truyện đang ở thư viện cộng đồng sẽ bị gỡ.</summary>
-    public int PublishedStoryCount { get; set; }
     /// <summary>Thu nhập chưa nhận (VND); lớn hơn 0 thì phải xác nhận bỏ.</summary>
     public long UnpaidBalanceVnd { get; set; }
 }

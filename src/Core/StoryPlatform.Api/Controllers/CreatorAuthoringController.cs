@@ -21,14 +21,14 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/creator/stories")]
 public sealed class CreatorAuthoringController(ICreatorAuthoringService service) : BaseApiController
 {
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpGet("{storyId:int}/history")]
     public async Task<ActionResult<ApiResponse<List<SavedStoryVersion>>>> History(
         int storyId, [FromServices] StoryHistoryService history, CancellationToken ct) =>
         Ok(ApiResponse<List<SavedStoryVersion>>.Ok(
             await history.ListAsync(GetCurrentUserId(), storyId, StoryScope.Creator, ct)));
 
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpGet("{storyId:int}/history/compare")]
     public async Task<ActionResult<ApiResponse<PublicVersionComparisonDto>>> CompareSaved(
         int storyId, [FromQuery] int from, [FromQuery] int to, [FromServices] StoryHistoryService history, CancellationToken ct) =>
@@ -54,7 +54,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     }
 
     /// <summary>Chốt bản thủ công và xếp hàng Phase 5 ảnh/audio; không duyệt công khai.</summary>
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/confirm-content")]
     [ProducesResponseType(typeof(ApiResponse<StoryPlatform.Application.Features.CreatorAuthoring.Services.ConfirmManualContentResult>), StatusCodes.Status202Accepted)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -77,7 +77,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
         CancellationToken ct, [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20) =>
         Ok(ApiResponse<PagedResult<CreatorDraftDto>>.Ok(await service.GetMineAsync(GetCurrentUserId(), pageIndex, pageSize, ct)));
 
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpGet("{storyId:int}")]
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> Get(int storyId, CancellationToken ct) =>
         Ok(ApiResponse<CreatorDraftDto>.Ok(await service.GetDraftAsync(GetCurrentUserId(), storyId, ct)));
@@ -88,7 +88,7 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
     public async Task<ActionResult<ApiResponse<CreatorDraftDto>>> UpdateTargetAge(int storyId, UpdateCreatorTargetAgeRequest request, CancellationToken ct) =>
         Ok(ApiResponse<CreatorDraftDto>.Ok(await service.UpdateTargetAgeAsync(GetCurrentUserId(), storyId, request, ct)));
 
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/manual/versions")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Save(int storyId, SaveCreatorContentRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.SaveContentAsync(GetCurrentUserId(), storyId, request, ct)));
@@ -136,17 +136,17 @@ public sealed class CreatorAuthoringController(ICreatorAuthoringService service)
         return Ok(ApiResponse<ManualLearningPackageDto>.Ok(await learning.GenerateListeningAsync(GetCurrentUserId(), storyId, parsed, ct)));
     }
 
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpGet("{storyId:int}/content/versions")]
     public async Task<ActionResult<ApiResponse<IReadOnlyList<CreatorVersionDto>>>> Versions(int storyId, CancellationToken ct) =>
         Ok(ApiResponse<IReadOnlyList<CreatorVersionDto>>.Ok(await service.GetVersionsAsync(GetCurrentUserId(), storyId, ct)));
 
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpGet("{storyId:int}/content/versions/{versionId:int}")]
     public async Task<ActionResult<ApiResponse<CreatorVersionDto>>> Version(int storyId, int versionId, CancellationToken ct) =>
         Ok(ApiResponse<CreatorVersionDto>.Ok(await service.GetVersionAsync(GetCurrentUserId(), storyId, versionId, ct)));
 
-    [HasAnyPermission(Permissions.Creator.Studio, Permissions.Parent.CommunityPublish)]
+    [HasPermission(Permissions.Creator.Studio)]
     [HttpPost("{storyId:int}/content/restore")]
     public async Task<ActionResult<ApiResponse<CreatorContentSavedDto>>> Restore(int storyId, RestoreCreatorVersionRequest request, CancellationToken ct) =>
         StatusCode(201, ApiResponse<CreatorContentSavedDto>.Ok(await service.RestoreVersionAsync(GetCurrentUserId(), storyId, request, ct)));

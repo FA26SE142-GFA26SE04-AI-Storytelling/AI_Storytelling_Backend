@@ -112,12 +112,12 @@ public sealed class Wave3StoryTrashTests
     }
 
     [Fact]
-    public void CreatorStoryTrashController_RequiresCreatorStudioOrParentPublishPermission()
+    public void CreatorStoryTrashController_RequiresCreatorStudioPermission()
     {
         var controllerType = typeof(CreatorStoryTrashController);
-        var attr = controllerType.GetCustomAttribute<HasAnyPermissionAttribute>();
+        var attr = controllerType.GetCustomAttribute<HasPermissionAttribute>();
         Assert.NotNull(attr);
-        Assert.Equal([Permissions.Creator.Studio, Permissions.Parent.CommunityPublish], attr!.Permissions);
+        Assert.Equal(Permissions.Creator.Studio, attr!.Permission);
     }
 
     [Fact]

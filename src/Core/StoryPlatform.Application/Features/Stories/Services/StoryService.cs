@@ -547,7 +547,7 @@ public class StoryService : IStoryService
         dto.IsPublished = story.IsPublished;
         dto.PublishedAt = story.PublishedAt;
         dto.AuthorUserId = story.AuthorUserId;
-        // Truyện phụ huynh chia sẻ: người đọc thấy bút danh đã duyệt, không bao giờ thấy tên thật (moderator và admin xem ở API riêng).
+        // Truyện phụ huynh từng chia sẻ: người đọc thấy bút danh đã duyệt, không bao giờ thấy tên thật (moderator và admin xem ở API riêng).
         dto.AuthorName = story is { Scope: StoryScope.Creator, Author.Role: UserRole.User }
             ? story.Author.CommunityPenName ?? CommunityParentAuthorName
             : story.Author?.FullName ?? story.Author?.Username;

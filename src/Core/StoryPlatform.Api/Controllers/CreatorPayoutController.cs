@@ -25,7 +25,7 @@ public class CreatorPayoutController : BaseApiController
 
     /// <summary>Số dư, thông tin nhận tiền (hoặc lời nhắc nhập), lịch sử nhận tiền và thu nhập các kỳ đã chốt.</summary>
     [HttpGet("me")]
-    [HasAnyPermission(Permissions.Creator.PayoutViewOwn, Permissions.Parent.CommunityPublish)]
+    [HasAnyPermission(Permissions.Creator.PayoutViewOwn, Permissions.Parent.PayoutViewOwn)]
     public async Task<ActionResult<ApiResponse<CreatorPayoutOverviewDto>>> GetMine(CancellationToken cancellationToken)
     {
         var result = await _service.GetOverviewAsync(GetCurrentUserId(), cancellationToken);
@@ -34,7 +34,7 @@ public class CreatorPayoutController : BaseApiController
 
     /// <summary>Nhập thông tin nhận tiền hoặc sửa thông tin đã có. Thay đổi thông tin đã lưu sẽ gửi cảnh báo bảo mật và có thể tạm giữ chi trả.</summary>
     [HttpPut("me/account")]
-    [HasAnyPermission(Permissions.Creator.PayoutViewOwn, Permissions.Parent.CommunityPublish)]
+    [HasAnyPermission(Permissions.Creator.PayoutViewOwn, Permissions.Parent.PayoutViewOwn)]
     public async Task<ActionResult<ApiResponse<CreatorPayoutAccountDto>>> UpdateMyAccount(
         [FromBody] UpdateCreatorPayoutAccountRequestDto request, CancellationToken cancellationToken)
     {

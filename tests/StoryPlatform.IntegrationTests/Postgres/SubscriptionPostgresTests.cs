@@ -80,7 +80,7 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
                     "6:Reading:User:89000:0:0:True", "7:CreatorMonthly:Creator:129000:3:10:True",
                     "8:CreatorMonthly:Creator:49000:0:20:True", "9:AddOn:User:19000:0:0:True",
                     "10:AddOn:Creator:39000:1:0:True", "11:AddOn:Creator:19000:0:5:True",
-                    "12:AddOn:User:4000:0:1:True"],
+                    "12:AddOn:User:4000:0:1:False"],
                 (await db.SubscriptionPlans.OrderBy(plan => plan.Id).ToListAsync())
                     .Select(plan => $"{plan.Id}:{plan.PlanType}:{plan.Audience}:{plan.PriceVnd}:{plan.AiCredits}:{plan.SubmitCredits}:{plan.IsActive}"));
 

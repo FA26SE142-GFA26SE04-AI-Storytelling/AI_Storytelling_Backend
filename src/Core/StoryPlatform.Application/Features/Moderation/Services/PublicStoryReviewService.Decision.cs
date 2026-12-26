@@ -136,6 +136,12 @@ public partial class PublicStoryReviewService
         {
             throw new ForbiddenException(ownContent.Message);
         }
+        // Yêu cầu còn sót của phụ huynh (tính năng chia sẻ đã gỡ) không được lên thư viện, kể cả khi đủ điều kiện duyệt.
+        var author = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(context.Story.AuthorUserId, cancellationToken);
+        if (author?.Role != UserRole.ContentCreator)
+        {
+            throw new ConflictException("Tác giả của truyện này không còn được đăng truyện lên thư viện.", "AUTHOR_CANNOT_PUBLISH");
+        }
         if (StoryModerationPolicy.IsRemovedAndLocked(context.Story))
         {
             throw new ConflictException("STORY_REMOVED_AND_LOCKED", "STORY_REMOVED_AND_LOCKED");

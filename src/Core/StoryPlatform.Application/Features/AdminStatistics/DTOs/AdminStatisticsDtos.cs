@@ -8,7 +8,7 @@ public class TopStoryDto
     public string Title { get; set; } = "";
     public string Source { get; set; } = "";
     public string Scope { get; set; } = "";
-    /// <summary>Tên tác giả; truyện phụ huynh chia sẻ chỉ ghi "Phụ huynh", truyện gia đình thì null.</summary>
+    /// <summary>Tên tác giả; truyện phụ huynh từng chia sẻ chỉ ghi "Phụ huynh", truyện gia đình thì null.</summary>
     public string? AuthorName { get; set; }
     public int CompletedReadings { get; set; }
 }

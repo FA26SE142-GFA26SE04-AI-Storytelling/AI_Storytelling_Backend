@@ -35,7 +35,7 @@ public static class PermissionCatalog
         P(Permissions.Parent.StoryRatingWrite, ParentGroup, "Chấm sao và nhận xét truyện cộng đồng"),
         Own(Permissions.Parent.QuotaView, ParentGroup, "Xem gói và lượt của mình"),
         P(Permissions.Parent.EventParticipate, ParentGroup, "Nộp bài dự thi và ghi nhận nhiệm vụ sự kiện của phụ huynh"),
-        P(Permissions.Parent.CommunityPublish, ParentGroup, "Chia sẻ truyện lên thư viện cộng đồng và nhận thu nhập"),
+        Own(Permissions.Parent.PayoutViewOwn, ParentGroup, "Xem số dư thu nhập và nhập thông tin nhận tiền của mình"),
 
         P(Permissions.Shared.MediaGenerate, SharedGroup, "Sinh tranh, âm thanh và ảnh bìa cho truyện"),
         P(Permissions.Shared.StoryReviewApprove, SharedGroup, "Duyệt hoặc từ chối nội dung truyện AI trước khi đến trẻ"),
@@ -73,7 +73,7 @@ public static class PermissionCatalog
         P(Permissions.Admin.StaffAccountManage, AdminGroup, "Mời và quản lý tài khoản vận hành"),
         P(Permissions.Admin.CreatorAccountManage, AdminGroup, "Quản lý tài khoản nhà sáng tạo"),
         P(Permissions.Admin.ParentAccountManage, AdminGroup, "Quản lý tài khoản phụ huynh"),
-        P(Permissions.Admin.CreatorApplicationReview, AdminGroup, "Duyệt đơn nhà sáng tạo và đơn nhận thu nhập của phụ huynh"),
+        P(Permissions.Admin.CreatorApplicationReview, AdminGroup, "Duyệt đơn đăng ký nhà sáng tạo"),
         P(Permissions.Admin.CreatorTierManage, AdminGroup, "Quản lý cấp đối tác của nhà sáng tạo"),
         P(Permissions.Admin.CreatorPayoutManage, AdminGroup, "Duyệt và ghi nhận chi trả cho nhà sáng tạo"),
         P(Permissions.Admin.QuotaManage, AdminGroup, "Xem và điều chỉnh lượt của người dùng"),

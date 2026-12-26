@@ -1,5 +1,7 @@
 # Phụ huynh đăng truyện lên thư viện cộng đồng và nhận thu nhập — Thiết kế
 
+> **Đã bị thay thế** (2026-12-26): tính năng này đã bỏ, xem `2026-12-26-remove-parent-community-sharing-design.md`. Giữ lại làm lịch sử.
+
 Ngày: 2026-12-24
 Phạm vi: Backend (`AI_Storytelling_Backend`) và Frontend (`AI_Storytelling_Frontend/src`)
 Trạng thái: **đã duyệt** (2026-12-24)

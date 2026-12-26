@@ -66,13 +66,6 @@ public class CreditAdjustmentDto
     public int? TotalRemainingAfter { get; set; }
 }
 
-/// <summary>
-/// Lượt gửi duyệt của phụ huynh. <paramref name="Remaining"/> gồm cả lượt miễn phí và lượt mua thêm;
-/// <paramref name="PurchasedRemaining"/> là phần mua thêm, <paramref name="PurchasedExpiresAt"/> là hạn sớm nhất của phần đó.
-/// </summary>
-public sealed record ParentSubmitQuotaDto(
-    int MonthlyAllowance, int Remaining, DateTime ResetsAt, int PurchasedRemaining, DateTime? PurchasedExpiresAt);
-
 /// <summary>Lượt còn lại của Content Creator (Luồng 2, 2f): lượt AI và lượt gửi duyệt, tách theo nguồn.</summary>
 public class CreatorQuotaDto
 {

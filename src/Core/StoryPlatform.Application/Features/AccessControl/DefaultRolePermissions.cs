@@ -37,7 +37,7 @@ public static class DefaultRolePermissions
                 Permissions.Shared.CommunityView,
                 Permissions.Shared.EventParticipate,
                 Permissions.Parent.EventParticipate,
-                Permissions.Parent.CommunityPublish),
+                Permissions.Parent.PayoutViewOwn),
             [RoleCodes.ContentCreator] = Set(
                 Permissions.Shared.MediaGenerate,
                 Permissions.Shared.StoryPackageConfirm,
@@ -130,7 +130,6 @@ public static class DefaultRolePermissions
             [AccessConditions.OwnChildProfile, AccessConditions.PlanLimits, AccessConditions.ParentalGate];
         map[(RoleCodes.User, Permissions.Parent.StoryAuthor)] = [AccessConditions.OwnChildProfile, AccessConditions.PlanLimits];
         map[(RoleCodes.User, Permissions.Parent.FeedbackManage)] = [AccessConditions.OwnChildProfile];
-        map[(RoleCodes.User, Permissions.Parent.CommunityPublish)] = [AccessConditions.OwnCreatorStory, AccessConditions.PlanLimits];
         map[(RoleCodes.User, Permissions.Shared.MediaGenerate)] = [AccessConditions.OwnChildProfile];
         map[(RoleCodes.User, Permissions.Shared.StoryReviewApprove)] = [AccessConditions.DelegatedApproval];
         map[(RoleCodes.User, Permissions.Shared.StoryPackageConfirm)] = [AccessConditions.OwnChildProfile];

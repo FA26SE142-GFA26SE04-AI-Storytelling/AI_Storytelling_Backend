@@ -733,15 +733,13 @@
     "User"
   ],
   "CreatorAuthoringController.CompareSaved#GET {storyId:int}/history/compare": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Confirm#POST {storyId:int}/imports/confirm": [
     "ContentCreator"
   ],
   "CreatorAuthoringController.ConfirmContent#POST {storyId:int}/manual/confirm-content": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Create#POST manual": [
     "ContentCreator"
@@ -759,15 +757,13 @@
     "ContentCreator"
   ],
   "CreatorAuthoringController.Get#GET {storyId:int}": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.GetLearningPackage#GET {storyId:int}/manual/learning": [
     "ContentCreator"
   ],
   "CreatorAuthoringController.History#GET {storyId:int}/history": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.ListeningStatus#GET {storyId:int}/manual/listening": [
     "ContentCreator"
@@ -782,12 +778,10 @@
     "ContentCreator"
   ],
   "CreatorAuthoringController.Restore#POST {storyId:int}/content/restore": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Save#POST {storyId:int}/manual/versions": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.UpdateLearningQuiz#PUT {storyId:int}/manual/learning/quiz": [
     "ContentCreator"
@@ -799,32 +793,25 @@
     "ContentCreator"
   ],
   "CreatorAuthoringController.Version#GET {storyId:int}/content/versions/{versionId:int}": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.Versions#GET {storyId:int}/content/versions": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorMediaUploadsController.GenerateAudio#POST segments/{segmentId:int}/generate": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorMediaUploadsController.GenerateImage#POST illustration-beats/{beatId:int}/generate": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorMediaUploadsController.UploadAudio#POST segments/{segmentId:int}/upload": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorMediaUploadsController.UploadImage#POST illustration-beats/{beatId:int}/upload": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorModerationCheckController.Check#POST {storyId:int}/content/check": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorPayoutController.Cancel#POST /api/v1/admin/creator-payouts/{payoutId:int}/cancel": [
     "Administrator"
@@ -856,8 +843,7 @@
     "ContentCreator"
   ],
   "CreatorPublicationController.CreateRevision#POST /api/v1/creator/stories/{storyId:int}/revisions": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorPublicationController.DecideRemoval#POST /api/v1/moderation/public-story-removals/{itemId:int}/decision": [
     "Administrator",
@@ -867,54 +853,43 @@
     "ContentCreator"
   ],
   "CreatorPublicationController.GetStatus#GET /api/v1/creator/stories/{storyId:int}/publication": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorPublicationController.ListContentReports#GET /api/v1/creator/content-reports": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorPublicationController.ListFindingSuggestions#GET /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/ai-suggestions": [
     "ContentCreator"
   ],
   "CreatorPublicationController.ListFindings#GET /api/v1/creator/stories/{storyId:int}/findings": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorPublicationController.RequestRemoval#POST /api/v1/creator/stories/{storyId:int}/removal-requests": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorPublicationController.RespondToFinding#PUT /api/v1/creator/stories/{storyId:int}/findings/{findingId:int}/response": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorStatisticsController.GetContent#GET content": [
     "ContentCreator"
   ],
   "CreatorStatisticsController.GetReading#GET reading": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorStatisticsController.GetRevenue#GET revenue": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorStoryTrashController.DeleteFromTrash#DELETE trash/{storyId:int}": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorStoryTrashController.ListTrash#GET trash": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorStoryTrashController.MoveToTrash#POST {storyId:int}/trash": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorStoryTrashController.RestoreFromTrash#POST {storyId:int}/restore": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorTierController.Get#GET ": [
     "Administrator"
@@ -1608,48 +1583,6 @@
   "ParentAuthoringController.Workflow#GET {storyId:int}/workflow": [
     "User"
   ],
-  "ParentCommunityStoriesController.Create#POST ": [
-    "User"
-  ],
-  "ParentCommunityStoriesController.List#GET ": [
-    "User"
-  ],
-  "ParentCommunityStoriesController.PersonalInfo#GET {storyId:int}/personal-info": [
-    "User"
-  ],
-  "ParentCommunityStoriesController.Quota#GET quota": [
-    "User"
-  ],
-  "ParentCommunityStoriesController.Submit#POST {storyId:int}/submit": [
-    "User"
-  ],
-  "ParentCommunityStoriesController.UpdateDescription#PUT {storyId:int}/description": [
-    "User"
-  ],
-  "ParentIncomeController.Approve#POST /api/v1/admin/parent-income-applications/{id:int}/approve": [
-    "Administrator"
-  ],
-  "ParentIncomeController.Get#GET /api/v1/admin/parent-income-applications/{id:int}": [
-    "Administrator"
-  ],
-  "ParentIncomeController.GetMine#GET ": [
-    "User"
-  ],
-  "ParentIncomeController.List#GET /api/v1/admin/parent-income-applications": [
-    "Administrator"
-  ],
-  "ParentIncomeController.Reject#POST /api/v1/admin/parent-income-applications/{id:int}/reject": [
-    "Administrator"
-  ],
-  "ParentIncomeController.Resume#POST /api/v1/admin/parent-income-accounts/{userId:int}/resume": [
-    "Administrator"
-  ],
-  "ParentIncomeController.Submit#POST ": [
-    "User"
-  ],
-  "ParentIncomeController.Suspend#POST /api/v1/admin/parent-income-accounts/{userId:int}/suspend": [
-    "Administrator"
-  ],
   "ParentOutlineExpansionController.Cancel#POST {expansionId:int}/cancel": [
     "User"
   ],
@@ -1851,8 +1784,7 @@
     "ContentCreator"
   ],
   "PublicStorySubmissionController.Withdraw#POST {itemId:int}/withdraw": [
-    "ContentCreator",
-    "User"
+    "ContentCreator"
   ],
   "PublishedContentReviewController.CreateReviewItem#POST review-items": [
     "Moderator"

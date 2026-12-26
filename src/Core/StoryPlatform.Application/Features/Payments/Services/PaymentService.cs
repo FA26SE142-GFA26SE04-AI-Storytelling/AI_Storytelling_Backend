@@ -24,7 +24,7 @@ public class PaymentService : IPaymentService
     private const string AddOnLockedReason = "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.";
     private const string CreatorAddOnLockedReason = "Hãy đăng ký Gói Creator hoặc Gói Gửi duyệt trước khi mua thêm lượt.";
     private const string CreatorPackRetiredMessage = "Gói nhà sáng tạo mua một lần đã ngừng bán.";
-    private const string SharingDisabledReason = "Chia sẻ truyện lên cộng đồng đang tạm tắt.";
+    private const string ParentSubmitRetiredMessage = "Gói bổ sung của phụ huynh không còn bán lượt gửi duyệt.";
     private const string AddOnCycleEndingReason = "Chu kỳ hiện tại sắp kết thúc. Hãy gia hạn gói trước khi mua Gói bổ sung.";
 
     private readonly IUnitOfWork _unitOfWork;
@@ -76,7 +76,6 @@ public class PaymentService : IPaymentService
             ? null
             : await _unitOfWork.Repository<SubscriptionPlan>().GetByIdAsync(active.PlanId, cancellationToken);
         var addOnLockedReason = AddOnLockReason(audience.Value, active, now);
-        var sharingLockedReason = plans.Any(IsParentSubmitAddOn) ? await SharingLockReasonAsync(cancellationToken) : null;
 
         return plans
             .OrderBy(plan => PlanRules.IsMonthly(plan.PlanType) ? 0 : 1)
@@ -86,8 +85,7 @@ public class PaymentService : IPaymentService
             {
                 // Add-on chỉ mua được khi đang có gói tháng còn hiệu lực và chưa sắp hết.
                 var isAddOn = plan.PlanType == PlanType.AddOn;
-                var lockedReason = !isAddOn ? null
-                    : addOnLockedReason ?? (IsParentSubmitAddOn(plan) ? sharingLockedReason : null);
+                var lockedReason = isAddOn ? addOnLockedReason : null;
                 return new SubscriptionPlanDto
                 {
                     Id = plan.Id,
@@ -122,18 +120,6 @@ public class PaymentService : IPaymentService
         active == null ? audience == PlanAudience.Creator ? CreatorAddOnLockedReason : AddOnLockedReason
         : active.EndAt <= now.Add(TransactionTtl) ? AddOnCycleEndingReason
         : null;
-
-    private static bool IsParentSubmitAddOn(SubscriptionPlan plan) =>
-        plan.PlanType == PlanType.AddOn && plan.Audience == PlanAudience.User && plan.SubmitCredits > 0;
-
-    /// <summary>
-    /// Admin đang tắt quyền chia sẻ thì không bán lượt gửi duyệt: phụ huynh trả tiền mà không dùng được. Chỉ chặn lúc
-    /// mua; giao dịch đã tạo thì tiền về vẫn cộng lượt.
-    /// </summary>
-    private async Task<string?> SharingLockReasonAsync(CancellationToken cancellationToken) =>
-        await _accessPolicy.RoleHoldsAsync(RoleCodes.User, Permissions.Parent.CommunityPublish, cancellationToken)
-            ? null
-            : SharingDisabledReason;
 
     public async Task<PaymentTransactionDto> CreateTransactionAsync(
         int payerUserId, CreatePaymentTransactionRequestDto request, CancellationToken cancellationToken = default)
@@ -179,11 +165,6 @@ public class PaymentService : IPaymentService
         if (isAddOn && AddOnLockReason(audience.Value, await _subscriptionService.GetActiveAsync(payerUserId, now, cancellationToken), now) is { } lockReason)
         {
             throw new ConflictException(lockReason);
-        }
-
-        if (IsParentSubmitAddOn(plan) && await SharingLockReasonAsync(cancellationToken) is { } sharingLockReason)
-        {
-            throw new ConflictException(sharingLockReason);
         }
 
         // Mỗi tài khoản chỉ có 1 giao dịch chờ thanh toán cho mỗi nhóm: gói tháng và Gói bổ sung.
@@ -465,6 +446,7 @@ public class PaymentService : IPaymentService
         var submitCredits = SellsSubmitCredits(planType) ? request.SubmitCredits : 0;
         var addOn = planType == PlanType.AddOn ? request.AddOnBenefits ?? new AddOnBenefitsDto() : null;
         EnsureSellsSomething(planType, request.AiCredits, submitCredits, addOn);
+        EnsureParentAddOnHasNoSubmitCredits(planType, audience, submitCredits);
 
         var plan = new SubscriptionPlan
         {
@@ -502,7 +484,7 @@ public class PaymentService : IPaymentService
     /// <summary>Gói tháng của phụ huynh: loại duy nhất có quyền lợi (Benefits).</summary>
     private static bool IsCyclePlan(PlanType planType) => planType is PlanType.Reading or PlanType.Creative;
 
-    /// <summary>Loại gói có bán lượt gửi duyệt: các gói của Creator và Gói bổ sung của phụ huynh.</summary>
+    /// <summary>Loại gói có bán lượt gửi duyệt: các gói của Creator. Gói bổ sung cũ của phụ huynh vẫn giữ số lượt để đọc giao dịch cũ.</summary>
     private static bool SellsSubmitCredits(PlanType planType) =>
         planType is PlanType.CreatorMonthly or PlanType.CreatorPack or PlanType.AddOn;
 
@@ -598,6 +580,15 @@ public class PaymentService : IPaymentService
         if (submitCredits > 0 && !SellsSubmitCredits(planType))
         {
             throw new BadRequestException($"{PlanTypeLabel(planType)} không có trường SubmitCredits.");
+        }
+    }
+
+    /// <summary>Phụ huynh không còn gửi truyện lên thư viện nên lượt gửi duyệt bán cho họ là vô dụng; kiểm trên giá trị cuối của gói.</summary>
+    private static void EnsureParentAddOnHasNoSubmitCredits(PlanType planType, PlanAudience audience, int submitCredits)
+    {
+        if (planType == PlanType.AddOn && audience == PlanAudience.User && submitCredits > 0)
+        {
+            throw new BadRequestException(ParentSubmitRetiredMessage);
         }
     }
 
@@ -804,6 +795,7 @@ public class PaymentService : IPaymentService
         var addOn = plan.PlanType == PlanType.AddOn ? request.AddOnBenefits ?? AddOnBenefitsOf(plan) : null;
         // Kiểm tra trên giá trị cuối (sau khi trộn với giá trị đang có) trước khi ghi gì vào gói.
         EnsureSellsSomething(plan.PlanType, request.AiCredits, submitCredits, addOn);
+        EnsureParentAddOnHasNoSubmitCredits(plan.PlanType, plan.Audience, submitCredits);
         if (request.Benefits != null && IsCyclePlan(plan.PlanType))
         {
             ApplyBenefits(new SubscriptionPlan(), request.Benefits);

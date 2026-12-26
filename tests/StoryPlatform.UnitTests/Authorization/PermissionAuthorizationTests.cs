@@ -55,7 +55,7 @@ public class PermissionAuthorizationTests
     public async Task Any_permission_succeeds_with_one_match(string role, bool expected)
     {
         Assert.Equal(expected, await AuthorizeAnyAsync(AuthorizationMatrix.Adult(role),
-            Permissions.Creator.Studio, Permissions.Parent.CommunityPublish));
+            Permissions.Creator.Studio, Permissions.Parent.PayoutViewOwn));
     }
 
     [Fact]
@@ -63,17 +63,20 @@ public class PermissionAuthorizationTests
     {
         var child = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
             [new("token_type", "child"), new(System.Security.Claims.ClaimTypes.Role, "User")], "TestAuth"));
-        Assert.False(await AuthorizeAnyAsync(child, Permissions.Creator.Studio, Permissions.Parent.CommunityPublish));
+        Assert.False(await AuthorizeAnyAsync(child, Permissions.Creator.Studio, Permissions.Parent.PayoutViewOwn));
     }
 
     [Fact]
-    public void Default_user_role_has_community_publish_but_not_studio()
+    public void Default_user_role_can_view_own_payout() =>
+        Assert.Contains("parent.payout.view_own", DefaultRolePermissions.Map[RoleCodes.User]);
+
+    [Fact]
+    public void Default_user_role_cannot_publish_or_use_studio()
     {
         var user = DefaultRolePermissions.Map[RoleCodes.User];
-        Assert.Contains("parent.community.publish", user);
+        Assert.DoesNotContain("parent.community.publish", user);
         Assert.DoesNotContain(Permissions.Creator.Studio, user);
-        Assert.Equal([AccessConditions.OwnCreatorStory, AccessConditions.PlanLimits],
-            DefaultRolePermissions.ConditionsFor(RoleCodes.User, Permissions.Parent.CommunityPublish));
+        Assert.Null(PermissionCatalog.Find("parent.community.publish"));
     }
 
     [Fact]

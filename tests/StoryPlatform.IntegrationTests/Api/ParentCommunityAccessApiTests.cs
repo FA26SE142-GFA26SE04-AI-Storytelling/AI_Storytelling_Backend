@@ -11,7 +11,7 @@ using Xunit;
 
 namespace StoryPlatform.IntegrationTests.Api;
 
-/// <summary>Phụ huynh chỉ quản lý được bản chia sẻ của mình, không có quyền studio của Creator.</summary>
+/// <summary>Phụ huynh không còn chia sẻ truyện: API chia sẻ đã mất và mọi API của Creator đều đóng, kể cả với bản chia sẻ cũ.</summary>
 public sealed class ParentCommunityAccessApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     private const string Url = "/api/v1/creator/stories";
@@ -40,12 +40,35 @@ public sealed class ParentCommunityAccessApiTests(ApiFactory factory) : IClassFi
     [InlineData("POST", Url + "/{0}/manual/learning/quiz/generate")]
     [InlineData("POST", Url + "/{0}/findings/1/ai-suggestions")]
     [InlineData("POST", "/api/v1/PublicStorySubmission/submit")]
+    [InlineData("POST", "/api/v1/PublicStorySubmission/1/withdraw")]
+    [InlineData("GET", Url + "/{0}")]
+    [InlineData("GET", Url + "/{0}/history")]
+    [InlineData("GET", Url + "/{0}/history/compare?from=1&to=2")]
+    [InlineData("POST", Url + "/{0}/manual/confirm-content")]
+    [InlineData("POST", Url + "/{0}/manual/versions")]
+    [InlineData("GET", Url + "/{0}/content/versions")]
+    [InlineData("GET", Url + "/{0}/content/versions/1")]
+    [InlineData("POST", Url + "/{0}/content/restore")]
+    [InlineData("POST", Url + "/{0}/media/illustration-beats/1/generate")]
+    [InlineData("POST", Url + "/{0}/media/segments/1/generate")]
+    [InlineData("GET", Url + "/{0}/publication")]
+    [InlineData("GET", Url + "/{0}/findings")]
+    [InlineData("PUT", Url + "/{0}/findings/1/response")]
+    [InlineData("POST", Url + "/{0}/removal-requests")]
+    [InlineData("POST", Url + "/{0}/revisions")]
+    [InlineData("GET", "/api/v1/creator/content-reports")]
+    [InlineData("GET", Url + "/trash")]
+    [InlineData("POST", Url + "/{0}/trash")]
+    [InlineData("DELETE", Url + "/trash/{0}")]
+    [InlineData("POST", Url + "/{0}/restore")]
+    [InlineData("GET", "/api/v1/CreatorStatistics/reading?periodStart=2026-11-01&periodEnd=2026-11-30")]
+    [InlineData("GET", "/api/v1/CreatorStatistics/revenue?periodStart=2026-11-01&periodEnd=2026-11-30")]
     public async Task Parent_cannot_call_closed_creator_endpoints(string method, string template)
     {
         var parent = await factory.AddUserAsync(UserRole.User);
         var share = await ShareAsync(parent.Id);
         using var request = new HttpRequestMessage(new HttpMethod(method), string.Format(template, share.Id));
-        if (method == "POST") request.Content = JsonContent.Create(new { });
+        if (method is "POST" or "PUT") request.Content = JsonContent.Create(new { });
 
         using var response = await factory.ClientFor(parent).SendAsync(request);
 
@@ -65,31 +88,32 @@ public sealed class ParentCommunityAccessApiTests(ApiFactory factory) : IClassFi
         Assert.False(await factory.WithDbAsync(db => db.Stories.AnyAsync(x => x.AuthorUserId == parent.Id)));
     }
 
-    [Fact]
-    public async Task Parent_can_only_manage_own_creator_scope_story()
+    [Theory]
+    [InlineData("GET", "/api/v1/parent/community-stories")]
+    [InlineData("POST", "/api/v1/parent/community-stories")]
+    [InlineData("GET", "/api/v1/parent/community-stories/quota")]
+    [InlineData("GET", "/api/v1/parent/income-enrollment")]
+    [InlineData("GET", "/api/v1/admin/parent-income-applications")]
+    public async Task Sharing_and_income_enrollment_api_is_gone(string method, string url)
     {
-        var owner = await factory.AddUserAsync(UserRole.User);
-        var share = await ShareAsync(owner.Id);
-        var mine = factory.ClientFor(owner);
-        var other = await factory.ClientForNewUserAsync(UserRole.User);
-        string[] reads = [$"{Url}/{share.Id}", $"{Url}/{share.Id}/publication", $"{Url}/{share.Id}/content/versions", $"{Url}/{share.Id}/history"];
-
-        foreach (var url in reads)
+        foreach (var role in new[] { UserRole.User, UserRole.Administrator })
         {
-            using var ok = await mine.GetAsync(url);
-            Assert.True(ok.StatusCode == HttpStatusCode.OK, $"{url}: {await ok.Content.ReadAsStringAsync()}");
-            using var denied = await other.GetAsync(url);
-            Assert.True(denied.StatusCode == HttpStatusCode.NotFound, $"{url}: {(int)denied.StatusCode}");
+            using var request = new HttpRequestMessage(new HttpMethod(method), url);
+            if (method == "POST") request.Content = JsonContent.Create(new { });
+            using var response = await (await factory.ClientForNewUserAsync(role)).SendAsync(request);
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         }
+    }
 
-        var versionId = await factory.WithDbAsync(db => db.StoryVersions.Where(x => x.StoryId == share.Id).Select(x => x.Id).SingleAsync());
-        using var save = await other.PostAsJsonAsync($"{Url}/{share.Id}/manual/versions",
-            new { operationId = "op-x", revisionToken = "x", baseVersionId = versionId, title = "Đổi", content = "Đổi" });
-        using var revision = await other.PostAsJsonAsync($"{Url}/{share.Id}/revisions", new { sourceVersionId = versionId });
-        using var trash = await other.PostAsync($"{Url}/{share.Id}/trash", null);
-        Assert.All([save, revision, trash], r => Assert.Equal(HttpStatusCode.NotFound, r.StatusCode));
+    [Fact]
+    public async Task Child_token_cannot_open_payout()
+    {
+        var parent = await factory.AddUserAsync(UserRole.User);
+        var child = await ApiSeed.ChildAsync(factory, parent.Id);
+        var client = await ParentCommunitySeed.ChildClientAsync(factory, child.Id, parent.Id);
 
-        using var trashed = await mine.PostAsync($"{Url}/{share.Id}/trash", null);
-        Assert.True(trashed.StatusCode == HttpStatusCode.OK, await trashed.Content.ReadAsStringAsync());
+        using var response = await client.GetAsync("/api/v1/creator-payouts/me");
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 }

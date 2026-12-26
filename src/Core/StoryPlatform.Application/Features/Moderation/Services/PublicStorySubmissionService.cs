@@ -15,7 +15,6 @@ using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
-using StoryPlatform.Application.Features.ParentCommunity;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -79,26 +78,14 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         return result;
     }
 
-    public async Task<PublicStorySubmissionResultDto> SubmitForParentAsync(int parentUserId, SubmitPublicStoryRequestDto request, ParentPublishConsent consent, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(consent);
-        var (result, notices) = await WithStoryLockAsync(request.StoryId, () => SubmitLockedAsync(parentUserId, request, waiveSubmitQuota: false, eventId: null, cancellationToken, consent), cancellationToken);
-        await PublishSubmissionActivityAsync("submitted", result, parentUserId, cancellationToken);
-        await PublishNoticesAsync(notices, result.ItemId, cancellationToken);
-        return result;
-    }
-
-    /// <param name="consent">Chỉ có ở luồng phụ huynh; null thì tác giả phải là Content Creator.</param>
     private async Task<(PublicStorySubmissionResultDto Result, List<(int RecipientId, NotificationDto Notice)> Notices)> SubmitLockedAsync(
         int actorUserId,
         SubmitPublicStoryRequestDto request,
         bool waiveSubmitQuota,
         int? eventId,
-        CancellationToken cancellationToken = default,
-        ParentPublishConsent? consent = null)
+        CancellationToken cancellationToken = default)
     {
-        var actor = await RequireAuthorAsync(actorUserId,
-            consent is null ? UserRole.ContentCreator : UserRole.User, cancellationToken);
+        var actor = await RequireAuthorAsync(actorUserId, cancellationToken);
         var story = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(x => x.Id == request.StoryId, cancellationToken: cancellationToken);
         if (story == null || story.Scope != StoryScope.Creator || story.WorkspaceRemovedAt != null)
         {
@@ -106,13 +93,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         }
         if (story.AuthorUserId != actor.Id)
         {
-            // Phụ huynh nhận 404 để không lộ truyện của gia đình khác là truyện có thật.
-            if (consent is not null) throw new NotFoundException("Truyện", request.StoryId);
             throw new ForbiddenException("Bạn chỉ được gửi duyệt truyện do chính mình tạo.");
-        }
-        if (consent is { ConsentToPublish: false })
-        {
-            throw new BadRequestException("Bạn cần đồng ý công khai truyện trước khi gửi duyệt.");
         }
         CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
         if (story.Status == StoryStatus.Rejected)
@@ -140,8 +121,6 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         }
 
         if (!version.IsCurrent || story.IsPublished) throw new ConflictException("CURRENT_UNPUBLISHED_VERSION_REQUIRED");
-        // Kiểm trong khóa truyện, trên đúng phiên bản đang gửi: sửa mô tả song song không lọt qua được.
-        var personalInfoWarnings = consent is null ? 0 : await EnsurePersonalInfoHandledAsync(story, version, consent, cancellationToken);
         if (!StoryPlatform.Application.Features.MediaGeneration.Services.MediaPackageConfirmation.IsConfirmed(version))
             throw new ConflictException("MEDIA_PACKAGE_CONFIRMATION_REQUIRED");
         if (await _unitOfWork.Repository<StoryGenerationJob>().ExistsAsync(x => x.StoryId == story.Id &&
@@ -218,7 +197,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
             CreatedByUserId = actor.Id,
             IsResubmission = previous != null,
             PreviousItemId = previous?.Id,
-            IsPartnerCreator = actor is { Role: UserRole.ContentCreator, CreatorTier: CreatorTier.Partner }
+            IsPartnerCreator = actor.CreatorTier == CreatorTier.Partner
         }, cancellationToken);
         item.ProposedContentCategoryIds = PublicStoryLabels.Serialize(labels);
         _unitOfWork.Repository<ModerationItem>().Update(item);
@@ -246,26 +225,14 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
             nameof(ModerationItem),
             item.Id,
             beforeState: null,
-            afterState: consent is null
-                ? new
-                {
-                    storyId = story.Id,
-                    storyVersionId = version.Id,
-                    isResubmission = item.IsResubmission,
-                    previousItemId = item.PreviousItemId,
-                    contentCategoryIds = labels
-                }
-                // Chỉ ghi số cảnh báo, không ghi tên bé.
-                : (object)new
-                {
-                    storyId = story.Id,
-                    storyVersionId = version.Id,
-                    isResubmission = item.IsResubmission,
-                    previousItemId = item.PreviousItemId,
-                    contentCategoryIds = labels,
-                    consentToPublish = true,
-                    personalInfoWarningCount = personalInfoWarnings
-                },
+            afterState: new
+            {
+                storyId = story.Id,
+                storyVersionId = version.Id,
+                isResubmission = item.IsResubmission,
+                previousItemId = item.PreviousItemId,
+                contentCategoryIds = labels
+            },
             cancellationToken);
 
         var notices = await StoreModeratorNoticesAsync(actor, story, item, cancellationToken);
@@ -368,7 +335,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         int itemId,
         CancellationToken cancellationToken = default)
     {
-        var actor = await RequireAuthorAsync(actorUserId, requiredRole: null, cancellationToken);
+        var actor = await RequireAuthorAsync(actorUserId, cancellationToken);
         var itemRepository = _unitOfWork.Repository<ModerationItem>();
         // Tracked load keeps the original RowVersion as the concurrency value when it is bumped below.
         var item = await itemRepository.GetByIdAsync(itemId, cancellationToken)
@@ -441,30 +408,14 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         catch { if (ownsTransaction) await _unitOfWork.RollbackTransactionAsync(CancellationToken.None); throw; }
     }
 
-    private async Task<int> EnsurePersonalInfoHandledAsync(
-        Story story, StoryVersion version, ParentPublishConsent consent, CancellationToken cancellationToken)
-    {
-        var report = await CommunitySharePrivacy.ScanAsync(_unitOfWork, story, version, cancellationToken);
-        if (report.HasContactInfo)
-            throw new ConflictException(CommunitySharePrivacy.BlockedMessage, CommunitySharePrivacy.BlockedCode);
-        if (report.Warnings.Count > 0 && !consent.AcknowledgePersonalInfo)
-            throw new ConflictException(
-                "Truyện có tên người trong gia đình bạn. Hãy xem lại và xác nhận trước khi gửi duyệt.",
-                CommunitySharePrivacy.AcknowledgementCode);
-        return report.Warnings.Count;
-    }
-
-    /// <param name="requiredRole">Vai trò bắt buộc của lối gửi; null khi mọi tác giả đều được (rút yêu cầu của chính mình).</param>
     private async Task<UserAccount> RequireAuthorAsync(
-        int actorUserId, UserRole? requiredRole, CancellationToken cancellationToken)
+        int actorUserId, CancellationToken cancellationToken)
     {
         var actor = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(actorUserId, cancellationToken);
-        if (!CommunityAuthorAccess.IsActiveAuthor(actor, DateTime.UtcNow)
-            || (requiredRole.HasValue && actor.Role != requiredRole))
+        if (!CommunityAuthorAccess.IsActiveAuthor(actor, DateTime.UtcNow))
         {
-            throw new ForbiddenException(requiredRole == UserRole.User
-                ? "Chỉ tài khoản phụ huynh đang hoạt động mới chia sẻ được truyện của gia đình."
-                : "Chỉ nhà sáng tạo nội dung đang hoạt động mới gửi duyệt truyện thư viện công khai.");
+            throw new ForbiddenException(
+                "Chỉ nhà sáng tạo nội dung đang hoạt động mới gửi duyệt truyện thư viện công khai.");
         }
 
         return actor;

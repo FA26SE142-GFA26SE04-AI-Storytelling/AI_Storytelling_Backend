@@ -206,6 +206,9 @@ public sealed record RewriteFragmentRequest
     public string? Quote { get; init; }
     /// <summary>Ghi chú của Moderator: điều cần sửa.</summary>
     public string Instruction { get; init; } = string.Empty;
+    /// <summary>Creator muốn sửa thế nào (tùy chọn); làm rõ ghi chú của Moderator, không thay được nó.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? CreatorNote { get; init; }
     /// <summary>Minor | Safety.</summary>
     public string Severity { get; init; } = "Minor";
     public IReadOnlyList<string> SafetyReasons { get; init; } = [];

@@ -1,6 +1,6 @@
 namespace StoryPlatform.Domain.Enums;
 
-/// <summary>Phân loại truyện trong thùng rác 15 ngày của Creator.</summary>
+/// <summary>Phân loại truyện trong thùng rác của Creator.</summary>
 public enum StoryTrashKind
 {
     UnsentDraft = 1,

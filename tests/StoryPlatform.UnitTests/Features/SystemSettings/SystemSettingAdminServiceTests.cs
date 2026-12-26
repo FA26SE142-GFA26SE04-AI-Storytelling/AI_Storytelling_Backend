@@ -55,7 +55,7 @@ public sealed class SystemSettingAdminServiceTests
     [InlineData(null, null, "khiếu nại kết quả", 1)]
     [InlineData("Event", "Moderator", null, 1)]
     [InlineData("AiFix", "Moderator", null, 0)]
-    [InlineData(" ", " ", " ", 18)]
+    [InlineData(" ", " ", " ", 21)]
     public async Task List_FiltersByGroupRoleAndText(string? group, string? role, string? search, int expected) =>
         Assert.Equal(expected, (await _sut.ListAsync(group, role, search)).Count);
 

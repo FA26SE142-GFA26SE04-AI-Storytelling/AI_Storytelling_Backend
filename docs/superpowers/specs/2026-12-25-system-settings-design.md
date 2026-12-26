@@ -3,6 +3,7 @@
 Ngày: 2026-12-25
 Phạm vi: Backend (`AI_Storytelling_Backend`). Giao diện Frontend làm sau, khi API xong.
 Trạng thái: **đã duyệt** (2026-12-25)
+Bổ sung: 3 cấu hình #19–#21 ở `2026-12-26-three-more-system-settings-design.md`.
 
 ## 1. Lý do
 

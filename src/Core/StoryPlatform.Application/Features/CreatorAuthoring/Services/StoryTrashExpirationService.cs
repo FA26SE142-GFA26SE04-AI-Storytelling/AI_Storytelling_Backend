@@ -53,7 +53,7 @@ public sealed class StoryTrashExpirationService(
     public Task<bool> PurgeNowAsync(int storyId, DateTime utcNow, int? actorUserId = null, CancellationToken ct = default) =>
         ProcessCandidateAsync(storyId, utcNow, ct, ignoreDeadline: true, actorUserId);
 
-    // Truyện Parent dùng soft-delete (IsDeleted) nên đã vô hình với bé; sau 15 ngày chỉ cần khóa vĩnh viễn
+    // Truyện Parent dùng soft-delete (IsDeleted) nên đã vô hình với bé; hết thời hạn lưu chỉ cần khóa vĩnh viễn
     // (không khôi phục được) và giữ nguyên bản ghi lịch sử đọc/gói truyện để phục vụ kiểm toán.
     private async Task<int> HideExpiredParentStoriesAsync(DateTime utcNow, int batchSize, CancellationToken ct)
     {

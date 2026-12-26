@@ -10,6 +10,9 @@ using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using StoryPlatform.UnitTests.Features.TokenQuota;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.UnitTests.Features.SystemSettings;
 using Xunit;
 
 namespace StoryPlatform.UnitTests.Features.Payments;
@@ -43,10 +46,16 @@ public class SubscriptionServiceTests
         _sut = CreateSut(new TokenQuotaService(_store));
     }
 
-    private SubscriptionService CreateSut(ITokenQuotaService quota) =>
+    private SubscriptionService CreateSut(ITokenQuotaService quota, ISystemSettingsProvider? settings = null) =>
         new(_store, quota, _notifications.Object, NullLogger<SubscriptionService>.Instance,
             new PlanBenefitService(_store, new PlanSettingsProvider(_store), new ManualTimeProvider(Now)),
-            new PlanUsageService(_store));
+            new PlanUsageService(_store), settings);
+
+    private SubscriptionService WithReminderDays(int days) => CreateSut(new TokenQuotaService(_store),
+        new StubSystemSettings((SystemSettingKeys.SubscriptionRenewalReminderDaysBefore, days)));
+
+    private void VerifyReminders(Times times) => _notifications.Verify(service => service.CreateAsync(
+        UserId, NotificationType.SubscriptionExpiring, It.IsAny<string?>(), It.IsAny<CancellationToken>()), times);
 
     private SubscriptionPlan Plan(int id) => _store.Items<SubscriptionPlan>().Single(plan => plan.Id == id);
 
@@ -675,6 +684,43 @@ public class SubscriptionServiceTests
         await _sut.SweepAsync(Now);
 
         _notifications.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData(7, 7, true)]
+    [InlineData(7, 8, false)]
+    [InlineData(0, 1, false)]
+    public async Task Sweep_RemindsWithinTheConfiguredDays(int days, int daysLeft, bool reminded)
+    {
+        var endAt = Now.AddDays(daysLeft);
+        var active = SeedSubscription(CreativePlanId, SubscriptionStatus.Active, endAt.AddMonths(-1), endAt);
+
+        await WithReminderDays(days).SweepAsync(Now);
+
+        VerifyReminders(reminded ? Times.Once() : Times.Never());
+        Assert.Equal(reminded ? Now : (DateTime?)null, active.RenewalReminderSentAt);
+    }
+
+    [Fact]
+    public async Task Sweep_RemindersOff_StillExpiresEndedPlans()
+    {
+        var ended = SeedSubscription(ReadingPlanId, SubscriptionStatus.Active, Now.AddMonths(-1), Now.AddMinutes(-1));
+
+        Assert.Equal(1, await WithReminderDays(0).SweepAsync(Now));
+
+        Assert.Equal(SubscriptionStatus.Expired, ended.Status);
+    }
+
+    [Fact]
+    public async Task Sweep_RaisingTheDaysAfterReminding_DoesNotRemindAgain()
+    {
+        var endAt = Now.AddDays(3);
+        SeedSubscription(CreativePlanId, SubscriptionStatus.Active, endAt.AddMonths(-1), endAt);
+
+        await WithReminderDays(3).SweepAsync(Now);
+        await WithReminderDays(14).SweepAsync(Now.AddMinutes(15));
+
+        VerifyReminders(Times.Once());
     }
 
     // ---------- Nhánh biên / lỗi ----------

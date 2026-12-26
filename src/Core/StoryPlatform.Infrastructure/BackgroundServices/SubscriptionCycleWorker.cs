@@ -20,7 +20,7 @@ public sealed class SubscriptionCycleWorkerOptions
 
 /// <summary>
 /// Job định kỳ chuyển chu kỳ gói: hết hạn gói không gia hạn, kích hoạt chu kỳ đã gia hạn sớm
-/// và gửi thông báo nhắc gia hạn trước 3 ngày (Luồng 2, 2g); sau đó dò giao dịch Paid chưa được áp gói (UC-L2-13).
+/// và gửi thông báo nhắc gia hạn trước số ngày Admin đặt (Luồng 2, 2g); sau đó dò giao dịch Paid chưa được áp gói (UC-L2-13).
 /// </summary>
 public sealed class SubscriptionCycleWorker : BackgroundService
 {

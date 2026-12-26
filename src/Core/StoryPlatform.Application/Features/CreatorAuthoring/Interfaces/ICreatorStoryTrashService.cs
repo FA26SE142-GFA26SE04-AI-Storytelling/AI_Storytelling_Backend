@@ -14,6 +14,6 @@ public interface ICreatorStoryTrashService
     Task<CreatorDraftDto> RestoreFromTrashAsync(
         int userId, int storyId, CancellationToken ct = default);
 
-    /// <summary>Xóa ngay truyện đang trong thùng rác, không đợi hết 15 ngày.</summary>
+    /// <summary>Xóa ngay truyện đang trong thùng rác, không đợi hết thời hạn lưu.</summary>
     Task DeleteFromTrashAsync(int userId, int storyId, CancellationToken ct = default);
 }

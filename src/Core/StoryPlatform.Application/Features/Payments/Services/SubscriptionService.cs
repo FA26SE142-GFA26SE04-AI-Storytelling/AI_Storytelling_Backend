@@ -6,6 +6,9 @@ using StoryPlatform.Application.Features.Payments.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
@@ -14,14 +17,13 @@ namespace StoryPlatform.Application.Features.Payments.Services;
 
 public class SubscriptionService : ISubscriptionService
 {
-    private static readonly TimeSpan RenewalReminderWindow = TimeSpan.FromDays(3);
-
     private readonly IUnitOfWork _unitOfWork;
     private readonly ITokenQuotaService _tokenQuotaService;
     private readonly INotificationService _notificationService;
     private readonly ILogger<SubscriptionService> _logger;
     private readonly IPlanBenefitService _planBenefits;
     private readonly IPlanUsageService _planUsage;
+    private readonly ISystemSettingsProvider _settings;
 
     public SubscriptionService(
         IUnitOfWork unitOfWork,
@@ -29,7 +31,8 @@ public class SubscriptionService : ISubscriptionService
         INotificationService notificationService,
         ILogger<SubscriptionService> logger,
         IPlanBenefitService? planBenefits = null,
-        IPlanUsageService? planUsage = null)
+        IPlanUsageService? planUsage = null,
+        ISystemSettingsProvider? settings = null)
     {
         _unitOfWork = unitOfWork;
         _tokenQuotaService = tokenQuotaService;
@@ -37,6 +40,7 @@ public class SubscriptionService : ISubscriptionService
         _logger = logger;
         _planBenefits = planBenefits ?? new PlanBenefitService(unitOfWork, new PlanSettingsProvider(unitOfWork));
         _planUsage = planUsage ?? new PlanUsageService(unitOfWork);
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     internal static int AccountLockKey(int userId) => -(1_000_000_000 + userId);
@@ -435,8 +439,11 @@ public class SubscriptionService : ISubscriptionService
 
     private async Task SendRenewalRemindersAsync(DateTime now, CancellationToken cancellationToken)
     {
+        var daysBefore = await _settings.GetIntAsync(SystemSettingKeys.SubscriptionRenewalReminderDaysBefore, cancellationToken);
+        if (daysBefore == 0) return; // 0 = tắt nhắc
+
         var repo = _unitOfWork.Repository<UserSubscription>();
-        var remindBefore = now.Add(RenewalReminderWindow);
+        var remindBefore = now.AddDays(daysBefore);
         var ending = await repo.FindAsync(
             item => item.Status == SubscriptionStatus.Active
                     && item.EndAt > now && item.EndAt <= remindBefore

@@ -4,14 +4,22 @@ using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.MediaGeneration;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.AiActivity.Services;
 
-public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvider? clock = null) : IAccountAiActivityService
+public sealed class AccountAiActivityService(
+    IUnitOfWork unitOfWork, TimeProvider? clock = null, ISystemSettingsProvider? settings = null) : IAccountAiActivityService
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(unitOfWork);
+
+    private Task<int> GetLimitAsync(CancellationToken cancellationToken) =>
+        _settings.GetIntAsync(SystemSettingKeys.StoryMaxConcurrentAiStories, cancellationToken);
 
     public async Task<AiGenerationCapacityDto> GetCapacityAsync(int accountUserId, CancellationToken cancellationToken = default)
     {
@@ -32,11 +40,8 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
                 s.AiActivityStartedAt))
             .ToArray();
 
-        return new AiGenerationCapacityDto(
-            AiStoryConcurrencyLimits.MaxConcurrentStories,
-            items.Length,
-            items.Length < AiStoryConcurrencyLimits.MaxConcurrentStories,
-            items);
+        var limit = await GetLimitAsync(cancellationToken);
+        return new AiGenerationCapacityDto(limit, items.Length, items.Length < limit, items);
     }
 
     public async Task EnsureCanAdmitNewStoryAsync(int accountUserId, CancellationToken cancellationToken = default)
@@ -47,9 +52,10 @@ public sealed class AccountAiActivityService(IUnitOfWork unitOfWork, TimeProvide
                  && s.AiActivityMode != AiActivityMode.None,
             cancellationToken);
 
-        if (activeCount >= AiStoryConcurrencyLimits.MaxConcurrentStories)
+        var limit = await GetLimitAsync(cancellationToken);
+        if (activeCount >= limit)
         {
-            throw new ConflictException(AiStoryConcurrencyLimits.ErrorMessage, AiStoryConcurrencyLimits.ErrorCode);
+            throw new ConflictException(AiStoryConcurrencyLimits.ErrorMessage(limit), AiStoryConcurrencyLimits.ErrorCode);
         }
     }
 

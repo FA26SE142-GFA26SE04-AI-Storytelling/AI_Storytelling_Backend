@@ -2639,6 +2639,27 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task RevisionSavedAgainWithOnlyANewTitle_KeepsAllMedia()
+    {
+        // Tạo bản sửa (11) rồi lưu tiêu đề ở bước Duyệt (12): bản có media cách hai đời.
+        var (store, images, tts) = await RunRevisionAsync("A\n\nB\n\nC", flag: s =>
+        {
+            s.Items<StoryVersion>().Single(x => x.Id == 11).IsCurrent = false;
+            s.Seed(new StoryVersion { Id = 12, StoryId = 1, VersionNo = 3, IsCurrent = true, BaseVersionId = 11, Title = "New title", Content = "A\n\nB\n\nC" });
+            var job = s.Items<StoryGenerationJob>().Single(x => x.Id == 200);
+            job.StoryVersionId = job.BaseStoryVersionId = 12;
+        });
+
+        Assert.Empty(images.Specifications);
+        Assert.Empty(tts.Inputs);
+        for (var scene = 0; scene < 3; scene++)
+        {
+            Assert.Equal(SceneUrl(store, 10, scene, MediaType.Illustration), SceneUrl(store, 12, scene, MediaType.Illustration));
+            Assert.Equal(SceneUrl(store, 10, scene, MediaType.TtsAudio), SceneUrl(store, 12, scene, MediaType.TtsAudio));
+        }
+    }
+
+    [Fact]
     public async Task RevisionFindingTheCreatorExplained_KeepsThatPicture()
     {
         var (store, images, _) = await RunRevisionAsync("A\n\nB\n\nC", flag: s =>

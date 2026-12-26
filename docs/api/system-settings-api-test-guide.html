@@ -102,7 +102,7 @@
 <body>
 <header>
   <h1>API và test case — Cấu hình hệ thống</h1>
-  <p class="sub">AI Storytelling Backend · 21 cấu hình vận hành do Administrator sửa · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
+  <p class="sub">AI Storytelling Backend · 22 cấu hình vận hành do Administrator sửa · mỗi API có giải thích, body mẫu và test case kèm đầu vào / kết quả mong đợi. Tích vào ô để đánh dấu đã chạy (lưu trong trình duyệt).</p>
 </header>
 
 <div class="layout">
@@ -125,7 +125,7 @@
       <div class="box">
         <h3>Dữ liệu thật trong Database/Seed (nạp bằng Seed-Database.ps1)</h3>
         <ul>
-          <li><b>Trước hết:</b> áp hai migration <span class="code">AddSystemSettings</span> và <span class="code">AddEventAppealWindowHours</span>, chạy <span class="code">Database/Seed-Database.ps1</span>, rồi khởi động API. API tự thêm 21 cấu hình khi khởi động.</li>
+          <li><b>Trước hết:</b> áp hai migration <span class="code">AddSystemSettings</span> và <span class="code">AddEventAppealWindowHours</span>, chạy <span class="code">Database/Seed-Database.ps1</span>, rồi khởi động API. API tự thêm 22 cấu hình khi khởi động.</li>
           <li><b>Mật khẩu mọi tài khoản demo: Demo@123.</b> Đăng nhập bằng <span class="code">POST /api/v1/Auth/login</span> với <span class="code">{ "identifier": "tên-đăng-nhập", "password": "Demo@123" }</span>.</li>
           <li>Tài khoản dùng trong trang: <span class="code">admin_demo</span> (id 1, Administrator), <span class="code">moderator_demo1</span> (id 11, Moderator), <span class="code">parent_demo1</span> (id 2, phụ huynh), <span class="code">creator_demo</span> (id 13, nhà sáng tạo).</li>
           <li>Giá trị ban đầu: mọi cấu hình ở phiên bản 1 với giá trị mặc định. Nếu <span class="code">appsettings</span> có đặt <span class="code">Moderation:MinorRevision</span> hoặc <span class="code">Moderation:AiFix</span> thì năm cấu hình tương ứng lấy giá trị đó.</li>
@@ -178,7 +178,7 @@ const MISSING_ERR = "400 \"Hãy gửi đủ giá trị mới và phiên bản đ
 const STEPS = [
 {
   id: "t1", title: "Task 1 — Xem danh sách cấu hình",
-  desc: "Admin xem 21 cấu hình: đang dùng số nào, dùng cho việc gì và ảnh hưởng tới ai.",
+  desc: "Admin xem 22 cấu hình: đang dùng số nào, dùng cho việc gì và ảnh hưởng tới ai.",
   flow: [
     "Đăng nhập admin_demo, lấy danh sách đầy đủ.",
     "Lọc theo nhóm, theo người chịu ảnh hưởng và theo từ khóa.",
@@ -199,7 +199,7 @@ const STEPS = [
       dataType: "Integer", unit: "giờ", value: 2, defaultValue: 2, min: 1, max: 24, version: 1, historyCount: 1,
       updatedAt: "2026-12-25T09:00:00Z", updatedByName: null }], errors: null }),
     tests: [
-      ["ok", "Lấy tất cả cấu hình", "200 \"Lấy cấu hình hệ thống thành công.\"; data có 21 mục; mục đầu là Moderation_ClaimTimeoutHours với value 2, version 1, historyCount 1, updatedByName null", `Đăng nhập admin_demo. GET ${BASE}`],
+      ["ok", "Lấy tất cả cấu hình", "200 \"Lấy cấu hình hệ thống thành công.\"; data có 22 mục; mục đầu là Moderation_ClaimTimeoutHours với value 2, version 1, historyCount 1, updatedByName null", `Đăng nhập admin_demo. GET ${BASE}`],
       ["ok", "Lọc theo nhóm Roadmap", "200; data có 2 mục: Roadmap_MinStoriesPerSkill và Roadmap_MaxCategories", `Đăng nhập admin_demo. GET ${BASE}?group=Roadmap`],
       ["ok", "Lọc theo nhóm Truyện", "200; data có 2 mục: Story_TrashRetentionDays và Story_MaxConcurrentAiStories", `Đăng nhập admin_demo. GET ${BASE}?group=Story`],
       ["ok", "Lọc theo nhà sáng tạo", "200; data có 16 mục, mục nào cũng có ContentCreator trong affectedRoles", `Đăng nhập admin_demo. GET ${BASE}?role=ContentCreator`],
@@ -303,7 +303,7 @@ const OVERRIDES = [];
 // ---------- DỮ LIỆU THẬT TỪ SEED (Database/Seed) ----------
 // [khóa khớp "METHOD đường-dẫn" (bắt đầu bằng "=" để khớp chính xác), { as: tài khoản, url: URL có id thật, body?: body có id thật, note: mô tả dữ liệu seed }]
 const SEEDAPI = [
-  ["=GET " + BASE, { as: "admin_demo", url: "GET " + BASE, note: "21 cấu hình do API tự thêm khi khởi động." }],
+  ["=GET " + BASE, { as: "admin_demo", url: "GET " + BASE, note: "22 cấu hình do API tự thêm khi khởi động." }],
   ["=PUT " + BASE + "/{key}", { as: "admin_demo", url: "PUT " + BASE + "/" + CLAIM, body: B(3, 1, "Hàng đợi đông, cần thêm thời gian"), note: "Giá trị ban đầu 2, phiên bản 1." }],
   ["=GET " + BASE + "/{key}/history", { as: "admin_demo", url: "GET " + BASE + "/" + CLAIM + "/history", note: "Sau Task 2 có 4 dòng." }]
 ];

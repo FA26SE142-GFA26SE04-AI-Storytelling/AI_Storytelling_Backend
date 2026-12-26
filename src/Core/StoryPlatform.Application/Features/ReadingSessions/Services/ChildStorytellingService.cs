@@ -8,6 +8,8 @@ using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.MediaGeneration.Models;
 using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Application.Features.ReadingSessions.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -36,6 +38,7 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
     private readonly StorytellingTurnGuard _turnGuard;
     private readonly IChildMediaUrlSigner? _mediaUrls;
     private readonly ITaleAvailability? _availability;
+    private readonly ISystemSettingsProvider? _settings;
     private readonly IStorytellingPackageService? _storytellingPackages;
     private readonly IStorytellingIntentClassifier? _intentClassifier;
     private readonly IStorytellingAiDispatchLimiter? _aiDispatchLimiter;
@@ -70,11 +73,13 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         StorytellingSessionMemory? sessionMemory = null,
         IWakePhraseRecognizer? wakePhraseRecognizer = null,
         IStorytellingRetellAssessor? retellAssessor = null,
-        ITaleAvailability? availability = null)
+        ITaleAvailability? availability = null,
+        ISystemSettingsProvider? settings = null)
     {
         // Không có cấu hình thì coi như tắt: hội thoại chỉ chạy khi môi trường bật rõ ràng.
         _conversationOptions = options ?? new StorytellingConversationOptions();
         _availability = availability;
+        _settings = settings;
         _unitOfWork = unitOfWork;
         _recognizer = recognizer;
         _turnGuard = turnGuard;
@@ -509,7 +514,23 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         }
 
         _sessionMemory.RecordTurn(
-            session.Id, session.ChildProfileId, versionId, packageRevision, sanitizedUtterance, response.ResponseText);
+            session.Id, session.ChildProfileId, versionId, packageRevision, sanitizedUtterance, response.ResponseText,
+            await MemoryTurnsAsync(ct));
+    }
+
+    /// <summary>Số lượt gần nhất Admin cho Tale nhớ. Đọc lỗi thì dùng mặc định, không làm hỏng câu trả lời của bé.</summary>
+    private async Task<int> MemoryTurnsAsync(CancellationToken ct)
+    {
+        var fallback = SystemSettingCatalog.Get(SystemSettingKeys.TaleMemoryTurns).Default;
+        if (_settings is null) return fallback;
+        try
+        {
+            return await _settings.GetIntAsync(SystemSettingKeys.TaleMemoryTurns, ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return fallback;
+        }
     }
 
     private async Task<StorytellingInteractResponseDto> ResolveClaimedTurnAsync(

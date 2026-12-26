@@ -19,7 +19,7 @@ public sealed class SystemSettingSeederTests
     [Fact]
     public async Task FirstRun_AddsEveryKeyAtVersionOne_WithOneHistoryRowEach()
     {
-        Assert.Equal(22, await SeedAsync());
+        Assert.Equal(23, await SeedAsync());
 
         Assert.All(_store.Items<SystemSetting>(), row =>
         {
@@ -40,7 +40,7 @@ public sealed class SystemSettingSeederTests
         Assert.Equal(0, await SeedAsync(new MinorRevisionOptions { DeadlineDays = 7 }));
 
         Assert.Equal(30, Value(SystemSettingKeys.MinorRevisionDeadlineDays));
-        Assert.Equal(22, _store.Items<SystemSettingHistory>().Count);
+        Assert.Equal(23, _store.Items<SystemSettingHistory>().Count);
     }
 
     [Fact]

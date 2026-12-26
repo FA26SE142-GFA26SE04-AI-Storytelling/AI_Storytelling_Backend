@@ -41,7 +41,7 @@ Spec viết theo cột "Đề xuất". Đổi điểm nào thì sửa đúng m�
 |---|---|---|---|---|
 | Q1 | Ai được mua | Phụ huynh đang có gói tháng | Cùng quy tắc với mọi gói bổ sung | Cho cả tài khoản miễn phí: phải tách điều kiện khóa theo từng gói và hiện phần Gói bổ sung khi chưa có gói (mục 4.2, 6.1) |
 | Q2 | Hạn dùng | 90 ngày từ lúc thanh toán | Mỗi truyện chia sẻ cần 1 lượt AI để tạo tranh và giọng đọc, mà lượt AI mua thêm có hạn 90 ngày. Hai loại nên dùng được cùng nhau | Hết cùng gói tháng: bỏ mục 4.3 và trường `SubmitCreditsValidDays` |
-| Q3 | Giá và mức giảm | 5 lượt giá 19.000 đ, bậc giảm ở mục 4.1 | Bằng giá Creator đang mua | Chỉ đổi số trong migration và seed |
+| Q3 | Giá và mức giảm | 4.000 đ mỗi lượt, bậc giảm ở mục 4.1 (5 lượt vẫn là 19.000 đ) | 5 lượt bằng giá Creator đang mua | Chỉ đổi số trong migration và seed |
 
 ## 3. Phương án
 
@@ -59,20 +59,23 @@ Spec viết theo cột "Đề xuất". Đổi điểm nào thì sửa đúng m�
 |---|---|
 | Tên | `Thêm lượt gửi duyệt truyện` |
 | `PlanType` / `Audience` | `AddOn` / `User` |
-| Một đơn vị | 5 lượt gửi duyệt |
-| Giá một đơn vị | 19.000 đ |
-| Tối đa mỗi lần mua | 5 đơn vị (25 lượt) |
-| Bậc giảm | từ 3 → 5%, từ 5 → 10% |
+| Một đơn vị | 1 lượt gửi duyệt |
+| Giá một đơn vị | 4.000 đ |
+| Tối đa mỗi lần mua | 25 lượt |
+| Bậc giảm | từ 5 → 5%, từ 15 → 10%, từ 25 → 14% |
 
 Tên phải khác `Thêm lượt gửi duyệt` của Creator vì tên gói là duy nhất trong toàn hệ thống (`EnsureUniqueNameAsync`).
 
 | Mua | Tổng tiền | Mỗi lượt |
 |---:|---:|---:|
+| 1 lượt | 4.000 đ | 4.000 đ |
 | 5 lượt | 19.000 đ | 3.800 đ |
-| 10 lượt | 38.000 đ | 3.800 đ |
+| 7 lượt | 26.000 đ | 3.714 đ |
 | 15 lượt | 54.000 đ | 3.600 đ |
-| 20 lượt | 72.000 đ | 3.600 đ |
-| 25 lượt | 85.000 đ | 3.400 đ |
+| 24 lượt | 86.000 đ | 3.583 đ |
+| 25 lượt | 86.000 đ | 3.440 đ |
+
+Bậc cuối là 14%, không phải 15%: với 15% thì 25 lượt (85.000 đ) rẻ hơn 24 lượt (86.000 đ).
 
 Cách tính tiền và làm tròn giữ nguyên theo `PlanRules.TotalPrice`. Giới hạn 25 lượt để một tài khoản không dồn quá nhiều truyện vào hàng đợi của kiểm duyệt viên trong một lần mua.
 
@@ -161,14 +164,14 @@ Thứ tự thẻ: truyện AI, lượt đọc, lượt gửi duyệt, loại kh�
 
 ```
 [hình]  Thêm lượt gửi duyệt
-        19.000 đ mỗi 5 lượt
+        4.000 đ mỗi lượt
         Dùng trong 90 ngày từ lúc thanh toán
         Mỗi lượt gửi một truyện cho kiểm duyệt viên. Tranh và giọng đọc tính riêng 1 lượt AI.
-[ 5 lượt · 19.000 đ ] [ 15 lượt · Giảm 5% ] [ 25 lượt · Giảm 10% ]
-Hoặc tự chọn                      ( − )  5 lượt  ( + )
-Tổng 5 lượt
-19.000 đ
-[ Mua 5 lượt gửi duyệt · 19.000 đ ]
+[ 5 lượt · Giảm 5% ] [ 15 lượt · Giảm 10% ] [ 25 lượt · Giảm 14% ]
+Hoặc tự chọn                      ( − )  7 lượt  ( + )
+Tổng 7 lượt
+26.000 đ   (28.000 đ)   Tiết kiệm 2.000 đ
+[ Mua 7 lượt gửi duyệt · 26.000 đ ]
 ```
 
 Câu "Tranh và giọng đọc tính riêng 1 lượt AI" là bắt buộc: mua lượt gửi duyệt mà hết lượt AI thì vẫn chưa chia sẻ được truyện mới.
@@ -285,6 +288,14 @@ Claude cập nhật tài liệu; Codex không sửa.
 
 - `StartupSeedPostgresTests` đếm số gói sau migration: đổi 11 thành 12 vì migration mới thêm một gói. Test này không có tên trong plan.
 - Màn chia sẻ trên điện thoại: nhãn số lượt xuống dòng và câu báo chiếm một hàng riêng (`community-share.css`), vì câu mới dài hơn màn 375px.
+
+### Đổi sang bán từng lượt (2026-12-26, sau khi deploy)
+
+Người dùng yêu cầu vừa mua theo phần vừa mua lẻ. Bản đầu bán theo phần 5 lượt nên chỉ chọn được 5, 10, 15, 20 hoặc 25.
+
+- Một đơn vị thành 1 lượt; 5, 15 và 25 lượt thành ba bậc giảm giá, cũng là ba nút chọn nhanh. Không đổi API và giao diện.
+- Migration `SellParentSubmitCreditsSingly` đổi gói đã bán trên production. Chỉ đổi khi gói còn đúng giá trị mặc định cũ; Admin đã chỉnh thì giữ nguyên.
+- Lượt đã mua và giao dịch đang chờ không đổi, vì số tiền và số lượt đã chốt trên giao dịch.
 
 ## 10. Ràng buộc triển khai
 

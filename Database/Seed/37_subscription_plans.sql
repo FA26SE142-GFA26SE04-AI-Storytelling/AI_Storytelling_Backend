@@ -11,5 +11,5 @@ VALUES
     (9, 'Thêm lượt đọc', 'AddOn', 'User', 19000, 0, 0, true, 0, NULL, false, NULL, 0, 0, 20, 0, 10, '[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":10}]', NOW() - INTERVAL '60 days', false),
     (10, 'Thêm lượt AI', 'AddOn', 'Creator', 39000, 1, 0, true, 0, NULL, false, NULL, 0, 0, 0, 0, 1, NULL, NOW() - INTERVAL '60 days', false),
     (11, 'Thêm lượt gửi duyệt', 'AddOn', 'Creator', 19000, 0, 5, true, 0, NULL, false, NULL, 0, 0, 0, 0, 1, NULL, NOW() - INTERVAL '60 days', false),
-    (12, 'Thêm lượt gửi duyệt truyện', 'AddOn', 'User', 19000, 0, 5, true, 0, NULL, false, NULL, 0, 0, 0, 0, 5, '[{"minQuantity":3,"discountPercent":5},{"minQuantity":5,"discountPercent":10}]', NOW() - INTERVAL '60 days', false)
+    (12, 'Thêm lượt gửi duyệt truyện', 'AddOn', 'User', 4000, 0, 1, true, 0, NULL, false, NULL, 0, 0, 0, 0, 25, '[{"minQuantity":5,"discountPercent":5},{"minQuantity":15,"discountPercent":10},{"minQuantity":25,"discountPercent":14}]', NOW() - INTERVAL '60 days', false)
 ON CONFLICT ("Id") DO NOTHING;

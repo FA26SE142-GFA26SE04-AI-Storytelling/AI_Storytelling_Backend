@@ -618,6 +618,71 @@ public class RevenueStatisticsServiceTests
         Assert.Equal(26700L, await FundAsync(Utc(2026, 11, 1), Utc(2026, 12, 1)));
     }
 
+    private PaymentTransaction PaidCycle(int planId, int amount, int? cyclePercent, DateTime startAt, DateTime endAt)
+    {
+        var payment = Paid(planId, 1, startAt, amount);
+        payment.CycleFundPercent = cyclePercent;
+        Cycle(payment, startAt, endAt);
+        return payment;
+    }
+
+    private Task<long> FundAtRatesAsync(int reading, int creative, DateTime from, DateTime toExclusive) => CreatorFundCalculator.CalculateAsync(
+        _store, new PlanSettings { ReadingFundPercent = reading, CreativeFundPercent = creative },
+        _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id), from, toExclusive);
+
+    [Theory]
+    [InlineData(CreativePlanId, 20, 20000)]
+    [InlineData(ReadingPlanId, 30, 30000)]
+    [InlineData(CreativePlanId, 0, 0)]
+    [InlineData(ReadingPlanId, 0, 0)]
+    [InlineData(CreativePlanId, null, 15000)]
+    [InlineData(ReadingPlanId, null, 25000)]
+    public async Task CreatorFund_MonthlyPlan_UsesSnapshotRate_OrConfiguredRateWhenMissing(int planId, int? cyclePercent, long expected)
+    {
+        PaidCycle(planId, 100000, cyclePercent, Utc(2026, 11, 1), Utc(2026, 12, 1));
+
+        Assert.Equal(expected, await FundAtRatesAsync(25, 15, Utc(2026, 11, 1), Utc(2026, 12, 1)));
+    }
+
+    [Fact]
+    public async Task CreatorFund_CycleSpanningTwoPeriods_IsUnchangedAfterRateChange()
+    {
+        // 31 ngày: 12 ngày trong tháng 12, 19 ngày trong tháng 1.
+        PaidCycle(CreativePlanId, 149000, 20, Utc(2026, 12, 20), Utc(2027, 1, 20));
+
+        Assert.Equal((11535L, 18264L, 29800L),
+            (await FundAtRatesAsync(30, 15, Utc(2026, 12, 1), Utc(2027, 1, 1)),
+             await FundAtRatesAsync(30, 15, Utc(2027, 1, 1), Utc(2027, 2, 1)),
+             await FundAtRatesAsync(30, 15, Utc(2026, 12, 1), Utc(2027, 2, 1))));
+    }
+
+    [Fact]
+    public async Task CreatorFund_SnapshotRate_AppliesWithoutCycleRow_AndInPaidAtPeriods()
+    {
+        var october = Paid(CreativePlanId, 1, Utc(2026, 10, 10), 100000);
+        october.CycleFundPercent = 20;
+        var november = Paid(CreativePlanId, 2, Utc(2026, 11, 1), 100000);
+        november.CycleFundPercent = 20;
+        ClosedPeriod(Utc(2026, 10, 1), Utc(2026, 10, 31), CreatorFundBasis.PaidAt);
+
+        Assert.Equal((20000L, 20000L),
+            (await FundAtRatesAsync(30, 15, Utc(2026, 10, 1), Utc(2026, 11, 1)),
+             await FundAtRatesAsync(30, 15, Utc(2026, 11, 1), Utc(2026, 12, 1))));
+    }
+
+    [Fact]
+    public async Task CreatorFund_ByPlan_AddsEachTransactionAtItsOwnRate()
+    {
+        PaidCycle(CreativePlanId, 100000, 20, Utc(2026, 11, 1), Utc(2026, 12, 1));
+        PaidCycle(CreativePlanId, 100000, 15, Utc(2026, 11, 1), Utc(2026, 12, 1));
+
+        var byPlan = await CreatorFundCalculator.CalculateByPlanAsync(
+            _store, new PlanSettings { ReadingFundPercent = 30, CreativeFundPercent = 10 },
+            _store.Items<SubscriptionPlan>().ToDictionary(plan => plan.Id), (Utc(2026, 11, 1), Utc(2026, 12, 1)));
+
+        Assert.Equal(35000L, byPlan[CreativePlanId]);
+    }
+
     [Fact]
     public async Task CreatorFund_ByPlan_IncludesReadingAddOn()
     {

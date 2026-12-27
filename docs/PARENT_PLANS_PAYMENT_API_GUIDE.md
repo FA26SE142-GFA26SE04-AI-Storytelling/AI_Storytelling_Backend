@@ -322,7 +322,7 @@ Cần thêm migration `AddCreditUsagesAndRevenueSnapshot`. Các endpoint `admin/
 | `manuallyMarkedPaidCount`, `manuallyMarkedPaidRevenueVnd` | Giao dịch do Admin xác nhận tay: đã nằm trong doanh thu, đếm riêng |
 | `creditsGranted`, `creditsGrantedBySource[]` | Tổng lượt của các lô được cấp trong kỳ, tách theo nguồn (`Trial`, `Cycle`, `AddOn`, `AdminAdjust`, `Legacy`) |
 | `creditsUsed` | Tổng lượt bị trừ trong kỳ (tạo truyện AI và Admin trừ), theo bảng `credit_usages` |
-| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Gói của Creator không tính. Từ 25/12/2026, gói bổ sung của phụ huynh có bán lượt đọc góp quỹ theo `AddOnFundPercent` chốt trên giao dịch (tỷ lệ Gói Đọc nếu không kèm lượt AI, tỷ lệ Gói Sáng tạo nếu có), tính trọn vào ngày trả tiền; gói bổ sung khác và giao dịch trước đó để `null`, không góp. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2). Từ 09/12/2026, ngày thuộc kỳ đã chốt lấy đúng quỹ đã lưu lúc chốt (kỳ chỉ nằm một phần trong khoảng xem thì chia theo số ngày); chỉ ngày chưa chốt mới tính theo tỷ lệ hiện tại. Ngày chưa chốt vẫn tính cả những ngày chưa tới trong khoảng |
+| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo; từ 27/12/2026 theo `CycleFundPercent` chốt trên giao dịch lúc mua gói) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Gói của Creator không tính. Từ 25/12/2026, gói bổ sung của phụ huynh có bán lượt đọc góp quỹ theo `AddOnFundPercent` chốt trên giao dịch (tỷ lệ Gói Đọc nếu không kèm lượt AI, tỷ lệ Gói Sáng tạo nếu có), tính trọn vào ngày trả tiền; gói bổ sung khác và giao dịch trước đó để `null`, không góp. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2). Từ 09/12/2026, ngày thuộc kỳ đã chốt lấy đúng quỹ đã lưu lúc chốt (kỳ chỉ nằm một phần trong khoảng xem thì chia theo số ngày); chỉ ngày chưa chốt mới tính lại, theo tỷ lệ đã chốt trên từng giao dịch. `readingFundRate`, `creativeFundRate` là tỷ lệ đang cấu hình, không nhân với doanh thu để suy ra quỹ. Ngày chưa chốt vẫn tính cả những ngày chưa tới trong khoảng |
 
 Lưu ý: `creditsUsed` chỉ có dữ liệu từ khi migration này được áp; các lần trừ lượt trước đó không được ghi lại.
 Gói của Creator xem mục 8.6. Tỷ lệ quỹ cấu hình ở mục 10.2.
@@ -429,6 +429,8 @@ chốt, nên bằng `creatorFundVnd` của cùng khoảng khi không lọc gói.
 phần rơi vào kỳ = Amount × tỷ lệ quỹ ÷ 100 × (thời gian chu kỳ nằm trong kỳ) ÷ (độ dài chu kỳ)
 ```
 
+- Tỷ lệ quỹ là `payment_transactions.CycleFundPercent`, chốt lúc tạo giao dịch. Chỉ khi cột là `null` mới dùng tỷ lệ đang
+  cấu hình; `0` là tỷ lệ hợp lệ. Migration ngày 27/12/2026 điền tỷ lệ đang cấu hình cho giao dịch cũ.
 - Chu kỳ là `StartAt`–`EndAt` của dòng `user_subscriptions` có `PaymentId` bằng giao dịch (mọi trạng thái, kể cả
   `Scheduled` và `Superseded`; gói bị thay thế giữa chừng vẫn chia theo ngày gốc). Có nhiều dòng thì lấy dòng `Id` nhỏ
   nhất. Giao dịch chưa có dòng gói thì tạm coi chu kỳ là `PaidAt` đến `PaidAt` + 1 tháng.
@@ -468,6 +470,7 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
    không có lần lưu tiến độ. Truyện 1 trang chỉ cần phiên `Completed`. Phiên không có `StoryVersionId` không được tính.
 
 Đổi cấu hình ở mục 10.2 áp dụng cho mọi kỳ chưa chốt, kể cả các ngày trước lúc đổi; kỳ đã chốt không thay đổi.
+Riêng tỷ lệ quỹ (`readingFundPercent`, `creativeFundPercent`) từ 27/12/2026 chỉ áp cho giao dịch tạo sau khi lưu.
 
 Liên quan: khi trẻ mở lại một truyện mà phiên gần nhất đã `Completed`, `POST /child/reading/sessions` trả
 `lastPage = 1` để trẻ đọc lại từ đầu. Phiên gần nhất đang dở (kể cả bị đóng do qua ngày) thì giữ trang đang dở.
@@ -660,7 +663,7 @@ chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự ch�
 
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `readingFundPercent`, `creativeFundPercent` | 30, 20 | Tỷ lệ quỹ Creator (0–100). Sáng tạo 20% từ 08/12/2026 (trước đó 10%). Lưu là áp ngay cho mọi kỳ chưa chốt |
+| `readingFundPercent`, `creativeFundPercent` | 30, 20 | Tỷ lệ quỹ Creator (0–100). Sáng tạo 20% từ 08/12/2026 (trước đó 10%). Chỉ áp cho giao dịch tạo sau khi lưu; gói đã mua giữ tỷ lệ cũ đến hết chu kỳ |
 | `creatorMonthlyAiCredits`, `creatorMonthlySubmitCredits` | 2, 5 | Hạn mức tháng của Creator |
 | `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức tháng của Creator đối tác |
 | `partnerWindowDays` | 90 | Số ngày của cửa sổ trượt tính tiêu chí đối tác (30–365). Bỏ trống thì giữ giá trị cũ |

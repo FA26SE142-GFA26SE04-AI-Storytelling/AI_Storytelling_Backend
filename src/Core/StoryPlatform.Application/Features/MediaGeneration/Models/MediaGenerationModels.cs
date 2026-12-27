@@ -143,6 +143,17 @@ public sealed record ListeningMediaIssue(int InteractionId, string InteractionTy
 
 public sealed record ListeningMediaProgress(int RequiredImages, int ReadyImages, int RequiredAudio, int ReadyAudio);
 
+/// <summary>Ảnh và âm thanh của các tương tác lúc nghe, để người tạo xem và nghe thử trước khi xác nhận gói.</summary>
+public sealed record ListeningMediaPreview(int StoryId, int StoryVersionId, IReadOnlyList<ListeningMediaItem> Items);
+
+public sealed record ListeningMediaItem(int InteractionId, string Type, int? TargetAge, int? SceneIndex, string? Prompt,
+    IReadOnlyList<ListeningImageItem> Images, IReadOnlyList<ListeningAudioItem> Audio);
+
+public sealed record ListeningImageItem(int OptionId, string Text, string Status, string? Url);
+
+/// <param name="Text">Câu được đọc trong đoạn âm thanh.</param>
+public sealed record ListeningAudioItem(int? OptionId, string PartKey, string Text, string Status, string? Url);
+
 public sealed record MediaReadinessResult(
     bool IsReady,
     int SceneCount,

@@ -46,6 +46,17 @@ public sealed class MediaGenerationController : ControllerBase
         return Ok(ApiResponse<StoryMediaPackage>.Ok(result));
     }
 
+    /// <summary>Ảnh và âm thanh của các tương tác lúc nghe, để người tạo xem và nghe thử trước khi xác nhận gói media.</summary>
+    [HttpGet("listening")]
+    public async Task<ActionResult<ApiResponse<ListeningMediaPreview>>> GetListeningMedia(
+        int storyId, CancellationToken cancellationToken)
+    {
+        var value = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(value, out var userId)) throw new UnauthorizedAccessException();
+        var result = await _service.GetListeningMediaAsync(userId, storyId, cancellationToken);
+        return Ok(ApiResponse<ListeningMediaPreview>.Ok(result));
+    }
+
     [HttpPost("illustration-beats/{beatId:int}/regenerate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     [ProducesResponseType(StatusCodes.Status202Accepted)]

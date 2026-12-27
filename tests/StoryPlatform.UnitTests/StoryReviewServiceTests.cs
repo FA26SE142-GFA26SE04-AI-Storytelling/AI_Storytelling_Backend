@@ -240,6 +240,21 @@ public sealed class StoryReviewServiceTests
     }
 
     [Fact]
+    public async Task Update_story_links_the_new_version_to_the_edited_one()
+    {
+        var store = SeedContentReview();
+        var edited = store.Items<StoryVersion>().Single();
+
+        await Service(store).UpdateStoryAsync(1, 1, new UpdateStoryRequestDto
+        {
+            VersionId = edited.Id, Title = "Tên mới", Content = edited.Content!, Lesson = edited.Lesson!
+        });
+
+        // Bước media lần theo liên kết này để giữ lại tranh, giọng đọc của bản trước.
+        Assert.Equal(edited.Id, store.Items<StoryVersion>().Single(x => x.IsCurrent).BaseVersionId);
+    }
+
+    [Fact]
     public async Task Update_story_limits_the_title_to_200_characters()
     {
         var store = SeedContentReview();

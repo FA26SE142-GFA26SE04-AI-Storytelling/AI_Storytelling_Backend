@@ -288,6 +288,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             {
                 StoryId = storyId,
                 VersionNo = nextVersionNo,
+                BaseVersionId = currentVersion.Id,
                 EditType = VersionEditType.HumanEdited,
                 EditorUserId = userId,
                 Title = input.Title.Trim(),

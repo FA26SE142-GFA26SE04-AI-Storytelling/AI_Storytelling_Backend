@@ -1207,6 +1207,10 @@
     "ContentCreator",
     "User"
   ],
+  "MediaGenerationController.GetListeningMedia#GET listening": [
+    "ContentCreator",
+    "User"
+  ],
   "MediaGenerationController.GetPackage#GET package": [
     "ContentCreator",
     "User"

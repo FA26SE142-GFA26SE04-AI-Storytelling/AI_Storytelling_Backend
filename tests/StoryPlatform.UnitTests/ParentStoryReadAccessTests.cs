@@ -70,6 +70,24 @@ public sealed class ParentStoryReadAccessTests
         Assert.False(story.IsPublished);
     }
 
+    [Fact]
+    public async Task ListAndDetail_ReturnLessonMessageOfTheCurrentVersion()
+    {
+        var list = await Service().GetStoriesAsync(Me, new StoryFilterRequestDto());
+        var detail = await Service().GetStoryByIdAsync(1, Me);
+
+        Assert.Equal("Bé ơi, chia sẻ thật vui.", detail.LessonMessage);
+        Assert.Equal("Bé ơi, chia sẻ thật vui.", list.Items.Single(item => item.Id == 1).LessonMessage);
+        Assert.Null(list.Items.Single(item => item.Id == 2).LessonMessage);
+    }
+
+    private static readonly StoryVersion[] Versions =
+    [
+        new() { Id = 10, StoryId = 1, IsCurrent = false, LessonMessage = "Bản cũ." },
+        new() { Id = 11, StoryId = 1, IsCurrent = true, LessonMessage = "Bé ơi, chia sẻ thật vui." },
+        new() { Id = 20, StoryId = 2, IsCurrent = true },
+    ];
+
     private static readonly Story[] Mixed =
     [
         Mine(1, StorySource.Ai, StoryStatus.Draft),
@@ -129,7 +147,11 @@ public sealed class ParentStoryReadAccessTests
                 Task.FromResult(data.AsQueryable().FirstOrDefault(filter)));
         stories.Setup(x => x.Query()).Returns(data.AsQueryable());
 
+        var versions = new Mock<IGenericRepository<StoryVersion>>();
+        versions.Setup(x => x.Query()).Returns(Versions.AsQueryable());
+
         var uow = new Mock<IUnitOfWork>();
+        uow.Setup(x => x.Repository<StoryVersion>()).Returns(versions.Object);
         uow.Setup(x => x.Repository<Story>()).Returns(stories.Object);
         uow.Setup(x => x.Repository<StoryCategory>()).Returns(Empty<StoryCategory>().Object);
         uow.Setup(x => x.Repository<ContentCategory>()).Returns(Empty<ContentCategory>().Object);

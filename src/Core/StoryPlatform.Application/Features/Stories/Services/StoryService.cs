@@ -73,12 +73,15 @@ public class StoryService : IStoryService
             cancellationToken: cancellationToken);
 
         var cover = await CoverResolverAsync(items, cancellationToken);
-        var categories = await CategoryNamesAsync(items.Select(story => story.Id).ToList(), cancellationToken);
+        var storyIds = items.Select(story => story.Id).ToList();
+        var categories = await CategoryNamesAsync(storyIds, cancellationToken);
+        var lessonMessages = await LessonMessagesAsync(storyIds, cancellationToken);
         // Danh sách không trả nội dung truyện: màn nào cần thì gọi API chi tiết.
         var dtos = items.Select(story =>
         {
             var dto = WithCategories(MapToStoryDto(story, cover), categories);
             dto.Content = null;
+            dto.LessonMessage = lessonMessages.GetValueOrDefault(story.Id);
             return dto;
         }).ToList();
 
@@ -112,6 +115,18 @@ public class StoryService : IStoryService
             .Select(link => (link.StoryId, Name: names[link.ContentCategoryId]))
             .Distinct().OrderBy(x => x.Name)
             .ToLookup(x => x.StoryId, x => x.Name);
+    }
+
+    /// <summary>"Bài học cho bé" của bản hiện hành (bản bé đọc) từng truyện; truyện không có phần này thì không có trong kết quả.</summary>
+    private async Task<Dictionary<int, string>> LessonMessagesAsync(List<int> storyIds, CancellationToken cancellationToken)
+    {
+        if (storyIds.Count == 0) return [];
+        var rows = await _unitOfWork.Repository<StoryVersion>().Query()
+            .Where(version => version.IsCurrent && !version.IsDeleted && storyIds.Contains(version.StoryId)
+                       && version.LessonMessage != null && version.LessonMessage != "")
+            .Select(version => new { version.StoryId, version.LessonMessage })
+            .ReadListAsync(cancellationToken);
+        return rows.ToDictionary(row => row.StoryId, row => row.LessonMessage!);
     }
 
     private static T WithCategories<T>(T dto, ILookup<int, string> categories) where T : StoryDto
@@ -217,9 +232,11 @@ public class StoryService : IStoryService
 
         var cover = await CoverResolverAsync(items, cancellationToken);
         var categories = await CategoryNamesAsync(storyIds, cancellationToken);
+        var lessonMessages = await LessonMessagesAsync(storyIds, cancellationToken);
         return items.Select(story =>
         {
             var dto = WithCategories(Fill(new CommunityStoryDto(), story, cover), categories);
+            dto.LessonMessage = lessonMessages.GetValueOrDefault(story.Id);
             dto.HasQuiz = withQuiz.Contains(story.Id);
             dto.HasWordHighlight = withHighlight.Contains(story.Id);
             dto.ViewCount = views.GetValueOrDefault(story.Id);
@@ -371,8 +388,10 @@ public class StoryService : IStoryService
             throw new NotFoundException("Câu chuyện", id);
         }
 
-        return WithCategories(MapToStoryDto(story, await CoverResolverAsync([story], cancellationToken)),
+        var dto = WithCategories(MapToStoryDto(story, await CoverResolverAsync([story], cancellationToken)),
             await CategoryNamesAsync([story.Id], cancellationToken));
+        dto.LessonMessage = (await LessonMessagesAsync([story.Id], cancellationToken)).GetValueOrDefault(story.Id);
+        return dto;
     }
 
     public async Task<StoryDto> CreateStoryAsync(int authorUserId, CreateStoryRequestDto request, CancellationToken cancellationToken = default)

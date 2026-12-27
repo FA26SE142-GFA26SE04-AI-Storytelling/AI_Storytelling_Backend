@@ -56,6 +56,8 @@ public interface IStoryReviewService
     Task<ConfirmCreatorContentResponseDto> ConfirmCreatorContentAsync(int userId, int storyId, ConfirmCreatorContentRequestDto input, CancellationToken cancellationToken = default);
     Task<ApproveResponseDto> ApproveAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<ApproveResponseDto?> EvaluateAndApplyAutoPublishAsync(int storyId, CancellationToken cancellationToken = default);
+    /// <summary>Như <see cref="EvaluateAndApplyAutoPublishAsync"/> nhưng do người dùng gọi: chỉ chủ truyện được kích hoạt.</summary>
+    Task<ApproveResponseDto?> EvaluateAndApplyAutoPublishForUserAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<RejectStoryResponseDto> RejectAsync(int userId, int storyId, RejectStoryRequestDto input, CancellationToken cancellationToken = default);
 
     #endregion

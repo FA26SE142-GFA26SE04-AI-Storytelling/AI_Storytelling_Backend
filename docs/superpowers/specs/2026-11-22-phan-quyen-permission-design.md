@@ -193,6 +193,7 @@ Quy ước mã: `<khu vực>.<đối tượng>.<hành động>`, chữ thường
 
 - `[AllowAnonymous]`: không đổi.
 - `[Authorize]` không kèm role (`Notification`, `Outline`, `ContentGeneration`, `CreatorAssistance`, phần chung của `Auth`, `Payment`, `BusinessReport`…): mọi người lớn đã đăng nhập đều dùng được, vẫn để `[Authorize]`.
+  - **Đã thay một phần ngày 2026-12-27:** `Outline`, `ContentGeneration`, `CreatorAssistance`, `StoryAiBudget` và các action soạn truyện của `Review` nay cần `parent.story.author` hoặc `creator.studio`. Xem [spec 27/12](2026-12-27-permission-gaps-design.md). Danh sách API còn chỉ cần đăng nhập nằm trong `PermissionUsageTests`.
 - Endpoint của trẻ (`ChildReading`, `ChildQuiz`, `ChildNotebook`, `ChildRewards`, `ChildWishes`, `MyRoadmap`, `ChildStorySummary`, `ChildStoryReflection`, `ChildManualStories`, `ChildPackageAssets`, phần phiên trẻ của `ChildAccessCredential`): vẫn dùng `ChildSessionPolicy`.
 
 Bảng trên được lập ở mức controller. Khi triển khai, người làm phải kiểm lại **từng action**. Controller nào có nhiều tập role thì mỗi tập role ứng với một permission, đúng theo nguyên tắc 5.1.5.

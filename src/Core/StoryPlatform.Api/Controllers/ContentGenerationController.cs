@@ -1,16 +1,17 @@
 using StoryPlatform.Api.Extensions;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Security.Claims;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.ContentGeneration.DTOs;
 using StoryPlatform.Application.Features.ContentGeneration.Interfaces;
+using StoryPlatform.Api.Authorization;
+using StoryPlatform.Application.Features.AccessControl;
 
 namespace StoryPlatform.Api.Controllers;
 
 [ApiController]
-[Authorize]
+[HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
 [Route("api/v1/stories/{storyId:int}/generation")]
 public sealed class ContentGenerationController : ControllerBase
 {

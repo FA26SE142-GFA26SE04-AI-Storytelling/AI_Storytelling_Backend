@@ -25,7 +25,7 @@ public sealed class StoryReviewServiceGapTests
     {
         CompleteStory, CompleteVocabulary, CompleteQuiz, CreateProposal, CreateQuizProposal, CreateVocabularyProposal,
         GetListening, GetQuiz, GetVocabulary, GetPackage, GetStory, UpdateQuiz, UpdateStory, UpdateVocabulary, Validate,
-        Approve, ConfirmCreator
+        Approve, ConfirmCreator, AutoPublish
     }
 
     private const string ReviewForbidden = "Bạn không có quyền duyệt hoặc lưu trữ Story này.";
@@ -81,6 +81,7 @@ public sealed class StoryReviewServiceGapTests
         ReviewOp.UpdateVocabulary => service.UpdateVocabularyAsync(userId, storyId, new UpdateVocabularyRequestDto { VersionId = 1 }),
         ReviewOp.Validate => service.ValidateAsync(userId, storyId),
         ReviewOp.Approve => service.ApproveAsync(userId, storyId),
+        ReviewOp.AutoPublish => service.EvaluateAndApplyAutoPublishForUserAsync(userId, storyId),
         ReviewOp.ConfirmCreator => service.ConfirmCreatorContentAsync(userId, storyId, new ConfirmCreatorContentRequestDto { VersionId = 1 }),
         _ => throw new ArgumentOutOfRangeException(nameof(op))
     };
@@ -105,6 +106,7 @@ public sealed class StoryReviewServiceGapTests
     [InlineData(ReviewOp.GetVocabulary)]
     [InlineData(ReviewOp.UpdateQuiz)]
     [InlineData(ReviewOp.UpdateVocabulary)]
+    [InlineData(ReviewOp.AutoPublish)]
     public async Task UnknownStory_ThrowsNotFound(ReviewOp op)
     {
         var store = StoryReviewServiceTests.SeedContentReviewWithAllArtifacts();
@@ -128,6 +130,7 @@ public sealed class StoryReviewServiceGapTests
     [InlineData(ReviewOp.Validate)]
     [InlineData(ReviewOp.Approve)]
     [InlineData(ReviewOp.ConfirmCreator)]
+    [InlineData(ReviewOp.AutoPublish)]
     public async Task ParentManualEditorStory_ThrowsUseAuthoringApi(ReviewOp op)
     {
         var store = StoryReviewServiceTests.SeedContentReviewWithAllArtifacts();
@@ -161,6 +164,10 @@ public sealed class StoryReviewServiceGapTests
     [InlineData(ReviewOp.GetVocabulary)]
     [InlineData(ReviewOp.UpdateStory)]
     [InlineData(ReviewOp.ConfirmCreator)]
+    [InlineData(ReviewOp.GetPackage)]
+    [InlineData(ReviewOp.GetStory)]
+    [InlineData(ReviewOp.Validate)]
+    [InlineData(ReviewOp.AutoPublish)]
     public async Task CallerDoesNotOwnTheChild_ThrowsForbidden(ReviewOp op)
     {
         var store = StoryReviewServiceTests.SeedContentReviewWithAllArtifacts();
@@ -178,12 +185,20 @@ public sealed class StoryReviewServiceGapTests
     [InlineData(ReviewOp.GetVocabulary)]
     [InlineData(ReviewOp.UpdateStory)]
     [InlineData(ReviewOp.ConfirmCreator)]
+    [InlineData(ReviewOp.GetPackage)]
+    [InlineData(ReviewOp.GetStory)]
+    [InlineData(ReviewOp.Validate)]
+    [InlineData(ReviewOp.AutoPublish)]
     public async Task ChildProfileDeleted_ThrowsForbidden(ReviewOp op)
     {
         var store = StoryReviewServiceTests.SeedContentReviewWithAllArtifacts();
         store.Items<ChildProfile>().Single().Status = ChildProfileStatus.Deleted;
         await Throws<ForbiddenException>(() => Call(Service(store), op), ReviewForbidden);
     }
+
+    [Fact]
+    public async Task AutoPublish_CreatorAuthor_ReturnsNull() =>
+        Assert.Null(await Service(CreatorStore()).EvaluateAndApplyAutoPublishForUserAsync(1, 1));
 
     [Theory]
     [InlineData(ReviewOp.Approve)]

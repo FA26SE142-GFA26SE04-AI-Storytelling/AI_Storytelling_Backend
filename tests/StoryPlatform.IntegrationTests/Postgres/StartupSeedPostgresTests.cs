@@ -75,7 +75,7 @@ public sealed class StartupSeedPostgresTests : IAsyncLifetime
             SELECT CONCAT_WS('|', "Name", "PlanType", "Audience", "AddOnChildProfiles", "MaxQuantity", "IsActive")
             FROM subscription_plans WHERE "Id" = 13
             """));
-        Assert.Equal("30|15", await ScalarAsync("""SELECT CONCAT_WS('|', "ReadingFundPercent", "CreativeFundPercent") FROM plan_settings"""));
+        Assert.Equal("30|15|30", await ScalarAsync("""SELECT CONCAT_WS('|', "ReadingFundPercent", "CreativeFundPercent", "AddOnFundPercent") FROM plan_settings"""));
         Assert.Equal("FIRST_STORY_COMPLETED", await ScalarAsync("""SELECT "Code" FROM badge_definitions WHERE "Id" = 1"""));
 
         // Sequence đã được đặt lại: dòng ứng dụng thêm sau seed không trùng khoá.

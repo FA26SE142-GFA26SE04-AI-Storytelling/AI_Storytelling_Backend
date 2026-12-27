@@ -291,6 +291,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             PeriodEnd = lastDay,
             ReadingFundRate = settings.ReadingFundPercent / 100m,
             CreativeFundRate = settings.CreativeFundPercent / 100m,
+            AddOnFundRate = settings.AddOnFundPercent / 100m,
             MinimumReadSeconds = settings.MinimumReadSeconds,
             ValidReadsPerStoryPerChildPerDay = settings.ValidReadsPerStoryPerChildPerDay,
             ValidReadsPerChildPerDay = settings.ValidReadsPerChildPerDay,

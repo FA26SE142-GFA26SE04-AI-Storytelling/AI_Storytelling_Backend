@@ -1462,6 +1462,7 @@ public class CreatorStatisticsServiceTests
             ["100:2:7028", "101:1:3514"],
             result.Stories.Select(story => $"{story.StoryId}:{story.ValidReads}:{story.EstimatedEarningsVnd}"));
         Assert.Equal((0.30m, 0.10m, 60), (result.ReadingFundRate, result.CreativeFundRate, result.MinimumReadSeconds));
+        Assert.Equal(0.30m, result.AddOnFundRate);
     }
 
     [Fact]

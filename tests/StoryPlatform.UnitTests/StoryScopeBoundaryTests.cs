@@ -354,6 +354,26 @@ public sealed class StoryScopeBoundaryTests
     }
 
     [Fact]
+    public async Task CommunityList_ReturnsLessonMessageOfCurrentVersionOnly()
+    {
+        var stories = Enumerable.Range(10, 4).Select(id => PublishedCreatorStory(id, 7, new DateTime(2026, 11, id))).ToArray();
+        var versions = new[]
+        {
+            new StoryVersion { Id = 100, StoryId = 10, IsCurrent = true, LessonMessage = "Bé ơi, Gấu Mật đã biết chia sẻ." },
+            new StoryVersion { Id = 101, StoryId = 10, IsCurrent = false, LessonMessage = "Bản nháp chưa duyệt." },
+            new StoryVersion { Id = 110, StoryId = 11, IsCurrent = true },                       // truyện cũ
+            new StoryVersion { Id = 120, StoryId = 12, IsCurrent = true, LessonMessage = "" },   // còn thiếu
+            new StoryVersion { Id = 130, StoryId = 13, IsCurrent = true, IsDeleted = true, LessonMessage = "Đã xoá." },
+        };
+
+        var result = await Service(PagedStoryRepo(stories), versions: versions)
+            .GetPublishedCreatorStoriesAsync(new StoryFilterRequestDto());
+
+        Assert.Equal(new (int, string?)[] { (10, "Bé ơi, Gấu Mật đã biết chia sẻ."), (11, null), (12, null), (13, null) },
+            result.Items.Select(item => (item.Id, item.LessonMessage)));
+    }
+
+    [Fact]
     public async Task CommunityList_Statistics_AreNotLoadedAsRows()
     {
         var sessions = ReadOnlyRepo([new ReadingSession { StoryId = 10 }]);

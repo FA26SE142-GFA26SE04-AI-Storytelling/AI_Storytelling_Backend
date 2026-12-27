@@ -569,6 +569,51 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
         Assert.Equal(1, await db.PaymentTransactions.CountAsync(item => item.PlanId == planId));
     }
 
+    private const string CycleFundMigration = "AddCycleFundPercentToPaymentTransactions";
+
+    private static async Task<IMigrator> MigrateToBeforeCycleFundAsync(ApplicationDbContext db)
+    {
+        var migrations = db.Database.GetMigrations().ToList();
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(migrations[migrations.FindIndex(id => id.EndsWith("_" + CycleFundMigration)) - 1]);
+        return migrator;
+    }
+
+    [PostgresFact]
+    public async Task Migration_CycleFundPercent_BackfillsParentMonthlyPlansAtCurrentRates_AndDownDropsOnlyTheColumn()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrator = await MigrateToBeforeCycleFundAsync(db);
+        await db.Database.ExecuteSqlRawAsync(
+            """UPDATE plan_settings SET "ReadingFundPercent" = 25, "CreativeFundPercent" = 15 WHERE "Id" = 1""");
+        // 2 Gói Đọc, 3 Gói Sáng tạo, 4 Gói bổ sung, 7 Gói Creator (gói tháng).
+        foreach (var planId in new[] { 2, 3, 4, 7 })
+        foreach (var status in new[] { "Paid", "Pending" })
+            await InsertPaymentAsync(db, planId, database.ParentUserId, $"SEPAYFUND{planId}{status}", status, 100000, 0, 0);
+        Task<List<string>> RowsAsync() => db.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT_WS('|', "PlanId", "Status", "Amount") AS "Value" FROM payment_transactions ORDER BY "PlanId", "Status"
+            """).ToListAsync();
+        var before = await RowsAsync();
+
+        await migrator.MigrateAsync(CycleFundMigration);
+
+        Assert.Equal(
+            ["2|Paid|25", "2|Pending|25", "3|Paid|15", "3|Pending|15", "4|Paid|-", "4|Pending|-", "7|Paid|-", "7|Pending|-"],
+            await db.Database.SqlQueryRaw<string>("""
+                SELECT CONCAT_WS('|', "PlanId", "Status", COALESCE("CycleFundPercent"::text, '-')) AS "Value"
+                FROM payment_transactions ORDER BY "PlanId", "Status"
+                """).ToListAsync());
+
+        await MigrateToBeforeCycleFundAsync(db);
+
+        Assert.Equal(before, await RowsAsync());
+        Assert.Equal(["AddOnFundPercent"], await db.Database.SqlQueryRaw<string>("""
+            SELECT column_name::text AS "Value" FROM information_schema.columns
+            WHERE table_name = 'payment_transactions' AND column_name LIKE '%FundPercent'
+            """).ToListAsync());
+    }
+
     [PostgresFact]
     public async Task WebhookAndMarkPaidRacingOnOneTransaction_ApplyThePlanOnce()
     {

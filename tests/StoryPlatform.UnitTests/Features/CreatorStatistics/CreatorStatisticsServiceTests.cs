@@ -1220,6 +1220,29 @@ public class CreatorStatisticsServiceTests
     }
 
     [Fact]
+    public async Task GetRevenueAsync_UnclosedPart_IsUnchangedWhenAdminChangesRateAfterThePlanWasSold()
+    {
+        var settings = _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        var start = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var payment = PaidRevenue(3, 100_000, start, addCycleInReportPeriod: false);
+        payment.CycleFundPercent = 20;
+        _store.Seed(new UserSubscription
+        {
+            UserId = PaidParentId, PlanId = 3, PaymentId = payment.Id, Status = SubscriptionStatus.Active,
+            StartAt = start, EndAt = start.AddMonths(1)
+        });
+        Completed(StoryId, PaidChildId, new DateTime(2026, 12, 8, 3, 0, 0, DateTimeKind.Utc));
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc));
+        var before = await sut.GetRevenueAsync(CreatorId, start, start.AddDays(30), null);
+
+        settings.CreativeFundPercent = 15;
+        var after = await sut.GetRevenueAsync(CreatorId, start, start.AddDays(30), null);
+
+        Assert.True(before.UnclosedEstimatedEarningsVnd > 0);
+        Assert.Equal(before.UnclosedEstimatedEarningsVnd, after.UnclosedEstimatedEarningsVnd);
+    }
+
+    [Fact]
     public async Task GetRevenueAsync_UnclosedPart_UsesFundOnlyUpToToday()
     {
         var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);

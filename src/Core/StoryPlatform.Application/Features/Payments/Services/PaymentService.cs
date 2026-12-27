@@ -213,11 +213,16 @@ public class PaymentService : IPaymentService
             ExpiresAt = now.Add(TransactionTtl)
         };
         SnapshotBenefits(transaction, plan, quantity);
-        if (isAddOn && plan.AddOnLibraryStories > 0)
+        var isParentMonthly = plan.PlanType is PlanType.Reading or PlanType.Creative;
+        if (isParentMonthly || (isAddOn && plan.AddOnLibraryStories > 0))
         {
-            // Chỉ gói mua thêm có lượt đọc góp quỹ Creator; chốt tỷ lệ để đổi cấu hình sau này không đổi khoản đã thu.
+            // Chỉ gói tháng của phụ huynh và gói mua thêm có lượt đọc góp quỹ Creator; chốt tỷ lệ để đổi cấu hình sau này
+            // không đổi khoản đã thu.
             var settings = await new PlanSettingsProvider(_unitOfWork).GetAsync(cancellationToken);
-            transaction.AddOnFundPercent = plan.AiCredits > 0 ? settings.CreativeFundPercent : settings.ReadingFundPercent;
+            if (isParentMonthly)
+                transaction.CycleFundPercent = plan.PlanType == PlanType.Reading ? settings.ReadingFundPercent : settings.CreativeFundPercent;
+            else
+                transaction.AddOnFundPercent = plan.AiCredits > 0 ? settings.CreativeFundPercent : settings.ReadingFundPercent;
         }
 
         await _unitOfWork.Repository<PaymentTransaction>().AddAsync(transaction, cancellationToken);

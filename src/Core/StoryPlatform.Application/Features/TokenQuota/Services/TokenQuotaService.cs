@@ -574,6 +574,15 @@ public partial class TokenQuotaService : ITokenQuotaService
                 cancellationToken);
         }
 
+        // Báo sau khi commit: máy phụ huynh tải lại ngay khi nhận tin nên phải thấy số lượt mới.
+        if (_notifications != null)
+        {
+            await _notifications.CreateAsync(
+                user.Id, NotificationType.CreditAdjusted,
+                JsonSerializer.Serialize(new { amount = request.Amount, totalRemaining = after, reason }),
+                cancellationToken);
+        }
+
         var admin = await users.GetByIdAsync(adminUserId, cancellationToken);
         var dto = MapToDto(adjustment, admin);
         dto.TotalRemainingAfter = after;

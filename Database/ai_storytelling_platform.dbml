@@ -425,6 +425,7 @@ Enum NotificationType {
   CreatorPeriodEarningCredited
   CreatorEarningPeriodClosed
   CreatorPayoutAccountRequired
+  CreditAdjusted
 }
 
 Enum PaymentStatus {

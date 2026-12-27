@@ -102,5 +102,8 @@ public enum NotificationType
     ParentIncomeSuspended = 62,
 
     /// <summary>Admin mở lại việc tính thu nhập.</summary>
-    ParentIncomeResumed = 63
+    ParentIncomeResumed = 63,
+
+    /// <summary>Admin vừa cấp hoặc trừ lượt tạo truyện AI của phụ huynh (payload: amount, totalRemaining, reason).</summary>
+    CreditAdjusted = 64
 }

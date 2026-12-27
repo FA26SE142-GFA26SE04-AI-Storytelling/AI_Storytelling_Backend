@@ -24,6 +24,27 @@ public class RevenueStatsTabDto : AdminStatisticsBaseDto
     public RevenueCreatorPayoutsDto CreatorPayouts { get; set; } = new();
     public List<RevenuePlanDetailDto> PlanDetails { get; set; } = [];
     public RevenueTransactionHealthDto TransactionHealth { get; set; } = new();
+    public RevenueTransactionListDto Transactions { get; set; } = new();
+}
+
+/// <summary>Giao dịch đã thanh toán trong kỳ theo bộ lọc gói; Items chỉ gồm các giao dịch mới nhất.</summary>
+public class RevenueTransactionListDto
+{
+    public int TotalCount { get; set; }
+
+    /// <summary>False khi người xem không có quyền quản lý thanh toán: PayerName luôn null.</summary>
+    public bool PayersVisible { get; set; }
+    public List<RevenueTransactionRowDto> Items { get; set; } = [];
+}
+
+public class RevenueTransactionRowDto
+{
+    public int Id { get; set; }
+    public DateTime PaidAt { get; set; }
+    public string PlanName { get; set; } = "";
+    public string PlanType { get; set; } = "";
+    public int AmountVnd { get; set; }
+    public string? PayerName { get; set; }
 }
 
 public class RevenueCreatorPayoutsDto

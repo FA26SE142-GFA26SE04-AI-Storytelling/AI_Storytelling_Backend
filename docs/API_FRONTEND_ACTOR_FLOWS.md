@@ -605,6 +605,8 @@ Mọi tab có chung các trường sau:
 
 Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. Frontend dùng danh sách này để dựng ô lọc, không cần quyền gọi API gói.
 
+Từ 28/12/2026, tab Doanh thu trả thêm `transactions`: `{ totalCount, payersVisible, items }`. `items` là tối đa 100 giao dịch đã thanh toán mới nhất trong kỳ theo bộ lọc gói, mỗi dòng gồm `id`, `paidAt` (UTC), `planName`, `planType`, `amountVnd`, `payerName`. `totalCount` bằng `summary.paidTransactions`. Người xem không có quyền `payment.manage` thì `payersVisible` là false và `payerName` null.
+
 **Lưu ý khi tích hợp**
 
 - Mỗi lần đổi bộ lọc chỉ gọi một API. Huỷ request cũ khi có request mới.

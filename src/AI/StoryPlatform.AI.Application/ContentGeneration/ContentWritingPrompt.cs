@@ -5,6 +5,9 @@ namespace StoryPlatform.AI.Application.ContentGeneration;
 
 internal static class ContentWritingPrompt
 {
+    /// <summary>Khớp Story.GeneratedDescriptionMaxLength ở Core: mô tả dài hơn thì bị cắt.</summary>
+    internal const int DescriptionMaxLength = 500;
+
     /// <summary>
     /// Vai trò của từng ô người dùng nhập, dùng chung cho dàn ý và nội dung: mỗi ô chỉ cấp một loại thông tin,
     /// AI không lấy nhân vật, tên, lời thoại hay bối cảnh từ ô Ý tưởng/Bài học.
@@ -75,6 +78,11 @@ internal static class ContentWritingPrompt
             prompt += "\nCore evaluates readability on the exact saved text.";
             prompt += FormattableString.Invariant($"\nAim for about {sentenceTarget} lexical units per sentence, with roughly {(int)Math.Ceiling((double)target / sentenceTarget)} complete sentences across the body. This is a planning aid, not an extra output field. Use sentence-ending punctuation; commas alone do not split long sentences.");
         }
+        // Prompt trong danh mục (kể cả bản đã ghim cho truyện) có thể còn ghi độ dài cũ, nên nói rõ luật này thay thế.
+        prompt += "\ndescription: always return it. It introduces the story to the child, the parent and the reviewer in the library, in the story language: 3 to 4 sentences, about 50 to 80 words, " +
+            FormattableString.Invariant($"at most {DescriptionMaxLength} characters, one paragraph on a single line. This replaces any other length given for description. ") +
+            "Start with who the main characters are and where they are, then what they set out to do and the difficulty they meet, and close with a line that makes the child want to read on. " +
+            "Use only events of the story you return; do not reveal how the difficulty is solved, the ending or the lesson.";
         prompt += "\nlessonMessage: a short message spoken to the child right after the story ends, in the story language: 3 to 5 short sentences, about 50 to 80 words, at most 500 characters. " +
             "It is the only lesson text the adult reviews and the child hears, so it must be complete on its own: recall what the named characters did in this story and what came of it, then say plainly the whole lesson that follows from it, covering every idea of the lesson field in your own words, then suggest one small thing the child can try. " +
             "Use only events of the story you return, warm and simple words, no blame, no threat, no question to answer, no heading and no quotation of the lesson field. It is separate from the story body.";

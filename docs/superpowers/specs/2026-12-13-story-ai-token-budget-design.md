@@ -167,7 +167,7 @@ Thêm 2 endpoint trong controller mới `StoryAiBudgetController`, `[Authorize]`
 - `refundOnAbandon` cho biết nếu bỏ hoặc từ chối ngay bây giờ thì có được trả lượt không. Giao diện dùng trường này để cảnh báo người dùng trước khi họ từ chối dàn ý.
 
 **`POST .../top-up`**, không có body:
-1. Khoá theo tài khoản trả lượt (`PayerOfAsync` rồi `AcquireTransactionLockAsync`) và theo truyện, giống `HoldStoryCreditForRetryAsync`.
+1. Khoá theo tài khoản trả lượt (`PayerOfAsync` rồi `AcquireTransactionLockAsync`) và theo truyện, giống `HoldStoryCreditForRetryAsync`. *(Cập nhật 2026-12-27: khoá truyện trước, tài khoản sau. Xem `2026-12-27-credit-refund-stale-lot-and-lock-order-design.md`.)*
 2. Không có lượt đang giữ có ngân sách: `409 AI_TOKEN_BUDGET_NOT_APPLICABLE`.
 3. Ngân sách **chưa** hết: trả `200` kèm trạng thái hiện tại, không làm gì. Nhờ vậy gọi lại nhiều lần vẫn an toàn.
 4. Ngân sách đã hết: trong **một transaction**, đặt `ConsumedAt = now` cho lượt cũ, rồi giữ lượt mới qua đúng đường chọn lô của `HoldStoryCreditForRetryAsync` (Creator dùng hạn mức tháng rồi Gói Creator; phụ huynh dùng lượt sự kiện qua `StoryGenerationEventAsync` với `fallbackWhenEventClosed: true`). Hết lượt thì trả `409` với message hết lượt hiện có, rollback toàn bộ, lượt cũ vẫn đang giữ.

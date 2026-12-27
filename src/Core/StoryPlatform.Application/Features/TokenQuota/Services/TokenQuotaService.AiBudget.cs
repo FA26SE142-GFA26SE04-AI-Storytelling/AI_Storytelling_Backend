@@ -251,9 +251,10 @@ public partial class TokenQuotaService
         await _unitOfWork.BeginTransactionAsync(ct);
         try
         {
-            // Cùng khoá với giữ lượt khi thử lại: hai lần bấm cùng lúc chỉ dùng thêm 1 lượt.
-            await _unitOfWork.AcquireTransactionLockAsync(userId, ct);
+            // Cùng khoá và cùng thứ tự (truyện rồi tài khoản trả lượt) với giữ lượt khi thử lại: hai lần bấm cùng lúc chỉ dùng
+            // thêm 1 lượt, và không chờ lẫn nhau với thử lại hay bỏ truyện.
             await _unitOfWork.AcquireTransactionLockAsync(storyId, ct);
+            await _unitOfWork.AcquireTransactionLockAsync(userId, ct);
             var old = await FindCurrentBudgetedAsync(storyId, ct)
                       ?? throw new ConflictException(TokenBudgetNotApplicableMessage, TokenBudgetNotApplicableCode);
             var used = await GetUsedTokensAsync(_unitOfWork, old.Id, ct);

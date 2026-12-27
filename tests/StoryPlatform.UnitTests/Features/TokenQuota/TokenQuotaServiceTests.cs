@@ -1806,6 +1806,20 @@ public class TokenQuotaServiceTests
     }
 
     [Fact]
+    public async Task TopUp_LocksStoryBeforePayer()
+    {
+        var (_, held) = HeldStory(budget: 100000);
+        SpendTokens(held, 100000);
+        var storyId = held.StoryId!.Value;
+        Assert.NotEqual(OwnerId, storyId);
+
+        await _sut.TopUpStoryAiBudgetAsync(storyId);
+
+        // Cùng thứ tự với thử lại và bỏ truyện, nếu không hai thao tác cùng lúc sẽ chờ nhau.
+        Assert.Equal(["begin", $"lock:{storyId}", $"lock:{OwnerId}"], _store.Calls.SkipWhile(call => call != "begin").Take(3));
+    }
+
+    [Fact]
     public async Task TopUp_NotExhausted_IsNoOp()
     {
         var (lot, held) = HeldStory(budget: 100000);

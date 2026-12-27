@@ -214,9 +214,17 @@ public partial class TokenQuotaService : ITokenQuotaService
             await unitOfWork.AcquireTransactionLockAsync(userId, cancellationToken);
         }
 
+        // Đọc lô sau khi có khoá và đọc thẳng CSDL: GetByIdAsync có thể trả bản cũ đang theo dõi, làm mất thay đổi của yêu cầu khác.
+        // Mỗi lô chỉ đọc một lần vì các phép cộng tới cuối vòng lặp mới lưu.
+        var lotsById = new Dictionary<int, CreditLot?>();
         foreach (var usage in held)
         {
-            var lot = await lots.GetByIdAsync(usage.LotId, cancellationToken);
+            if (!lotsById.TryGetValue(usage.LotId, out var lot))
+            {
+                lot = await lots.FirstOrDefaultAsync(item => item.Id == usage.LotId, cancellationToken: cancellationToken);
+                lotsById[usage.LotId] = lot;
+            }
+
             if (lot != null && extendExpired && IsExpired(lot, now) && CanExtend(lot))
             {
                 // Lô riêng thay vì gia hạn lô gốc: các lượt thừa đã hết hạn của lô gốc không được sống lại.

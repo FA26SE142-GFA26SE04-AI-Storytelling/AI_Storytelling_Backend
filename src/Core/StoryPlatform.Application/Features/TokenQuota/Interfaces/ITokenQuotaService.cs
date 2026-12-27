@@ -33,7 +33,8 @@ public interface ITokenQuotaService
     /// <summary>
     /// Thử lại sau khi job AI lỗi đã trả lượt: giữ lại 1 lượt cho truyện (409 nếu hết). Không làm gì và trả false
     /// nếu truyện đang giữ lượt hoặc đã được trừ lượt. Lượt đang giữ đã dùng hết ngân sách token thì 409
-    /// <c>AI_TOKEN_BUDGET_EXHAUSTED</c>.
+    /// <c>AI_TOKEN_BUDGET_EXHAUSTED</c>. Hàm khoá theo tài khoản trả lượt, nên nơi gọi phải khoá truyện trước: thứ tự chung là
+    /// hoạt động AI của tài khoản, truyện, rồi tài khoản trả lượt.
     /// </summary>
     Task<bool> HoldStoryCreditForRetryAsync(int storyId, CancellationToken cancellationToken = default, int? requestId = null);
 

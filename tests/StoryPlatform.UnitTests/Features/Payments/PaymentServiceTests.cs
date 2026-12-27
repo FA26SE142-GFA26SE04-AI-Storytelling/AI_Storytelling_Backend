@@ -1722,6 +1722,52 @@ public class PaymentServiceTests
         Assert.Null(Stored(result.Id).AddOnFundPercent);
     }
 
+    [Theory]
+    [InlineData(ParentId, ReadingPlanId, 30)]
+    [InlineData(ParentId, FamilyPlanId, 30)]
+    [InlineData(ParentId, CreativePlanId, 20)]
+    [InlineData(CreatorId, CreatorMonthlyPlanId, null)]
+    [InlineData(CreatorId, CreatorAddOnPlanId, null)]
+    public async Task CreateTransaction_CycleFundPercent_SnapshotsSettingsOnlyForParentMonthlyPlans(int payerId, int planId, int? expected)
+    {
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        SeedMonthlyLineup();
+        HasActivePlan(CreatorId, SubmitPlanId);
+
+        var result = await _sut.CreateTransactionAsync(payerId, new CreatePaymentTransactionRequestDto { PlanId = planId });
+
+        Assert.Equal((expected, (int?)null), (Stored(result.Id).CycleFundPercent, Stored(result.Id).AddOnFundPercent));
+    }
+
+    [Theory]
+    [InlineData(20, 0)]
+    [InlineData(0, 1)]
+    public async Task CreateTransaction_ParentAddOn_HasNoCycleFundPercent(int reads, int ai)
+    {
+        HasActivePlan();
+        Plan(AddOnPlanId).AddOnLibraryStories = reads;
+        Plan(AddOnPlanId).AiCredits = ai;
+
+        var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId });
+
+        Assert.Null(Stored(result.Id).CycleFundPercent);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_RenewalAfterRateChange_UsesNewRate_AndKeepsTheOldTransactionRate()
+    {
+        var settings = _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        var first = Stored((await BuyAsync(CreativePlanId, null)).Id);
+        first.Status = PaymentStatus.Paid;
+        first.PaidAt = DateTime.UtcNow;
+        HasActivePlan(planId: CreativePlanId);
+        settings.CreativeFundPercent = 15;
+
+        var renewal = Stored((await BuyAsync(CreativePlanId, null)).Id);
+
+        Assert.Equal(((int?)20, (int?)15), (first.CycleFundPercent, renewal.CycleFundPercent));
+    }
+
     private static CreateSubscriptionPlanRequestDto NewCreatorAddOn(int credits, int submit, AddOnBenefitsDto? addOn = null) => new()
     {
         Name = "Thêm lượt mới", Audience = "Creator", PlanType = "AddOn", PriceVnd = 19000, AiCredits = credits,

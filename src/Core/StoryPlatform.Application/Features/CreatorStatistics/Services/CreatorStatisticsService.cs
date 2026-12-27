@@ -640,7 +640,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
     /// Phiên phải đạt thời gian đọc tối thiểu và có PageViewed cho mọi trang của phiên bản truyện trừ trang đầu.
     /// Truyện của phụ huynh chỉ có lượt hợp lệ trong <see cref="ParentIncomeWindow"/> của họ; kiểm trước các giới hạn để lượt
     /// không được trả tiền không chiếm chỗ của lượt được trả.
-    /// Truyện bị gỡ vì vi phạm trong kỳ mất hết lượt của kỳ. Giữ lượt sớm nhất theo thứ tự áp giới hạn cấu hình:
+    /// Truyện bị gỡ vì vi phạm mất hết lượt của tháng bị gỡ (giờ Việt Nam). Giữ lượt sớm nhất theo thứ tự áp giới hạn cấu hình:
     /// mỗi truyện của mỗi trẻ mỗi ngày, mỗi trẻ mỗi ngày, rồi mỗi gia đình mỗi tháng. Ngày và tháng tính theo giờ
     /// Việt Nam, kể cả khi chốt giữa tháng.
     /// Truyện tạm ẩn chờ chỉnh sửa giữ lượt có CompletedAt trước UnpublishedAt; ignoreViolationRemoval chỉ bỏ luật
@@ -678,7 +678,7 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             var readSeconds = Math.Min(session.TimeSpentSeconds, elapsedSeconds);
             if (readSeconds < settings.MinimumReadSeconds
                 || !storyById.TryGetValue(session.StoryId, out var story)
-                || !WasPublishedAt(story, completedAt, budgetStart, toExclusive, ignoreViolationRemoval)
+                || !WasPublishedAt(story, completedAt, ignoreViolationRemoval)
                 || !ownerByChild.TryGetValue(session.ChildProfileId, out var ownerUserId)
                 || ownerUserId == story.AuthorUserId
                 || parentIncome.TryGetValue(story.AuthorUserId, out var windows) && !windows.Any(window => window.Covers(completedAt))
@@ -792,12 +792,11 @@ public class CreatorStatisticsService : ICreatorStatisticsService
 
     /// <summary>
     /// Không tính nếu chưa có PublishedAt, lượt hoàn thành trước PublishedAt, hoặc truyện Rejected chưa có ArchivedAt.
-    /// Truyện Rejected có ArchivedAt tiếp tục áp dụng luật gỡ: vi phạm trong kỳ loại mọi lượt kỳ đó, còn lượt trước
-    /// ArchivedAt được giữ nếu gỡ ngoài kỳ. ignoreViolationRemoval chỉ bỏ bước loại do vi phạm trong kỳ và vẫn yêu cầu
-    /// CompletedAt trước ArchivedAt. Khi chưa Archived, truyện đang xuất bản hoặc lượt trước UnpublishedAt được tính.
+    /// Truyện Rejected có ArchivedAt tiếp tục áp dụng luật gỡ: gỡ vì vi phạm loại mọi lượt từ đầu tháng bị gỡ (giờ Việt
+    /// Nam), lượt các tháng trước được giữ, không phụ thuộc khoảng đang xem. ignoreViolationRemoval chỉ bỏ bước loại đó
+    /// và vẫn yêu cầu CompletedAt trước ArchivedAt. Khi chưa Archived, truyện đang xuất bản hoặc lượt trước UnpublishedAt được tính.
     /// </summary>
-    private static bool WasPublishedAt(Story story, DateTime readAt, DateTime from, DateTime toExclusive,
-        bool ignoreViolationRemoval = false)
+    private static bool WasPublishedAt(Story story, DateTime readAt, bool ignoreViolationRemoval = false)
     {
         if (story.PublishedAt == null || readAt < story.PublishedAt
             || story.Status == StoryStatus.Rejected && story.ArchivedAt == null)
@@ -805,16 +804,12 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             return false;
         }
 
-        if (story.ArchivedAt != null)
+        if (story.ArchivedAt is { } archivedAt)
         {
-            var removedInPeriod = story.ArchivedAt >= from && story.ArchivedAt < toExclusive;
             var removedForViolation = story.ArchivedReason != ArchivedReason.SupervisorPreference;
-            if (!ignoreViolationRemoval && removedInPeriod && removedForViolation)
-            {
-                return false;
-            }
-
-            return readAt < story.ArchivedAt;
+            return readAt < (removedForViolation && !ignoreViolationRemoval
+                ? VietnamTime.StartOfMonthUtc(archivedAt)
+                : archivedAt);
         }
 
         return story.IsPublished || story.UnpublishedAt != null && readAt < story.UnpublishedAt;

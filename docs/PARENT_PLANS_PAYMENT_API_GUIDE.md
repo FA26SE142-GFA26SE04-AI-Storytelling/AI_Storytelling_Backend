@@ -1,6 +1,6 @@
 # Gói và thanh toán cho phụ huynh — Hướng dẫn tích hợp API (Luồng 2, đợt 1)
 
-Cập nhật: 25/12/2026 (bộ gói tháng mới, migration `AddMonthlyPlanLineup`, thiết kế [2026-12-25-plan-price-update-design.md](superpowers/specs/2026-12-25-plan-price-update-design.md)). Thiết kế gốc: [2026-11-10-parent-plans-payment-design.md](superpowers/specs/2026-11-10-parent-plans-payment-design.md).
+Cập nhật: 27/12/2026 (giá các gói có lượt AI và gói Thêm hồ sơ bé, thiết kế [2026-12-27-ai-plan-pricing-2027-design.md](superpowers/specs/2026-12-27-ai-plan-pricing-2027-design.md)); 25/12/2026 (bộ gói tháng mới, migration `AddMonthlyPlanLineup`, thiết kế [2026-12-25-plan-price-update-design.md](superpowers/specs/2026-12-25-plan-price-update-design.md)). Thiết kế gốc: [2026-11-10-parent-plans-payment-design.md](superpowers/specs/2026-11-10-parent-plans-payment-design.md).
 Cần áp migration `AddSubscriptionCyclesAndCreditLots` trên môi trường đích trước khi dùng.
 
 Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
@@ -12,10 +12,11 @@ Tài liệu này thay cho các mô tả `Payment` và `TokenQuota` trong
 |---|---|---|---|---|---|
 | 1 | Personal | `Legacy` | 49.000 đ | 50 | Đã xóa mềm cùng các giao dịch của nó; lượt đã cấp vẫn giữ |
 | 2 | Gói Đọc | `Reading` | 49.000 đ / tháng | 0 | Không có lượt AI |
-| 3 | Gói Sáng tạo | `Creative` | 129.000 đ / tháng | 3 | Lượt cấp mỗi chu kỳ, không cộng dồn |
-| 4 | Thêm truyện AI | `AddOn` | 45.000 đ (39.000 đ trước 25/12/2026) | 1 | Chỉ mua khi đang có gói; mua 1–20 đơn vị một lần, giảm 5% từ 3, 8% từ 5, 10% từ 10; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
+| 3 | Gói Sáng tạo | `Creative` | 149.000 đ / tháng (129.000 đ và 3 lượt trước 27/12/2026) | 2 | Lượt cấp mỗi chu kỳ, không cộng dồn |
+| 4 | Thêm truyện AI | `AddOn` | 69.000 đ (45.000 đ trước 27/12/2026) | 1 | Chỉ mua khi đang có gói; mua 1–20 đơn vị một lần, giảm 3% từ 3, 5% từ 5, 8% từ 10; lượt AI dùng trong 90 ngày từ lúc thanh toán (từ 25/12/2026). Gói bổ sung còn cộng được hồ sơ trẻ, lượt đọc thư viện, trợ lý viết (mục 10.5) |
 | 6 | Gói Đọc Gia đình | `Reading` | 89.000 đ / tháng | 0 | 120 lượt đọc, 6 hồ sơ trẻ |
 | 9 | Thêm lượt đọc | `AddOn` | 19.000 đ | 0 | +20 lượt đọc thư viện trong chu kỳ; mua 1–10 đơn vị một lần, giảm 5% từ 3, 10% từ 5; có góp quỹ Creator (mục 6.1) |
+| 13 | Thêm hồ sơ bé | `AddOn` | 19.000 đ | 0 | +1 hồ sơ trẻ trong chu kỳ; mỗi lần mua 1 đơn vị, không giảm giá (từ 27/12/2026) |
 | 12 | Thêm lượt gửi duyệt truyện | `AddOn` | 4.000 đ | 0 | **Ngừng bán.** Tính năng chia sẻ truyện lên cộng đồng của phụ huynh đã bỏ; migration `RemoveParentCommunitySharing` đặt `isActive = false` cho mọi Gói bổ sung của phụ huynh có `submitCredits > 0`. Không xóa vì giao dịch cũ còn tham chiếu |
 
 Gói của Creator (Id 5, 7, 8, 10, 11) ở mục 8. Id trên là của dữ liệu seed; database đã có gói do Admin tạo thì Id gói mới có thể khác,
@@ -35,7 +36,7 @@ Trả các gói đang bán (không gồm `Legacy`).
 ```json
 [
   { "id": 2, "name": "Gói Đọc", "planType": "Reading", "priceVnd": 49000, "aiCredits": 0, "isPurchasable": true, "lockedReason": null, "changeType": "New" },
-  { "id": 3, "name": "Gói Sáng tạo", "planType": "Creative", "priceVnd": 129000, "aiCredits": 3, "isPurchasable": true, "lockedReason": null, "changeType": "New" },
+  { "id": 3, "name": "Gói Sáng tạo", "planType": "Creative", "priceVnd": 149000, "aiCredits": 2, "isPurchasable": true, "lockedReason": null, "changeType": "New" },
   { "id": 9, "name": "Thêm lượt đọc", "planType": "AddOn", "priceVnd": 19000, "aiCredits": 0, "isPurchasable": false, "changeType": null,
     "lockedReason": "Hãy đăng ký Gói Đọc hoặc Gói Sáng tạo trước khi mua Gói bổ sung.",
     "addOnBenefits": { "childProfiles": 0, "libraryStories": 20, "writingAssistPerDay": 0 }, "addOnExpiresAt": null, "aiCreditsValidDays": null,
@@ -78,7 +79,7 @@ Mua theo số lượng (bổ sung 25/12/2026, có ở mọi gói):
 | `quantityDiscounts[]` | Bậc giảm giá tăng dần: mua từ `minQuantity` đơn vị thì giảm `discountPercent` phần trăm. Rỗng = không giảm |
 
 Tổng tiền: `priceVnd × quantity`; nếu có giảm thì trừ phần trăm rồi làm tròn xuống nghìn đồng. Ví dụ 5 truyện AI:
-45.000 × 5 giảm 8% = 207.000 đ. Client chỉ tính để hiển thị, số phải trả luôn là `amount` của giao dịch.
+69.000 × 5 giảm 5% = 327.000 đ. Client chỉ tính để hiển thị, số phải trả luôn là `amount` của giao dịch.
 
 ### POST /api/v1/Payment/transactions — role `User`
 
@@ -322,7 +323,7 @@ Cần thêm migration `AddCreditUsagesAndRevenueSnapshot`. Các endpoint `admin/
 | `manuallyMarkedPaidCount`, `manuallyMarkedPaidRevenueVnd` | Giao dịch do Admin xác nhận tay: đã nằm trong doanh thu, đếm riêng |
 | `creditsGranted`, `creditsGrantedBySource[]` | Tổng lượt của các lô được cấp trong kỳ, tách theo nguồn (`Trial`, `Cycle`, `AddOn`, `AdminAdjust`, `Legacy`) |
 | `creditsUsed` | Tổng lượt bị trừ trong kỳ (tạo truyện AI và Admin trừ), theo bảng `credit_usages` |
-| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Gói của Creator không tính. Từ 25/12/2026, gói bổ sung của phụ huynh có bán lượt đọc góp quỹ theo `AddOnFundPercent` chốt trên giao dịch (tỷ lệ Gói Đọc nếu không kèm lượt AI, tỷ lệ Gói Sáng tạo nếu có), tính trọn vào ngày trả tiền; gói bổ sung khác và giao dịch trước đó để `null`, không góp. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2). Từ 09/12/2026, ngày thuộc kỳ đã chốt lấy đúng quỹ đã lưu lúc chốt (kỳ chỉ nằm một phần trong khoảng xem thì chia theo số ngày); chỉ ngày chưa chốt mới tính theo tỷ lệ hiện tại. Ngày chưa chốt vẫn tính cả những ngày chưa tới trong khoảng |
+| `readingFundRate`, `creativeFundRate`, `creatorFundVnd` | Quỹ Creator của kỳ (cập nhật 08/12/2026): phần trích quỹ (mặc định 30% Gói Đọc, 20% Gói Sáng tạo; từ 27/12/2026 theo `CycleFundPercent` chốt trên giao dịch lúc mua gói) của mỗi giao dịch Paid **chia đều theo thời gian chu kỳ gói**, kỳ chỉ nhận phần của những ngày nằm trong kỳ; cộng mọi gói rồi làm tròn xuống một lần. Gói của Creator không tính. Từ 25/12/2026, gói bổ sung của phụ huynh có bán lượt đọc góp quỹ theo `AddOnFundPercent` chốt trên giao dịch (tỷ lệ Gói Đọc nếu không kèm lượt AI, tỷ lệ Gói Sáng tạo nếu có), tính trọn vào ngày trả tiền; gói bổ sung khác và giao dịch trước đó để `null`, không góp. Khác các trường doanh thu ở trên, trường này không tính theo `PaidAt` (xem mục 7.2). Từ 09/12/2026, ngày thuộc kỳ đã chốt lấy đúng quỹ đã lưu lúc chốt (kỳ chỉ nằm một phần trong khoảng xem thì chia theo số ngày); chỉ ngày chưa chốt mới tính lại, theo tỷ lệ đã chốt trên từng giao dịch. `readingFundRate`, `creativeFundRate` là tỷ lệ đang cấu hình, không nhân với doanh thu để suy ra quỹ. Ngày chưa chốt vẫn tính cả những ngày chưa tới trong khoảng |
 
 Lưu ý: `creditsUsed` chỉ có dữ liệu từ khi migration này được áp; các lần trừ lượt trước đó không được ghi lại.
 Gói của Creator xem mục 8.6. Tỷ lệ quỹ cấu hình ở mục 10.2.
@@ -429,6 +430,8 @@ chốt, nên bằng `creatorFundVnd` của cùng khoảng khi không lọc gói.
 phần rơi vào kỳ = Amount × tỷ lệ quỹ ÷ 100 × (thời gian chu kỳ nằm trong kỳ) ÷ (độ dài chu kỳ)
 ```
 
+- Tỷ lệ quỹ là `payment_transactions.CycleFundPercent`, chốt lúc tạo giao dịch. Chỉ khi cột là `null` mới dùng tỷ lệ đang
+  cấu hình; `0` là tỷ lệ hợp lệ. Migration ngày 27/12/2026 điền tỷ lệ đang cấu hình cho giao dịch cũ.
 - Chu kỳ là `StartAt`–`EndAt` của dòng `user_subscriptions` có `PaymentId` bằng giao dịch (mọi trạng thái, kể cả
   `Scheduled` và `Superseded`; gói bị thay thế giữa chừng vẫn chia theo ngày gốc). Có nhiều dòng thì lấy dòng `Id` nhỏ
   nhất. Giao dịch chưa có dòng gói thì tạm coi chu kỳ là `PaidAt` đến `PaidAt` + 1 tháng.
@@ -456,7 +459,8 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
 6. Mỗi trẻ tối đa `validReadsPerStoryPerChildPerDay` lượt cho mỗi truyện mỗi ngày (mặc định 3, giữ các lượt hoàn
    thành sớm nhất, nên đọc lại truyện yêu thích trong ngày vẫn được tính), và tối đa `validReadsPerChildPerDay` lượt
    mỗi ngày trên mọi truyện (mặc định 10). "Ngày" ở đây tính theo giờ Việt Nam. Admin đổi được ở mục 10.2.
-7. Truyện bị gỡ vì vi phạm trong kỳ mất toàn bộ lượt đọc hợp lệ của kỳ đó; truyện bị gỡ sau kỳ vẫn giữ lượt của kỳ.
+7. Truyện bị gỡ vì vi phạm mất toàn bộ lượt đọc hợp lệ của tháng bị gỡ (tháng dương lịch, giờ Việt Nam); lượt của các
+   tháng trước được giữ, kể cả khi xem hoặc chốt một khoảng gồm nhiều tháng.
 8. Sau giới hạn theo trẻ ở điều 6, mỗi tài khoản phụ huynh được tính tối đa `validReadsPerFamilyPerMonth` lượt
    (mặc định 200, Admin đổi được ở mục 10.2) mỗi tháng dương lịch theo giờ Việt Nam, gộp mọi hồ sơ trẻ và mọi truyện.
    Giữ các lượt hoàn thành sớm nhất. Nếu trùng thời điểm, ưu tiên mã truyện nhỏ hơn rồi mã hồ sơ trẻ nhỏ hơn. Khi chốt
@@ -467,6 +471,7 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
    không có lần lưu tiến độ. Truyện 1 trang chỉ cần phiên `Completed`. Phiên không có `StoryVersionId` không được tính.
 
 Đổi cấu hình ở mục 10.2 áp dụng cho mọi kỳ chưa chốt, kể cả các ngày trước lúc đổi; kỳ đã chốt không thay đổi.
+Riêng tỷ lệ quỹ (`readingFundPercent`, `creativeFundPercent`) từ 27/12/2026 chỉ áp cho giao dịch tạo sau khi lưu.
 
 Liên quan: khi trẻ mở lại một truyện mà phiên gần nhất đã `Completed`, `POST /child/reading/sessions` trả
 `lastPage = 1` để trẻ đọc lại từ đầu. Phiên gần nhất đang dở (kể cả bị đóng do qua ngày) thì giữ trang đang dở.
@@ -479,13 +484,13 @@ Cần thêm migration `AddCreatorPackAndSubmissionCredits`.
 
 - Mỗi gói có `audience`: `User` (phụ huynh) hoặc `Creator`. `GET /Payment/plans` chỉ trả gói đang bán của đối tượng người
   gọi; Admin và Moderator nhận danh sách rỗng.
-- Gói đang bán cho Creator (từ 25/12/2026):
+- Gói đang bán cho Creator (giá và lượt AI cập nhật 27/12/2026):
 
   | Id seed | Tên | `planType` | Giá | Lượt AI | Lượt gửi duyệt |
   |---|---|---|---|---|---|
-  | 7 | Gói Creator | `CreatorMonthly` | 129.000 đ / tháng | 3 | 10 |
+  | 7 | Gói Creator | `CreatorMonthly` | 129.000 đ / tháng | 2 | 10 |
   | 8 | Gói Gửi duyệt | `CreatorMonthly` | 49.000 đ / tháng | 0 | 20 |
-  | 10 | Thêm lượt AI | `AddOn` | 39.000 đ | 1 | 0 |
+  | 10 | Thêm lượt AI | `AddOn` | 69.000 đ | 1 | 0 |
   | 11 | Thêm lượt gửi duyệt | `AddOn` | 19.000 đ | 0 | 5 |
 
 - `CreatorMonthly` chạy theo chu kỳ 1 tháng như gói tháng của phụ huynh: gia hạn, nâng cấp, nhắc gia hạn và `changeType` giống nhau.
@@ -659,7 +664,7 @@ chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự ch�
 
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
-| `readingFundPercent`, `creativeFundPercent` | 30, 20 | Tỷ lệ quỹ Creator (0–100). Sáng tạo 20% từ 08/12/2026 (trước đó 10%). Lưu là áp ngay cho mọi kỳ chưa chốt |
+| `readingFundPercent`, `creativeFundPercent` | 30, 20 | Tỷ lệ quỹ Creator (0–100). Mặc định 20% của Sáng tạo là giá trị do migration đặt; seed và prod dùng 15% từ 27/12/2026. Chỉ áp cho giao dịch tạo sau khi lưu; gói đã mua giữ tỷ lệ cũ đến hết chu kỳ |
 | `creatorMonthlyAiCredits`, `creatorMonthlySubmitCredits` | 2, 5 | Hạn mức tháng của Creator |
 | `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức tháng của Creator đối tác |
 | `partnerWindowDays` | 90 | Số ngày của cửa sổ trượt tính tiêu chí đối tác (30–365). Bỏ trống thì giữ giá trị cũ |

@@ -4810,6 +4810,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int?>("CycleFundPercent")
+                        .HasColumnType("integer");
+
                     b.Property<int>("DiscountPercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")

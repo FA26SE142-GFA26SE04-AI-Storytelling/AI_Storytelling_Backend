@@ -972,6 +972,105 @@ public class CreatorStatisticsServiceTests
         Assert.Equal(0, (await _sut.GetPeriodEarningsAsync(PeriodStart, PeriodEnd)).TotalValidReads);
     }
 
+    private static readonly DateTime December = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private void RemoveForViolation(DateTime archivedAt)
+    {
+        var story = StoryOf(StoryId);
+        story.Status = StoryStatus.Rejected;
+        story.IsPublished = false;
+        story.ArchivedAt = archivedAt;
+        story.ArchivedReason = ArchivedReason.Inappropriate;
+    }
+
+    [Fact]
+    public async Task Revenue_RangeAcrossMonths_KeepsReadsBeforeTheRemovalMonth()
+    {
+        ClosedPeriod(9, PeriodStart, PeriodEnd, 900);
+        Completed(StoryId, PaidChildId, Morning);
+        RemoveForViolation(December.AddDays(4));
+
+        var result = await RevenueSut(December.AddDays(8))
+            .GetRevenueAsync(CreatorId, PeriodStart, December.AddDays(27), null);
+
+        Assert.Equal((1, 0), (result.MyValidReads, result.ForfeitedValidReads));
+        Assert.Equal((900L, 900L), (result.EstimatedEarningsVnd, result.Stories.Sum(row => row.EstimatedEarningsVnd)));
+    }
+
+    [Fact]
+    public async Task Revenue_RangeAcrossMonths_ForfeitsOnlyTheRemovalMonth()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(StoryId, PaidChildId, December.AddDays(1).AddHours(2));
+        RemoveForViolation(December.AddDays(4));
+
+        var result = await RevenueSut(December.AddDays(8))
+            .GetRevenueAsync(CreatorId, PeriodStart, December.AddDays(30), null);
+
+        Assert.Equal((1, 1), (result.MyValidReads, result.ForfeitedValidReads));
+    }
+
+    [Fact]
+    public async Task Reading_RangeAcrossMonths_KeepsReadsBeforeTheRemovalMonth()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        RemoveForViolation(December.AddDays(4));
+
+        var result = await _sut.GetReadingAsync(CreatorId, PeriodStart, December.AddDays(27), null);
+
+        Assert.Equal(1, result.ValidReads);
+    }
+
+    /// <summary>Admin bấm "Chốt ngay" khi tháng trước chưa chốt: một kỳ gồm cả tháng trước và tháng bị gỡ.</summary>
+    [Fact]
+    public async Task PeriodEarnings_RangeAcrossMonths_PaysReadsBeforeTheRemovalMonth()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        Completed(StoryId, PaidChildId, December.AddDays(1).AddHours(2));
+        RemoveForViolation(December.AddDays(4));
+
+        Assert.Equal(1, (await _sut.GetPeriodEarningsAsync(PeriodStart, December.AddDays(8))).TotalValidReads);
+    }
+
+    [Fact]
+    public async Task ValidRead_RemovedLaterInTheSameMonth_DoesNotCountInAnEarlierRange()
+    {
+        Completed(StoryId, PaidChildId, PeriodStart.AddDays(4).AddHours(2));
+        RemoveForViolation(PeriodStart.AddDays(19));
+
+        var result = await RevenueSut(December.AddDays(8))
+            .GetRevenueAsync(CreatorId, PeriodStart, PeriodStart.AddDays(9), null);
+
+        Assert.Equal((0, 1), (result.MyValidReads, result.ForfeitedValidReads));
+    }
+
+    [Theory]
+    [InlineData(17, 1)] // 00:30 ngày 01/12 giờ Việt Nam: tháng bị gỡ là tháng 12.
+    [InlineData(16, 0)] // 23:30 ngày 30/11 giờ Việt Nam: tháng bị gỡ là tháng 11.
+    public async Task ValidRead_RemovalMonth_FollowsVietnamTime(int removedAtUtcHour, int expected)
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        RemoveForViolation(PeriodEnd.AddHours(removedAtUtcHour).AddMinutes(30));
+
+        var result = await RevenueSut(December.AddDays(8))
+            .GetRevenueAsync(CreatorId, PeriodStart, December.AddDays(30), null);
+
+        Assert.Equal(expected, result.MyValidReads);
+    }
+
+    [Fact]
+    public async Task Content_PartnerValidReads_KeepsReadsBeforeTheRemovalMonth()
+    {
+        Completed(StoryId, PaidChildId, Morning);
+        RemoveForViolation(December.AddDays(4));
+        var sut = new CreatorStatisticsService(
+            _store, new RevenueStatisticsService(_store), null, Quota(), new FixedClock(December.AddDays(8)));
+
+        var progress = (await sut.GetContentAsync(CreatorId, PeriodStart, PeriodEnd)).PartnerProgress;
+
+        Assert.Equal(1m, progress.Criteria.Single(criterion => criterion.Key == "valid_reads").Current);
+    }
+
     [Fact]
     public async Task ValidRead_StoryRemovedAfterThePeriod_KeepsItsValidReads()
     {
@@ -1217,6 +1316,29 @@ public class CreatorStatisticsServiceTests
 
         Assert.Equal((88500L, 0L, 88500L), (result.ClosedEarningsVnd, result.UnclosedEstimatedEarningsVnd, result.EstimatedEarningsVnd));
         Assert.Equal(PeriodEnd, result.ClosedThrough);
+    }
+
+    [Fact]
+    public async Task GetRevenueAsync_UnclosedPart_IsUnchangedWhenAdminChangesRateAfterThePlanWasSold()
+    {
+        var settings = _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        var start = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var payment = PaidRevenue(3, 100_000, start, addCycleInReportPeriod: false);
+        payment.CycleFundPercent = 20;
+        _store.Seed(new UserSubscription
+        {
+            UserId = PaidParentId, PlanId = 3, PaymentId = payment.Id, Status = SubscriptionStatus.Active,
+            StartAt = start, EndAt = start.AddMonths(1)
+        });
+        Completed(StoryId, PaidChildId, new DateTime(2026, 12, 8, 3, 0, 0, DateTimeKind.Utc));
+        var sut = RevenueSut(new DateTime(2026, 12, 9, 3, 0, 0, DateTimeKind.Utc));
+        var before = await sut.GetRevenueAsync(CreatorId, start, start.AddDays(30), null);
+
+        settings.CreativeFundPercent = 15;
+        var after = await sut.GetRevenueAsync(CreatorId, start, start.AddDays(30), null);
+
+        Assert.True(before.UnclosedEstimatedEarningsVnd > 0);
+        Assert.Equal(before.UnclosedEstimatedEarningsVnd, after.UnclosedEstimatedEarningsVnd);
     }
 
     [Fact]

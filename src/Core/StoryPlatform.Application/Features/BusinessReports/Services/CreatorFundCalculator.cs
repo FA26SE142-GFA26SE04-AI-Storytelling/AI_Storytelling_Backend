@@ -166,9 +166,9 @@ public static class CreatorFundCalculator
                     : 0m;
             }
 
-            var percent = plan.PlanType == PlanType.Reading
-                ? settings.ReadingFundPercent
-                : settings.CreativeFundPercent;
+            // Tỷ lệ chốt lúc mua gói; giao dịch chưa chốt thì dùng tỷ lệ đang cấu hình. 0 là tỷ lệ hợp lệ.
+            var percent = payment.CycleFundPercent
+                ?? (plan.PlanType == PlanType.Reading ? settings.ReadingFundPercent : settings.CreativeFundPercent);
             var share = (decimal)payment.Amount * percent / 100m;
             var paidAt = payment.PaidAt!.Value;
 

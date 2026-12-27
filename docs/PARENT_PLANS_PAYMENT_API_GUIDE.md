@@ -456,7 +456,8 @@ Một phiên đọc được tính là lượt đọc hợp lệ khi thoả tấ
 6. Mỗi trẻ tối đa `validReadsPerStoryPerChildPerDay` lượt cho mỗi truyện mỗi ngày (mặc định 3, giữ các lượt hoàn
    thành sớm nhất, nên đọc lại truyện yêu thích trong ngày vẫn được tính), và tối đa `validReadsPerChildPerDay` lượt
    mỗi ngày trên mọi truyện (mặc định 10). "Ngày" ở đây tính theo giờ Việt Nam. Admin đổi được ở mục 10.2.
-7. Truyện bị gỡ vì vi phạm trong kỳ mất toàn bộ lượt đọc hợp lệ của kỳ đó; truyện bị gỡ sau kỳ vẫn giữ lượt của kỳ.
+7. Truyện bị gỡ vì vi phạm mất toàn bộ lượt đọc hợp lệ của tháng bị gỡ (tháng dương lịch, giờ Việt Nam); lượt của các
+   tháng trước được giữ, kể cả khi xem hoặc chốt một khoảng gồm nhiều tháng.
 8. Sau giới hạn theo trẻ ở điều 6, mỗi tài khoản phụ huynh được tính tối đa `validReadsPerFamilyPerMonth` lượt
    (mặc định 200, Admin đổi được ở mục 10.2) mỗi tháng dương lịch theo giờ Việt Nam, gộp mọi hồ sơ trẻ và mọi truyện.
    Giữ các lượt hoàn thành sớm nhất. Nếu trùng thời điểm, ưu tiên mã truyện nhỏ hơn rồi mã hồ sơ trẻ nhỏ hơn. Khi chốt

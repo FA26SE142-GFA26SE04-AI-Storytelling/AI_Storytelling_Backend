@@ -75,6 +75,7 @@ Thứ tự kiểm tra (`readAt` = `CompletedAt` của phiên):
 1. `PublishedAt == null` hoặc `readAt < PublishedAt` hoặc (`Status == Rejected` **và** `ArchivedAt == null`) → **không tính**.
    *Quyết định bổ sung khi review (2026-12-11):* gỡ & khóa (`DecideRemoveAndLockAsync`, `PublicStoryReviewService` nhánh `RemoveAndLock`) luôn đặt `Status = Rejected` cùng `ArchivedAt`. Code cũ loại mọi truyện `Rejected` ngay ở bước này nên luật "gỡ sau kỳ vẫn giữ lượt của kỳ" ở bước 2 không bao giờ chạy với dữ liệu thật, và phần bị loại ở 4.3 luôn bằng 0. Từ nay truyện `Rejected` **có** `ArchivedAt` đi tiếp sang bước 2. Truyện `Rejected` không có `ArchivedAt` (bị từ chối khi duyệt) vẫn không được tính.
 2. `ArchivedAt != null` → giữ **nguyên** logic hiện tại: gỡ vì vi phạm (`ArchivedReason != SupervisorPreference`) trong cửa sổ `[from, toExclusive)` thì không tính, ngược lại tính nếu `readAt < ArchivedAt`.
+   *Cập nhật 27/12/2026:* bỏ cửa sổ `[from, toExclusive)`. Gỡ vì vi phạm loại mọi lượt từ đầu tháng bị gỡ theo giờ Việt Nam. Xem `2026-12-27-violation-removal-month-scope-design.md`.
 3. `IsPublished == true` → **tính**.
 4. `UnpublishedAt != null` → **tính** nếu `readAt < UnpublishedAt`.
 5. Còn lại → **không tính** (giữ nguyên, ví dụ truyện cũ không có mốc).

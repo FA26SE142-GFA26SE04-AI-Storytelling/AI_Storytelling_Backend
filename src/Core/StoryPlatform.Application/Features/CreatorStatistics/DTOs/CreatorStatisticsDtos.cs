@@ -50,6 +50,8 @@ public class CreatorRevenueStatisticsDto
 
     public decimal ReadingFundRate { get; set; }
     public decimal CreativeFundRate { get; set; }
+    /// <summary>Tỷ lệ quỹ của gói bổ sung phụ huynh có lượt đọc.</summary>
+    public decimal AddOnFundRate { get; set; }
     /// <summary>Thời gian đọc tối thiểu (giây) để một lượt đọc được tính là hợp lệ.</summary>
     public int MinimumReadSeconds { get; set; }
     public int ValidReadsPerStoryPerChildPerDay { get; set; }

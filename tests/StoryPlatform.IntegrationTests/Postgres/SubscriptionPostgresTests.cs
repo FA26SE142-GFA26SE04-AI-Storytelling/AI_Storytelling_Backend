@@ -615,6 +615,42 @@ public sealed class SubscriptionPostgresTests(AuthoringGuidePostgresFixture fixt
     }
 
     [PostgresFact]
+    public async Task Migration_AddOnFundPercent_StartsAtTheReadingRate_KeepsTransactions_AndDownDropsOnlyTheSetting()
+    {
+        const string migration = "AddAddOnFundPercentToPlanSettings";
+        await using var database = await fixture.CreateDatabaseAsync();
+        await using var db = new ApplicationDbContext(database.Options);
+        var migrations = db.Database.GetMigrations().ToList();
+        var index = migrations.FindIndex(id => id.EndsWith("_" + migration));
+        Assert.True(index > 0, "Thiếu migration " + migration);
+        var migrator = db.GetService<IMigrator>();
+        await migrator.MigrateAsync(migrations[index - 1]);
+        await db.Database.ExecuteSqlRawAsync("""UPDATE plan_settings SET "ReadingFundPercent" = 25 WHERE "Id" = 1""");
+        await InsertPaymentAsync(db, 9, database.ParentUserId, "SEPAYADDONRATE01", "Paid", 19000, 0, 0);
+        await db.Database.ExecuteSqlRawAsync("""UPDATE payment_transactions SET "AddOnFundPercent" = 30""");
+        Task<string> PaymentAsync() => db.Database.SqlQueryRaw<string>("""
+            SELECT CONCAT_WS('|', "Amount", "AddOnFundPercent") AS "Value" FROM payment_transactions
+            """).SingleAsync();
+
+        await migrator.MigrateAsync(migration);
+
+        Assert.Equal(25, await db.Database.SqlQueryRaw<int>(
+            """SELECT "AddOnFundPercent" AS "Value" FROM plan_settings WHERE "Id" = 1""").SingleAsync());
+        Assert.Equal("19000|30", await PaymentAsync());
+        var error = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync(
+            """UPDATE plan_settings SET "AddOnFundPercent" = 101 WHERE "Id" = 1"""));
+        Assert.Equal("CK_plan_settings_add_on_fund_percent", error.ConstraintName);
+
+        await migrator.MigrateAsync(migrations[index - 1]);
+
+        Assert.Equal("19000|30", await PaymentAsync());
+        Assert.Equal(0, await db.Database.SqlQueryRaw<int>("""
+            SELECT COUNT(*)::int AS "Value" FROM information_schema.columns
+            WHERE table_name = 'plan_settings' AND column_name = 'AddOnFundPercent'
+            """).SingleAsync());
+    }
+
+    [PostgresFact]
     public async Task WebhookAndMarkPaidRacingOnOneTransaction_ApplyThePlanOnce()
     {
         await using var database = await fixture.CreateDatabaseAsync();

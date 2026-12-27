@@ -395,6 +395,7 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 | Trường | Ý nghĩa |
 |---|---|
 | `readingFundRate`, `creativeFundRate` | Tỷ lệ đang cấu hình, mặc định 0.30 và 0.20 (Sáng tạo 0.10 trước 08/12/2026) |
+| `addOnFundRate` | Tỷ lệ đang cấu hình của Gói bổ sung có lượt đọc, dạng số thập phân (từ 27/12/2026) |
 | `minimumReadSeconds` | Thời gian đọc tối thiểu của một lượt hợp lệ, hiện là 60 giây |
 | `validReadsPerStoryPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ cho một truyện mỗi ngày (cấu hình hiện tại, mặc định 3) |
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
@@ -665,6 +666,7 @@ chỉ khi giá trị còn là mặc định cũ; giá trị Admin đã tự ch�
 | Trường | Mặc định | Ý nghĩa |
 |---|---|---|
 | `readingFundPercent`, `creativeFundPercent` | 30, 20 | Tỷ lệ quỹ Creator (0–100). Mặc định 20% của Sáng tạo là giá trị do migration đặt; seed và prod dùng 15% từ 27/12/2026. Chỉ áp cho giao dịch tạo sau khi lưu; gói đã mua giữ tỷ lệ cũ đến hết chu kỳ |
+| `addOnFundPercent` | 30 | Tỷ lệ quỹ Creator (0–100) của Gói bổ sung phụ huynh có lượt đọc, kể cả gói có thêm lượt AI (từ 27/12/2026; trước đó theo tỷ lệ Gói Đọc hoặc Gói Sáng tạo). Độc lập với hai tỷ lệ trên. Migration `AddAddOnFundPercentToPlanSettings` lấy giá trị ban đầu bằng `readingFundPercent`. Chỉ áp cho giao dịch tạo sau khi lưu. Bỏ trống khi PUT thì giữ giá trị cũ |
 | `creatorMonthlyAiCredits`, `creatorMonthlySubmitCredits` | 2, 5 | Hạn mức tháng của Creator |
 | `partnerMonthlyAiCredits`, `partnerMonthlySubmitCredits` | 6, 10 | Hạn mức tháng của Creator đối tác |
 | `partnerWindowDays` | 90 | Số ngày của cửa sổ trượt tính tiêu chí đối tác (30–365). Bỏ trống thì giữ giá trị cũ |

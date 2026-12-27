@@ -236,6 +236,24 @@ public sealed class PlanSettingsServiceTests
         Assert.Equal(1, Assert.Single(_uow.Items<PlanSettings>()).CreatorPeriodCloseDay);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(20)]
+    [InlineData(100)]
+    public async Task AddOnFundPercent_DefaultsTo30_IsSaved_AndIsKeptWhenAnOldClientOmitsIt(int percent)
+    {
+        Assert.Equal(30, (await _sut.GetAsync()).AddOnFundPercent);
+        var request = Defaults();
+        request.ReadingFundPercent = 40;
+        request.AddOnFundPercent = percent;
+
+        Assert.Equal((40, percent), Rates(await _sut.UpdateAsync(AdminId, request)));
+        Assert.Equal((30, percent), Rates(await _sut.UpdateAsync(AdminId, Defaults())));
+        Assert.Equal(percent, Assert.Single(_uow.Items<PlanSettings>()).AddOnFundPercent);
+
+        static (int, int) Rates(PlanSettingsDto settings) => (settings.ReadingFundPercent, settings.AddOnFundPercent);
+    }
+
     [Fact]
     public async Task Get_NoRow_ReturnsDefaults()
     {
@@ -350,6 +368,8 @@ public sealed class PlanSettingsServiceTests
         r => r.CreatorPeriodCloseDay = 29,
         r => r.MinimumPayoutVnd = 1_000_000_001,
         r => r.CreativeFundPercent = -1,
+        r => r.AddOnFundPercent = -1,
+        r => r.AddOnFundPercent = 101,
         r => r.MinimumReadSeconds = 0,
         r => r.MinimumReadSeconds = 3601,
         r => r.FreeMaxChildProfiles = 0,

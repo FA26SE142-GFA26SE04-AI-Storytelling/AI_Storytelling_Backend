@@ -222,7 +222,7 @@ public class PaymentService : IPaymentService
             if (isParentMonthly)
                 transaction.CycleFundPercent = plan.PlanType == PlanType.Reading ? settings.ReadingFundPercent : settings.CreativeFundPercent;
             else
-                transaction.AddOnFundPercent = plan.AiCredits > 0 ? settings.CreativeFundPercent : settings.ReadingFundPercent;
+                transaction.AddOnFundPercent = settings.AddOnFundPercent;
         }
 
         await _unitOfWork.Repository<PaymentTransaction>().AddAsync(transaction, cancellationToken);

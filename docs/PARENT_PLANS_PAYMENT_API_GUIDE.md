@@ -264,7 +264,8 @@ Khi SePay chưa gọi webhook về được, Admin tìm giao dịch ở đây r�
 | Không tìm thấy tài khoản | 404 |
 
 Response `CreditAdjustmentDto`: `id`, `userId`, `amount`, `reason`, `adminId`, `adminName`, `createdAt`,
-`totalRemainingAfter`. Mỗi lần điều chỉnh ghi audit `CreditAdjusted`.
+`totalRemainingAfter`. Mỗi lần điều chỉnh ghi audit `CreditAdjusted` và gửi phụ huynh thông báo `CreditAdjusted`
+(nhóm `account`, payload `{ amount, totalRemaining, reason }`); phụ huynh đọc được `reason`.
 
 `GET /api/v1/TokenQuota/admin/adjustments?userId=12&pageIndex=1&pageSize=20` — lịch sử, mới nhất trước; bỏ `userId` để
 xem mọi tài khoản. `totalRemainingAfter` là `null` trong danh sách.

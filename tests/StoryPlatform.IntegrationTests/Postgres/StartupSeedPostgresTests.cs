@@ -62,6 +62,20 @@ public sealed class StartupSeedPostgresTests : IAsyncLifetime
             """));
         Assert.Equal(60, await ScalarAsync("""SELECT "WeeklyNewLibraryStories" FROM subscription_plans WHERE "Id" = 2"""));
         Assert.Equal(0L, await ScalarAsync("""SELECT COUNT(*) FROM subscription_plans WHERE "Id" = 1"""));
+        // Giá 2027: 2026-12-27-ai-plan-pricing-2027-design.md.
+        Assert.Equal("3:149000:2 4:69000:1 7:129000:2 10:69000:1 13:19000:0", await ScalarAsync("""
+            SELECT STRING_AGG(CONCAT_WS(':', "Id", "PriceVnd", "AiCredits"), ' ' ORDER BY "Id")
+            FROM subscription_plans WHERE "Id" IN (3, 4, 7, 10, 13)
+            """));
+        Assert.Equal("3:3 5:5 10:8", await ScalarAsync("""
+            SELECT STRING_AGG(CONCAT_WS(':', tier ->> 'minQuantity', tier ->> 'discountPercent'), ' ' ORDER BY (tier ->> 'minQuantity')::int)
+            FROM subscription_plans, jsonb_array_elements("QuantityDiscounts"::jsonb) tier WHERE "Id" = 4
+            """));
+        Assert.Equal("Thêm hồ sơ bé|AddOn|User|1|1|t", await ScalarAsync("""
+            SELECT CONCAT_WS('|', "Name", "PlanType", "Audience", "AddOnChildProfiles", "MaxQuantity", "IsActive")
+            FROM subscription_plans WHERE "Id" = 13
+            """));
+        Assert.Equal("30|15", await ScalarAsync("""SELECT CONCAT_WS('|', "ReadingFundPercent", "CreativeFundPercent") FROM plan_settings"""));
         Assert.Equal("FIRST_STORY_COMPLETED", await ScalarAsync("""SELECT "Code" FROM badge_definitions WHERE "Id" = 1"""));
 
         // Sequence đã được đặt lại: dòng ứng dụng thêm sau seed không trùng khoá.

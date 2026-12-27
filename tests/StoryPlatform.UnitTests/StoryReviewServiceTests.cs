@@ -283,6 +283,7 @@ public sealed class StoryReviewServiceTests
     [InlineData("Lời cũ.", "  Cáo nhỏ đã chia bánh. ", "Cáo nhỏ đã chia bánh.")]
     [InlineData("", "Cáo nhỏ đã chia bánh.", "Cáo nhỏ đã chia bánh.")]
     [InlineData(null, "", null)] // truyện vốn không có lời nhắn
+    [InlineData(null, "Cáo nhỏ đã chia bánh.", "Cáo nhỏ đã chia bánh.")] // truyện cũ được viết thêm
     public async Task Update_story_saves_and_safety_checks_the_lesson_message(string? saved, string? sent, string? expected)
     {
         var store = SeedContentReview();

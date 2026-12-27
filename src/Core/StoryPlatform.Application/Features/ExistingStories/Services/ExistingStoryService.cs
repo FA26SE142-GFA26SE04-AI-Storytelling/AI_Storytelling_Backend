@@ -551,9 +551,10 @@ public sealed class ExistingStoryService : IExistingStoryService
     {
         var source = string.IsNullOrWhiteSpace(description) ? content : description;
         var normalized = string.Join(' ', source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        if (normalized.Length <= 300) return normalized;
-        var cut = normalized.LastIndexOf(' ', 299);
-        return normalized[..(cut >= 120 ? cut : 299)].TrimEnd() + "…";
+        const int max = Story.GeneratedDescriptionMaxLength;
+        if (normalized.Length <= max) return normalized;
+        var cut = normalized.LastIndexOf(' ', max - 1);
+        return normalized[..(cut >= 120 ? cut : max - 1)].TrimEnd() + "…";
     }
 
     #endregion

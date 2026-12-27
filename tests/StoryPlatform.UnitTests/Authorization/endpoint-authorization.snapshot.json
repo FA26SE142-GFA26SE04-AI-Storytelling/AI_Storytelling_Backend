@@ -579,17 +579,11 @@
     "Moderator"
   ],
   "ContentGenerationController.GetProgress#GET progress": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ContentGenerationController.Retry#POST retry": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ContentReportController.Create#POST ": [
@@ -663,74 +657,34 @@
     "CreatorApplicant"
   ],
   "CreatorAssistanceController.Answer#POST {taskId:int}/clarification-answer": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Cancel#POST {taskId:int}/cancel": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Close#POST {taskId:int}/close": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Create#POST ": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Direction#POST {taskId:int}/direction": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Get#GET {taskId:int}": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.List#GET ": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Steps#GET {taskId:int}/steps": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Suggestions#POST {taskId:int}/suggestions": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAssistanceController.Trial#POST {taskId:int}/trials": [
-    "Administrator",
-    "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
-    "User"
+    "ContentCreator"
   ],
   "CreatorAuthoringController.CompareSaved#GET {storyId:int}/history/compare": [
     "ContentCreator"
@@ -1420,66 +1374,39 @@
     "User"
   ],
   "OutlineController.Approve#POST versions/{versionNo:int}/approve": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.Edit#PUT versions/{versionNo:int}": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.GetCurrent#GET ": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.GetVersion#GET versions/{versionNo:int}": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.GetVersions#GET versions": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.Regenerate#POST versions/{versionNo:int}/regenerate": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.Reject#POST versions/{versionNo:int}/reject": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.RetryInitial#POST retry": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "OutlineController.UpdateStoryElements#PUT story-elements": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ParentAccountController.Get#GET {parentUserId:int}": [
@@ -1815,10 +1742,7 @@
     "User"
   ],
   "ReviewController.ApplyProposal#POST proposals/{proposalId}/apply": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.Approve#POST approve": [
@@ -1826,132 +1750,78 @@
     "User"
   ],
   "ReviewController.AutoPublishCheck#POST auto-publish-check": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.CompleteListening#POST listening/complete": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.CompleteQuiz#POST quiz/complete": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.CompleteStory#POST story/complete": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.CompleteVocabulary#POST vocabulary/complete": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.ConfirmCreatorContent#POST /api/v1/creator/stories/{storyId:int}/generation/confirm-content": [
     "ContentCreator"
   ],
   "ReviewController.DiscardProposal#POST proposals/{proposalId}/discard": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GenerateArtifacts#POST artifacts/generate": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GenerateArtifacts#POST ~/api/v1/stories/{storyId:int}/artifacts/generate": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GetListening#GET listening": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GetProposal#GET proposals/{proposalId}": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GetQuiz#GET quiz": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GetReviewPackage#GET ": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GetStory#GET story": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.GetVocabulary#GET vocabulary": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.PartialEdit#POST story/ai/partial-edit": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.RegenerateListening#POST listening/{type}/ai/regenerate": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.RegenerateQuiz#POST quiz/ai/regenerate": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.RegenerateVocabulary#POST vocabulary/ai/regenerate": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.Reject#POST reject": [
@@ -1959,38 +1829,23 @@
     "User"
   ],
   "ReviewController.UpdateListening#PUT listening/{interactionId:int}": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.UpdateQuiz#PUT quiz": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.UpdateStory#PUT story": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.UpdateVocabulary#PUT vocabulary": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "ReviewController.Validate#GET validation": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "RoadmapLibraryController.Copy#POST {roadmapId:int}/copy": [
@@ -2109,17 +1964,11 @@
     "Administrator"
   ],
   "StoryAiBudgetController.Get#GET ": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "StoryAiBudgetController.TopUp#POST top-up": [
-    "Administrator",
     "ContentCreator",
-    "CreatorApplicant",
-    "Moderator",
     "User"
   ],
   "StoryCommunityController.GetMyPublishedStories#GET /api/v1/creator/stories/published": [

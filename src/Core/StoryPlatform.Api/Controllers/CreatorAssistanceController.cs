@@ -1,14 +1,15 @@
 using StoryPlatform.Api.Extensions;
 using Microsoft.AspNetCore.RateLimiting;
-using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.CreatorAssistance.DTOs;
 using StoryPlatform.Application.Features.CreatorAssistance.Interfaces;
+using StoryPlatform.Api.Authorization;
+using StoryPlatform.Application.Features.AccessControl;
 
 namespace StoryPlatform.Api.Controllers;
 
-[Authorize]
+[HasPermission(Permissions.Creator.Studio)]
 [Route("api/v1/creator/stories/{storyId:int}/assistance-tasks")]
 [RequestSizeLimit(1_000_000)]
 [ProducesResponseType(typeof(ApiResponse<object>), 400)]

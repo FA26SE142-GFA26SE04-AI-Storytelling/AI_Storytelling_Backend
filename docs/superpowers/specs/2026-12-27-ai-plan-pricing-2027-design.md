@@ -1,6 +1,6 @@
 # Giá các gói có lượt AI từ 2027
 
-Ngày: 2026-12-27. Phạm vi: cấu hình trên trang quản trị (prod). Không sửa code, không migration.
+Ngày: 2026-12-27. Phạm vi: cấu hình trên trang quản trị (prod) và dữ liệu seed. Không sửa code ứng dụng, không migration.
 
 Trạng thái: người dùng đã chốt giá 4 gói, gói Thêm hồ sơ bé và tỷ lệ quỹ 15% ngày 2026-12-27. **Bước 1 (giá 4 gói và gói Thêm hồ sơ bé) và bước 3 (quỹ 15%) đã áp dụng trên prod ngày 2026-12-27.** Còn lại: báo cho tác giả và bước 2 (đơn giá AI, ngày 01/01/2027).
 
@@ -112,5 +112,5 @@ Giá ảnh tạo ra (1.560.000) và giá nghe lại giọng đọc (416 đ/phút
 
 - **Mẫu rất nhỏ:** chỉ 4 truyện đủ số liệu, trong đó 1 truyện gia đình. Tính lại giá khi có khoảng 20 truyện.
 - **Làn ưu tiên khi vẽ ảnh:** prod đặt `AI__ImageGeneration__PriorityMode=Always`. Nếu mọi ảnh vào làn này, truyện đã đo tốn khoảng 75.000 đ và giá 69.000 đ sẽ lỗ. Nên đổi sang `OnThrottle` hoặc `Off`; đây là thay đổi CDK, cần spec và lần deploy riêng.
-- **Dữ liệu seed và test** (`Database/Seed/37_subscription_plans.sql`, `SubscriptionPostgresTests`) vẫn giữ giá cũ, nên môi trường mới dựng sẽ không khớp prod. Cần một task code riêng nếu muốn đồng bộ.
-- **Tài liệu** `docs/PARENT_PLANS_PAYMENT_API_GUIDE.md` còn ghi giá cũ; cập nhật sau khi prod đã đổi.
+- **Dữ liệu seed** (`37_subscription_plans.sql`, `68_plan_settings.sql`) đã theo giá mới, gói Thêm hồ sơ bé và quỹ 15% từ 2026-12-27; `StartupSeedPostgresTests` kiểm các giá trị này. Database đã có dữ liệu không tự đổi, cần dựng lại hoặc sửa trên trang Admin. Migration cũ và test của chúng giữ giá lịch sử.
+- **Tài liệu** `docs/PARENT_PLANS_PAYMENT_API_GUIDE.md` đã theo giá mới từ 2026-12-27.

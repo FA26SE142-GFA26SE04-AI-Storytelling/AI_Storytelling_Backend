@@ -8,6 +8,8 @@ namespace StoryPlatform.Domain.Entities;
 public class Story : BaseEntity
 {
     public const int DescriptionMaxLength = 1000;
+    /// <summary>Mô tả do AI viết dài hơn mức này thì bị cắt; người dùng vẫn sửa được tới <see cref="DescriptionMaxLength"/>.</summary>
+    public const int GeneratedDescriptionMaxLength = 500;
 
     public string? Title { get; set; }
     public string? Description { get; set; }

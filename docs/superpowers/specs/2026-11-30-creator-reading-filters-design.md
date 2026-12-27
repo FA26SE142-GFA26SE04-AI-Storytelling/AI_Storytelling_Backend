@@ -107,7 +107,7 @@ Không đổi schema, không migration.
 | Tìm truyện | Lọc theo tên, không phân biệt hoa thường **và không phân biệt dấu tiếng Việt** (ví dụ gõ "bach dang" ra "Bạch Đằng"). Áp ngay khi gõ, không gọi API |
 | Độ tuổi | `Tất cả` / `6–8 tuổi` / `9–10 tuổi`. Danh sách lấy từ các giá trị `ageBand` có trong dữ liệu |
 | Thể loại | `Tất cả` + các giá trị `genre` khác nhau có trong dữ liệu, xếp theo ABC. `genre` null hiện là "Chưa phân loại" |
-| Trạng thái | `Đang xuất bản` (mặc định, giống hành vi hiện tại) / `Đã gỡ` (`isPublished == false`) / `Tất cả` |
+| Trạng thái | *(Cập nhật 27/12/2026: mặc định là `Tất cả`, xem `AI_Storytelling_Frontend/src/docs/superpowers/specs/2026-12-27-creator-statistics-clarity-design.md`)* `Đang xuất bản` (mặc định cũ) / `Đã gỡ` (`isPublished == false`) / `Tất cả` |
 | Sắp xếp | Bấm tiêu đề cột: Truyện (ABC theo tiếng Việt), Xem, Đọc xong, Tỉ lệ, Hợp lệ, Yêu thích. Bấm lần nữa đổi chiều. Mặc định: Hợp lệ giảm dần, giống hiện tại. Cột đang sắp xếp có mũi tên chỉ chiều. Bằng nhau thì xếp theo tên |
 | Ô tổng | Tính từ các dòng **đang hiện sau khi lọc**: tổng `views`, `completedReadings`, `validReads`, `favorites`. Tỉ lệ hoàn thành = tổng đọc xong ÷ tổng xem, xem = 0 thì 0. Không lấy tổng từ API khi đang lọc |
 | Xem riêng | Nút ở mỗi dòng. Khi bấm: ô tổng chỉ tính dòng đó; biểu đồ 6 tháng gọi lại API với `storyId` cho từng tháng; hiện dải "Đang xem riêng: …" kèm nút "Xem tất cả". Đổi kỳ thời gian thì vẫn giữ truyện đang xem riêng |

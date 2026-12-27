@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
+using StoryPlatform.Domain.Entities;
 
 namespace StoryPlatform.Application.Features.Moderation.Services;
 
@@ -23,7 +24,10 @@ public static class AiFixErrors
 
 /// <summary>Một đoạn chữ của cảnh (hoặc cả cảnh khi Moderator không chọn câu trích).</summary>
 public sealed record SceneTextFragment(string Text);
-public sealed record MetadataFragment(string Title, string Lesson);
+/// <param name="Description">Mô tả ở thư viện, lưu ở truyện. Null: truyện chưa có, hoặc gợi ý tạo trước khi có trường này.</param>
+/// <param name="LessonMessage">Bài học bé nghe sau khi đọc xong. Null như trên.</param>
+/// <param name="Lesson">Câu bài học ngắn; chỉ dùng khi truyện không có <paramref name="LessonMessage"/>.</param>
+public sealed record MetadataFragment(string Title, string? Description = null, string? LessonMessage = null, string? Lesson = null);
 /// <summary>Từ (<c>Term</c>) luôn giữ nguyên; chỉ giải nghĩa và ví dụ được viết lại.</summary>
 public sealed record VocabularyFragment(string Term, string Definition, string? Example);
 public sealed record QuizFragment(string Type, string Question, List<string>? Choices, string CorrectAnswer, string? Hint, string? Explanation);
@@ -80,7 +84,7 @@ public static class FindingFragments
             return partType switch
             {
                 PublicReviewRequirements.SceneTextPart => Serialize(Read<SceneTextFragment>(json)),
-                PublicReviewRequirements.MetadataPart => Serialize(Read<MetadataFragment>(json)),
+                PublicReviewRequirements.MetadataPart => Serialize(CanonMetadata(Read<MetadataFragment>(json))),
                 PublicReviewRequirements.VocabularyPart => Serialize(Read<VocabularyFragment>(json)),
                 PublicReviewRequirements.QuizPart => Serialize(Read<QuizFragment>(json)),
                 PublicReviewRequirements.ListeningPart => Serialize(Read<ListeningFragment>(json)),
@@ -126,14 +130,29 @@ public static class FindingFragments
 
     private static MetadataFragment Metadata(MetadataFragment original, MetadataFragment candidate)
     {
-        var title = Clean(candidate.Title);
-        // Gốc chưa có bài học thì không thêm bài học mới.
-        var lesson = Clean(original.Lesson).Length == 0 ? string.Empty : Opt(candidate.Lesson) ?? Clean(original.Lesson);
-        if (title.Length == 0 || title.Length > 200) throw Invalid("Tiêu đề cần có nội dung và tối đa 200 ký tự.");
-        if (lesson.Length > 1000) throw Invalid("Bài học tối đa 1000 ký tự.");
-        if (title == Clean(original.Title) && lesson == Clean(original.Lesson)) throw Invalid(NoChange);
-        return new(title, lesson);
+        // Gốc chưa có phần nào thì không thêm phần đó; AI để trống thì giữ chữ gốc.
+        static string? Field(string? was, string? now) => Opt(was) is null ? null : Opt(now) ?? Opt(was);
+        var result = new MetadataFragment(Clean(candidate.Title), OneLine(Field(original.Description, candidate.Description)),
+            Field(original.LessonMessage, candidate.LessonMessage), Field(original.Lesson, candidate.Lesson));
+        if (result.Title.Length is 0 or > StoryVersion.TitleMaxLength) throw Invalid($"Tiêu đề cần có nội dung và tối đa {StoryVersion.TitleMaxLength} ký tự.");
+        if (result.Description?.Length > Story.DescriptionMaxLength) throw Invalid($"Mô tả truyện tối đa {Story.DescriptionMaxLength} ký tự.");
+        if (result.LessonMessage?.Length > StoryVersion.LessonMessageMaxLength) throw Invalid($"Bài học cho bé tối đa {StoryVersion.LessonMessageMaxLength} ký tự.");
+        if (result.Lesson?.Length > 1000) throw Invalid("Bài học tối đa 1000 ký tự.");
+        if (result == new MetadataFragment(Clean(original.Title), OneLine(Opt(original.Description)), Opt(original.LessonMessage), Opt(original.Lesson)))
+            throw Invalid(NoChange);
+        return result;
     }
+
+    private static string? OneLine(string? text) =>
+        text is null ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
+    /// <summary>Phần để trống luôn là null, để gợi ý lưu dạng cũ ("lesson": "") so sánh được với dạng mới.</summary>
+    private static MetadataFragment CanonMetadata(MetadataFragment x) =>
+        new(x.Title ?? string.Empty, Opt(x.Description), Opt(x.LessonMessage), Opt(x.Lesson));
+
+    /// <summary>Thông tin chung của một phiên bản. Có "Bài học cho bé" thì không kèm câu bài học ngắn.</summary>
+    public static MetadataFragment MetadataOf(StoryVersion version, Story story) => CanonMetadata(new(version.Title, story.Description,
+        version.LessonMessage, version.LessonMessage is null ? version.Lesson : null));
 
     private static VocabularyFragment Vocabulary(VocabularyFragment original, VocabularyFragment candidate)
     {

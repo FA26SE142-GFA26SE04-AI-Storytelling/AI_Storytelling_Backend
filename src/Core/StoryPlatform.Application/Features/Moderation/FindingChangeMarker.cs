@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Domain.Entities;
@@ -21,6 +22,9 @@ public static class FindingChangeMarker
     /// <summary>Nhãn đề xuất thuộc về từng lần gửi duyệt, không nằm trong phiên bản truyện.</summary>
     public const string LabelsField = "labels";
 
+    /// <summary>Mô tả lưu ở truyện, không nằm trong phiên bản truyện.</summary>
+    public const string DescriptionField = "description";
+
     private const int ExcerptLength = 300;
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.Compiled);
 
@@ -40,6 +44,49 @@ public static class FindingChangeMarker
                 FixedButUnchanged = f.CreatorResponse == FindingCreatorResponse.Fixed && outcome.Status == Unchanged
             };
         }).ToList();
+
+    /// <summary>Ghi thêm thay đổi mô tả vào kết quả so sánh; gọi trước <see cref="Build"/>.</summary>
+    public static void AddDescriptionChange(
+        PublicVersionComparisonDto result, IEnumerable<ModerationReviewFinding> findings, PublicVersionSnapshot current)
+    {
+        if (DescriptionChange(findings, result.BaseVersionId, current) is not { } change) return;
+        result.IsIdentical = false;
+        result.ChangedFields.Add(DescriptionField);
+        result.FieldChanges.Add(change);
+    }
+
+    /// <summary>
+    /// Mô tả hiện tại khác mô tả đã chụp lúc yêu cầu sửa phiên bản <paramref name="baseVersionId"/>; null khi không đổi hoặc không so được.
+    /// Chỉ so với phiên bản hiện tại vì mô tả của các phiên bản cũ không được lưu.
+    /// </summary>
+    public static TextDiffEntryDto? DescriptionChange(
+        IEnumerable<ModerationReviewFinding> findings, int baseVersionId, PublicVersionSnapshot current)
+    {
+        if (current.Story is not { } story || !current.Version.IsCurrent) return null;
+        // Mục kế thừa giữ bản chụp của vòng cũ hơn, nên ưu tiên mục mới ghi ở vòng này.
+        foreach (var finding in findings.Where(f => f.PartType == PublicReviewRequirements.MetadataPart && f.StoryVersionId == baseVersionId)
+                     .OrderBy(f => f.PreviousFindingId.HasValue).ThenByDescending(f => f.Id))
+            if (TryReadDescription(finding.TargetSnapshotJson, out var before))
+                return Normalize(before) == Normalize(story.Description) ? null
+                    : new TextDiffEntryDto { Type = DescriptionField, Before = before, After = story.Description };
+        return null;
+    }
+
+    private static bool TryReadDescription(string? snapshotJson, out string? description)
+    {
+        description = null;
+        if (string.IsNullOrWhiteSpace(snapshotJson)) return false;
+        try
+        {
+            using var snapshot = JsonDocument.Parse(snapshotJson);
+            if (snapshot.RootElement.ValueKind != JsonValueKind.Object ||
+                !snapshot.RootElement.TryGetProperty(DescriptionField, out var value) ||
+                value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) return false;
+            description = value.GetString();
+            return true;
+        }
+        catch (JsonException) { return false; }
+    }
 
     private static Outcome Evaluate(ModerationReviewFinding f, PublicVersionSnapshot before,
         PublicVersionSnapshot current, PublicVersionComparisonDto comparison) => f.PartType switch
@@ -98,10 +145,10 @@ public static class FindingChangeMarker
 
     private static Outcome Metadata(PublicVersionComparisonDto comparison)
     {
-        var fields = comparison.FieldChanges.Where(x => x.Type is "title" or "lesson" or "lessonMessage" or LabelsField).ToList();
+        var fields = comparison.FieldChanges.Where(x => x.Type is "title" or DescriptionField or "lesson" or "lessonMessage" or LabelsField).ToList();
         if (fields.Count == 0) return new Outcome(Unchanged);
         string Join(Func<TextDiffEntryDto, string?> pick) =>
-            string.Join("\n", fields.Select(x => $"{x.Type switch { "title" => "Tiêu đề", "lesson" => "Bài học", LabelsField => "Nhãn nội dung", _ => "Bài học cho bé" }} · {pick(x)}"));
+            string.Join("\n", fields.Select(x => $"{x.Type switch { "title" => "Tiêu đề", DescriptionField => "Mô tả truyện", "lesson" => "Bài học", LabelsField => "Nhãn nội dung", _ => "Bài học cho bé" }} · {pick(x)}"));
         return new Outcome(Changed, Excerpt(Join(x => x.Before)), Excerpt(Join(x => x.After)));
     }
 

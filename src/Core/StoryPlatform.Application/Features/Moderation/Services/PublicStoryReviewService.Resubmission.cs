@@ -77,6 +77,7 @@ public partial class PublicStoryReviewService
         {
             await AddLabelChangeAsync(result, previousItemId, context.Item, cancellationToken);
             var previousFindings = await new ModerationFindingService(_unitOfWork).ListForItemAsync(previousItemId, cancellationToken);
+            FindingChangeMarker.AddDescriptionChange(result, previousFindings, current);
             result.FindingMarks = FindingChangeMarker.Build(previousFindings, before, current, result);
         }
 

@@ -187,6 +187,8 @@ public sealed record RewriteFragmentContext
     public string Outline { get; init; } = string.Empty;
     public string Before { get; init; } = string.Empty;
     public string After { get; init; } = string.Empty;
+    /// <summary>Chỉ phần metadata: nội dung truyện, để mô tả và bài học viết đúng với truyện.</summary>
+    public string Story { get; init; } = string.Empty;
 }
 
 /// <summary>Vai trò của một lựa chọn trong tương tác nghe. AI cần biết để không đổi đáp án; bản viết lại không trả các giá trị này.</summary>

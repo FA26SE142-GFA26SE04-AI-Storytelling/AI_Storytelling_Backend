@@ -318,6 +318,61 @@ public sealed class StoryReviewServiceTests
         Assert.Single(store.Items<StoryVersion>());
     }
 
+    [Theory]
+    [InlineData("Mô tả cũ.", null, "Mô tả cũ.")] // client cũ không gửi: giữ nguyên
+    [InlineData("Mô tả cũ.", "  Cáo nhỏ\nchia bánh. ", "Cáo nhỏ chia bánh.")]
+    [InlineData(null, "Cáo nhỏ chia bánh.", "Cáo nhỏ chia bánh.")]
+    [InlineData(null, " ", null)] // truyện vốn không có mô tả
+    public async Task Update_story_saves_and_safety_checks_the_description(string? saved, string? sent, string? expected)
+    {
+        var store = SeedContentReview();
+        store.Items<Story>().Single().Description = saved;
+        store.Seed(new SafetyPolicy { Id = 1, ChildProfileId = 1, SafetyScoreThreshold = 80m });
+        EvaluateContentSafetyRequest? scanned = null;
+        var ai = new Moq.Mock<IAIStoryGenerationClient>(Moq.MockBehavior.Strict);
+        ai.Setup(x => x.EvaluateContentSafetyAsync(Moq.It.IsAny<EvaluateContentSafetyRequest>(), Moq.It.IsAny<CancellationToken>()))
+            .Callback<EvaluateContentSafetyRequest, CancellationToken>((request, _) => scanned = request)
+            .ReturnsAsync(new EvaluateContentSafetyResponse { IsAllowed = true, SafetyScore = 100 });
+        var service = Service(store, ai.Object);
+
+        var result = await service.UpdateStoryAsync(1, 1, MessageEdit(null) with { Description = sent });
+
+        Assert.Equal(expected, result.Description);
+        Assert.Equal(expected, store.Items<Story>().Single().Description);
+        Assert.Equal(expected, scanned!.Story.Description);
+        Assert.Equal(expected, (await service.GetStoryForReviewAsync(1, 1)).Description);
+    }
+
+    [Theory]
+    [InlineData("  ", "đang trống")]
+    [InlineData(null, "tối đa 1000")]
+    public async Task Update_story_rejects_a_blank_or_too_long_description(string? sent, string expected)
+    {
+        var store = SeedContentReview();
+        store.Items<Story>().Single().Description = "Mô tả cũ.";
+
+        var error = await Assert.ThrowsAsync<BadRequestException>(() => Service(store).UpdateStoryAsync(1, 1,
+            MessageEdit(null) with { Description = sent ?? new string('a', Story.DescriptionMaxLength + 1) }));
+
+        Assert.Contains(expected, error.Message);
+        Assert.Equal("Mô tả cũ.", store.Items<Story>().Single().Description);
+        Assert.Single(store.Items<StoryVersion>());
+    }
+
+    [Fact]
+    public async Task Blocked_topic_in_the_description_stops_approval()
+    {
+        var store = SeedContentReviewWithAllArtifacts();
+        store.Seed(new SafetyPolicy { Id = 1, ChildProfileId = 1 });
+        store.Seed(new ContentCategory { Id = 1, Code = "VIOLENCE", DisplayName = "bạo lực", IsActive = true });
+        store.Seed(new SafetyPolicyCategory { Id = 1, SafetyPolicyId = 1, ContentCategoryId = 1, Rule = PolicyRule.Blocked });
+        store.Items<Story>().Single().Description = "Cáo nhỏ chia bánh.";
+        Assert.True((await Service(store).ValidateAsync(1, 1)).CanApprove);
+
+        store.Items<Story>().Single().Description = "Cáo nhỏ dùng bạo lực.";
+        Assert.False((await Service(store).ValidateAsync(1, 1)).CanApprove);
+    }
+
     [Fact]
     public async Task Blocked_topic_in_the_lesson_message_stops_approval()
     {

@@ -20,6 +20,9 @@ public sealed record PublicVersionSnapshot(
     IReadOnlyList<ListeningInteraction> Listening,
     IReadOnlyList<ListeningInteractionOption> ListeningOptions)
 {
+    /// <summary>Truyện chứa phiên bản này; mô tả lưu ở đây chứ không theo phiên bản.</summary>
+    public Story? Story { get; init; }
+
     /// <summary>Tuổi đã ghim của truyện Creator tự viết ở chế độ học tập (chỉ tương tác của tuổi này được duyệt/so sánh); null với truyện khác.</summary>
     public static int? ManualListeningAge(Story? story) =>
         story is { Scope: StoryScope.Creator, Source: StorySource.Manual, OutputMode: StoryOutputMode.Learning } ||
@@ -65,7 +68,7 @@ public sealed record PublicVersionSnapshot(
                 cancellationToken: cancellationToken))
             .OrderBy(option => option.ListeningInteractionId).ThenBy(option => option.SortOrder).ToList();
         return new PublicVersionSnapshot(
-            version, scenes, segments, beats, assets, quizzes, vocabulary, listening, listeningOptions);
+            version, scenes, segments, beats, assets, quizzes, vocabulary, listening, listeningOptions) { Story = story };
     }
 
     /// <summary>URL ảnh sẵn sàng của một scene theo thứ tự beat; bỏ qua beat chưa có ảnh.</summary>

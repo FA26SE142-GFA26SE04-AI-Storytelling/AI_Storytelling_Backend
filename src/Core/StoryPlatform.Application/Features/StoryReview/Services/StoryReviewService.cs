@@ -168,6 +168,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             OutputMode = StoryOutputModeContract.Format(story.OutputMode),
             VersionId = version.Id,
             Title = version.Title,
+            Description = story.Description,
             Content = version.Content ?? string.Empty,
             Lesson = version.Lesson ?? string.Empty,
             LessonMessage = version.LessonMessage,
@@ -223,8 +224,13 @@ public sealed partial class StoryReviewService : IStoryReviewService
         GenerationStoryAccess.EnsureSupported(story);
         await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         EnsureContentEditable(story);
-        // Chốt lời nhắn trước khi chấm an toàn: đoạn được chấm phải đúng là đoạn được lưu và bé sẽ nghe.
-        input = input with { LessonMessage = await ResolveLessonMessageAsync(storyId, input, cancellationToken) };
+        // Chốt lời nhắn và mô tả trước khi chấm an toàn: đoạn được chấm phải đúng là đoạn được lưu và bé sẽ gặp.
+        var descriptionSent = input.Description is not null;
+        input = input with
+        {
+            LessonMessage = await ResolveLessonMessageAsync(storyId, input, cancellationToken),
+            Description = ResolveDescription(story.Description, input.Description)
+        };
 
         decimal? creatorSafetyScore = null;
         if (story.Scope == StoryScope.Creator)
@@ -241,6 +247,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 Story = new StoryContentDto
                 {
                     Title = input.Title,
+                    Description = input.Description,
                     Lesson = input.Lesson,
                     LessonMessage = input.LessonMessage,
                     StorySections = [new StorySectionDto(1, string.Empty, input.Content)]
@@ -313,6 +320,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             story.Title = newVersion.Title;
             story.Content = newVersion.Content;
             story.MoralLesson = newVersion.Lesson;
+            if (descriptionSent) story.Description = input.Description;
             _storyRepo.Update(story);
 
             // Học liệu (từ vựng, câu hỏi, tương tác lúc nghe) được chép sang bản mới, câu trích dời theo chỗ sửa.
@@ -329,6 +337,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 OutputMode = StoryOutputModeContract.Format(story.OutputMode),
                 VersionId = newVersion.Id,
                 Title = newVersion.Title,
+                Description = story.Description,
                 Content = newVersion.Content,
                 Lesson = newVersion.Lesson,
                 LessonMessage = newVersion.LessonMessage,
@@ -357,6 +366,17 @@ public sealed partial class StoryReviewService : IStoryReviewService
         if (input.LessonMessage is not null && saved is not null)
             throw new BadRequestException(LessonMessageIssue(string.Empty)!);
         return saved;
+    }
+
+    /// <summary>null = client không gửi: giữ mô tả đang có. Gộp khoảng trắng thành một dòng như mô tả do AI viết.</summary>
+    private static string? ResolveDescription(string? saved, string? sent)
+    {
+        if (sent is null) return saved;
+        var description = string.Join(' ', sent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (description.Length == 0)
+            return string.IsNullOrWhiteSpace(saved) ? saved : throw new BadRequestException("Mô tả truyện đang trống. Hãy viết vài câu giới thiệu truyện.");
+        return description.Length <= Story.DescriptionMaxLength ? description
+            : throw new BadRequestException($"Mô tả truyện tối đa {Story.DescriptionMaxLength} ký tự.");
     }
 
     private static string? LessonMessageIssue(string message) =>
@@ -823,8 +843,8 @@ public sealed partial class StoryReviewService : IStoryReviewService
             if (messageIssue is not null) issues.Add(messageIssue);
         }
 
-        // Bé nghe cả lời nhắn, nên từ bị chặn được tìm trong cả hai.
-        var childText = string.Join('\n', version.Content, version.LessonMessage);
+        // Bé nghe lời nhắn và thấy mô tả ở thư viện, nên từ bị chặn được tìm trong cả ba.
+        var childText = string.Join('\n', version.Content, version.LessonMessage, story.Description);
         var safetyPolicy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
             policy => policy.ChildProfileId == story.ChildProfileId,
             cancellationToken: cancellationToken);
@@ -1349,6 +1369,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             Story = new StoryContentDto
             {
                 Title = input.Title,
+                Description = input.Description,
                 Lesson = input.Lesson,
                 LessonMessage = input.LessonMessage,
                 StorySections = [new StorySectionDto(1, string.Empty, input.Content)]

@@ -19,9 +19,11 @@ public class StoryHistoryTests
         var v2 = _h.CloneVersion(VersionId, 51);
         var v3 = _h.CloneVersion(v2.Id, 52);
         v3.Lesson = "Lắng nghe";
+        v3.LessonMessage = "Bé nhớ lắng nghe bạn nhé.";
         v3.Content = "Mở đầu. Thay đổi. Kết thúc.";
         var list = await service.ListAsync(CreatorId, StoryId, StoryScope.Creator, default);
         Assert.Equal(new[] { 52, 51, VersionId }, list.Select(v => v.Id));
+        Assert.Equal(v3.LessonMessage, list[0].LessonMessage);
         var diff = await service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, VersionId, 52, default);
         Assert.Contains(diff.FieldChanges, f => f.Type == "lesson" && f.After == v3.Lesson);
         Assert.Contains(diff.TextDiff, d => d.Type == "modified");
@@ -115,6 +117,37 @@ public class StoryHistoryTests
 
         var mark = Assert.Single(result.FindingMarks);
         Assert.Equal((601, "Changed", false), (mark.FindingId, mark.Status, mark.FixedButUnchanged));
+    }
+
+    [Theory]
+    [InlineData("Mô tả mới.", "Changed")]
+    [InlineData("Mô tả cũ.", "Unchanged")]
+    public async Task CompareAsync_Creator_MarksADescriptionOnlyChange(string current, string status)
+    {
+        var service = SeedRequestedRound(out var draft);
+        draft.Title = _h.Versions.Single(v => v.Id == VersionId).Title;
+        _h.Findings.Single().TargetSnapshotJson = "{\"description\":\"Mô tả cũ.\"}";
+        _h.Stories.Single().Description = current;
+
+        var result = await service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, VersionId, draft.Id, default);
+
+        Assert.Equal(status, Assert.Single(result.FindingMarks).Status);
+        Assert.Equal(status == "Changed", result.FieldChanges.Any(f => f is { Type: "description", Before: "Mô tả cũ.", After: "Mô tả mới." }));
+        Assert.Equal(status != "Changed", result.IsIdentical);
+    }
+
+    [Fact]
+    public async Task CompareAsync_Creator_IgnoresTheLiveDescriptionWhenToIsAnOldVersion()
+    {
+        var service = SeedRequestedRound(out var draft);
+        draft.Title = _h.Versions.Single(v => v.Id == VersionId).Title;
+        draft.IsCurrent = false;
+        _h.Findings.Single().TargetSnapshotJson = "{\"description\":\"Mô tả cũ.\"}";
+        _h.Stories.Single().Description = "Mô tả mới.";
+
+        var result = await service.CompareAsync(CreatorId, StoryId, StoryScope.Creator, VersionId, draft.Id, default);
+
+        Assert.Equal("Unchanged", Assert.Single(result.FindingMarks).Status);
     }
 
     [Fact]

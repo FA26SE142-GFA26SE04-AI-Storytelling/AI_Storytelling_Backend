@@ -1848,6 +1848,23 @@ public class PublicStoryReviewServiceTests
         Assert.False(result.IsIdentical);
     }
 
+    [Fact]
+    public async Task CompareAsync_Previous_DescriptionOnlyChange_MarksMetadataFindingChanged()
+    {
+        GivenPreviousRoundFinding();
+        _h.Findings.Single().TargetSnapshotJson = "{\"description\":\"Mô tả cũ.\"}";
+        _h.Stories.Single().Description = "Mô tả mới.";
+
+        var result = await _h.Sut.CompareAsync(
+            PublicStoryReviewHarness.ModeratorId, PublicStoryReviewHarness.ItemId, "previous");
+
+        var mark = Assert.Single(result.FindingMarks);
+        Assert.Equal((FindingChangeMarker.Changed, false), (mark.Status, mark.FixedButUnchanged));
+        Assert.Equal("Mô tả truyện · Mô tả cũ.", mark.Before);
+        Assert.Equal("Mô tả truyện · Mô tả mới.", mark.After);
+        Assert.False(result.IsIdentical);
+    }
+
     [Theory]
     [InlineData("[5]")]
     [InlineData(null)] // Yêu cầu cũ chưa lưu nhãn: không có gì để so, không được báo là đã đổi.

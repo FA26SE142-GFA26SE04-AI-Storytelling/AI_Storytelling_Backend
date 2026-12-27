@@ -61,6 +61,8 @@ public sealed record StoryReviewDto
     public string OutputMode { get; init; } = "learning";
     public int VersionId { get; init; }
     public string Title { get; init; } = string.Empty;
+    /// <summary>Mô tả ngắn hiện ở thư viện; lưu ở truyện, không theo phiên bản.</summary>
+    public string? Description { get; init; }
     public string Content { get; init; } = string.Empty;
     public string Lesson { get; init; } = string.Empty;
     /// <summary>Lời nhắn bé nghe sau khi đọc xong; null khi truyện không có phần này.</summary>
@@ -76,6 +78,8 @@ public sealed record UpdateStoryRequestDto
     public StoryPlatform.Application.Features.CreatorAssistance.DTOs.AssistanceReference[]? AssistanceReferences { get; init; }
     public int VersionId { get; init; }
     public string Title { get; init; } = string.Empty;
+    /// <summary>Bỏ trống trường (null) thì giữ mô tả đang có.</summary>
+    public string? Description { get; init; }
     public string Content { get; init; } = string.Empty;
     public string Lesson { get; init; } = string.Empty;
     /// <summary>Bỏ trống trường (null) thì giữ lời nhắn đang có.</summary>

@@ -157,7 +157,7 @@ internal static class GenerationSchemas
         var replacement = partType switch
         {
             "scene_text" => FragmentObject("text"),
-            "metadata" => FragmentObject("title", "lesson"),
+            "metadata" => FragmentObject("title", "description", "lessonMessage", "lesson"),
             "vocabulary" => FragmentObject("term", "definition", "example"),
             "quiz" => FragmentQuiz,
             "listening" => FragmentListening,

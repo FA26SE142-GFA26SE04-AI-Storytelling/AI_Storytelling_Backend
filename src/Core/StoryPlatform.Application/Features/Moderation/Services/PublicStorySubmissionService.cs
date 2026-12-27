@@ -482,6 +482,10 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         var before = await PublicVersionSnapshot.LoadAsync(_unitOfWork, returnedVersion, cancellationToken);
         if (current.Fingerprint() == before.Fingerprint())
         {
+            // Mô tả không nằm trong phiên bản: chỉ sửa mô tả theo yêu cầu vẫn là đã sửa.
+            var findings = await new ModerationFindingService(_unitOfWork).ListForItemAsync(returned.Id, cancellationToken);
+            if (FindingChangeMarker.DescriptionChange(findings, returnedVersion.Id, current) is not null) return;
+
             throw new BadRequestException(
                 "Không thể gửi lại bản y nguyên. Hãy sửa nội dung, artifact hoặc media rồi tạo phiên bản mới.");
         }

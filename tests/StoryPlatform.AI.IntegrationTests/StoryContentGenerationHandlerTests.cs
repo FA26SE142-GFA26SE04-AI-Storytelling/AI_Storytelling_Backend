@@ -872,7 +872,7 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal("fix-1", response.RequestId);
         Assert.Equal("Bé đi cùng mẹ dưới chiếc ô to.", response.Replacement.GetProperty("text").GetString());
         Assert.Equal("Cho bé đi cùng mẹ để an toàn hơn.", response.Explanation);
-        Assert.Equal("fragment-rewrite-v3", response.Metadata.PromptVersion);
+        Assert.Equal("fragment-rewrite-v4", response.Metadata.PromptVersion);
         Assert.Contains("Tránh cảnh trẻ chạy dưới mưa một mình", llm.LastPrompt);
         Assert.Contains("Bé chạy một mình dưới mưa lớn.", llm.LastPrompt);
         Assert.Contains("Trời tối dần.", llm.LastPrompt);
@@ -1005,9 +1005,22 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Equal(500, response.Explanation.Length);
     }
 
+    [Fact]
+    public async Task FragmentRewrite_metadata_reads_the_story_and_explains_each_field()
+    {
+        const string original = """{"title":"a","description":"c","lessonMessage":"d","lesson":null}""";
+        var llm = new StubLlmClient("{\"replacement\":" + original + ",\"explanation\":\"ok\"}");
+        var handler = new RewriteFragmentHandler(new StoryContentGenerationExecutor(llm, Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })));
+
+        await handler.HandleAsync(FragmentRequest("metadata", original) with { Context = new() { Story = "Minh mang ô đi học." } });
+
+        Assert.Contains("Minh mang ô đi học.", llm.LastPrompt);
+        Assert.Contains("\"lessonMessage\" is the message the child hears", llm.LastPrompt);
+    }
+
     [Theory]
     [InlineData("scene_text", """{"text":"a"}""", "text")]
-    [InlineData("metadata", """{"title":"a","lesson":"b"}""", "title")]
+    [InlineData("metadata", """{"title":"a","description":"c","lessonMessage":"d","lesson":""}""", "lessonMessage")]
     [InlineData("vocabulary", """{"term":"a","definition":"b","example":"c"}""", "definition")]
     [InlineData("quiz", """{"type":"MultipleChoice","question":"q","choices":["a","b"],"correctAnswer":"a","hint":"","explanation":""}""", "choices")]
     [InlineData("listening", """{"prompt":"p","hint":"","explanation":"","targetLabel":"","matchFeedback":"","noMatchFeedback":"","waitFeedback":"","options":[{"sortOrder":1,"text":"t","feedback":"","counterpoint":""}]}""", "options")]

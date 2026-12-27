@@ -35,7 +35,7 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
 {
     // ---- Đọc phần gốc (từ phiên bản Moderator đã xem: finding.StoryVersionId) ----
 
-    public async Task<string> ReadOriginalAsync(ModerationReviewFinding finding, CancellationToken ct)
+    public async Task<string> ReadOriginalAsync(Story story, ModerationReviewFinding finding, CancellationToken ct)
     {
         switch (finding.PartType)
         {
@@ -56,7 +56,7 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
             {
                 var version = await uow.Repository<StoryVersion>().FirstOrDefaultAsync(x => x.Id == finding.StoryVersionId, cancellationToken: ct)
                     ?? throw AiFixErrors.Conflict(AiFixErrors.TargetChanged);
-                return FindingFragments.Serialize(new MetadataFragment(version.Title ?? string.Empty, version.Lesson ?? string.Empty));
+                return FindingFragments.Serialize(FindingFragments.MetadataOf(version, story));
             }
             case PublicReviewRequirements.VocabularyPart:
             {
@@ -107,7 +107,7 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
 
     // ---- Tìm đúng chỗ trong bản nháp và xác nhận nó chưa bị sửa ----
 
-    public async Task<FragmentTarget> ResolveAsync(StoryVersion draft, ModerationReviewFinding finding, string originalJson, CancellationToken ct)
+    public async Task<FragmentTarget> ResolveAsync(Story story, StoryVersion draft, ModerationReviewFinding finding, string originalJson, CancellationToken ct)
     {
         var original = FindingFragments.Canonical(finding.PartType, originalJson);
         switch (finding.PartType)
@@ -124,9 +124,15 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
                 return new FragmentTarget { PartType = finding.PartType, Draft = draft, FragmentText = fragment, Start = start };
             }
             case PublicReviewRequirements.MetadataPart:
-                if (FindingFragments.Serialize(new MetadataFragment(draft.Title ?? string.Empty, draft.Lesson ?? string.Empty)) != original)
-                    throw AiFixErrors.Conflict(AiFixErrors.TargetChanged);
+            {
+                var was = FindingFragments.Read<MetadataFragment>(original);
+                var now = FindingFragments.MetadataOf(draft, story);
+                // Phần gốc không có (gợi ý tạo trước khi có mô tả / bài học cho bé): không so, và áp dụng sẽ giữ nguyên nó.
+                if (was.Description is null) now = now with { Description = null };
+                if (was.LessonMessage is null) now = now with { LessonMessage = null, Lesson = was.Lesson is null ? null : FindingFragments.Opt(draft.Lesson) };
+                if (now != was) throw AiFixErrors.Conflict(AiFixErrors.TargetChanged);
                 return new FragmentTarget { PartType = finding.PartType, Draft = draft };
+            }
             case PublicReviewRequirements.VocabularyPart:
             {
                 var index = (await VocabularyRowsAsync(finding.StoryVersionId, ct)).FindIndex(x => x.Id == finding.PartId);
@@ -287,11 +293,13 @@ public sealed class FindingFragmentApplier(IUnitOfWork uow, IAIStoryGenerationCl
             {
                 var metadata = FindingFragments.Read<MetadataFragment>(normalizedJson);
                 draft.Title = metadata.Title;
-                draft.Lesson = metadata.Lesson.Length == 0 ? draft.Lesson : metadata.Lesson;
+                draft.Lesson = metadata.Lesson ?? draft.Lesson;
+                draft.LessonMessage = metadata.LessonMessage ?? draft.LessonMessage;
                 draft.EditorUserId = userId;
                 draft.EditType = VersionEditType.AiRefined;
                 uow.Repository<StoryVersion>().Update(draft);
                 story.Title = draft.Title;
+                story.Description = metadata.Description ?? story.Description;
                 story.MoralLesson = draft.Lesson;
                 break;
             }

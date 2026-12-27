@@ -35,6 +35,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     /// <summary>Còn ít hơn chừng này thì không gọi AI viết lại lần hai.</summary>
     private const int MinRetryBudgetSeconds = 10;
     private const int MaxHeardTextLength = 3000;
+    private const int MaxStoryTextLength = 12000;
     private readonly ISystemSettingsProvider _settings = settings ?? new SystemSettingsProvider(uow);
     private readonly CreatorAuthoringOptions _authoring = authoring ?? new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -55,8 +56,8 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
 
         var draft = await RequireDraftAsync(storyId, finding, ct);
         if (story.IsPublished) throw AiFixErrors.Conflict(AiFixErrors.RevisionRequired);
-        var originalJson = await _applier.ReadOriginalAsync(finding, ct);
-        var target = await _applier.ResolveAsync(draft, finding, originalJson, ct);
+        var originalJson = await _applier.ReadOriginalAsync(story, finding, ct);
+        var target = await _applier.ResolveAsync(story, draft, finding, originalJson, ct);
         var rules = await RulesAsync(draft.Id, ct);
         var blocked = await LearningSafetyText.BlockedTermsAsync(uow, story, ct);
 
@@ -168,7 +169,9 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
             {
                 Title = draft.Title ?? string.Empty,
                 Outline = string.Join("\n", new[] { draft.OutlineOpening, draft.OutlineDevelopment, draft.OutlineEnding }.Where(x => !string.IsNullOrWhiteSpace(x))),
-                Before = before, After = after
+                Before = before, After = after,
+                // Mô tả và bài học phải đúng với truyện, nên AI cần đọc cả truyện.
+                Story = finding.PartType == PublicReviewRequirements.MetadataPart ? Head(draft.Content ?? string.Empty, MaxStoryTextLength) : string.Empty
             },
             AgeBand = story.AgeBand, ReadingLevel = story.ReadingLevel?.ToString() ?? string.Empty,
             VocabularyLevel = story.VocabularyLevel ?? string.Empty, Language = story.Language
@@ -179,6 +182,8 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
         try { return await ai.RewriteFragmentAsync(request, linked.Token); }
         catch (Exception ex) when (IsAiFailure(ex, ct)) { throw new AssistanceException(AiFixErrors.Unavailable, 503); }
     }
+
+    private static string Head(string text, int max) => text.Length <= max ? text : text[..max];
 
     /// <summary>Đoạn truyện trẻ đã nghe tới chỗ dừng (phần cuối nếu dài); không gửi phần sau để AI không lộ diễn biến.</summary>
     private static string HeardText(string content, int anchor)
@@ -192,8 +197,9 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
     {
         var text = FindingFragments.TextOf(json);
         if (!LearningSafetyText.IsAllowed(text, blocked)) return false;
-        var title = partType == PublicReviewRequirements.MetadataPart ? FindingFragments.Read<MetadataFragment>(json).Title : draft.Title ?? story.Title ?? "Truyện";
-        var lesson = partType == PublicReviewRequirements.MetadataPart ? FindingFragments.Read<MetadataFragment>(json).Lesson : draft.Lesson ?? string.Empty;
+        var metadata = partType == PublicReviewRequirements.MetadataPart ? FindingFragments.Read<MetadataFragment>(json) : null;
+        var title = metadata?.Title ?? draft.Title ?? story.Title ?? "Truyện";
+        var lesson = metadata?.Lesson ?? draft.Lesson ?? string.Empty;
         try
         {
             var safety = await ai.EvaluateContentSafetyAsync(new EvaluateContentSafetyRequest
@@ -203,7 +209,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
                 Language = story.Language,
                 BlockedTopics = blocked,
                 RestrictedTopics = [],
-                Story = new StoryContentDto { Title = title, Lesson = lesson, StorySections = [new StorySectionDto(1, string.Empty, text)] }
+                Story = new StoryContentDto { Title = title, Description = metadata?.Description, Lesson = lesson, LessonMessage = metadata?.LessonMessage, StorySections = [new StorySectionDto(1, string.Empty, text)] }
             }, ct);
             var score = (decimal)(safety.SafetyScore ?? (safety.IsAllowed ? 100d : 0d));
             return safety.IsAllowed && score >= _authoring.GenerationSafetyScoreThreshold;
@@ -229,7 +235,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
             await EnsureInLatestRoundAsync(storyId, finding, ct);
             var current = await RequireDraftAsync(storyId, finding, ct);
             if (story.IsPublished || current.Id != draftId) throw AiFixErrors.Conflict(AiFixErrors.RevisionRequired);
-            await _applier.ResolveAsync(current, finding, originalJson, ct);
+            await _applier.ResolveAsync(story, current, finding, originalJson, ct);
             if (await CountAttemptsAsync(finding.Id, ct) >= max) return null;
             var row = new ModerationFindingSuggestion
             {
@@ -350,7 +356,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
 
         var draft = await RequireDraftAsync(storyId, finding, ct);
         if (story.IsPublished) throw AiFixErrors.Conflict(AiFixErrors.RevisionRequired);
-        var target = await _applier.ResolveAsync(draft, finding, suggestion.OriginalJson, ct);
+        var target = await _applier.ResolveAsync(story, draft, finding, suggestion.OriginalJson, ct);
         var rules = await RulesAsync(draft.Id, ct);
         var blocked = await LearningSafetyText.BlockedTermsAsync(uow, story, ct);
 
@@ -386,7 +392,7 @@ public sealed class ModerationFindingSuggestionService(IUnitOfWork uow, IAIStory
             var lockedDraft = await RequireDraftAsync(storyId, finding, ct);
             if (lockedDraft.Id != draft.Id) throw AiFixErrors.Conflict(AiFixErrors.TargetChanged);
             await CreatorPublicationGuard.EnsureWritableAsync(uow, storyId, lockedDraft.Id, ct, contentMutation: true);
-            var lockedTarget = await _applier.ResolveAsync(lockedDraft, finding, suggestion.OriginalJson, ct);
+            var lockedTarget = await _applier.ResolveAsync(story, lockedDraft, finding, suggestion.OriginalJson, ct);
             var currentBlocked = await LearningSafetyText.BlockedTermsAsync(uow, story, ct);
             if (!LearningSafetyText.IsAllowed(FindingFragments.TextOf(finalJson), currentBlocked))
                 throw new BadRequestException("CONTENT_SAFETY_SCORE_NOT_MET");

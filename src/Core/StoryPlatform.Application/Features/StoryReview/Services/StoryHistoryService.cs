@@ -9,7 +9,7 @@ using StoryPlatform.Domain.Enums;
 namespace StoryPlatform.Application.Features.StoryReview.Services;
 
 public sealed record SavedStoryVersion(int Id, int VersionNo, string Title, string EditType,
-    DateTime CreatedAt, bool IsCurrent, string? Content, string? Lesson, bool ShowInList = true);
+    DateTime CreatedAt, bool IsCurrent, string? Content, string? Lesson, bool ShowInList = true, string? LessonMessage = null);
 
 public sealed class StoryHistoryService(IUnitOfWork db)
 {
@@ -64,7 +64,7 @@ public sealed class StoryHistoryService(IUnitOfWork db)
         // Vẫn trả đủ các bản để so sánh với bản bị yêu cầu sửa; danh sách chọn chỉ hiện một bản cho mỗi số.
         var listed = PublicVersionNumbers.OnePerNumber(visible, numbers).Select(v => v.Id).ToHashSet();
         return visible.Select(v => new SavedStoryVersion(v.Id, numbers.GetValueOrDefault(v.Id, v.VersionNo), v.Title,
-            v.EditType.ToString(), v.CreatedAt, v.IsCurrent, v.Content, v.Lesson, listed.Contains(v.Id))).ToList();
+            v.EditType.ToString(), v.CreatedAt, v.IsCurrent, v.Content, v.Lesson, listed.Contains(v.Id), v.LessonMessage)).ToList();
     }
 
     public async Task<PublicVersionComparisonDto> CompareAsync(int actor, int storyId, StoryScope scope,
@@ -102,6 +102,7 @@ public sealed class StoryHistoryService(IUnitOfWork db)
             result.BaseVersionNo = numbers.GetValueOrDefault(older.Id, older.VersionNo);
             result.CurrentVersionNo = numbers.GetValueOrDefault(newer.Id, newer.VersionNo);
             var latestRound = await new ModerationFindingService(db).ListLatestRoundAsync(storyId, ct);
+            FindingChangeMarker.AddDescriptionChange(result, latestRound, newerSnapshot);
             result.FindingMarks = FindingChangeMarker.Build(latestRound, olderSnapshot, newerSnapshot, result);
         }
         return result;

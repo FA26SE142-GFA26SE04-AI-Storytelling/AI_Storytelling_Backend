@@ -11,7 +11,7 @@ namespace StoryPlatform.AI.Application.ContentGeneration;
 /// </summary>
 public sealed class RewriteFragmentHandler
 {
-    internal const string PromptVersion = "fragment-rewrite-v3";
+    internal const string PromptVersion = "fragment-rewrite-v4";
     internal const int MaxExplanationLength = 500;
     private const int MaxInstructionLength = 2000;
     private static readonly HashSet<string> PartTypes = ["scene_text", "vocabulary", "quiz", "listening", "metadata"];
@@ -104,6 +104,7 @@ internal static class RewriteFragmentPrompt
         if (!string.IsNullOrWhiteSpace(request.Context.Outline)) prompt.AppendLine($"Story outline: {request.Context.Outline}");
         if (!string.IsNullOrWhiteSpace(request.Context.Before)) prompt.AppendLine($"Text right before the part: {request.Context.Before}");
         if (!string.IsNullOrWhiteSpace(request.Context.After)) prompt.AppendLine($"Text right after the part: {request.Context.After}");
+        if (!string.IsNullOrWhiteSpace(request.Context.Story)) prompt.AppendLine($"The story (for reference, do not rewrite it): {request.Context.Story}");
         prompt.AppendLine();
         prompt.AppendLine("Original part (JSON):");
         prompt.AppendLine(request.Original.GetRawText());
@@ -165,7 +166,7 @@ internal static class RewriteFragmentPrompt
     private static string PartRules(string partType) => partType switch
     {
         "scene_text" => "Rules for this part: return {\"text\": ...} with only the rewritten passage (it replaces the original text exactly where it stands). Keep line breaks. Keep every vocabulary word that appears in the original.",
-        "metadata" => "Rules for this part: return {\"title\", \"lesson\"}. Keep the title short (at most 200 characters). If the lesson is empty in the original leave it empty.",
+        "metadata" => "Rules for this part: return {\"title\", \"description\", \"lessonMessage\", \"lesson\"}. Rewrite only the fields the notes are about and return every other field exactly unchanged. \"title\" is short (at most 200 characters). \"description\" is the introduction shown in the library: one or two sentences on one line, at most 300 characters, and it does not give away the ending. \"lessonMessage\" is the message the child hears right after the story: 3 to 5 short sentences speaking to the child (at most 600 characters) about what the character did, what happened and what the child can learn. \"lesson\" is a one-sentence lesson. Everything must match what really happens in the story. A field that is empty in the original stays empty.",
         "vocabulary" => "Rules for this part: keep \"term\" exactly as is. Rewrite only \"definition\" in simple words for the age band. \"example\" is a sentence quoted from the story: return it exactly unchanged.",
         "quiz" => "Rules for this part: keep \"type\" and the number of choices. For MultipleChoice \"correctAnswer\" must equal one of \"choices\"; for TrueFalse it must be true or false and \"choices\" stays empty; for ShortAnswer \"choices\" stays empty.",
         "listening" => "Rules for this part: only rewrite the wording of prompt, hint, explanation, targetLabel, the three feedback fields and each option's text/feedback/counterpoint/evidenceLabel. Keep the number of options and every sortOrder.",

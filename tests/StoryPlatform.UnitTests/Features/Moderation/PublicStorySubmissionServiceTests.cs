@@ -327,6 +327,25 @@ public class PublicStorySubmissionServiceTests
         Assert.Equal(4, Assert.Single(_h.CreditLots, lot => lot.CreditType == CreditType.Submit).Remaining);
     }
 
+    [Theory]
+    [InlineData("Mô tả mới.", true)]
+    [InlineData("Mô tả cũ.", false)]
+    public async Task SubmitAsync_OnlyTheRequestedDescriptionChanged_IsAccepted(string current, bool accepted)
+    {
+        // Mô tả lưu ở truyện nên hai phiên bản vẫn giống hệt nhau; so với mô tả đã chụp ở mục lỗi.
+        var version = GivenReturnedV1AndIdenticalV2(ModerationItemStatus.ChangesRequested);
+        var returned = _h.Items.Single(item => item.Status == ModerationItemStatus.ChangesRequested);
+        _h.Findings.Add(new ModerationReviewFinding
+        {
+            Id = 1, ModerationItemId = returned.Id, StoryId = StoryId, StoryVersionId = V1, PartType = "metadata",
+            Note = "Sửa mô tả", TargetSnapshotJson = "{\"description\":\"Mô tả cũ.\"}", CreatorResponse = FindingCreatorResponse.Fixed
+        });
+        _h.Stories.Single().Description = current;
+
+        if (accepted) Assert.True((await SubmitAsync(version.Id)).IsResubmission);
+        else Assert.Contains("y nguyên", (await Assert.ThrowsAsync<BadRequestException>(() => SubmitAsync(version.Id))).Message);
+    }
+
     [Fact]
     public async Task SubmitAsync_IdenticalResubmission_IsRejected()
     {

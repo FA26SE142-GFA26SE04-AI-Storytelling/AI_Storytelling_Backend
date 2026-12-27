@@ -104,12 +104,26 @@ public sealed class FindingFragmentsTests
     [Fact]
     public void Normalize_Metadata_RejectsIdenticalAndEmptyTitle_AndKeepsEmptyLessonEmpty()
     {
-        var original = J(new MetadataFragment("Cơn mưa", ""));
-        Assert.Throws<FragmentInvalidException>(() => FindingFragments.Normalize("metadata", original, J(new MetadataFragment("Cơn mưa", "")), NoRules));
-        Assert.Throws<FragmentInvalidException>(() => FindingFragments.Normalize("metadata", original, J(new MetadataFragment(" ", "")), NoRules));
-        var ok = FindingFragments.Read<MetadataFragment>(FindingFragments.Normalize("metadata", original, J(new MetadataFragment("Ngày mưa ấm", "đã thêm bài học")), NoRules));
-        Assert.Equal("Ngày mưa ấm", ok.Title);
-        Assert.Equal("", ok.Lesson);
+        var original = J(new MetadataFragment("Cơn mưa", Lesson: ""));
+        Assert.Throws<FragmentInvalidException>(() => FindingFragments.Normalize("metadata", original, J(new MetadataFragment("Cơn mưa", Lesson: "")), NoRules));
+        Assert.Throws<FragmentInvalidException>(() => FindingFragments.Normalize("metadata", original, J(new MetadataFragment(" ")), NoRules));
+        var ok = FindingFragments.Read<MetadataFragment>(FindingFragments.Normalize("metadata", original,
+            J(new MetadataFragment("Ngày mưa ấm", "mô tả thêm", "lời nhắn thêm", "đã thêm bài học")), NoRules));
+        Assert.Equal(new MetadataFragment("Ngày mưa ấm"), ok);
+    }
+
+    [Fact]
+    public void Normalize_Metadata_RewritesDescriptionAndLessonMessage_KeepsWhatTheAiLeftBlank()
+    {
+        var original = J(new MetadataFragment("Cơn mưa", "Mô tả cũ.", "Bài học cũ."));
+        MetadataFragment Run(MetadataFragment candidate) =>
+            FindingFragments.Read<MetadataFragment>(FindingFragments.Normalize("metadata", original, J(candidate), NoRules));
+
+        Assert.Equal(new MetadataFragment("Cơn mưa", "Minh đi học dưới mưa.", "Bài học cũ."), Run(new("Cơn mưa", " Minh đi học\ndưới mưa. ", "")));
+        Assert.Equal(new MetadataFragment("Cơn mưa", "Mô tả cũ.", "Bé nhớ mang ô nhé."), Run(new("Cơn mưa", "", "Bé nhớ mang ô nhé.")));
+        Assert.Throws<FragmentInvalidException>(() => Run(new("Cơn mưa", "Mô tả cũ.", "Bài học cũ.")));
+        Assert.Throws<FragmentInvalidException>(() => Run(new("Cơn mưa", new string('a', Story.DescriptionMaxLength + 1), "Bài học cũ.")));
+        Assert.Throws<FragmentInvalidException>(() => Run(new("Cơn mưa", "Mô tả cũ.", new string('a', StoryVersion.LessonMessageMaxLength + 1))));
     }
 
     [Fact]
@@ -193,7 +207,7 @@ public sealed class FindingFragmentsTests
     public void Canonical_IgnoresKeyOrderAndWhitespaceSoJsonbRoundTripsCompareEqual()
     {
         var stored = "{\"lesson\": \"b\",   \"title\": \"a\"}"; // Postgres jsonb có thể đổi thứ tự khóa và khoảng trắng
-        Assert.Equal(J(new MetadataFragment("a", "b")), FindingFragments.Canonical("metadata", stored));
+        Assert.Equal(J(new MetadataFragment("a", Lesson: "b")), FindingFragments.Canonical("metadata", stored));
     }
 
     [Fact]
@@ -251,6 +265,14 @@ public abstract class SuggestionHarnessBase
         };
         H.Findings.Add(finding);
         return finding;
+    }
+
+    protected void SeedMetadata(string? description, string? lessonMessage)
+    {
+        foreach (var version in H.Versions.Where(x => x.Id == SourceVersionId || x.Id == DraftId))
+            (version.Title, version.Lesson, version.LessonMessage) = ("Cơn mưa", "Biết ơn", lessonMessage);
+        H.Stories.Single(x => x.Id == StoryId).Description = description;
+        AddFinding(903, "metadata", null);
     }
 
     protected static RewriteFragmentResponse Rewrite(string replacementJson, string explanation = "Cho bé đi cùng bà để an toàn hơn.") => new()
@@ -810,6 +832,34 @@ public sealed class ModerationFindingSuggestionCreateTests : SuggestionHarnessBa
     }
 
     [Fact]
+    public async Task Create_Metadata_SendsDescriptionLessonMessageAndTheStoryText_NotTheShortLesson()
+    {
+        SeedMetadata("Mô tả cũ.", "Bài học cũ.");
+        AiReturns("{\"title\":\"Cơn mưa\",\"description\":\"Minh đi học dưới mưa.\",\"lessonMessage\":\"Bé nhớ mang ô nhé.\",\"lesson\":\"\"}");
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, 903);
+
+        Assert.Equal("Mô tả cũ.", dto.Original.GetProperty("description").GetString());
+        Assert.Equal(JsonValueKind.Null, dto.Original.GetProperty("lesson").ValueKind);
+        Assert.Equal("Minh đi học dưới mưa.", dto.Suggested!.Value.GetProperty("description").GetString());
+        Assert.Equal("Bé nhớ mang ô nhé.", dto.Suggested!.Value.GetProperty("lessonMessage").GetString());
+        var content = H.Versions.Single(x => x.Id == DraftId).Content;
+        Ai.Verify(x => x.RewriteFragmentAsync(It.Is<RewriteFragmentRequest>(r => r.Context.Story == content), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Create_Metadata_StoryWithoutLessonMessage_StillOffersTheShortLesson()
+    {
+        SeedMetadata(null, null);
+        AiReturns("{\"title\":\"Cơn mưa\",\"description\":\"\",\"lessonMessage\":\"\",\"lesson\":\"Biết ơn bà\"}");
+
+        var dto = await Sut.CreateAsync(Creator, StoryId, 903);
+
+        Assert.Equal("Biết ơn bà", dto.Suggested!.Value.GetProperty("lesson").GetString());
+        Assert.Equal(JsonValueKind.Null, dto.Suggested!.Value.GetProperty("description").ValueKind);
+    }
+
+    [Fact]
     public async Task List_ReturnsAttemptCountsAndNeverExposesSuggestedForSafetyRejected()
     {
         H.Suggestions.Add(new ModerationFindingSuggestion
@@ -1027,6 +1077,51 @@ public sealed class ModerationFindingSuggestionApplyTests : SuggestionHarnessBas
         Assert.Equal("Biết ơn bà", draft.Lesson);
         Assert.Equal("Ngày mưa ấm", H.Stories.Single(x => x.Id == StoryId).Title);
         Assert.Equal("Biết ơn bà", H.Stories.Single(x => x.Id == StoryId).MoralLesson);
+    }
+
+    private const string OldMetadata = "{\"title\":\"Cơn mưa\",\"description\":\"Mô tả cũ.\",\"lessonMessage\":\"Bài học cũ.\",\"lesson\":null}";
+    private const string NewMetadata = "{\"title\":\"Cơn mưa\",\"description\":\"Minh đi học dưới mưa.\",\"lessonMessage\":\"Bé nhớ mang ô nhé.\",\"lesson\":null}";
+
+    [Fact]
+    public async Task Apply_Metadata_WritesDescriptionAndLessonMessage_AndKeepsTheShortLesson()
+    {
+        SeedMetadata("Mô tả cũ.", "Bài học cũ.");
+        var row = ReadySuggestion("metadata", 903, OldMetadata, NewMetadata);
+
+        await Sut.ApplyAsync(Creator, StoryId, row.Id, null);
+
+        var draft = H.Versions.Single(x => x.Id == DraftId);
+        Assert.Equal(("Bé nhớ mang ô nhé.", "Biết ơn"), (draft.LessonMessage, draft.Lesson));
+        Assert.Equal("Minh đi học dưới mưa.", H.Stories.Single(x => x.Id == StoryId).Description);
+        Assert.Equal("Bài học cũ.", H.Versions.Single(x => x.Id == SourceVersionId).LessonMessage);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Apply_Metadata_EditedByHandAfterTheSuggestion_IsTargetChanged(bool description)
+    {
+        SeedMetadata("Mô tả cũ.", "Bài học cũ.");
+        var row = ReadySuggestion("metadata", 903, OldMetadata, NewMetadata);
+        if (description) H.Stories.Single(x => x.Id == StoryId).Description = "Creator tự sửa.";
+        else H.Versions.Single(x => x.Id == DraftId).LessonMessage = "Creator tự sửa.";
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => Sut.ApplyAsync(Creator, StoryId, row.Id, null));
+
+        Assert.Equal(AiFixErrors.TargetChanged, error.Message);
+    }
+
+    [Fact]
+    public async Task Apply_Metadata_SuggestionSavedBeforeTheNewFields_KeepsDescriptionAndLessonMessage()
+    {
+        SeedMetadata("Mô tả cũ.", "Bài học cũ.");
+        var row = ReadySuggestion("metadata", 903, "{\"title\":\"Cơn mưa\",\"lesson\":\"Biết ơn\"}", "{\"title\":\"Ngày mưa ấm\",\"lesson\":\"Biết ơn\"}");
+
+        await Sut.ApplyAsync(Creator, StoryId, row.Id, null);
+
+        var draft = H.Versions.Single(x => x.Id == DraftId);
+        Assert.Equal(("Ngày mưa ấm", "Bài học cũ.", "Biết ơn"), (draft.Title, draft.LessonMessage, draft.Lesson));
+        Assert.Equal("Mô tả cũ.", H.Stories.Single(x => x.Id == StoryId).Description);
     }
 
     [Fact]

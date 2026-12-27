@@ -307,7 +307,7 @@ public sealed class ParentManualApiFlowTests
         await host.SendAsync(HttpMethod.Post, path, payload, host.OtherParent, HttpStatusCode.NotFound);
         var task = await host.SendAsync(HttpMethod.Post, path, payload, host.Parent, HttpStatusCode.Created);
         var taskId = task.GetProperty("taskId").GetInt32();
-        await host.SendAsync(HttpMethod.Get, $"/api/v1/creator/stories/{id}/assistance-tasks/{taskId}", null, host.Parent, HttpStatusCode.NotFound);
+        await host.SendAsync(HttpMethod.Get, $"/api/v1/creator/stories/{id}/assistance-tasks/{taskId}", null, host.Parent, HttpStatusCode.Forbidden);
         var options = await host.SendAsync(HttpMethod.Post, path + $"/{taskId}/suggestions", new
         { operationId = "suggest", expectedTaskRevision = task.GetProperty("taskRevision").GetInt32() }, host.Parent, HttpStatusCode.OK);
         Assert.Empty(host.Store.Items<StoryVersion>());

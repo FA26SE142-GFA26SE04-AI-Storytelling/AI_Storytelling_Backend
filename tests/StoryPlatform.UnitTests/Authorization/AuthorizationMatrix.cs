@@ -88,6 +88,14 @@ public static class AuthorizationMatrix
         return allowed.OrderBy(x => x, StringComparer.Ordinal).ToArray();
     }
 
+    /// <summary>Action chỉ cần đăng nhập (hoặc thiếu hẳn attribute): không nêu permission hay policy nào.</summary>
+    public static SortedSet<string> ActionsWithoutPolicy() => new(
+        ControllerActions()
+            .Where(x => !IsAnonymous(x.Controller, x.Action)
+                        && AuthorizeData(x.Controller, x.Action).All(data => string.IsNullOrEmpty(data.Policy)))
+            .Select(x => $"{x.Controller.Name}.{x.Action.Name}"),
+        StringComparer.Ordinal);
+
     private static bool IsAnonymous(Type controller, MethodInfo action) =>
         controller.IsDefined(typeof(AllowAnonymousAttribute), true) || action.IsDefined(typeof(AllowAnonymousAttribute), true);
 

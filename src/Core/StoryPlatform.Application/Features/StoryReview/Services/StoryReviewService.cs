@@ -106,6 +106,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             ?? throw new NotFoundException("Story");
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
+        await EnsureReviewPermissionAsync(story, userId, cancellationToken);
 
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
@@ -158,6 +159,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                     ?? throw new NotFoundException("Story");
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
+        await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
         var readability = ReadabilityCalculator.Calculate(version.Content, story.Language);
@@ -819,6 +821,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
         }
 
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
+        await EnsureReviewPermissionAsync(story, userId, cancellationToken);
         var readingMediaOnly = story.OutputMode == StoryOutputMode.ReadingMediaOnly;
 
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken);
@@ -1277,6 +1280,15 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
         // Tự động phê duyệt và chuyển Phase 5 Media; chưa ai đọc gợi ý câu đố nên không đánh dấu gợi ý đã duyệt.
         return await ApproveCoreAsync(story.AuthorUserId, storyId, false, cancellationToken);
+    }
+
+    public async Task<ApproveResponseDto?> EvaluateAndApplyAutoPublishForUserAsync(
+        int userId, int storyId, CancellationToken cancellationToken = default)
+    {
+        var story = await _storyRepo.FirstOrDefaultAsync(s => s.Id == storyId, cancellationToken: cancellationToken)
+            ?? throw new NotFoundException("Story");
+        await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+        return await EvaluateAndApplyAutoPublishAsync(storyId, cancellationToken);
     }
 
     public async Task<RejectStoryResponseDto> RejectAsync(int userId, int storyId, RejectStoryRequestDto input, CancellationToken cancellationToken = default)

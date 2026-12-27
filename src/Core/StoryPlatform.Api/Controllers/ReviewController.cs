@@ -41,6 +41,7 @@ public sealed class ReviewController : ControllerBase
     #region Package
 
     [HttpGet]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ReviewPackageDto>>> GetReviewPackage(
         int storyId, CancellationToken cancellationToken)
     {
@@ -55,6 +56,7 @@ public sealed class ReviewController : ControllerBase
     [HttpPost("artifacts/generate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     [HttpPost("~/api/v1/stories/{storyId:int}/artifacts/generate")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ArtifactGenerationResultDto>>> GenerateArtifacts(
         int storyId, [FromBody] GenerateArtifactsRequestDto? input, CancellationToken cancellationToken)
     {
@@ -68,6 +70,7 @@ public sealed class ReviewController : ControllerBase
     #region Story Review
 
     [HttpGet("story")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<StoryReviewDto>>> GetStory(
         int storyId, CancellationToken cancellationToken)
     {
@@ -76,6 +79,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPut("story")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<StoryReviewDto>>> UpdateStory(
         int storyId, [FromBody] UpdateStoryRequestDto input, CancellationToken cancellationToken)
     {
@@ -85,6 +89,7 @@ public sealed class ReviewController : ControllerBase
 
     [HttpPost("story/ai/partial-edit")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<CreateProposalResponseDto>>> PartialEdit(
         int storyId, [FromBody] PartialEditRequestDto input, CancellationToken cancellationToken)
     {
@@ -93,6 +98,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("story/complete")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<bool>>> CompleteStory(
         int storyId, CancellationToken cancellationToken)
     {
@@ -105,6 +111,7 @@ public sealed class ReviewController : ControllerBase
     #region Vocabulary Review
 
     [HttpGet("vocabulary")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<VocabularyReviewDto>>> GetVocabulary(
         int storyId, CancellationToken cancellationToken)
     {
@@ -113,6 +120,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPut("vocabulary")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<VocabularyReviewDto>>> UpdateVocabulary(
         int storyId, [FromBody] UpdateVocabularyRequestDto input, CancellationToken cancellationToken)
     {
@@ -122,6 +130,7 @@ public sealed class ReviewController : ControllerBase
 
     [HttpPost("vocabulary/ai/regenerate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<CreateProposalResponseDto>>> RegenerateVocabulary(
         int storyId, CancellationToken cancellationToken)
     {
@@ -130,6 +139,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("vocabulary/complete")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<bool>>> CompleteVocabulary(
         int storyId, CancellationToken cancellationToken)
     {
@@ -142,6 +152,7 @@ public sealed class ReviewController : ControllerBase
     #region Quiz Review
 
     [HttpGet("quiz")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<QuizReviewDto>>> GetQuiz(
         int storyId, CancellationToken cancellationToken)
     {
@@ -150,6 +161,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPut("quiz")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<QuizReviewDto>>> UpdateQuiz(
         int storyId, [FromBody] UpdateQuizRequestDto input, CancellationToken cancellationToken)
     {
@@ -159,6 +171,7 @@ public sealed class ReviewController : ControllerBase
 
     [HttpPost("quiz/ai/regenerate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<CreateProposalResponseDto>>> RegenerateQuiz(
         int storyId, CancellationToken cancellationToken)
     {
@@ -167,6 +180,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("quiz/complete")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<bool>>> CompleteQuiz(
         int storyId, CancellationToken cancellationToken)
     {
@@ -179,6 +193,7 @@ public sealed class ReviewController : ControllerBase
     #region Listening Review
 
     [HttpGet("listening")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ListeningReviewDto>>> GetListening(
         int storyId, CancellationToken cancellationToken)
     {
@@ -187,6 +202,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPut("listening/{interactionId:int}")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ListeningReviewDto>>> UpdateListening(
         int storyId, int interactionId, [FromBody] UpdateListeningInteractionRequestDto input, CancellationToken cancellationToken)
     {
@@ -196,6 +212,7 @@ public sealed class ReviewController : ControllerBase
 
     [HttpPost("listening/{type}/ai/regenerate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<CreateProposalResponseDto>>> RegenerateListening(
         int storyId, ListeningInteractionType type, CancellationToken cancellationToken, [FromQuery] int? targetAge = null)
     {
@@ -204,6 +221,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("listening/complete")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<bool>>> CompleteListening(
         int storyId, CancellationToken cancellationToken)
     {
@@ -216,6 +234,7 @@ public sealed class ReviewController : ControllerBase
     #region Validation & Approval
 
     [HttpGet("validation")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ValidationResultDto>>> Validate(
         int storyId, CancellationToken cancellationToken)
     {
@@ -224,10 +243,11 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("auto-publish-check")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ApproveResponseDto?>>> AutoPublishCheck(
         int storyId, CancellationToken cancellationToken)
     {
-        var result = await _reviewService.EvaluateAndApplyAutoPublishAsync(storyId, cancellationToken);
+        var result = await _reviewService.EvaluateAndApplyAutoPublishForUserAsync(CurrentUserId(), storyId, cancellationToken);
         return Ok(ApiResponse<ApproveResponseDto?>.Ok(
             result,
             result is not null
@@ -269,6 +289,7 @@ public sealed class ReviewController : ControllerBase
     #region Proposal Management
 
     [HttpGet("proposals/{proposalId}")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<AIProposalDto>>> GetProposal(
         int storyId, string proposalId, CancellationToken cancellationToken)
     {
@@ -281,6 +302,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("proposals/{proposalId}/apply")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ApplyDiscardResponseDto>>> ApplyProposal(
         int storyId, string proposalId, CancellationToken cancellationToken)
     {
@@ -289,6 +311,7 @@ public sealed class ReviewController : ControllerBase
     }
 
     [HttpPost("proposals/{proposalId}/discard")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<ApplyDiscardResponseDto>>> DiscardProposal(
         int storyId, string proposalId, CancellationToken cancellationToken)
     {

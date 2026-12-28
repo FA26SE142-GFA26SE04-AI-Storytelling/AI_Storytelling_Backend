@@ -15,9 +15,10 @@ public class ParentAccountController(IParentAccountService service) : BaseApiCon
     [HttpGet]
     public async Task<ActionResult<ApiResponse<PagedResult<ParentAccountDto>>>> List(
         [FromQuery] AccountStatus? status, [FromQuery] string? plan, [FromQuery] string? search,
+        [FromQuery] bool? hasChildren,
         [FromQuery] int pageIndex = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default)
     {
-        var result = await service.ListAsync(GetCurrentUserId(), status, plan, search, pageIndex, pageSize, cancellationToken);
+        var result = await service.ListAsync(GetCurrentUserId(), status, plan, search, pageIndex, pageSize, hasChildren, cancellationToken);
         return HandleResult(result, "Lấy danh sách tài khoản phụ huynh thành công.");
     }
 

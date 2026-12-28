@@ -799,13 +799,13 @@ API chỉ xử lý tài khoản có role `User` còn tồn tại.
 
 | Endpoint | Đầu vào và kết quả |
 |---|---|
-| `GET /api/v1/admin/parents` | Lọc tùy chọn theo `status` (`Registered`, `Active`, `Suspended`), `plan` (`Free`, `Reading`, `Creative`) và `search` (username, email hoặc họ tên, không phân biệt hoa thường). `pageIndex` mặc định 1, `pageSize` mặc định 20 và tối đa 100. Sắp xếp theo `createdAt` rồi `id` giảm dần. |
-| `GET /api/v1/admin/parents/{parentUserId}` | Trả thông tin tài khoản, chu kỳ hiện tại, các chu kỳ đã trả trước, tối đa 12 chu kỳ trong lịch sử, 10 giao dịch mới nhất, hạn mức và mức dùng truyện thư viện, lượt AI, số hồ sơ trẻ, lý do và thời điểm khóa. |
+| `GET /api/v1/admin/parents` | Lọc tùy chọn theo `status` (`Registered`, `Active`, `Suspended`), `plan` (`Free`, `Reading`, `Creative`), `hasChildren` (`true`: có hồ sơ trẻ, `false`: chưa có) và `search` (username, email hoặc họ tên, không phân biệt hoa thường). `pageIndex` mặc định 1, `pageSize` mặc định 20 và tối đa 100. Sắp xếp theo `createdAt` rồi `id` giảm dần; với `hasChildren=true` thì tài khoản nhiều hồ sơ trẻ đứng trước. |
+| `GET /api/v1/admin/parents/{parentUserId}` | Trả thông tin tài khoản, chu kỳ hiện tại, các chu kỳ đã trả trước, tối đa 12 chu kỳ trong lịch sử, 10 giao dịch mới nhất, hạn mức và mức dùng truyện thư viện, lượt AI, số hồ sơ trẻ, `childProfiles` (tuổi, nhóm tuổi và trạng thái từng hồ sơ, tạo trước đứng trước), lý do và thời điểm khóa. |
 | `POST /api/v1/admin/parents/{parentUserId}/lock` | Nhận `{ "reason": "Lý do khóa" }`, dài 1–500 ký tự sau khi cắt khoảng trắng. Khóa tài khoản Active và trả bản ghi danh sách đã cập nhật. |
 | `POST /api/v1/admin/parents/{parentUserId}/unlock` | Mở khóa tài khoản Suspended và trả bản ghi danh sách đã cập nhật. |
 
 Gói hiện tại căn cứ vào chu kỳ Active tại thời điểm gọi. Tài khoản chỉ có chu kỳ đã hết hạn hoặc chu kỳ Scheduled thuộc gói `Free`.
-API chỉ trả số lượng hồ sơ trẻ, không trả tên, ảnh hay lịch sử đọc của trẻ.
+API chỉ trả số lượng, tuổi và trạng thái hồ sơ trẻ, không trả tên, ảnh, ngày sinh hay lịch sử đọc của trẻ.
 
 - **400** khi giá trị bộ lọc sai hoặc lý do khóa không hợp lệ.
 - **403** khi người gọi thiếu quyền.

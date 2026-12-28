@@ -29,7 +29,7 @@ public class ParentAccountService(
 
     public async Task<PagedResult<ParentAccountDto>> ListAsync(
         int adminUserId, AccountStatus? status, string? plan, string? search,
-        int pageIndex, int pageSize, CancellationToken cancellationToken = default)
+        int pageIndex, int pageSize, bool? hasChildren = null, CancellationToken cancellationToken = default)
     {
         await EnsurePermissionAsync(adminUserId, cancellationToken);
         PlanType? planType = plan switch
@@ -45,6 +45,7 @@ public class ParentAccountService(
         var term = search?.Trim().ToLowerInvariant() ?? string.Empty;
         var now = DateTime.UtcNow;
         var activeCycles = CurrentCycles(now);
+        var children = unitOfWork.Repository<ChildProfile>().Query().Where(child => !child.IsDeleted);
         var (parents, totalCount) = await unitOfWork.Repository<UserAccount>().GetPagedAsync(
             pageIndex, pageSize,
             user => user.Role == UserRole.User && !user.IsDeleted
@@ -53,8 +54,13 @@ public class ParentAccountService(
                     || user.Email.ToLower().Contains(term) || user.FullName.ToLower().Contains(term))
                 && (plan == null || activeCycles.Where(cycle => cycle.UserId == user.Id)
                     .OrderByDescending(cycle => cycle.StartAt).ThenByDescending(cycle => cycle.Id)
-                    .Select(cycle => (PlanType?)cycle.Plan!.PlanType).FirstOrDefault() == planType),
-            orderBy: query => query.OrderByDescending(user => user.CreatedAt).ThenByDescending(user => user.Id),
+                    .Select(cycle => (PlanType?)cycle.Plan!.PlanType).FirstOrDefault() == planType)
+                && (hasChildren == null || children.Any(child => child.OwnerUserId == user.Id) == hasChildren),
+            // Đang xem phụ huynh có hồ sơ trẻ thì đưa tài khoản nhiều trẻ lên đầu.
+            orderBy: query => hasChildren == true
+                ? query.OrderByDescending(user => children.Count(child => child.OwnerUserId == user.Id))
+                    .ThenByDescending(user => user.CreatedAt).ThenByDescending(user => user.Id)
+                : query.OrderByDescending(user => user.CreatedAt).ThenByDescending(user => user.Id),
             cancellationToken: cancellationToken);
 
         var rows = await BuildRowsAsync(parents, now, cancellationToken);
@@ -74,12 +80,8 @@ public class ParentAccountService(
                 && cycle.Plan?.PlanType is PlanType.Reading or PlanType.Creative)
             .OrderByDescending(cycle => cycle.StartAt).ThenByDescending(cycle => cycle.Id).FirstOrDefault();
 
-        var childProfiles = unitOfWork.Repository<ChildProfile>();
-        var childCount = await childProfiles.CountAsync(
-            child => child.OwnerUserId == parent.Id && !child.IsDeleted, cancellationToken);
-        var activeCount = await childProfiles.CountAsync(
-            child => child.OwnerUserId == parent.Id && !child.IsDeleted && child.Status == ChildProfileStatus.Active,
-            cancellationToken);
+        var children = await unitOfWork.Repository<ChildProfile>().FindAsync(
+            child => child.OwnerUserId == parent.Id && !child.IsDeleted, cancellationToken: cancellationToken);
 
         var (payments, _) = await unitOfWork.Repository<PaymentTransaction>().GetPagedAsync(
             1, 10, payment => payment.PayerUserId == parent.Id && !payment.IsDeleted,
@@ -106,8 +108,10 @@ public class ParentAccountService(
             CurrentPlanType = current?.Plan?.PlanType.ToString() ?? PlanBenefitsDto.FreeTier,
             CurrentPlanName = current?.Plan?.Name ?? "Miễn phí",
             CurrentCycleEndAt = current?.EndAt,
-            ChildProfileCount = childCount,
-            ActiveChildProfileCount = activeCount,
+            ChildProfileCount = children.Count,
+            ActiveChildProfileCount = children.Count(child => child.Status == ChildProfileStatus.Active),
+            ChildProfiles = children.OrderBy(child => child.CreatedAt).ThenBy(child => child.Id)
+                .Select(child => new ParentChildProfileDto(child.Age, child.AgeBand.ToString(), child.Status.ToString())).ToList(),
             CurrentCycle = current == null ? null : MapCycle(current),
             UpcomingCycles = subscriptions.Where(cycle => cycle.Status == SubscriptionStatus.Scheduled)
                 .OrderBy(cycle => cycle.StartAt).ThenBy(cycle => cycle.Id).Select(MapCycle).ToList(),

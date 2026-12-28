@@ -103,7 +103,7 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         var data = body.GetProperty("data");
-        Assert.Equal(5, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(6, data.GetProperty("summary").EnumerateObject().Count());
         Assert.Equal(5, data.GetProperty("byFeeling").GetArrayLength());
         Assert.Equal(4, data.GetProperty("quizScoreBands").GetArrayLength());
         Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());

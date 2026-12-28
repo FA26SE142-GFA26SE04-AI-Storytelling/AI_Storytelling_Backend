@@ -12,8 +12,10 @@ public partial class AdminStatisticsService
     private static readonly PlanType[] SellingPlanTypes =
         [PlanType.Reading, PlanType.Creative, PlanType.AddOn, PlanType.CreatorMonthly, PlanType.CreatorPack];
 
+    private const int TransactionListLimit = 100;
+
     public async Task<RevenueStatsTabDto> GetRevenueAsync(
-        RevenueStatsQuery query, CancellationToken cancellationToken = default)
+        RevenueStatsQuery query, bool includePayers = false, CancellationToken cancellationToken = default)
     {
         if (query.From == default || query.To == default)
         {
@@ -144,6 +146,10 @@ public partial class AdminStatisticsService
                     ProfitVnd = profit, MarginPercent = revenueValue == 0 ? null : Math.Round(profit * 100m / revenueValue, 1) };
             }).OrderByDescending(row => row.RevenueVnd).ThenBy(row => row.PlanId).ToList();
 
+        var listed = paid.OrderByDescending(item => item.PaidAt).ThenByDescending(item => item.Id)
+            .Take(TransactionListLimit).ToList();
+        var payerNames = includePayers ? await PayerNamesAsync(listed, cancellationToken) : [];
+
         return new RevenueStatsTabDto
         {
             Period = ToPeriod(window),
@@ -178,6 +184,20 @@ public partial class AdminStatisticsService
                 ParentsWithBalance = balances.Count(balance => parentIds.Contains(balance.AuthorId))
             },
             PlanDetails = detailPlans,
+            Transactions = new RevenueTransactionListDto
+            {
+                TotalCount = paid.Count,
+                PayersVisible = includePayers,
+                Items = listed.Select(item => new RevenueTransactionRowDto
+                {
+                    Id = item.Id,
+                    PaidAt = item.PaidAt!.Value,
+                    PlanName = plans.GetValueOrDefault(item.PlanId)?.Name ?? "",
+                    PlanType = TypeOf(item).ToString(),
+                    AmountVnd = item.Amount,
+                    PayerName = payerNames.GetValueOrDefault(item.PayerUserId)
+                }).ToList()
+            },
             TransactionHealth = new RevenueTransactionHealthDto
             {
                 Paid = healthPaid.Count,
@@ -219,5 +239,18 @@ public partial class AdminStatisticsService
                 ["repeatRate"] = StatSeries.Rate(repeatBuyingParents, buyers.Count)
             };
         }
+    }
+
+    /// <summary>Tên người mua theo id, tính cả tài khoản đã xóa để giao dịch cũ vẫn có tên.</summary>
+    private async Task<Dictionary<int, string>> PayerNamesAsync(
+        List<PaymentTransaction> transactions, CancellationToken cancellationToken)
+    {
+        var ids = transactions.Select(item => item.PayerUserId).Distinct().ToList();
+        if (ids.Count == 0) return [];
+
+        var payers = await _unitOfWork.Repository<UserAccount>().GetPagedIncludingDeletedAsync(
+            1, ids.Count, user => ids.Contains(user.Id), users => users.OrderBy(user => user.Id), cancellationToken);
+        return payers.Items.ToDictionary(user => user.Id,
+            user => string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName);
     }
 }

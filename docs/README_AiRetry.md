@@ -49,11 +49,14 @@ flowchart TD
     B -- Không --> D{Lỗi do người dùng?}
     D -- Có --> E[Không tính vào chuỗi lỗi<br/>Người dùng phải sửa nội dung]
     D -- Không --> F{Đủ số lỗi liên tiếp?}
-    F -- Chưa --> G[Cho bấm Thử lại, không mất thêm lượt]
+    F -- Chưa --> J{Lượt còn ngân sách AI?}
     F -- Đủ --> H[Khóa nút và hiện giờ mở lại]
-    H --> I[Hết thời gian khóa, nút tự mở]
+    H --> I[Hết thời gian khóa]
+    I --> J
+    J -- Còn --> G[Cho bấm Thử lại, không mất thêm lượt]
+    J -- Hết --> K[Phải dùng thêm 1 lượt mới thử lại được]
     G --> A
-    I --> A
+    K --> G
 ```
 
 **Giờ mở khóa** = thời điểm lỗi gần nhất + thời gian tạm khóa.
@@ -67,6 +70,7 @@ Màn hình báo: *"Hệ thống đang gặp sự cố. Bạn có thể thử l�
 - Hết giờ khóa thì nút mở, nhưng chuỗi lỗi **không về 0**. Nếu lần thử tiếp theo lại lỗi thì bị khóa tiếp ngay. Chuỗi chỉ kết thúc khi có một lần thành công, hoặc một lần lỗi do người dùng.
 - Mỗi truyện đếm riêng. Truyện này bị khóa không ảnh hưởng truyện khác.
 - Khóa này chỉ áp dụng cho truyện có lượt kèm ngân sách AI. Truyện cũ, tạo trước khi có ngân sách, không bị khóa.
+- Hết giờ khóa chưa chắc thử lại được. Nếu truyện đã dùng hết ngân sách AI của lượt, hệ thống từ chối với mã `AI_TOKEN_BUDGET_EXHAUSTED`. Người dùng phải dùng thêm 1 lượt cho truyện đó để có ngân sách mới.
 - Token của lần chạy lỗi do hệ thống không tính vào ngân sách của người dùng.
 
 ## 5. Giới hạn thử lại học liệu (cấu hình 3 và 2)
@@ -99,6 +103,7 @@ Khi người dùng bỏ một truyện AI chưa viết xong, hệ thống xét l
 | AI chưa chạy lần nào | Trả lại lượt, giữ hạn cũ |
 | Lần gần nhất lỗi do hệ thống, gói gốc còn hạn | Trả lại lượt, giữ hạn cũ |
 | Lần gần nhất lỗi do hệ thống, **gói gốc đã hết hạn** | Trả lại lượt, **dùng thêm được số ngày ở cấu hình 4** |
+| Như dòng trên, nhưng lượt đó là lượt đã được gia hạn trước đây hoặc lượt tặng trong sự kiện | Không gia hạn. Lượt về gói cũ đã hết hạn nên **không dùng được nữa** |
 | Lần gần nhất lỗi do người dùng | Không trả lại |
 | Lần gần nhất thành công, người dùng tự bỏ (ví dụ không thích dàn ý) | Không trả lại |
 

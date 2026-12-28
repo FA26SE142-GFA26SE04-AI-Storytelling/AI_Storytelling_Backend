@@ -1393,8 +1393,11 @@ public class CreatorStatisticsServiceTests
         Assert.Equal(PeriodEnd, result.ClosedThrough);
     }
 
-    [Fact]
-    public async Task GetRevenueAsync_PeriodPartlyInRange_SplitsByOwnValidReads()
+    /// <summary>Số đã chốt chia theo ngày như quỹ, nên đổi cài đặt lượt đọc không làm nó thay đổi.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3600)]
+    public async Task PeriodPartlyInRange_SplitsClosedAmountByDays_WhateverTheReadSettings(int minimumReadSeconds)
     {
         var boundaryStart = new DateTime(2026, 11, 8, 0, 0, 0, DateTimeKind.Utc);
         var boundaryEnd = new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc);
@@ -1405,11 +1408,41 @@ public class CreatorStatisticsServiceTests
         Completed(StoryId, PaidChildId, new DateTime(2026, 12, 1, 3, 0, 0, DateTimeKind.Utc));
         var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         var through = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
-        var sut = RevenueSut(new DateTime(2026, 12, 7, 5, 0, 0, DateTimeKind.Utc));
+        var sut = RevenueSut(new DateTime(2026, 12, 7, 5, 0, 0, DateTimeKind.Utc),
+            settings => settings.MinimumReadSeconds = minimumReadSeconds);
         var result = await sut.GetRevenueAsync(CreatorId, from, through, null);
+        var admin = (await sut.GetAdminOverviewAsync(from, through)).Creators.Single(row => row.CreatorUserId == CreatorId);
 
-        Assert.Equal(250L, result.ClosedEarningsVnd);
+        // 7 trên 30 ngày của kỳ nằm trong khoảng xem: 1000 × 7 ÷ 30, làm tròn xuống.
+        Assert.Equal((233L, 233L), (result.ClosedEarningsVnd, admin.ClosedEarningsVnd));
         Assert.Equal(0L, result.UnclosedEstimatedEarningsVnd);
+    }
+
+    [Fact]
+    public async Task PeriodPartlyInRange_SplitsStoriesByReadsOfTheWholePeriod()
+    {
+        var boundaryStart = new DateTime(2026, 11, 8, 0, 0, 0, DateTimeKind.Utc);
+        ClosedPeriod(1, boundaryStart, new DateTime(2026, 12, 7, 0, 0, 0, DateTimeKind.Utc), 1000);
+        Completed(StoryId, PaidChildId, new DateTime(2026, 11, 8, 3, 0, 0, DateTimeKind.Utc));
+        Completed(StoryId, SecondPaidChildId, new DateTime(2026, 11, 9, 3, 0, 0, DateTimeKind.Utc));
+        Completed(StoryId, PaidChildId, new DateTime(2026, 11, 10, 3, 0, 0, DateTimeKind.Utc));
+        Completed(SecondStoryId, PaidChildId, new DateTime(2026, 11, 11, 3, 0, 0, DateTimeKind.Utc));
+        // Truyện đã gỡ sau kỳ vẫn phải có dòng để các dòng cộng lại đủ số đã chốt.
+        var archived = StoryOf(SecondStoryId);
+        archived.IsPublished = false;
+        archived.ArchivedAt = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+        archived.ArchivedReason = ArchivedReason.SupervisorPreference;
+        var from = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var through = new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+        var sut = RevenueSut(new DateTime(2026, 12, 22, 5, 0, 0, DateTimeKind.Utc));
+
+        var all = await sut.GetRevenueAsync(CreatorId, from, through, null);
+        var filtered = await sut.GetRevenueAsync(CreatorId, from, through, SecondStoryId);
+
+        Assert.Equal(new[] { (StoryId, 0, 174L), (SecondStoryId, 0, 58L) }, all.Stories
+            .Where(row => row.EstimatedEarningsVnd > 0).OrderBy(row => row.StoryId)
+            .Select(row => (row.StoryId, row.ValidReads, row.EstimatedEarningsVnd)));
+        Assert.Equal((58L, 58L), (filtered.ClosedEarningsVnd, filtered.EstimatedEarningsVnd));
     }
 
     [Fact]

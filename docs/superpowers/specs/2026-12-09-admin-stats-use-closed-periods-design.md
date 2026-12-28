@@ -60,7 +60,7 @@ Hệ quả cần giữ: chốt kỳ (`GetPeriodEarningsAsync`) và phần chưa 
 
 ### 4.2 Thu nhập từng creator trên màn Admin (`GetAdminActivityAsync`)
 Mỗi creator dùng đúng quy tắc 4.1–4.4 của spec màn Creator:
-- Ngày đã chốt: tổng bút toán `PeriodEarning` của creator đó trong các kỳ chạm khoảng. Kỳ nằm một phần thì chia theo lượt của chính creator (không có lượt thì chia theo ngày).
+- Ngày đã chốt: tổng bút toán `PeriodEarning` của creator đó trong các kỳ chạm khoảng. Kỳ nằm một phần thì chia theo lượt của chính creator (không có lượt thì chia theo ngày). **Từ 2026-12-28:** luôn chia theo ngày, để đổi cài đặt lượt đọc không làm đổi số đã chốt.
 - Ngày chưa chốt: `Share(lượt của creator, quỹ của đoạn chưa chốt tới hôm nay, tổng lượt mọi creator trong đoạn đó)`.
 - `EstimatedEarningsVnd` của dòng = tổng hai phần. Thêm `ClosedEarningsVnd`, `UnclosedEstimatedEarningsVnd` vào dòng.
 - `AdminCreatorStatisticsDto.EstimatedEarningsVnd` = tổng các dòng. Thêm `ClosedEarningsVnd`, `UnclosedEstimatedEarningsVnd`, `ClosedThrough` ở cấp tổng.

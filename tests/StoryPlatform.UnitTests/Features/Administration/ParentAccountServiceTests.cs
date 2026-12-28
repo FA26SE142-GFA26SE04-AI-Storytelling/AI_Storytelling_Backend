@@ -299,14 +299,56 @@ public class ParentAccountServiceTests
     }
 
     [Fact]
+    public async Task List_FilterByChildren_MostChildrenFirst()
+    {
+        Account();
+        Account(4);
+        Account(5);
+        Account(6);
+        Child(ParentId);
+        Child(ParentId);
+        Child(4);
+        Child(5).IsDeleted = true;
+
+        var with = await _sut.ListAsync(AdminId, null, null, null, 1, 20, hasChildren: true);
+        var without = await _sut.ListAsync(AdminId, null, null, null, 1, 20, hasChildren: false);
+
+        Assert.Equal(new[] { ParentId, 4 }, with.Items.Select(item => item.Id));
+        Assert.Equal(2, with.TotalCount);
+        Assert.Equal(new[] { 6, 5 }, without.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Get_ListsEachChildOldestFirst()
+    {
+        Account();
+        var second = Child(ParentId, ChildProfileStatus.Archived);
+        (second.CreatedAt, second.AgeBand) = (_now, AgeBand.Age_9_10);
+        var first = Child(ParentId);
+        (first.CreatedAt, first.AgeBand, first.Age) = (_now.AddDays(-1), AgeBand.Age_6_8, 8);
+        Child(ParentId).IsDeleted = true;
+        Child(4);
+
+        var detail = await _sut.GetAsync(AdminId, ParentId);
+
+        Assert.Equal([new ParentChildProfileDto(8, "Age_6_8", "Active"), new ParentChildProfileDto(null, "Age_9_10", "Archived")],
+            detail.ChildProfiles);
+        Assert.Equal((2, 1), (detail.ChildProfileCount, detail.ActiveChildProfileCount));
+    }
+
+    [Fact]
     public void Dtos_ContainNoChildIdentityFields()
     {
         foreach (var type in new[] { typeof(ParentAccountDto), typeof(ParentAccountDetailDto), typeof(ParentCycleDto) })
         {
             Assert.DoesNotContain(type.GetProperties(), property =>
                 property.Name.Contains("Child", StringComparison.OrdinalIgnoreCase)
-                && property.Name is not ("ChildProfileCount" or "ActiveChildProfileCount"));
+                && property.Name is not ("ChildProfileCount" or "ActiveChildProfileCount" or "ChildProfiles"));
         }
+
+        // Từng bé chỉ có tuổi và trạng thái: không tên, ảnh, ngày sinh hay ID để tra tiếp.
+        Assert.Equal(["Age", "AgeBand", "Status"],
+            typeof(ParentChildProfileDto).GetProperties().Select(property => property.Name).Order());
     }
 
     [Fact]

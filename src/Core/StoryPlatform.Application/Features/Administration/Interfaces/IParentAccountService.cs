@@ -8,7 +8,7 @@ public interface IParentAccountService
 {
     Task<PagedResult<ParentAccountDto>> ListAsync(
         int adminUserId, AccountStatus? status, string? plan, string? search,
-        int pageIndex, int pageSize, CancellationToken cancellationToken = default);
+        int pageIndex, int pageSize, bool? hasChildren = null, CancellationToken cancellationToken = default);
 
     Task<ParentAccountDetailDto> GetAsync(int adminUserId, int parentUserId, CancellationToken cancellationToken = default);
 

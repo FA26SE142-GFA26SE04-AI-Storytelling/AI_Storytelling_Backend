@@ -20,7 +20,7 @@ Vào **Trang quản trị → Cấu hình hệ thống → Thử lại AI**.
 |---|---|---:|---:|---|
 | 1 | Số lỗi hệ thống liên tiếp để tạm khóa | 5 lần | 1–20 | `AiRetry_MaxConsecutiveSystemFailures` |
 | 2 | Thời gian tạm khóa thử lại | 60 phút | 1–1440 | `AiRetry_CooldownMinutes` |
-| 3 | Số lần thử lại học liệu | 5 lần | 1–20 | `AiRetry_MaxArtifactRetries` |
+| 3 | Số lần thử lại học liệu và sửa độ dễ đọc | 5 lần | 1–20 | `AiRetry_MaxArtifactRetries` |
 | 4 | Thời gian dùng thêm của lượt trả lại | 7 ngày | 1–30 | `AiRetry_RefundGraceDays` |
 
 - Admin phải nhập lý do khi sửa. Hệ thống lưu lịch sử: giá trị cũ, giá trị mới, lý do, người sửa, thời điểm.

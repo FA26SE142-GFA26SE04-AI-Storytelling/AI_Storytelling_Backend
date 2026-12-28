@@ -243,10 +243,11 @@ public class CreatorStatisticsService : ICreatorStatisticsService
         var cappedEndExclusive = cappedEnd.AddDays(1);
         var myVisibleReads = visibleReads.Count(read => ownStoryIds.Contains(read.StoryId));
 
-        // Liệt kê truyện đang xuất bản và cả truyện đã gỡ sau kỳ nhưng vẫn có lượt đọc hợp lệ trong kỳ.
+        // Liệt kê truyện đang xuất bản và cả truyện đã gỡ sau kỳ nhưng vẫn có lượt đọc hợp lệ trong khoảng xem hoặc trong kỳ
+        // đã chốt chạm khoảng xem.
         var ownById = creatorStories.Where(story => story.AuthorUserId == creatorUserId).ToDictionary(story => story.Id);
         var listedIds = ownStories.Select(story => story.Id)
-            .Union(visibleReads
+            .Union(visibleReads.Concat(closedShares.SelectMany(share => share.Reads))
                 .Where(read => ownById.ContainsKey(read.StoryId) && (storyId == null || read.StoryId == storyId))
                 .Select(read => read.StoryId))
             .Union(creatorEarning.ForfeitedReadsByStory.Keys
@@ -374,19 +375,15 @@ public class CreatorStatisticsService : ICreatorStatisticsService
             var closedShares = new List<(CreatorEarningPeriod Period, long Amount, List<ValidRead> Reads)>();
             foreach (var period in periods)
             {
-                var periodReads = validReads.Where(read => read.Day >= period.PeriodStart && read.Day <= period.PeriodEnd).ToList();
+                var ownPeriodReads = validReads.Where(read => read.Day >= period.PeriodStart && read.Day <= period.PeriodEnd
+                    && ownStoryIds.Contains(read.StoryId)).ToList();
                 var overlapStart = Max(from, period.PeriodStart);
                 var overlapEnd = Min(lastDay, period.PeriodEnd);
-                var overlapReads = periodReads.Where(read => read.Day >= overlapStart && read.Day <= overlapEnd).ToList();
                 var credited = entries.Where(entry => entry.CreatorUserId == creatorId && entry.EarningPeriodId == period.Id)
                     .Sum(entry => entry.AmountVnd);
-                var ownPeriodReads = periodReads.Count(read => ownStoryIds.Contains(read.StoryId));
-                var amount = period.PeriodStart >= from && period.PeriodEnd <= lastDay
-                    ? credited
-                    : ownPeriodReads > 0
-                        ? Proportion(credited, overlapReads.Count(read => ownStoryIds.Contains(read.StoryId)), ownPeriodReads)
-                        : Proportion(credited, (overlapEnd - overlapStart).Days + 1, (period.PeriodEnd - period.PeriodStart).Days + 1);
-                closedShares.Add((period, amount, overlapReads.Where(read => ownStoryIds.Contains(read.StoryId)).ToList()));
+                // Chia theo ngày như quỹ của kỳ: lượt đọc được đếm lại theo cài đặt hiện tại nên không dùng để chia số đã chốt.
+                var amount = Proportion(credited, (overlapEnd - overlapStart).Days + 1, (period.PeriodEnd - period.PeriodStart).Days + 1);
+                closedShares.Add((period, amount, ownPeriodReads));
             }
 
             var creatorUnclosedReads = unclosedReads.Where(read => ownStoryIds.Contains(read.StoryId)).ToList();

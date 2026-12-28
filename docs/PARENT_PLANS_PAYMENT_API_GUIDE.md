@@ -402,11 +402,11 @@ truyện 0 lượt, **cộng thêm** các truyện không còn Published (đã g
 | `validReadsPerChildPerDay` | Số lượt hợp lệ tối đa của một trẻ mỗi ngày (mặc định 10) |
 | `validReadsPerFamilyPerMonth` | Số lượt hợp lệ tối đa của một tài khoản phụ huynh mỗi tháng (mặc định 200) |
 | `myValidReads` | Lượt đọc hợp lệ của Creator đang gọi, tính tới hết hôm nay (giờ Việt Nam), đếm theo cài đặt hiện tại |
-| `closedEarningsVnd` | Phần thu nhập của những ngày đã chốt: đúng số đã cộng vào số dư khi chốt kỳ. Kỳ chốt chỉ nằm một phần trong khoảng xem được chia theo lượt hợp lệ của Creator rơi vào phần giao (không có lượt thì chia theo số ngày) |
+| `closedEarningsVnd` | Phần thu nhập của những ngày đã chốt: đúng số đã cộng vào số dư khi chốt kỳ. Kỳ chốt chỉ nằm một phần trong khoảng xem được chia theo số ngày nằm trong khoảng xem, làm tròn xuống, giống cách chia quỹ của kỳ (từ 28/12/2026; trước đó chia theo lượt hợp lệ nên số này đổi khi Admin đổi cài đặt lượt đọc) |
 | `unclosedEstimatedEarningsVnd` | Ước tính cho những ngày chưa chốt, chỉ tới hết hôm nay: `lượt của mình × quỹ của đoạn đó ÷ tổng lượt hợp lệ của mọi Creator trong đoạn đó`, làm tròn xuống. "Chốt kỳ ngay" chỉ chốt đến hết hôm qua nên số nhận được có thể khác |
 | `closedThrough` | Ngày cuối đã chốt trong khoảng xem, `null` nếu chưa chốt ngày nào |
 | `estimatedEarningsVnd` | `closedEarningsVnd + unclosedEstimatedEarningsVnd` |
-| `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd`. Phần đã chốt của truyện chia từ số đã chốt theo lượt của truyện; phần chưa chốt tính như trên |
+| `stories[]` | Mỗi truyện: `storyId`, `title`, `validReads`, `estimatedEarningsVnd`. Phần đã chốt của truyện chia từ `closedEarningsVnd` theo lượt của truyện trong cả kỳ chốt, đếm theo cài đặt hiện tại, nên truyện có thể có tiền dù `validReads` trong khoảng xem bằng 0; phần chưa chốt tính như trên |
 
 Từ 09/12/2026, ngày đã chốt không bị tính lại khi đổi tỷ lệ quỹ hay cài đặt lượt đọc, và những ngày chưa tới không
 đóng góp quỹ. Ngày tương lai trả 0.

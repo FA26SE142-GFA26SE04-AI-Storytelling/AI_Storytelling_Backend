@@ -228,7 +228,7 @@ Chu kỳ còn lượt thì không kích hoạt: gia hạn sớm vẫn nối sau,
 áp dụng. Gói Sáng tạo có hạn mức (từ 08/12/2026, 100 lượt/chu kỳ) dùng thời điểm 2: lúc giao dịch gia hạn chuyển
 Paid, code hiện chỉ xét kích hoạt ngay với Gói Đọc. Thao tác dùng khóa tài khoản chung với luồng mở truyện và luồng thanh toán, nên không kích hoạt hai lần.
 
-Thông báo `PaymentConfirmed` (type 17) không đổi.
+Thông báo `PaymentConfirmed` (type 17) được gửi sau khi đã áp gói, nên tải lại `TokenQuota/me` ngay khi nhận là có số mới.
 
 ## 5. Admin (bổ sung 10/11/2026)
 

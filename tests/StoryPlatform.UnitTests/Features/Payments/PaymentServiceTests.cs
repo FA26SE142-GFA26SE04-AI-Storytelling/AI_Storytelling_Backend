@@ -686,6 +686,54 @@ public class PaymentServiceTests
         Assert.Contains("db down", System.Text.Json.JsonSerializer.Serialize(auditState));
     }
 
+    /// <summary>Trang của người mua tải lại lượt ngay khi nhận thông báo, nên gói phải được áp trước.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PaymentConfirmed_IsSentAfterPlanIsApplied(bool viaWebhook)
+    {
+        var transaction = SeedTransaction(CreativePlanId);
+        var steps = new List<string>();
+        _subscriptionService
+            .Setup(service => service.ApplyPaidTransactionAsync(
+                It.IsAny<PaymentTransaction>(), It.IsAny<SubscriptionPlan>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .Callback(() => steps.Add("apply"));
+        _notificationService
+            .Setup(service => service.CreateAsync(
+                ParentId, NotificationType.PaymentConfirmed, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(() => steps.Add("notify"))
+            .ReturnsAsync(new NotificationDto());
+
+        if (viaWebhook)
+        {
+            await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+        }
+        else
+        {
+            await _sut.MarkPaidManuallyAsync(AdminId, transaction.Id);
+        }
+
+        Assert.Equal(["apply", "notify"], steps);
+    }
+
+    /// <summary>Áp gói lỗi thì tiền vẫn đã nhận, người mua vẫn được báo.</summary>
+    [Fact]
+    public async Task HandleWebhookAsync_ApplyThrows_StillSendsPaymentConfirmed()
+    {
+        var transaction = SeedTransaction(CreativePlanId);
+        _subscriptionService
+            .Setup(service => service.ApplyPaidTransactionAsync(
+                It.IsAny<PaymentTransaction>(), It.IsAny<SubscriptionPlan>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("db down"));
+
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+
+        _notificationService.Verify(
+            service => service.CreateAsync(
+                ParentId, NotificationType.PaymentConfirmed, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     [Fact]
     public async Task HandleWebhookAsync_PlanMissing_StaysPaidAndWritesCreditFailedAudit()
     {

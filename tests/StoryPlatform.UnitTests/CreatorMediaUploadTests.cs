@@ -546,13 +546,13 @@ public sealed class CreatorMediaUploadTests
         await f.Media.SelectCreatorMediaAsync(1,1,f.Package.Scenes[0].Illustrations[0].BeatId,true,f.Command("cooldown"),null,null);
         for(var i=0;i<4;i++)
         {
-            var before=DateTime.UtcNow; // mốc trước khi xử lý: không phụ thuộc máy chạy test nhanh hay chậm
+            var now=MediaTestPump.ClockOf(f.Media).GetUtcNow().UtcDateTime; // đồng hồ giả đứng yên: không phụ thuộc tốc độ máy
             Assert.False((await f.Media.ProcessBranchNextAsync(MediaType.Illustration)).Success);
             var task=Assert.Single(f.Store.Items<MediaAssetGenerationTask>());
             Assert.Equal(GenerationJobStatus.Pending,task.Status); Assert.Equal(0,task.AttemptNo);
             Assert.Equal(0,f.Store.Items<MediaAsset>().Single(x=>x.Id==task.MediaAssetId).AttemptCount);
-            Assert.True(task.NextAttemptAt>=before.AddSeconds(119)); // 120s của nhà cung cấp, chừa phần làm tròn khi lưu
-            task.NextAttemptAt=DateTime.UtcNow.AddMinutes(-1);
+            Assert.Equal(now.AddSeconds(120),task.NextAttemptAt); // 120s của nhà cung cấp
+            task.NextAttemptAt=now.AddMinutes(-1);
         }
         Assert.True((await f.Media.ProcessBranchNextAsync(MediaType.Illustration)).Success);
         Assert.Equal(1,Assert.Single(f.Store.Items<MediaAssetGenerationTask>()).AttemptNo);

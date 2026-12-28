@@ -71,6 +71,8 @@ public partial class AdminStatisticsService
                 ["avgMinutesPerChild"] = activeChildren == 0 ? 0m
                     : Math.Round(seconds / (60m * activeChildren), 1, MidpointRounding.AwayFromZero),
                 ["quizAccuracy"] = StatSeries.Rate(graded.Count(attempt => attempt.IsCorrect == true), graded.Count),
+                // Phân biệt "không có câu trả lời" với "sai hết": cả hai đều cho tỉ lệ 0.
+                ["quizAnswers"] = graded.Count,
                 ["wordsCollected"] = words.Count(entry => period.Contains(entry.CollectedAt))
             };
         }

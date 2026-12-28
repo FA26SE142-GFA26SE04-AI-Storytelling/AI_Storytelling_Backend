@@ -21,6 +21,7 @@ public class ParentAccountDto
 public class ParentAccountDetailDto : ParentAccountDto
 {
     public int ActiveChildProfileCount { get; init; }
+    public IReadOnlyList<ParentChildProfileDto> ChildProfiles { get; init; } = [];
     public ParentCycleDto? CurrentCycle { get; init; }
     public IReadOnlyList<ParentCycleDto> UpcomingCycles { get; init; } = [];
     public IReadOnlyList<ParentCycleDto> CycleHistory { get; init; } = [];
@@ -30,6 +31,9 @@ public class ParentAccountDetailDto : ParentAccountDto
     public string? LockReason { get; init; }
     public DateTime? LockedAt { get; init; }
 }
+
+/// <summary>Một hồ sơ trẻ cho quản trị xem: chỉ tuổi và trạng thái, không có tên, ảnh hay ID của trẻ.</summary>
+public record ParentChildProfileDto(int? Age, string AgeBand, string Status);
 
 public record ParentLibraryStoriesDto(int? Limit, int Used, string Period, DateTime PeriodStart, DateTime ResetsAt, string Rule);
 

@@ -26,7 +26,7 @@ public class LearningStatsTabTests
         var overview = await service.GetOverviewAsync(query);
         var learning = await service.GetLearningAsync(query);
 
-        string[] keys = ["activeChildren", "avgMinutesPerChild", "completedReadings", "quizAccuracy", "wordsCollected"];
+        string[] keys = ["activeChildren", "avgMinutesPerChild", "completedReadings", "quizAccuracy", "quizAnswers", "wordsCollected"];
         Assert.Equal(keys, learning.Summary.Keys.Order());
         Assert.Equal(keys, Assert.Single(learning.Series).Values.Keys.Order());
         Assert.Equal(keys, Assert.Single(learning.PreviousSeries!).Values.Keys.Order());
@@ -66,6 +66,7 @@ public class LearningStatsTabTests
 
         Assert.Equal(75m, result.Summary["quizAccuracy"].Value);
         Assert.Equal(75m, Assert.Single(result.Series).Values["quizAccuracy"]);
+        Assert.Equal(4m, Assert.Single(result.Series).Values["quizAnswers"]);
     }
 
     [Theory]
@@ -123,7 +124,7 @@ public class LearningStatsTabTests
         query.StorySources.Add(StorySource.Ai);
         var result = await Service().GetLearningAsync(query);
 
-        Assert.Equal(new[] { 1m, 10m, 1m, 100m, 1m },
+        Assert.Equal(new[] { 1m, 10m, 1m, 100m, 1m, 1m },
             result.Summary.OrderBy(metric => metric.Key).Select(metric => metric.Value.Value));
         Assert.All(result.Summary, metric => Assert.Equal(metric.Value.Value, result.Series[0].Values[metric.Key]));
         var age = Assert.Single(result.ByAgeBand);

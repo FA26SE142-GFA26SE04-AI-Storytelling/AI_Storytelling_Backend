@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
@@ -14,18 +15,45 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 /// <summary>Giọng đọc lời nhắn cho bé. Khoá gồm dấu vân tay của chữ để bé không nghe giọng đọc của đoạn chữ khác.</summary>
 public static class LessonAudioParts
 {
-    public static string KeyFor(string text) =>
-        "lesson:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Trim())))[..16];
+    /// <summary>Câu nói trước bài học để bé biết đây là phần gì; trùng tiêu đề trang bài học ở app của bé.</summary>
+    public const string Intro = "Bài học từ truyện.";
+    /// <summary>Bản thu có câu mở đầu. Bản cũ (khoá "lesson:") không có câu này nên được thu lại.</summary>
+    public const string KeyPrefix = "lesson-intro:";
+    private const string OldKeyPrefix = "lesson:";
+
+    public static string KeyFor(string text) => KeyPrefix + Fingerprint(text);
+
+    /// <summary>Đúng những gì máy đọc: câu mở đầu rồi tới chữ đã duyệt.</summary>
+    public static string SpokenText(string text) => $"{Intro} {text.Trim()}";
+
+    /// <summary>
+    /// Bỏ mốc của câu mở đầu, chỉ giữ mốc của chữ bé nhìn thấy. Số mốc không khớp số chữ thì trả null: vẫn nghe được, chỉ không tô chữ.
+    /// </summary>
+    public static string? TimingsWithoutIntro(string? timingsJson, string text)
+    {
+        if (string.IsNullOrWhiteSpace(timingsJson)) return null;
+        var timings = JsonSerializer.Deserialize<List<JsonElement>>(timingsJson) ?? [];
+        var introWords = SsmlTokenizer.Tokenize(Intro).Count(token => token.IsWord);
+        return timings.Count == introWords + SsmlTokenizer.Tokenize(text.Trim()).Count(token => token.IsWord)
+            ? JsonSerializer.Serialize(timings.Skip(introWords))
+            : null;
+    }
+
+    private static string Fingerprint(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.Trim())))[..16];
 
     public static async Task<MediaAsset?> FindAsync(IUnitOfWork unitOfWork, int versionId, string text, CancellationToken ct)
     {
         var key = KeyFor(text);
+        // Bản cũ vẫn dùng tạm tới khi thu xong bản mới.
+        var oldKey = OldKeyPrefix + Fingerprint(text);
         return (await unitOfWork.Repository<MediaAsset>().FindAsync(
-                asset => asset.StoryVersionId == versionId && asset.Type == MediaType.LessonAudio && asset.AudioPartKey == key
+                asset => asset.StoryVersionId == versionId && asset.Type == MediaType.LessonAudio && (asset.AudioPartKey == key || asset.AudioPartKey == oldKey)
                          && asset.ParentStoryPackageId == null && asset.IsCurrent && !asset.IsDeleted
                          && asset.Status == MediaStatus.Ready && asset.ValidationStatus == ValidationStatus.Passed,
                 cancellationToken: ct))
-            .Where(asset => !string.IsNullOrWhiteSpace(asset.Url)).OrderByDescending(asset => asset.Id).FirstOrDefault();
+            .Where(asset => !string.IsNullOrWhiteSpace(asset.Url)).OrderByDescending(asset => asset.AudioPartKey == key)
+            .ThenByDescending(asset => asset.Id).FirstOrDefault();
     }
 }
 
@@ -181,22 +209,31 @@ public sealed partial class MediaGenerationService
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.Audio.ProviderTimeoutSeconds, 1, 600)));
-            var audio = await GenerateAfterReadingSpeechAsync(text, timeout.Token);
+            var spoken = LessonAudioParts.SpokenText(text);
+            var audio = await GenerateAfterReadingSpeechAsync(spoken, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
-            var gate = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(text));
+            var gate = _audioQualityGate.Validate(audio, SsmlTokenizer.Tokenize(spoken));
             if (!gate.IsPass) throw new InvalidOperationException(gate.Reason ?? "AUDIO_QUALITY_GATE_FAILED");
 
             var path = $"{version.StoryId}/versions/{version.Id}/lesson-asset-{asset.Id}-{Guid.NewGuid():N}-a{asset.AttemptCount}{audio.SuggestedExtension}";
             await using (var content = audio.OpenReadStream())
                 asset.Url = await _mediaStorage.UploadAsync(path, content, audio.MimeType, ct);
             asset.MimeType = audio.MimeType;
-            asset.WordTimings = audio.GetMetadata("wordTimingsJson");
+            asset.WordTimings = LessonAudioParts.TimingsWithoutIntro(audio.GetMetadata("wordTimingsJson"), text);
             asset.Provider = audio.GetMetadata("provider") ?? "GoogleCloud";
             asset.Model = audio.GetMetadata("model") ?? "unknown";
             asset.Status = MediaStatus.Ready;
             asset.ValidationStatus = ValidationStatus.Passed;
             asset.LastValidationReason = null;
             asset.CompletedAt = _clock.GetUtcNow().UtcDateTime;
+            // Bản mới dùng được rồi mới thôi dùng bản cũ; tệp cũ không bị xoá.
+            foreach (var old in await _unitOfWork.Repository<MediaAsset>().FindAsync(x =>
+                         x.StoryVersionId == version.Id && x.ParentStoryPackageId == null && x.Type == MediaType.LessonAudio &&
+                         x.Id != asset.Id && x.IsCurrent && !x.IsDeleted, cancellationToken: ct))
+            {
+                old.IsCurrent = false;
+                _unitOfWork.Repository<MediaAsset>().Update(old);
+            }
         }
         catch (TransientMediaGenerationException exception) when (!ct.IsCancellationRequested)
         {
@@ -221,7 +258,7 @@ public sealed partial class MediaGenerationService
 
     /// <summary>
     /// Phiên bản đang dùng của truyện đã sẵn sàng, có lời nhắn mà giọng đọc chưa xong. Truyện đã sẵn sàng không sửa chữ tại chỗ
-    /// (sửa là ra phiên bản mới) nên mỗi phiên bản chỉ cần một audio. Public để test dịch được sang SQL.
+    /// (sửa là ra phiên bản mới) nên mỗi phiên bản chỉ cần một audio; bản cũ chưa có câu mở đầu thì không tính. Public để test dịch được sang SQL.
     /// </summary>
     public static IQueryable<StoryVersion> LessonAudioBackfillCandidates(IQueryable<StoryVersion> versions,
         IQueryable<Story> stories, IQueryable<MediaAsset> assets, int maxAttempts, DateTime staleBefore) =>
@@ -229,6 +266,7 @@ public sealed partial class MediaGenerationService
             .Where(version => version.IsCurrent && !version.IsDeleted && version.LessonMessage != null && version.LessonMessage != ""
                 && stories.Any(story => story.Id == version.StoryId && !story.IsDeleted && story.Status == StoryStatus.Ready)
                 && !assets.Any(a => a.StoryVersionId == version.Id && a.Type == MediaType.LessonAudio
+                    && a.AudioPartKey != null && a.AudioPartKey.StartsWith(LessonAudioParts.KeyPrefix)
                     && a.ParentStoryPackageId == null && a.IsCurrent && !a.IsDeleted
                     && (a.Status == MediaStatus.Ready || a.Status == MediaStatus.ManualReview || a.AttemptCount >= maxAttempts
                         || (a.Status == MediaStatus.Processing && (a.UpdatedAt ?? a.CreatedAt) > staleBefore))))
@@ -245,6 +283,7 @@ public sealed partial class MediaGenerationService
             var version = await FreshAsync<StoryVersion>(versionId, ct);
             var existing = (await _unitOfWork.Repository<MediaAsset>().FindAsync(x =>
                     x.StoryVersionId == versionId && x.ParentStoryPackageId == null && x.Type == MediaType.LessonAudio &&
+                    x.AudioPartKey != null && x.AudioPartKey.StartsWith(LessonAudioParts.KeyPrefix) &&
                     x.IsCurrent && !x.IsDeleted, cancellationToken: ct))
                 .OrderByDescending(x => x.Id).FirstOrDefault();
             var settled = existing is not null && (existing.Status is MediaStatus.Ready or MediaStatus.ManualReview ||

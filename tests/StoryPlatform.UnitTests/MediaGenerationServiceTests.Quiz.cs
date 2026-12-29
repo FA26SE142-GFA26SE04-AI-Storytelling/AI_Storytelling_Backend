@@ -360,7 +360,7 @@ public sealed partial class MediaGenerationServiceTests
         Assert.True(await service.BackfillLessonAudioAsync());
         Assert.False(await service.BackfillLessonAudioAsync());
 
-        Assert.Equal(["Thỏ đã chia cà rốt."], tts.Inputs);
+        Assert.Equal(["Bài học từ truyện. Thỏ đã chia cà rốt."], tts.Inputs);
         Assert.Equal([NarrationDirection.Base], tts.Directions);
         var asset = Assert.Single(LessonAudio(uow));
         Assert.Equal((10, MediaStatus.Ready, ValidationStatus.Passed), (asset.StoryVersionId, asset.Status, asset.ValidationStatus));
@@ -391,13 +391,57 @@ public sealed partial class MediaGenerationServiceTests
     {
         var uow = Seed();
         SeedLesson(uow);
-        var service = Create(uow, tts: new FailingTextTtsProvider("Thỏ đã chia cà rốt."));
+        var service = Create(uow, tts: new FailingTextTtsProvider("Bài học từ truyện. Thỏ đã chia cà rốt."));
 
         for (var attempt = 0; attempt < 3; attempt++) Assert.True(await service.BackfillLessonAudioAsync());
         Assert.False(await service.BackfillLessonAudioAsync());
 
         var asset = Assert.Single(LessonAudio(uow));
         Assert.Equal((3, MediaStatus.Failed), (asset.AttemptCount, asset.Status));
+    }
+
+    [Fact]
+    public async Task BackfillLessonAudio_KeepsOnlyTheTimingsOfTheWordsOnScreen()
+    {
+        var uow = Seed();
+        SeedLesson(uow);
+        string[] words = ["Bài", "học", "từ", "truyện", "Thỏ", "đã", "chia", "cà", "rốt"];
+        var json = System.Text.Json.JsonSerializer.Serialize(words.Select((word, i) => new { word, start = i, end = i + 1 }));
+
+        Assert.True(await Create(uow, tts: new TimedTtsProvider(json)).BackfillLessonAudioAsync());
+
+        using var saved = System.Text.Json.JsonDocument.Parse(Assert.Single(LessonAudio(uow)).WordTimings!);
+        Assert.Equal(words[4..], saved.RootElement.EnumerateArray().Select(x => x.GetProperty("word").GetString()));
+        Assert.Equal(4, saved.RootElement[0].GetProperty("start").GetInt32());
+        // Thiếu mốc thì không đoán, tránh tô nhầm chữ.
+        Assert.Null(LessonAudioParts.TimingsWithoutIntro("""[{"word":"Thỏ","start":1}]""", "Thỏ đã chia cà rốt."));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BackfillLessonAudio_ReplacesARecordingWithoutTheIntro_OnlyWhenTheNewOneIsReady(bool newRecordingFails)
+    {
+        var uow = Seed();
+        var version = SeedLesson(uow);
+        var old = new MediaAsset
+        {
+            Id = 7001, StoryVersionId = 10, Type = MediaType.LessonAudio, IsCurrent = true, AttemptCount = 1,
+            AudioPartKey = "lesson:" + LessonAudioParts.KeyFor(version.LessonMessage!)[LessonAudioParts.KeyPrefix.Length..],
+            Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, Url = "1/old.mp3"
+        };
+        uow.Seed(old);
+        Assert.Same(old, await LessonAudioParts.FindAsync(uow, 10, version.LessonMessage!, default));
+
+        Assert.True(await Create(uow, tts: newRecordingFails
+            ? new FailingTextTtsProvider("Bài học từ truyện. Thỏ đã chia cà rốt.") : new RecordingTtsProvider()).BackfillLessonAudioAsync());
+
+        var found = await LessonAudioParts.FindAsync(uow, 10, version.LessonMessage!, default);
+        Assert.Equal(newRecordingFails, ReferenceEquals(old, found));
+        Assert.Equal(newRecordingFails, old.IsCurrent);
+        Assert.False(old.IsDeleted);
+        Assert.Equal("1/old.mp3", old.Url);
+        Assert.NotNull(found);
     }
 
     [Fact]
@@ -412,6 +456,7 @@ public sealed partial class MediaGenerationServiceTests
 
         Assert.Contains("EXISTS", sql);
         Assert.Contains("LessonMessage", sql);
+        Assert.Contains("lesson-intro:", sql);
     }
 
     [Fact]

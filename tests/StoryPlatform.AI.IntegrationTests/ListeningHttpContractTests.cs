@@ -69,6 +69,7 @@ public sealed class ListeningHttpContractTests
 
     [Theory]
     [InlineData("InferenceQuestion", "hard limit 12", "exceed 40 units")]
+    [InlineData("TrueFalse", "6 to 10 units", "hard limit 12", "LENGTH_LIMIT on options[n].text means shorten statement n")]
     [InlineData("SceneTitle", "words from the story")]
     [InlineData("AlternateReading", "speaker is at most 3 units")]
     [InlineData("EventOrdering:Age7", "increasing story order")]

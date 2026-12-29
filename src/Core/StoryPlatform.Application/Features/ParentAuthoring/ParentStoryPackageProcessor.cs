@@ -183,6 +183,8 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
     private static bool IsEvaluatorFailure(Exception ex, CancellationToken ct)
     {
         if (ct.IsCancellationRequested && ex is OperationCanceledException) return false;
+        // Dịch vụ kiểm duyệt vùng xám hỏng (GrayZoneProviderException, mã 5xx) cũng là "chưa đánh giá được", không phải gói lỗi.
+        if (ex is AppException { StatusCode: >= 500 } provider && provider.Message.StartsWith("GRAY_ZONE_", StringComparison.Ordinal)) return true;
         if (ex is AppException app)
             return app is ConflictException && (app.Message.StartsWith("MODERATION_", StringComparison.Ordinal) ||
                 app.Message.StartsWith("CONTENT_SAFETY_", StringComparison.Ordinal) ||

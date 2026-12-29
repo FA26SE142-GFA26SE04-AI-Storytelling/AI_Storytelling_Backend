@@ -819,6 +819,37 @@ public class SafetyPolicyServiceTests
     }
 
     [Fact]
+    public async Task SetSafetyPolicyAsync_ChildFeatureFields_AreInAuditBeforeAndAfter()
+    {
+        AllowPermission();
+        var policy = new SafetyPolicy { Id = 5, ChildProfileId = 1 };
+        _policyRepo.Setup(r => r.FirstOrDefaultAsync(
+                It.IsAny<Expression<Func<SafetyPolicy, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(policy);
+        _categoryRepo.Setup(r => r.FindAsync(
+                It.IsAny<Expression<Func<SafetyPolicyCategory, bool>>>(), null,
+                It.IsAny<CancellationToken>())).ReturnsAsync(new List<SafetyPolicyCategory>());
+        var request = ValidRequest();
+        request.QuizEnabled = false;
+        request.NotebookEnabled = false;
+        request.LibraryBrowseEnabled = false;
+        request.ReflectionEnabled = false;
+        request.RewardsEnabled = false;
+
+        await _sut.SetSafetyPolicyAsync(1, 2, request);
+
+        var audit = _audits.Single(a => a.Action == "SET_SAFETY_POLICY");
+        foreach (var field in new[]
+                 {
+                     "QuizEnabled", "NotebookEnabled", "LibraryBrowseEnabled", "ReflectionEnabled", "RewardsEnabled"
+                 })
+        {
+            Assert.Contains($"\"{field}\":true", audit.Before);
+            Assert.Contains($"\"{field}\":false", audit.After);
+        }
+    }
+
+    [Fact]
     public void NewSafetyPolicy_EnablesEveryChildFeature()
     {
         var policy = new SafetyPolicy();

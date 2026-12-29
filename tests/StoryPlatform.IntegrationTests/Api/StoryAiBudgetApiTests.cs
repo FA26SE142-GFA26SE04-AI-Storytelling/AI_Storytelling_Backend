@@ -28,7 +28,7 @@ public sealed class StoryAiBudgetApiTests(ApiFactory factory) : IClassFixture<Ap
         return new Seeded(parent, story, await HoldAsync(parent.Id, story.Id, usedTokens, spareCredits, tokenBudget));
     }
 
-    private async Task<Seeded> CreatorStoryAsync(int usedTokens)
+    private async Task<Seeded> CreatorStoryAsync(int usedTokens, int spareCredits = 1)
     {
         var creator = await factory.AddUserAsync(UserRole.ContentCreator);
         var story = await factory.WithDbAsync(async db =>
@@ -42,7 +42,7 @@ public sealed class StoryAiBudgetApiTests(ApiFactory factory) : IClassFixture<Ap
             await db.SaveChangesAsync();
             return created;
         });
-        return new Seeded(creator, story, await HoldAsync(creator.Id, story.Id, usedTokens, 1, 10000));
+        return new Seeded(creator, story, await HoldAsync(creator.Id, story.Id, usedTokens, spareCredits, 10000));
     }
 
     private Task<CreditUsage> HoldAsync(int userId, int storyId, int usedTokens, int spareCredits, int? tokenBudget) =>
@@ -180,6 +180,31 @@ public sealed class StoryAiBudgetApiTests(ApiFactory factory) : IClassFixture<Ap
 
         Assert.Equal(HttpStatusCode.Forbidden, (await child.GetAsync(Url(seeded.Story.Id))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await child.PostAsync(Url(seeded.Story.Id) + "/top-up", null)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(10000, 0, true)]
+    [InlineData(10000, 1, false)]
+    [InlineData(4000, 0, false)]
+    public async Task Get_OutOfCredits_OnlyWhenExhaustedAndNoCreditLeft(int usedTokens, int spareCredits, bool expected)
+    {
+        var seeded = await ParentStoryAsync(usedTokens, spareCredits);
+
+        var data = await DataAsync(await factory.ClientFor(seeded.Owner).GetAsync(Url(seeded.Story.Id)));
+
+        Assert.Equal(expected, data.GetProperty("outOfCredits").GetBoolean());
+    }
+
+    /// <summary>Creator chưa được cấp hạn mức tháng: xem ngân sách phải tính cả hạn mức đó, không báo hết lượt oan.</summary>
+    [Fact]
+    public async Task Get_CreatorMonthlyAllowanceNotGrantedYet_IsNotOutOfCredits()
+    {
+        var seeded = await CreatorStoryAsync(usedTokens: 10000, spareCredits: 0);
+
+        var data = await DataAsync(await factory.ClientFor(seeded.Owner).GetAsync(Url(seeded.Story.Id)));
+
+        Assert.True(data.GetProperty("exhausted").GetBoolean());
+        Assert.False(data.GetProperty("outOfCredits").GetBoolean());
     }
 
     [Fact]

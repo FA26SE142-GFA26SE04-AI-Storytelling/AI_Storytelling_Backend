@@ -1258,6 +1258,21 @@ public class TokenQuotaServiceTests
         var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
 
         Assert.Equal("AI_TOKEN_BUDGET_EXHAUSTED", error.ErrorCode);
+        Assert.Contains("Hãy dùng thêm 1 lượt", error.Message);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_BudgetExhausted_NoCreditLeft_AsksToBuyMore()
+    {
+        var (lot, held) = HeldStory(budget: 250000);
+        lot.Remaining = 0;
+        SpendTokens(held, 200000, 50000);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
+
+        Assert.Equal("AI_TOKEN_BUDGET_EXHAUSTED", error.ErrorCode);
+        Assert.Contains("Hãy mua thêm lượt", error.Message);
+        Assert.DoesNotContain("dùng thêm 1 lượt", error.Message);
     }
 
     [Fact]

@@ -233,6 +233,7 @@ Truyện đã có nội dung không còn ngân sách token, nên thử lại h�
   "usedTokens": 62500,
   "usedPercent": 25,
   "exhausted": false,
+  "outOfCredits": false,
   "refundOnAbandon": false,
   "refundUsableUntil": null,
   "retryAvailableAt": null
@@ -240,6 +241,7 @@ Truyện đã có nội dung không còn ngân sách token, nên thử lại h�
 ```
 
 * `usedPercent` làm tròn xuống, tối đa 100. `exhausted` là `true` khi `usedTokens >= budgetTokens`.
+* `outOfCredits` là `true` khi `exhausted` và tài khoản không còn lượt nào để dùng thêm cho truyện này. Khi đó giao diện mời mua thêm lượt thay cho dùng thêm 1 lượt.
 * `refundOnAbandon` cho biết nếu bỏ truyện lúc này (từ chối dàn ý, đưa vào thùng rác) thì có được trả lượt không, theo quy tắc chốt ở trên. Chỉ là `true` khi lượt trả về còn dùng được.
 * `refundUsableUntil` là hạn dùng (UTC) của lượt sau khi trả, `null` khi lượt không hết hạn hoặc không được trả.
 * `retryAvailableAt` là giờ UTC được thử lại khi đang bị tạm khoá, `null` khi không bị khoá. Có thể khác `null` cả khi `hasBudget: false` (thử lại học liệu quá 5 lần).

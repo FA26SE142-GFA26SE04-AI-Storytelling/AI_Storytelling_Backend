@@ -67,6 +67,7 @@ public class SecurityConfigurationTests
         Assert.Equal(["https://www.taletale.site"], policy.Origins);
         Assert.False(policy.AllowAnyOrigin);
         Assert.False(policy.SupportsCredentials);
+        Assert.Equal(TimeSpan.FromHours(2), policy.PreflightMaxAge);
     }
 
     [Theory]

@@ -4,6 +4,8 @@ Ngày: 2026-12-19. Trạng thái: đã duyệt và đã làm (2026-12-19, Claude
 
 Cập nhật 26/12/2026: không còn tính yêu cầu bị chặn ở bước nhập là lỗi, và bỏ khối "Theo bước", thẻ "Truyện bị ảnh hưởng". Xem `2026-12-26-admin-stats-misleading-and-redundant-design.md`.
 
+Cập nhật 29/12/2026 (chỉ giao diện, không đổi cách đếm): nhãn "Lần lỗi" thành "Lỗi đã ghi nhận"; ghi chú giới hạn chuyển lên đầu tab và nói rõ đây không phải tổng số lỗi hay tỉ lệ lỗi; mã gốc nằm trong mục "Chi tiết kỹ thuật", mặc định đóng.
+
 ## 1. Lý do
 
 Admin muốn biết người dùng hay gặp lỗi AI nào. Tab "Chi phí AI" hiện chỉ có biểu đồ "Lỗi theo nguồn" với 3 dòng (Hệ thống, Người dùng, Chưa rõ) và:

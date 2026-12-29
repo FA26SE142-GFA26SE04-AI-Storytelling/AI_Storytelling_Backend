@@ -360,7 +360,7 @@ public sealed class ChildReadingController : ControllerBase
 
 public sealed class ReadAloudForm
 {
-    /// <summary>Đoạn ghi âm (webm/ogg/wav/mp3/m4a/flac), tối đa 1 MB.</summary>
+    /// <summary>Đoạn ghi âm (webm/ogg/wav/mp3/m4a/flac), tối đa 1,4 MB.</summary>
     public IFormFile? Audio { get; set; }
     /// <summary>Đọc luân phiên: id lượt thoại bé đang đọc (lời của nhân vật bé đã chọn).</summary>
     public int? LineId { get; set; }

@@ -9,5 +9,8 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 /// </summary>
 public interface IStorySegmentService
 {
-    IReadOnlyList<StorySegment> CreateSegmentsForScene(StoryScene scene);
+    /// <param name="maxWords">Gộp các đoạn văn liền nhau thành một đoạn đọc khi tổng số tiếng không vượt mức này;
+    /// 0 thì mỗi đoạn văn là một đoạn đọc.</param>
+    /// <param name="keepTexts">Lời của các đoạn đọc đã có giọng: giữ đúng ranh giới cũ để dùng lại được giọng đó.</param>
+    IReadOnlyList<StorySegment> CreateSegmentsForScene(StoryScene scene, int maxWords = 0, IReadOnlySet<string>? keepTexts = null);
 }

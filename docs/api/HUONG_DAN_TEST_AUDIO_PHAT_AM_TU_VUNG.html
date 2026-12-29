@@ -831,7 +831,7 @@ WHERE "Type" = 'VocabularyAudio' AND "StoryVocabularyId" = 6;</code></pre>
       </div>
 
       <div class="tc" id="TC37">
-        <div class="tc-head"><span class="tc-id">TC37</span><h3>File ghi âm quá 1 MB</h3><span class="kind neg">Sai</span><label><input type="checkbox" data-tc="TC37">Đạt</label></div>
+        <div class="tc-head"><span class="tc-id">TC37</span><h3>File ghi âm quá 1,4 MB</h3><span class="kind neg">Sai</span><label><input type="checkbox" data-tc="TC37">Đạt</label></div>
         <div class="field-label"><span class="m post">POST</span> URL <span class="token">· token trẻ · multipart/form-data</span></div>
         <pre class="url"><code>/api/v1/child/reading/sessions/{sessionId}/segments/{segmentId}/read-aloud</code></pre>
         <div class="field-label">Input parameter</div>
@@ -840,10 +840,10 @@ WHERE "Type" = 'VocabularyAudio' AND "StoryVocabularyId" = 6;</code></pre>
           <tbody>
             <tr><td><code>sessionId</code></td><td>lấy từ TC31</td><td></td></tr>
             <tr><td><code>segmentId</code></td><td><b>6</b></td><td></td></tr>
-            <tr><td><code>audio</code> (form-data)</td><td>file âm thanh &gt; 1 MB</td><td>Ví dụ WAV dài hơn 30 giây</td></tr>
+            <tr><td><code>audio</code> (form-data)</td><td>file âm thanh &gt; 1,4 MB</td><td>Ví dụ WAV dài hơn 60 giây (12 kHz, 16-bit, một kênh)</td></tr>
           </tbody>
         </table></div>
-        <div class="expect neg">HTTP <b>400</b>, <code>message</code> = "Đoạn ghi âm dài quá, em đọc ngắn hơn nhé." File lớn hơn khoảng 1,1 MB có thể bị chặn ngay ở tầng web server với mã <b>413</b>; cả hai đều đúng.</div>
+        <div class="expect neg">HTTP <b>400</b>, <code>message</code> = "Đoạn ghi âm dài quá, em đọc ngắn hơn nhé." File lớn hơn khoảng 1,5 MB có thể bị chặn ngay ở tầng web server với mã <b>413</b>; cả hai đều đúng.</div>
       </div>
 
       <div class="tc" id="TC38">

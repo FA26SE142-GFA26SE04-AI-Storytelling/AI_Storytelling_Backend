@@ -115,4 +115,50 @@ public sealed class StorySegmentServiceTests
         Assert.Equal("A", segments[0].TextContent);
         Assert.Equal("B", segments[1].TextContent);
     }
+
+    private static string Words(string word, int count) => string.Join(' ', Enumerable.Repeat(word, count));
+
+    [Fact]
+    public void Merging_JoinsShortNeighbours_LeavesLongOnesAlone_AndKeepsOffsets()
+    {
+        string a = Words("a", 80), b = Words("b", 12), c = Words("c", 12), d = Words("d", 60);
+        var text = $"{a}\n\n{b}\r\n\r\n{c}\n\n{d}\n\n";
+        var scene = new StoryScene { Id = 1, SceneText = text };
+
+        var segments = new StorySegmentService().CreateSegmentsForScene(scene, 75);
+
+        Assert.Equal([a, $"{b}\r\n\r\n{c}", d], segments.Select(x => x.TextContent));
+        Assert.Equal([1, 2, 3], segments.Select(x => x.SegmentOrder));
+        Assert.All(segments, x => Assert.Equal(text[x.StartOffset..x.EndOffset], x.TextContent));
+    }
+
+    [Theory]
+    [InlineData(35, 40, 1)] // vừa đúng 75 tiếng
+    [InlineData(35, 41, 2)]
+    public void Merging_StopsAtTheWordLimit(int first, int second, int expected)
+    {
+        var scene = new StoryScene { Id = 1, SceneText = $"{Words("a", first)}\n\n{Words("b", second)}" };
+
+        Assert.Equal(expected, new StorySegmentService().CreateSegmentsForScene(scene, 75).Count);
+    }
+
+    [Fact]
+    public void Merging_KeepsTheBoundariesOfAlreadyVoicedText()
+    {
+        var service = new StorySegmentService();
+        var scene = new StoryScene { Id = 1, SceneText = "X\n\nA\n\nB\n\nC\n\nD" };
+
+        Assert.Equal(["X", "A", "B\n\nC", "D"], service.CreateSegmentsForScene(scene, 75, new HashSet<string> { "A", "B\n\nC" })
+            .Select(x => x.TextContent));
+        Assert.Single(service.CreateSegmentsForScene(scene, 75, new HashSet<string>()));
+    }
+
+    [Theory]
+    [InlineData(10, null, "9-10", 75)]
+    [InlineData(6, 10, "9-10", 35)]
+    [InlineData(null, 8, "6-8", 55)]
+    [InlineData(null, null, "9-10", 65)]
+    [InlineData(null, null, "6-8", 35)]
+    public void MaxWords_FollowsTheAgeTheStoryIsWrittenFor(int? target, int? listening, string band, int expected) =>
+        Assert.Equal(expected, StorySegmentService.MaxWordsFor(new Story { TargetAge = target, ListeningTargetAge = listening, AgeBand = band }));
 }

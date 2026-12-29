@@ -7,7 +7,8 @@ public static class ReadAloudPolicy
     public const double LowConfidence = 0.5;
 
     public const string UnavailableMessage = "Micro đang bận một chút, bé đọc tiếp truyện nhé.";
-    public const int MaxAudioBytes = 1_000_000;
+    /// <summary>WAV 12 kHz mà web gửi: khoảng 58 giây, vẫn dưới mức 1 phút của lần nhận dạng đồng bộ.</summary>
+    public const int MaxAudioBytes = 1_400_000;
 
     public static readonly IReadOnlySet<string> AudioContentTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {

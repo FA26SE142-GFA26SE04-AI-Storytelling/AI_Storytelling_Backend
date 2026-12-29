@@ -253,11 +253,13 @@ public sealed partial class MediaGenerationService
             var narration = spoken.Where(x => !reread.Contains(x.TextContent))
                 .GroupBy(x => x.TextContent).ToDictionary(x => x.Key, x => x.First().Asset!);
 
+            // Giữ ranh giới đoạn đọc của bản cũ, để đoạn không đổi chữ vẫn khớp với giọng đã có.
+            var keepTexts = oldSegments.Select(x => x.TextContent).ToHashSet();
             var ordered = scenes.OrderBy(x => x.SceneIndex).ToArray();
             for (var position = 0; position < ordered.Length; position++)
             {
                 var scene = ordered[position];
-                await PrepareSegmentsAsync(scene, ct);
+                await PrepareSegmentsAsync(state.Story, scene, keepTexts, ct);
                 foreach (var segment in await _unitOfWork.Repository<StorySegment>().FindAsync(x => x.StorySceneId == scene.Id, cancellationToken: ct))
                 {
                     if (narration.TryGetValue(segment.TextContent, out var audio) &&

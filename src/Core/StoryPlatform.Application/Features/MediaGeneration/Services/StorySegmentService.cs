@@ -15,7 +15,61 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 /// </summary>
 public sealed class StorySegmentService : IStorySegmentService
 {
-    public IReadOnlyList<StorySegment> CreateSegmentsForScene(StoryScene scene)
+    /// <summary>
+    /// Số tiếng tối đa của một đoạn đọc sau khi gộp. Bé cũng đọc to theo từng đoạn này, nên mức gộp là phần bé ở tuổi đó
+    /// (ước chừng) đọc kịp trong một lần ghi âm khoảng 55 giây (<see cref="ReadingSessions.ReadAloudPolicy.MaxAudioBytes"/>).
+    /// Truyện không ghi tuổi cụ thể thì tính theo tuổi nhỏ nhất của nhóm tuổi.
+    /// </summary>
+    public static int MaxWordsFor(Story story) =>
+        (story.TargetAge ?? story.ListeningTargetAge ?? (story.AgeBand is "9-10" or "Age_9_10" ? 9 : 6)) switch
+        {
+            <= 6 => 35,
+            7 => 45,
+            8 => 55,
+            9 => 65,
+            _ => 75
+        };
+
+    public IReadOnlyList<StorySegment> CreateSegmentsForScene(StoryScene scene, int maxWords = 0, IReadOnlySet<string>? keepTexts = null)
+    {
+        var paragraphs = SplitParagraphs(scene);
+        if (maxWords <= 0 || paragraphs.Count < 2) return paragraphs;
+
+        // Đoạn đọc cũ dài nhất bắt đầu từ đoạn văn này: trả vị trí đoạn văn cuối, hoặc -1 nếu không có.
+        int KeptEnd(int first)
+        {
+            if (keepTexts is null || keepTexts.Count == 0) return -1;
+            for (var last = paragraphs.Count - 1; last >= first; last--)
+                if (keepTexts.Contains(scene.SceneText[paragraphs[first].StartOffset..paragraphs[last].EndOffset])) return last;
+            return -1;
+        }
+
+        var merged = new List<StorySegment>();
+        for (var first = 0; first < paragraphs.Count;)
+        {
+            var last = KeptEnd(first);
+            if (last < 0)
+            {
+                last = first;
+                var words = CountWords(paragraphs[first].TextContent);
+                while (last + 1 < paragraphs.Count && KeptEnd(last + 1) < 0
+                       && words + CountWords(paragraphs[last + 1].TextContent) <= maxWords)
+                    words += CountWords(paragraphs[++last].TextContent);
+            }
+
+            var segment = paragraphs[first];
+            segment.SegmentOrder = merged.Count + 1;
+            segment.EndOffset = paragraphs[last].EndOffset;
+            segment.TextContent = scene.SceneText[segment.StartOffset..segment.EndOffset];
+            merged.Add(segment);
+            first = last + 1;
+        }
+        return merged;
+    }
+
+    private static int CountWords(string text) => text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+
+    private static IReadOnlyList<StorySegment> SplitParagraphs(StoryScene scene)
     {
         if (string.IsNullOrEmpty(scene.SceneText))
             return System.Array.Empty<StorySegment>();

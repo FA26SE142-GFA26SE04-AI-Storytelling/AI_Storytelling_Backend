@@ -390,6 +390,51 @@ public sealed partial class AIStoryInputServiceTests
     }
 
     [Fact]
+    public async Task Interests_LeaveOutBlockedTopics()
+    {
+        var store = CreateEligibleUnitOfWork(blockedTerm: "Bắt nạt");
+        SeedFavorites(store, " bắt nạt ", "Động vật", "Khủng long");
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store));
+
+        var interests = (await service.GetContextAsync(1, 1)).Interests;
+
+        Assert.Equal(2, interests.Count);
+        Assert.Contains("Động vật", interests);
+        Assert.Contains("Khủng long", interests);
+    }
+
+    [Fact]
+    public async Task Interests_WhenOnlySomeTopicsAreAllowed_LeaveOutTheOtherCatalogTopics()
+    {
+        var store = CreateEligibleUnitOfWork();
+        var animals = new ContentCategory { Id = 1, Code = "animals", DisplayName = "Động vật", IsActive = true };
+        store.Seed(animals);
+        store.Seed(new ContentCategory { Id = 2, Code = "history", DisplayName = "Lịch sử", IsActive = true });
+        store.Seed(new SafetyPolicyCategory
+        {
+            Id = 1, SafetyPolicyId = 1, ContentCategoryId = 1, ContentCategory = animals, Rule = PolicyRule.Allowed
+        });
+        SeedFavorites(store, "Động vật", "Lịch sử", "Khủng long");
+        var service = new AIStoryInputService(store, new RuleBasedInputGuardrail(), CreateTokenQuotaService(store));
+
+        var interests = (await service.GetContextAsync(1, 1)).Interests;
+
+        // "Khủng long" là chủ đề tự nhập, không thuộc danh mục nên giữ lại.
+        Assert.Contains("Động vật", interests);
+        Assert.Contains("Khủng long", interests);
+        Assert.DoesNotContain("Lịch sử", interests);
+    }
+
+    private static void SeedFavorites(FakeUnitOfWork store, params string[] topics)
+    {
+        foreach (var (topic, index) in topics.Select((topic, index) => (topic, index)))
+        {
+            store.Seed(new LearningProfileTopic
+                { Id = index + 1, LearningProfileId = 1, Topic = topic, Relation = TopicRelation.FavoriteTopic });
+        }
+    }
+
+    [Fact]
     public async Task CustomStoryLength_IsTheRecommendedAndDefaultTarget()
     {
         var store = CreateEligibleUnitOfWork();

@@ -930,7 +930,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var topics = await _unitOfWork.Repository<LearningProfileTopic>().FindAsync(
             item => item.LearningProfileId == learning.Id && item.Relation == TopicRelation.FavoriteTopic,
             cancellationToken: cancellationToken);
-        var interests = topics.Select(item => item.Topic.Trim()).Where(item => item.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+        var excludedInterests = await TermsNotPermittedAsync(categoryRules, blockedTerms, cancellationToken);
+        var interests = topics.Select(item => item.Topic.Trim())
+            .Where(item => item.Length > 0 && !excludedInterests.Contains(item))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
         var ageBand = child.AgeBand == AgeBand.Age_6_8 ? "6-8" : "9-10";
         var storyLength = StoryLengthRules.ForGeneration(
             safety.StoryLengthTarget,
@@ -1004,6 +1007,30 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         }
 
         return merged;
+    }
+
+    /// <summary>
+    /// Tên và mã các chủ đề bé không được đọc (cùng quy tắc SafetyPolicyEvaluator: có Allowed thì chủ đề ngoài Allowed cũng bị chặn),
+    /// để không gửi chúng cho AI như sở thích của bé.
+    /// </summary>
+    private async Task<HashSet<string>> TermsNotPermittedAsync(
+        IReadOnlyDictionary<string, PolicyRule> rules,
+        IReadOnlyList<string> blockedTerms,
+        CancellationToken cancellationToken)
+    {
+        var terms = blockedTerms.Select(term => term.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!rules.Values.Contains(PolicyRule.Allowed)) return terms;
+
+        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
+            category => category.IsActive, cancellationToken: cancellationToken);
+        foreach (var category in categories)
+        {
+            if (rules.TryGetValue(category.Code, out var rule) && rule == PolicyRule.Allowed) continue;
+            terms.Add(category.Code.Trim());
+            terms.Add(category.DisplayName.Trim());
+        }
+
+        return terms;
     }
 
     private static IReadOnlyList<string> Terms(

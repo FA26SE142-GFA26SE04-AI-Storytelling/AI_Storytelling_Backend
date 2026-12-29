@@ -52,6 +52,8 @@ public class ReadingSessionStartedDto
     public int LastPage { get; set; }
     /// <summary>Chế độ đọc đã lưu gần nhất; null nếu trẻ chưa lưu chế độ.</summary>
     public string? LastReadingMode { get; set; }
+    /// <summary>Chế độ đọc phụ huynh chọn trong hồ sơ học tập (chưa có hồ sơ thì theo nhóm tuổi); ListenFirst thì app tự kể khi mở truyện.</summary>
+    public string PreferredReadingMode { get; set; } = string.Empty;
     public bool IsBookmarked { get; set; }
     public bool IsFavorited { get; set; }
 }

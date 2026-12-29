@@ -50,6 +50,20 @@ public sealed class GenerateOutlineHandlerTests
         Assert.Equal("OUTLINE_PROMPT_LEAKAGE", exception.ReasonCode);
     }
 
+    [Theory]
+    [InlineData("Khủng long", true)]
+    [InlineData(null, false)]
+    public async Task Outline_prompt_makes_the_chosen_genre_the_theme(string? genre, bool expected)
+    {
+        var llmClient = new StubLlmClient();
+        var request = ValidRequest();
+
+        await CreateHandler(llmClient).HandleAsync(request with { StoryParameters = request.StoryParameters with { Genre = genre } });
+
+        Assert.Equal(expected, llmClient.LastPrompt!.Contains("The outline must clearly be about this theme"));
+        Assert.Equal(expected, llmClient.LastPrompt!.Contains("chosen for the story: \"Khủng long\""));
+    }
+
     [Fact]
     public async Task Outline_prompt_states_field_roles_and_plans_dialogue_for_learning()
     {

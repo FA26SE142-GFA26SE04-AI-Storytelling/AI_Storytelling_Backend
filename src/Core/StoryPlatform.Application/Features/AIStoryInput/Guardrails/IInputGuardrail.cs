@@ -11,7 +11,9 @@ public sealed record InputGuardrailRequest(
     string? Setting,
     string Lesson,
     IReadOnlyList<string> BlockedTerms,
-    IReadOnlyList<string> RestrictedTerms);
+    IReadOnlyList<string> RestrictedTerms,
+    /// <summary>Chủ đề người dùng tự nhập ở ô Thể loại; tên có sẵn trong danh mục không cần gửi vào đây.</summary>
+    string? CustomGenre = null);
 
 public enum InputGuardrailDecision
 {

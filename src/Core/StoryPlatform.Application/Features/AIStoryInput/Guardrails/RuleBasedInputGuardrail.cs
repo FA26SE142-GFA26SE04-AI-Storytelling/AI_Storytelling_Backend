@@ -19,7 +19,7 @@ public sealed class RuleBasedInputGuardrail : IInputGuardrail
     public Task<InputGuardrailResult> CheckAsync(InputGuardrailRequest request, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var fields = new[] { request.Topic, request.Setting ?? string.Empty, request.Lesson }
+        var fields = new[] { request.Topic, request.Setting ?? string.Empty, request.Lesson, request.CustomGenre ?? string.Empty }
             .Concat(request.Characters)
             .Where(value => !string.IsNullOrWhiteSpace(value))
             .ToArray();

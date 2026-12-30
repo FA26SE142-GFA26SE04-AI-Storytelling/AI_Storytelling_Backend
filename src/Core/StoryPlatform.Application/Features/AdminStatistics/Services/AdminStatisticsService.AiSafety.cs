@@ -82,6 +82,14 @@ public partial class AdminStatisticsService
             };
         }
 
+        Dictionary<string, decimal> SampleSizesFor(StatWindow period) => new()
+        {
+            ["approvalRate"] = aiStories.Count(story => period.Contains(story.CreatedAt)
+                && StatusGroup(story.Status) is StoryStatusGroup.Approved or StoryStatusGroup.Rejected),
+            ["avgReviewHours"] = reviewTimes.Count(review => period.Contains(review.At))
+        };
+
+        var priorSamples = previous is null ? null : SampleSizesFor(previous);
         var current = ValuesFor(window);
         var prior = previous is null ? null : ValuesFor(previous);
         var (series, previousSeries) = StatSeries.Build(window, previous, groupBy, ValuesFor);
@@ -100,6 +108,8 @@ public partial class AdminStatisticsService
                 metric => StatBuckets.Metric(metric.Value, prior?[metric.Key])),
             Series = series,
             PreviousSeries = previousSeries,
+            SampleSizes = SampleSizesFor(window).ToDictionary(metric => metric.Key,
+                metric => StatBuckets.Metric(metric.Value, priorSamples?[metric.Key])),
             Pipeline =
             [
                 new() { Key = "requested", Label = "Yêu cầu tạo truyện", Value = currentRequests.Count },

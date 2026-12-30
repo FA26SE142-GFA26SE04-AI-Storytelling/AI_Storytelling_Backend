@@ -27,8 +27,11 @@ public class AdminBusinessReportDto : BusinessReportDto
     /// <summary>Thống kê Creator của kỳ (Luồng 5, 5e).</summary>
     public StoryPlatform.Application.Features.CreatorStatistics.DTOs.AdminCreatorStatisticsDto? Creators { get; set; }
 
-    /// <summary>Đã chốt số liệu: true thì số liệu cố định; false là tạm tính (kỳ chưa kết thúc, tính trực tiếp mỗi lần đọc).</summary>
+    /// <summary>Đã chốt số liệu: true thì số liệu cố định; false là tạm tính (kỳ chưa kết thúc hoặc chờ chốt thu nhập tác giả, tính trực tiếp mỗi lần đọc).</summary>
     public bool IsFinalized { get; set; }
+
+    /// <summary>Kỳ đã kết thúc nhưng báo cáo còn chờ chốt thu nhập tác giả của tháng đó; khi đó IsFinalized vẫn là false.</summary>
+    public bool AwaitingEarningsClose { get; set; }
 
     /// <summary>Thời điểm chốt số liệu (UTC); null khi tạm tính.</summary>
     public DateTime? FinalizedAt { get; set; }

@@ -32,8 +32,8 @@ public class BusinessReportController : BaseApiController
 
     /// <summary>
     /// Tổng hợp một Business Report mới cho một kỳ (trạng thái Compiling), kèm số liệu doanh thu, tài khoản và Creator.
-    /// Kỳ đã kết thúc thì số liệu được chốt ngay; kỳ còn chạy thì báo cáo là tạm tính (IsFinalized = false), mỗi lần đọc
-    /// tính lại cho tới khi kỳ kết thúc. Kỳ tính trọn ngày theo UTC, gồm cả ngày PeriodEnd, và không được chồng lên báo cáo đã có.
+    /// Kỳ đã kết thúc thì số liệu được chốt ngay, trừ báo cáo của tháng vừa hết phải chờ chốt thu nhập tác giả
+    /// (AwaitingEarningsClose = true); chưa chốt thì báo cáo là tạm tính (IsFinalized = false), mỗi lần đọc tính lại. Kỳ tính trọn ngày theo UTC, gồm cả ngày PeriodEnd, và không được chồng lên báo cáo đã có.
     /// </summary>
     [HttpPost("generate")]
     [HasPermission(Permissions.Admin.BusinessReportView)]
@@ -46,8 +46,8 @@ public class BusinessReportController : BaseApiController
     }
 
     /// <summary>
-    /// Publish một Business Report đang Compiling để hiển thị trên Parent Dashboard.
-    /// Kỳ chưa kết thúc trả 409; báo cáo chưa chốt (kỳ đã kết thúc) được chốt số liệu trước khi publish.
+    /// Publish một Business Report đang Compiling: đánh dấu là bản chính thức, không hoàn tác.
+    /// Kỳ chưa kết thúc hoặc thu nhập tác giả của tháng chưa chốt trả 409; báo cáo chưa chốt được chốt số liệu trước khi publish.
     /// </summary>
     [HttpPost("{reportId:int}/publish")]
     [HasPermission(Permissions.Admin.BusinessReportView)]
@@ -59,7 +59,7 @@ public class BusinessReportController : BaseApiController
     }
 
     /// <summary>
-    /// Lấy Business Report được publish gần nhất, phục vụ Parent Dashboard.
+    /// Lấy Business Report được publish gần nhất, không kèm doanh thu. Hiện chưa có màn hình nào dùng.
     /// </summary>
     [HttpGet("latest-published")]
     [Authorize]
@@ -109,7 +109,7 @@ public class BusinessReportController : BaseApiController
 
     /// <summary>
     /// Administrator xem mọi Business Report, kỳ mới nhất trước. Báo cáo đã chốt trả số liệu đã lưu; báo cáo tạm tính
-    /// tính trực tiếp; báo cáo chưa chốt mà kỳ đã kết thúc được chốt ngay khi đọc.
+    /// tính trực tiếp; báo cáo chưa chốt mà đủ điều kiện chốt được chốt ngay khi đọc.
     /// </summary>
     [HttpGet("admin")]
     [HasPermission(Permissions.Admin.BusinessReportView)]

@@ -418,6 +418,22 @@ public class RevenueStatsTabTests
     }
 
     [Fact]
+    public async Task Revenue_Payouts_FollowTransferDate_EvenWhenRecordedAfterPeriod()
+    {
+        Entry(20, CreatorBalanceEntryType.PeriodEarning, 60000, From);
+        // Chuyển khoản ngày cuối kỳ, hai ngày sau mới ghi nhận.
+        Entry(20, CreatorBalanceEntryType.Payout, -60000, To.AddDays(2)).TransferredOn = To.Date;
+
+        var current = (await _sut.GetRevenueAsync(Query())).CreatorPayouts;
+        var next = (await _sut.GetRevenueAsync(new RevenueStatsQuery { From = To.Date.AddDays(1), To = To.Date.AddDays(10) })).CreatorPayouts;
+
+        Assert.Equal((60000, 1, 1), (current.PaidOutVnd, current.PayoutCount, current.CreatorsPaid));
+        Assert.Equal((0, 0, 0), (next.PaidOutVnd, next.PayoutCount, next.CreatorsPaid));
+        // Số dư vẫn theo sổ: tới cuối kỳ lần chi chưa được ghi nhận.
+        Assert.Equal((60000, 0), (current.OutstandingBalanceVnd, next.OutstandingBalanceVnd));
+    }
+
+    [Fact]
     public async Task Revenue_Payouts_CountParentsWithinAuthors()
     {
         // Đã nhận tiền rồi xóa tài khoản: vẫn là phụ huynh.

@@ -87,6 +87,26 @@ public class AiSafetyStatsTabTests
     }
 
     [Fact]
+    public async Task SampleSizes_CountDecidedStoriesAndTimedReviews()
+    {
+        var empty = await GetStats();
+        Assert.Equal((0m, 0m), (empty.SampleSizes["approvalRate"].Value, empty.SampleSizes["avgReviewHours"].Value));
+
+        AddStory(1, StoryStatus.Ready);
+        AddStory(2, StoryStatus.Rejected);
+        AddStory(3, StoryStatus.ContentReview);
+        AddStory(4, StoryStatus.Rejected).CreatedAt = Day.AddDays(-1);
+        AddReview(4);
+        AddReview(-2);
+        AddReview(20, ModerationItemType.ContentReport);
+
+        var result = await GetStats(compare: true);
+
+        Assert.Equal((2m, 1m), (result.SampleSizes["approvalRate"].Value, result.SampleSizes["approvalRate"].Previous));
+        Assert.Equal((1m, 0m), (result.SampleSizes["avgReviewHours"].Value, result.SampleSizes["avgReviewHours"].Previous));
+    }
+
+    [Fact]
     public async Task Pipeline_FiveSteps_CurrentStatus()
     {
         AddRequest(AddStory(1, StoryStatus.Ready), "Allow");

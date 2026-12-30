@@ -113,8 +113,11 @@ public partial class AdminStatisticsService
 
         var planFund = await CreatorFundCalculator.CalculateByPlanAsync(_unitOfWork, settings, plans,
             (window.From, window.ToExclusive), includePlan, cancellationToken);
+        // Lần chi thuộc ngày chuyển khoản, có thể được ghi nhận sau cuối kỳ; số dư thì theo sổ tới cuối kỳ.
         var payoutEntries = await _unitOfWork.Repository<CreatorBalanceEntry>().FindAsync(
-            entry => entry.CreatedAt < toExclusive && !entry.IsDeleted, cancellationToken: cancellationToken);
+            entry => !entry.IsDeleted && (entry.CreatedAt < toExclusive
+                || (entry.TransferredOn >= window.From && entry.TransferredOn < toExclusive)),
+            cancellationToken: cancellationToken);
         var payoutPeriods = closedPeriods.Where(period => period.ClosedAt >= window.From && period.ClosedAt < toExclusive).ToList();
         var manualAuditIds = await _unitOfWork.Repository<AuditLog>().FindAsync(
             log => log.Action == "PaymentMarkedPaidManually" && log.EntityType == nameof(PaymentTransaction),
@@ -124,7 +127,7 @@ public partial class AdminStatisticsService
         var healthCreated = transactions.Where(InPlanFilter).Where(item => item.CreatedAt >= window.From && item.CreatedAt < window.ToExclusive).ToList();
         var payoutRows = payoutEntries.Where(entry => entry.Type == CreatorBalanceEntryType.Payout && entry.CancelledAt == null
             && (entry.TransferredOn ?? entry.CreatedAt) >= window.From && (entry.TransferredOn ?? entry.CreatedAt) < window.ToExclusive).ToList();
-        var balances = payoutEntries.GroupBy(entry => entry.CreatorUserId)
+        var balances = payoutEntries.Where(entry => entry.CreatedAt < toExclusive).GroupBy(entry => entry.CreatorUserId)
             .Select(group => (AuthorId: group.Key, AmountVnd: group.Sum(entry => entry.AmountVnd)))
             .Where(balance => balance.AmountVnd > 0).ToList();
         var paidAuthorIds = payoutRows.Select(entry => entry.CreatorUserId).Distinct().ToList();

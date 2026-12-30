@@ -31,6 +31,8 @@ public class AiCostStatsTabDto : AdminStatisticsBaseDto
     /// maxCostPerStoryVnd, uncostedMediaCalls (số lần gọi làm media trong kỳ chưa có giá).
     /// </summary>
     public Dictionary<string, StatMetricDto> StoryCost { get; set; } = [];
+    /// <summary>Doanh thu đã thanh toán trong kỳ, là mẫu số của costToRevenueRate. Bằng 0 thì tỉ lệ đó không có ý nghĩa.</summary>
+    public decimal RevenueVnd { get; set; }
     public AiCostBudgetSettingsDto CurrentBudget { get; set; } = new();
 }
 

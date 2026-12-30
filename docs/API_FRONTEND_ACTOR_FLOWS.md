@@ -616,6 +616,8 @@ Từ 28/12/2026, tab Doanh thu trả thêm `transactions`: `{ totalCount, payers
 - Quỹ nhà sáng tạo (`creatorFund` / `creatorFundVnd`, cập nhật 08/12/2026) không theo ngày tiền về như doanh thu: phần trích của mỗi gói Đọc / Sáng tạo được chia đều theo những ngày gói còn hạn, kỳ chỉ nhận phần của các ngày trong kỳ. Vì vậy kỳ có thể có quỹ dù không có giao dịch nào, và doanh thu cao chưa chắc quỹ cao. Chi tiết ở `PARENT_PLANS_PAYMENT_API_GUIDE.md` mục 7.2. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
 - Từ 26/12/2026, `creatorFund` của tab Doanh thu (tổng kỳ, kỳ trước và từng điểm biểu đồ) lấy quỹ đã lưu cho ngày đã chốt, giống tab Nhà sáng tạo. Khi lọc `planIds` / `planTypes`, và ở `planDetails`, quỹ vẫn là số ước tính vì quỹ đã chốt không lưu theo gói.
 - Từ 26/12/2026, `ai-errors` không tính yêu cầu bị bộ lọc an toàn chặn ở bước nhập (`InputBlocked`). Các lần này nằm ở `guardrailBlocked` của `ai-safety`, gồm cả truyện phụ huynh tải lên; `pipeline` vẫn chỉ gồm truyện AI.
+- `ai-safety` có `sampleSizes` (khoá `approvalRate`, `avgReviewHours`): số bản ghi làm nên tỉ lệ hoặc trung bình. Bằng 0 thì hiện "—", không hiện 0.
+- `revenue.creatorPayouts`: `paidOutVnd`, `payoutCount`, `creatorsPaid` tính theo ngày chuyển khoản, kể cả khi ghi nhận sau cuối kỳ. `outstandingBalanceVnd` theo sổ đã ghi nhận tới cuối kỳ.
 - `topStories[]` của tab Bé học tập gồm `storyId`, `title`, `source`, `scope`, `authorName`, `completedReadings`. `authorName` là tên nhà sáng tạo (trống thì username), "Phụ huynh" với truyện phụ huynh chia sẻ, và null với truyện gia đình.
 - Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 

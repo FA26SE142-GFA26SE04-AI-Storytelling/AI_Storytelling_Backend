@@ -79,6 +79,31 @@ public class PublicStorySubmissionServiceTests
             Creator, It.IsAny<NotificationType>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Theory]
+    [InlineData(ModerationItemStatus.ChangesRequested, false, true)]
+    [InlineData(ModerationItemStatus.Rejected, false, false)]
+    [InlineData(ModerationItemStatus.ChangesRequested, true, false)]
+    public async Task SubmitAsync_AfterChangesRequested_NotifiesOnlyTheModeratorWhoAsked(
+        ModerationItemStatus returnedAs, bool forEvent, bool onlyThatModerator)
+    {
+        _h.Notifications.Setup(service => service.CreateStoredAsync(
+                It.IsAny<int>(), NotificationType.PublicStoryReviewRequested, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new NotificationDto { Id = 1, Type = nameof(NotificationType.PublicStoryReviewRequested) });
+        var version = GivenReturnedV1AndIdenticalV2(returnedAs);
+        version.Content += " Một câu mới.";
+        var sut = new PublicStorySubmissionService(_h.UnitOfWork.Object, new ModerationQueueService(_h.UnitOfWork.Object, _h.Audit.Object),
+            _readiness.Object, _h.Audit.Object, tokenQuotaService: _h.Quota, notificationService: _h.Notifications.Object);
+        var request = new SubmitPublicStoryRequestDto { StoryId = StoryId, StoryVersionId = version.Id, ContentCategoryIds = [5] };
+
+        if (forEvent) await sut.SubmitForEventAsync(Creator, request, waiveSubmitQuota: true, eventId: 3);
+        else await sut.SubmitAsync(Creator, request);
+
+        void Verify(int moderatorId, Times times) => _h.Notifications.Verify(service => service.CreateStoredAsync(
+            moderatorId, NotificationType.PublicStoryReviewRequested, It.IsAny<string>(), It.IsAny<CancellationToken>()), times);
+        Verify(PublicStoryReviewHarness.ModeratorId, Times.Once());
+        Verify(PublicStoryReviewHarness.OtherModeratorId, onlyThatModerator ? Times.Never() : Times.Once());
+    }
+
     private ModerationItem AddItem(int id, ModerationItemStatus status, int versionId = V1, DateTime? decidedAt = null)
     {
         var item = new ModerationItem

@@ -15,6 +15,9 @@ using StoryPlatform.Application.Features.MediaGeneration.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
 using StoryPlatform.Application.Features.Moderation;
+using StoryPlatform.Application.Features.SystemSettings;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Services;
 using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 
@@ -33,6 +36,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
     private readonly INotificationRealtimePublisher? _notificationPublisher;
     private readonly IAccessPolicy _accessPolicy;
     private readonly ILogger<PublicStorySubmissionService>? _logger;
+    private readonly ISystemSettingsProvider _settings;
     private static readonly string[] StaffRoles = ["Moderator", "Administrator"];
 
     public PublicStorySubmissionService(
@@ -45,7 +49,8 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         INotificationService? notificationService = null,
         INotificationRealtimePublisher? notificationPublisher = null,
         IAccessPolicy? accessPolicy = null,
-        ILogger<PublicStorySubmissionService>? logger = null)
+        ILogger<PublicStorySubmissionService>? logger = null,
+        ISystemSettingsProvider? settings = null)
     {
         _unitOfWork = unitOfWork;
         _queueService = queueService;
@@ -57,6 +62,7 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
         _notificationPublisher = notificationPublisher;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _logger = logger;
+        _settings = settings ?? new SystemSettingsProvider(unitOfWork);
     }
 
     public async Task<PublicStorySubmissionResultDto> SubmitAsync(int actorUserId, SubmitPublicStoryRequestDto request, CancellationToken cancellationToken = default)
@@ -235,16 +241,18 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
             },
             cancellationToken);
 
-        var notices = await StoreModeratorNoticesAsync(actor, story, item, cancellationToken);
+        var notices = await StoreModeratorNoticesAsync(actor, story, item, isEventSubmission: eventId.HasValue, cancellationToken);
         return (ToResult(item), notices);
     }
 
     /// <summary>
     /// Báo cho mọi Moderator đang hoạt động (có quyền duyệt truyện công khai) rằng có truyện mới chờ duyệt.
+    /// Bài gửi lại đang dành riêng cho người đã yêu cầu sửa thì chỉ báo người đó; bài dự thi báo mọi người như thường vì
+    /// lúc này chưa gắn xong phiên bản vào sự kiện để biết người đó có phụ trách không.
     /// Chỉ lưu thông báo trong cùng transaction với yêu cầu; realtime đẩy sau khi commit.
     /// </summary>
     private async Task<List<(int RecipientId, NotificationDto Notice)>> StoreModeratorNoticesAsync(
-        UserAccount actor, Story story, ModerationItem item, CancellationToken cancellationToken)
+        UserAccount actor, Story story, ModerationItem item, bool isEventSubmission, CancellationToken cancellationToken)
     {
         var notices = new List<(int RecipientId, NotificationDto Notice)>();
         if (_notificationService is null
@@ -259,6 +267,14 @@ public class PublicStorySubmissionService : IPublicStorySubmissionService
                     && user.Status == AccountStatus.Active && !user.IsDeleted
                     && (user.LockedUntil == null || user.LockedUntil <= now),
             cancellationToken: cancellationToken);
+        var reservation = isEventSubmission ? null : await ResubmissionReservations.FindAsync(
+            _unitOfWork, _accessPolicy, item,
+            await _settings.GetIntAsync(SystemSettingKeys.ModerationResubmissionPriorityHours, cancellationToken),
+            now, cancellationToken);
+        if (reservation != null)
+        {
+            recipients = recipients.Where(user => user.Id == reservation.Reviewer.Id).ToList();
+        }
         if (recipients.Count == 0)
         {
             return notices;

@@ -87,6 +87,15 @@ public class ModerationItemSummaryDto
 
     /// <summary>Lúc mục tự trả về hàng đợi nếu chưa quyết định (ClaimedAt + thời gian giữ mục Admin cấu hình).</summary>
     public DateTime? ClaimExpiresAt { get; set; }
+
+    /// <summary>
+    /// Moderator đã yêu cầu sửa và đang được dành riêng bài gửi lại này; người khác chưa nhận được. Chỉ có ở danh sách
+    /// hàng đợi, null khi mục mở cho mọi người.
+    /// </summary>
+    public int? ReservedForUserId { get; set; }
+    public string? ReservedForName { get; set; }
+    /// <summary>Lúc hết thời gian dành riêng, mục mở cho mọi Moderator.</summary>
+    public DateTime? ReservedUntil { get; set; }
     public DateTime CreatedAt { get; set; }
     public List<ModerationItemEventSubmissionDto> EventSubmissions { get; set; } = new();
 }

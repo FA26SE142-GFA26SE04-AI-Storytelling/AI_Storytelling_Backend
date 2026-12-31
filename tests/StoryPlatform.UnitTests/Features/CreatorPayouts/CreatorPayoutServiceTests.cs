@@ -399,6 +399,38 @@ public sealed class CreatorPayoutServiceTests
     }
 
     [Theory]
+    [InlineData("FT26321123456")]
+    [InlineData("  ft26321123456 ")]
+    public async Task MarkPaid_TransactionCodeOfAnotherPayout_IsConflict_AndRecordsNothing(string code)
+    {
+        SeedCreator(CreatorA, 655_000);
+        SeedCreator(CreatorB, 300_000);
+        await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            _sut.MarkPaidAsync(AdminId, CreatorB, Paid(300_000, code, CreatorB)));
+
+        Assert.Contains("đã được dùng cho một lần chi khác", error.Message);
+        Assert.Equal(300_000, BalanceOf(CreatorB));
+        Assert.Single(_store.Items<CreatorBalanceEntry>(), entry => entry.Type == CreatorBalanceEntryType.Payout);
+        Assert.Contains($"lock:{int.MinValue + 1}", _store.Calls);
+    }
+
+    [Fact]
+    public async Task MarkPaid_TransactionCodeOfCancelledPayout_CanBeUsedAgain()
+    {
+        SeedCreator(CreatorA, 655_000);
+        SeedCreator(CreatorB, 300_000);
+        var wrong = await _sut.MarkPaidAsync(AdminId, CreatorA, Paid(655_000));
+        await _sut.CancelPayoutAsync(AdminId, wrong.PayoutId, new CancelCreatorPayoutRequestDto { Reason = "Ghi nhầm tác giả" });
+
+        await _sut.MarkPaidAsync(AdminId, CreatorB, Paid(300_000, creatorId: CreatorB));
+
+        Assert.Equal(655_000, BalanceOf(CreatorA));
+        Assert.Equal(0, BalanceOf(CreatorB));
+    }
+
+    [Theory]
     [InlineData("Vietcombank", "001100009999", "CREATOR 2")]
     [InlineData("Techcombank", "001100000002", "CREATOR 2")]
     [InlineData("Vietcombank", "001100000002", "Creator 2")]

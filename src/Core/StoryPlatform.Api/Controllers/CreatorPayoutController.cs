@@ -64,6 +64,7 @@ public class CreatorPayoutController : BaseApiController
     /// <summary>
     /// Đối chiếu tài khoản nhận tiền Admin đã dùng với tài khoản hiện tại trước khi đánh dấu Đã chi.
     /// Trả 409 nếu tài khoản đang trong thời gian tạm giữ chi trả.
+    /// Trả 409 nếu mã giao dịch đã dùng cho một lần chi khác chưa bị huỷ.
     /// Ghi nhận đúng bằng số dư, kèm mã giao dịch ngân hàng và ngày chuyển, rồi đưa số dư về 0.
     /// </summary>
     [HttpPost("/api/v1/admin/creator-payouts/creators/{creatorUserId:int}/mark-paid")]

@@ -75,6 +75,66 @@ public sealed class PayoutAccountPostgresTests(AuthoringGuidePostgresFixture fix
         }
     }
 
+    /// <summary>Hai lần chi cho hai tác giả cùng lúc với một mã giao dịch: chỉ một lần được ghi.</summary>
+    [PostgresFact]
+    public async Task Concurrent_payouts_cannot_share_a_transaction_code()
+    {
+        await using var database = await fixture.CreateDatabaseAsync();
+        int adminId;
+        int[] creatorIds;
+        await using (var db = new ApplicationDbContext(database.Options))
+        {
+            var admin = new UserAccount
+            {
+                Username = "admin_x", Email = "admin_x@example.test", FullName = "Admin", PasswordHash = "x",
+                Role = UserRole.Administrator, Status = AccountStatus.Active
+            };
+            var creators = Enumerable.Range(1, 2).Select(i => new UserAccount
+            {
+                Username = $"creator_x{i}", Email = $"creator_x{i}@example.test", FullName = $"Creator {i}", PasswordHash = "x",
+                Role = UserRole.ContentCreator, Status = AccountStatus.Active
+            }).ToArray();
+            db.Add(admin);
+            db.AddRange(creators.Cast<object>());
+            await db.SaveChangesAsync();
+            foreach (var creator in creators)
+            {
+                db.Add(new CreatorBalanceEntry { CreatorUserId = creator.Id, Type = CreatorBalanceEntryType.PeriodEarning, AmountVnd = 300_000 });
+                db.Add(new CreatorPayoutAccount { CreatorUserId = creator.Id, BankName = "VCB", AccountNumber = "123456789", AccountHolderName = "TG" });
+            }
+
+            await db.SaveChangesAsync();
+            (adminId, creatorIds) = (admin.Id, creators.Select(x => x.Id).ToArray());
+        }
+
+        var outcomes = await Task.WhenAll(PayAsync(creatorIds[0], "FT1"), PayAsync(creatorIds[1], "ft1"));
+
+        Assert.Single(outcomes, paid => paid);
+        await using var check = new ApplicationDbContext(database.Options);
+        Assert.Equal(1, await check.Set<CreatorBalanceEntry>().CountAsync(x => x.Type == CreatorBalanceEntryType.Payout));
+
+        async Task<bool> PayAsync(int creatorId, string code)
+        {
+            await using var context = new ApplicationDbContext(database.Options);
+            await using var uow = new UnitOfWork(context);
+            var service = new CreatorPayoutService(uow, null!, new AuditLogWriter(uow), new NotificationService(uow, publisher: null!));
+            try
+            {
+                await service.MarkPaidAsync(adminId, creatorId, new MarkCreatorPayoutPaidRequestDto
+                {
+                    AmountVnd = 300_000, BankTransactionCode = code, TransferredOn = DateTime.UtcNow.Date.AddDays(-1),
+                    ExpectedBankName = "VCB", ExpectedAccountNumber = "123456789", ExpectedAccountHolderName = "TG"
+                });
+                return true;
+            }
+            catch (ConflictException error)
+            {
+                Assert.Contains("đã được dùng cho một lần chi khác", error.Message);
+                return false;
+            }
+        }
+    }
+
     /// <summary>Lưu tài khoản ngân hàng đang chờ trong lúc tài khoản bị xóa: không được ghi lại sau khi đã xóa.</summary>
     [PostgresFact]
     public async Task Bank_account_is_not_saved_after_deletion()

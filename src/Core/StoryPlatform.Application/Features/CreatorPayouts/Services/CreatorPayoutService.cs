@@ -32,6 +32,9 @@ public class CreatorPayoutService : ICreatorPayoutService
     /// <summary>Khoá chốt kỳ: số âm nhỏ nhất, không trùng khoá theo tài khoản (dương) hay theo hồ sơ trẻ (âm, gần 0).</summary>
     internal const int PeriodCloseLockId = int.MinValue;
 
+    /// <summary>Khoá kiểm tra mã giao dịch: hai lần chi cho hai tác giả cùng lúc không dùng chung một mã.</summary>
+    internal const int TransactionCodeLockId = int.MinValue + 1;
+
     private const string MissingAccountReminder =
         "Bạn chưa nhập thông tin nhận tiền. Hãy nhập ngân hàng, số tài khoản và tên chủ tài khoản để được chi trả.";
 
@@ -378,6 +381,8 @@ public class CreatorPayoutService : ICreatorPayoutService
             {
                 throw new ConflictException($"Số tiền chi phải bằng đúng số dư hiện tại ({balance:N0} đ).");
             }
+
+            await EnsureTransactionCodeUnusedAsync(code, cancellationToken);
 
             var payout = new CreatorBalanceEntry
             {
@@ -829,6 +834,24 @@ public class CreatorPayoutService : ICreatorPayoutService
     private Task<CreatorPayoutAccount?> FindAccountAsync(int creatorUserId, CancellationToken cancellationToken) =>
         _unitOfWork.Repository<CreatorPayoutAccount>().FirstOrDefaultAsync(
             account => account.CreatorUserId == creatorUserId, cancellationToken: cancellationToken);
+
+    /// <summary>
+    /// Một mã giao dịch chỉ dùng cho một lần chi, không phân biệt hoa thường. Lần chi đã huỷ không tính, để ghi lại được
+    /// đúng giao dịch từng ghi nhầm. Gọi trong transaction, sau khi đã giữ khoá theo Creator.
+    /// </summary>
+    private async Task EnsureTransactionCodeUnusedAsync(string code, CancellationToken cancellationToken)
+    {
+        await _unitOfWork.AcquireTransactionLockAsync(TransactionCodeLockId, cancellationToken);
+        var normalized = code.ToUpperInvariant();
+        var used = await _unitOfWork.Repository<CreatorBalanceEntry>().FirstOrDefaultAsync(
+            entry => entry.Type == CreatorBalanceEntryType.Payout && entry.CancelledAt == null
+                     && entry.BankTransactionCode != null && entry.BankTransactionCode.ToUpper() == normalized,
+            cancellationToken: cancellationToken);
+        if (used != null)
+        {
+            throw new ConflictException($"Mã giao dịch {code} đã được dùng cho một lần chi khác. Kiểm tra lại mã trên biên lai chuyển khoản.");
+        }
+    }
 
     private async Task<CreatorBalanceEntry> FindPayoutAsync(int payoutId, CancellationToken cancellationToken)
     {

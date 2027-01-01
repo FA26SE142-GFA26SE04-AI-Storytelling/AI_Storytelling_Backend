@@ -43,6 +43,7 @@ public sealed record GroundedConversationTurn(
 /// <param name="ToldAbout">Mã các câu đã nghe có nhắc tên nhân vật (hay chữ) bé hỏi; có khi bé hỏi nhân vật đó làm gì, hoặc khi AI bỏ cuộc dù truyện đã kể về nhân vật đó.</param>
 /// <param name="DoubtsReply">Bé bảo câu vừa đáp sai hay hỏi vì sao lại nói vậy: đọc lại truyện và nói cho đúng, không tìm cớ.</param>
 /// <param name="At">Bé đang ở trang nào: có thì được hiểu lời xin chuyển đoạn (<see cref="GroundedAnswerStatuses.GoTo"/>).</param>
+/// <param name="WholeCast">Hỏi cả truyện có những nhân vật nào: AI được đọc cả phần chưa kể, nên lời đáp chỉ được có con số và tên.</param>
 public sealed record GroundedAnswerRequest(
     string Utterance,
     IReadOnlyList<GroundedFactInput> Facts,
@@ -64,7 +65,8 @@ public sealed record GroundedAnswerRequest(
     string? RefusedAnswer = null,
     IReadOnlyList<string>? UnansweredParts = null,
     bool DoubtsReply = false,
-    IReadOnlyList<string>? ToldAbout = null);
+    IReadOnlyList<string>? ToldAbout = null,
+    [property: JsonIgnore] bool WholeCast = false);
 
 /// <summary>"Đoạn 2" bé nói là trang thứ hai trên màn, ứng với một cảnh trong <see cref="GroundedSentenceInput.SceneIndex"/>.</summary>
 public sealed record NamedSection(int Page, int SceneIndex);

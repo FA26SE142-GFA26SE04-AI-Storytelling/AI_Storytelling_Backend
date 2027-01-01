@@ -49,7 +49,7 @@ public sealed partial class ChildStorytellingService
         bool sentencesOnly = false,
         bool imagine = false, bool scoped = false,
         IReadOnlyList<RequestedSection>? sections = null, IReadOnlyList<string>? aboutStory = null,
-        StorytellingPagePosition? at = null, string? closing = null)
+        StorytellingPagePosition? at = null, string? closing = null, bool wholeCast = false)
     {
         // Hỏi một đoạn kể gì: chỉ dựa vào câu của đoạn đó, không lẫn dữ kiện và lượt hỏi của đoạn khác.
         if (sentencesOnly) package = package with { Facts = [] };
@@ -166,7 +166,8 @@ public sealed partial class ChildStorytellingService
                 HeardToTheEnd: _conversationOptions.AiFirst && normalizedFutureText.Length == 0 && partialHeard.Length == 0,
                 DoubtsReply: doubtsReply,
                 // Nhân vật ở nhiều đoạn trước thì AI hay chỉ nhìn đoạn đang nghe rồi nói là chưa kể.
-                ToldAbout: focus.Contains(StorytellingAnswerFocus.Action) ? toldAbout : null);
+                ToldAbout: focus.Contains(StorytellingAnswerFocus.Action) ? toldAbout : null,
+                WholeCast: wholeCast);
             if (!_groundedAnswerComposer.CanDispatch(request))
                 return fallback;
 

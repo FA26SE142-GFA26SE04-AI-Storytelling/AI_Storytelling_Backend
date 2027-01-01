@@ -695,7 +695,11 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
                 (intent, targetText) = (StorytellingIntents.Unknown, spoken);
         }
         // Danh sách nhân vật soạn sẵn hay thiếu người: AI đọc truyện mà đếm, danh sách đó chỉ dùng khi AI không đáp được.
-        var asksCharacters = _conversationOptions.AiFirst && intent == StorytellingIntents.StoryCharacters && !string.IsNullOrWhiteSpace(spoken);
+        // Hỏi nhân vật của cả truyện thì đáp được ngay lúc vừa mở truyện: AI đọc cả phần chưa kể, lời đáp chỉ có con số và tên.
+        var wholeCast = _conversationOptions.AiFirst && !scoped && intent is StorytellingIntents.StoryCharacters or StorytellingIntents.Unknown
+                            or StorytellingIntents.Explain or StorytellingIntents.CharacterInfo
+                        && StorytellingTopicMatcher.AsksWholeCast(normalizedQuestion);
+        var asksCharacters = _conversationOptions.AiFirst && (wholeCast || intent == StorytellingIntents.StoryCharacters) && !string.IsNullOrWhiteSpace(spoken);
         if (asksCharacters) (intent, targetText) = (StorytellingIntents.Unknown, spoken);
         if (topicContext is not null && await ResolveTopicAsync(intent, targetText, topicContext, ct) is { } topicReply)
             return topicReply;
@@ -733,10 +737,10 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
         // AI là chính: AI hiểu và trả lời trước; quy tắc và câu có sẵn bên dưới chỉ dùng khi AI không trả lời được. Nghĩa của từ mà
         // tác giả đã soạn thì đọc luôn; chữ không an toàn vẫn theo câu đã duyệt. "Nếu… thì sao" thì AI chỉ kể lại việc thật, không nghĩ thêm.
         var aiTried = false;
-        if (_conversationOptions.AiFirst && approvedPackage is not null && currentSceneAccessible
+        if (_conversationOptions.AiFirst && approvedPackage is not null && (currentSceneAccessible || wholeCast)
             && intent is (StorytellingIntents.Unknown or StorytellingIntents.WordMeaning or StorytellingIntents.Explain
                 or StorytellingIntents.CharacterInfo or StorytellingIntents.Recap)
-            && (heardSegments.Count > 0 || partialHeard.Length > 0)
+            && (heardSegments.Count > 0 || partialHeard.Length > 0 || wholeCast)
             && readTranscript?.Invoke() is { } said && !string.IsNullOrWhiteSpace(said)
             && StorytellingIntentResolver.NormalizeText(said) is var plain && StorytellingChildQuestion.IsWhatIf(plain) is var supposes
             && (supposes ? StorytellingChildQuestion.DeedSupposed(plain) : said) is { } toAnswer
@@ -744,11 +748,14 @@ public sealed partial class ChildStorytellingService : IChildStorytellingService
             && !AsksPreparedWord(intent, targetText, heardVocab))
         {
             aiTried = true;
+            var (toRead, partOfScene, partRead, textRead, textUnread) = wholeCast
+                ? (catalog.Segments, null, string.Empty, StorytellingIntentResolver.NormalizeText(string.Join('\n', catalog.Segments.Select(segment => segment.TextContent))), string.Empty)
+                : (heardSegments, partialScene, partialHeard, normalizedHeard, normalizedFuture);
             var byAi = await TryResolveGroundedFactsAsync(
-                session, approvedPackage, catalog.Scenes, currentScene.Id, initiator, heardSegments, partialScene, partialHeard,
-                normalizedHeard, normalizedFuture, toAnswer,
+                session, approvedPackage, catalog.Scenes, currentScene.Id, initiator, toRead, partOfScene, partRead,
+                textRead, textUnread, toAnswer,
                 await ResolveFallbackAsync(safeTurnId, intent, defaultResume, approvedPackage, currentScene.Id, StorytellingAudioCatalog.FallbackNoAnswer, ct),
-                trace, startedAt, ct, scoped: scoped, sections: sections, aboutStory: aboutStory,
+                trace, startedAt, ct, scoped: scoped, sections: sections, aboutStory: wholeCast ? null : aboutStory, wholeCast: wholeCast,
                 at: StorytellingPageRequest.MayBeMove(said) && !StorytellingIntentResolver.IsStoryQuestionText(said) ? position : null,
                 closing: supposes ? StorytellingFixedReplies.OnlySupposedText : null);
             if (trace.GoToPage is { } wanted)

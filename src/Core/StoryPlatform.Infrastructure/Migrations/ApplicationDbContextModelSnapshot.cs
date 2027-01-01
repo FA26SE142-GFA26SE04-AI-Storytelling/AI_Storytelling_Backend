@@ -6333,6 +6333,9 @@ namespace StoryPlatform.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
+                    b.Property<string>("FamilyAudienceChildIdsJson")
+                        .HasColumnType("text");
+
                     b.Property<string>("Genre")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -6467,7 +6470,7 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.ToTable("stories", null, t =>
                         {
-                            t.HasCheckConstraint("CK_Story_ScopeChild", "(\"Scope\" = 'Parent' AND ((\"ChildProfileId\" IS NOT NULL AND \"ChildProfileId\" > 0) OR (\"Source\" = 'Manual' AND \"ChildProfileId\" IS NULL AND \"CreateOperationId\" IS NOT NULL AND \"CreateOperationId\" <> ''))) OR (\"Scope\" = 'Creator' AND \"ChildProfileId\" IS NULL)");
+                            t.HasCheckConstraint("CK_Story_ScopeChild", "(\"Scope\" = 'Parent' AND \"Source\" = 'Ai' AND \"ChildProfileId\" IS NULL AND \"FamilyAudienceChildIdsJson\" IS NOT NULL) OR (\"FamilyAudienceChildIdsJson\" IS NULL AND ((\"Scope\" = 'Parent' AND ((\"ChildProfileId\" IS NOT NULL AND \"ChildProfileId\" > 0) OR (\"Source\" = 'Manual' AND \"ChildProfileId\" IS NULL AND \"CreateOperationId\" IS NOT NULL AND \"CreateOperationId\" <> ''))) OR (\"Scope\" = 'Creator' AND \"ChildProfileId\" IS NULL)))");
                         });
                 });
 

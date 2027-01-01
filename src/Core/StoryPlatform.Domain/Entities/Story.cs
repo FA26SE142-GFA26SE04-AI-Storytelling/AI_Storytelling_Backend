@@ -24,6 +24,8 @@ public class Story : BaseEntity
     public string Language { get; set; } = "vi";
     public StorySource Source { get; set; } = StorySource.Ai;
     public StoryScope Scope { get; set; } = StoryScope.Parent;
+    /// <summary>Sorted recipient IDs for an AI story written to a shared family audience.</summary>
+    public string? FamilyAudienceChildIdsJson { get; set; }
     public StoryOutputMode OutputMode { get; set; } = StoryOutputMode.Learning;
     public StoryStatus Status { get; set; } = StoryStatus.Draft;
     public bool IsPublished { get; set; } = false;

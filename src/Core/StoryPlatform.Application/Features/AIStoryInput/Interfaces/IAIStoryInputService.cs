@@ -10,6 +10,7 @@ public interface IAIStoryInputService
     Task<CreatorAIStoryInputContextDto> GetCreatorContextAsync(int userId, string ageBand, int readingLevel = 2, string language = "vi", CancellationToken cancellationToken = default);
     Task<AIStoryInputProgressDto> SubmitCreatorAsync(int userId, SubmitCreatorAIStoryInputRequestDto request, CancellationToken cancellationToken = default);
     Task<AIStoryInputContextDto> GetContextAsync(int userId, int childProfileId, CancellationToken cancellationToken = default);
+    Task<AIStoryInputContextDto> GetFamilyContextAsync(int userId, IReadOnlyList<int> childProfileIds, CancellationToken cancellationToken = default);
 
     /// <summary>Cảnh báo ý tưởng dễ làm truyện thiếu tương tác; chỉ đọc, không chặn việc tạo truyện.</summary>
     IReadOnlyList<AIStoryInputWarningDto> GetInputWarnings(AIStoryInputWarningsRequestDto request);

@@ -67,6 +67,108 @@ public sealed partial class ParentStoryPackageTests
         }
         Assert.Null((await f.Packages.GetAsync(1, f.StoryId, packages[0].PackageId, default)).LastErrorCode);
     }
+
+    [Fact]
+    public async Task Family_ai_listening_packages_use_one_shared_version_and_distinct_exact_ages()
+    {
+        var f = new Fixture();
+        foreach (var child in f.Store.Items<ChildProfile>())
+        {
+            child.Language = "vi";
+            child.Age = child.Id == 3 ? 6 : 8;
+        }
+        foreach (var profile in f.Store.Items<LearningProfile>()) profile.ReadingLevel = 2;
+        foreach (var policy in f.Store.Items<SafetyPolicy>()) policy.AllowInteractiveStories = true;
+        f.Ai.Setup(x => x.GetListeningPromptSnapshotAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListeningPromptSnapshotDto("Listening", "fixture-v1", "Generate {{context}}"));
+        f.Ai.Setup(x => x.GenerateListeningInteractionAsync(It.IsAny<GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GenerateListeningInteractionRequest request, CancellationToken _) => request.TargetAge switch
+            {
+                6 => Features.ListeningInteractions.ListeningTestStory.Age6AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType)),
+                8 => Features.ListeningInteractions.ListeningTestStory.Age8AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType)),
+                _ => throw new InvalidOperationException($"Unexpected target age {request.TargetAge}")
+            });
+
+        await f.Initialize(Features.ListeningInteractions.ListeningTestStory.Content, "vi", familyAi: true);
+        var request = f.Create("family-listening", 3, 4);
+        await Assert.ThrowsAsync<BadRequestException>(() => f.Packages.CreateAsync(1, f.StoryId, request, default));
+        var packages = await f.Packages.CreateAsync(1, f.StoryId, request with
+        {
+            Recipients = [new(3, new(Listening: true)), new(4, new(Listening: true))]
+        }, default);
+        foreach (var _ in packages) Assert.True(await f.Worker.ProcessNextAsync(default));
+        foreach (var package in packages)
+        {
+            var ready = await f.Packages.GetAsync(1, f.StoryId, package.PackageId, default);
+            await f.Packages.GenerateAsync(1, f.StoryId, package.PackageId,
+                new() { OperationId = $"build-{package.PackageId}", PackageToken = ready.PackageToken }, default);
+            Assert.True(await f.Worker.ProcessNextAsync(default));
+            var built = await f.Packages.GetAsync(1, f.StoryId, package.PackageId, default);
+            Assert.Null(built.LastErrorCode);
+            var interactions = f.Store.Items<ListeningInteraction>().Where(x => x.ParentStoryPackageId == package.PackageId).ToArray();
+            Assert.NotEmpty(interactions);
+            Assert.All(interactions, x =>
+            {
+                Assert.Equal(package.ChildProfileId == 3 ? 6 : 8, x.TargetAge);
+                Assert.Equal(f.Saved.Version.VersionId, x.StoryVersionId);
+            });
+        }
+        Assert.All(f.Store.Items<ListeningInteraction>(), x => Assert.NotNull(x.ParentStoryPackageId));
+        Assert.Single(f.Store.Items<StoryVersion>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ListeningPackage_LeavesOutATypeTheAiCannotWrite_ButNeverAllOfThem(bool nothingWorks)
+    {
+        var f = new Fixture();
+        f.Store.Items<ChildProfile>()[0].Age = 8;
+        f.Store.Items<ChildProfile>()[0].Language = "vi";
+        f.Store.Items<LearningProfile>().Single(x => x.ChildProfileId == 3).ReadingLevel = 2;
+        f.Ai.Setup(x => x.GetListeningPromptSnapshotAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ListeningPromptSnapshotDto("Listening", "fixture-v1", "Generate {{context}}"));
+        f.Ai.Setup(x => x.GenerateListeningInteractionAsync(It.IsAny<GenerateListeningInteractionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GenerateListeningInteractionRequest request, CancellationToken _) =>
+                nothingWorks || request.InteractionType == nameof(ListeningInteractionType.AlternateReading)
+                    ? new GenerateListeningInteractionResponse()
+                    : Features.ListeningInteractions.ListeningTestStory.Age8AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType)));
+        await f.Initialize(Features.ListeningInteractions.ListeningTestStory.Content, "vi");
+        var created = (await f.Packages.CreateAsync(1, f.StoryId, f.Create("listening-left-out", 3) with
+        { Recipients = [new ParentPackageRecipient(3, new() { Listening = true, Vocabulary = false, Quiz = false })] }, default))[0];
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+        var ready = await f.Packages.GetAsync(1, f.StoryId, created.PackageId, default);
+        await f.Packages.GenerateAsync(1, f.StoryId, created.PackageId,
+            new() { OperationId = "generate-left-out", PackageToken = ready.PackageToken }, default);
+
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+
+        var built = await f.Packages.GetAsync(1, f.StoryId, created.PackageId, default);
+        if (nothingWorks)
+        {
+            Assert.Equal("Failed", built.Status);
+            Assert.EndsWith("_VALIDATION_FAILED", built.LastErrorCode);
+            return;
+        }
+        Assert.Null(built.LastErrorCode);
+        Assert.NotEqual("Failed", built.Status);
+        Assert.Equal(4, f.Store.Items<ListeningInteraction>().Count(x => x.ParentStoryPackageId == created.PackageId));
+    }
+
+    [Fact]
+    public async Task Family_ai_cannot_finalize_a_story_without_a_plan_when_listening_is_required()
+    {
+        var f = new Fixture();
+        foreach (var child in f.Store.Items<ChildProfile>()) child.Age = child.Id == 3 ? 6 : 9;
+        foreach (var policy in f.Store.Items<SafetyPolicy>()) policy.AllowInteractiveStories = true;
+        await f.Initialize("Tom has a red ball. He likes his ball.", familyAi: true, finalize: false);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() =>
+            f.Packages.FinalizeAsync(1, f.StoryId, f.Finalize("unworkable-family-listening"), default));
+        Assert.Contains("child:3:LISTENING_PLAN_INFEASIBLE", error.Message);
+        Assert.Contains("child:4:LISTENING_PLAN_INFEASIBLE", error.Message);
+        Assert.Empty(f.Store.Items<ParentStoryPackage>());
+    }
     private const string Body = "Tom has a red ball. He can run and play. He sees a small dog. The dog sits by a tree.\n\nTom gives the dog a drink. The dog is glad. Tom waves and goes home. He tells his mum about his day.";
     private sealed class Fixture
     {
@@ -99,7 +201,7 @@ public sealed partial class ParentStoryPackageTests
             Worker = new(Store.Uow.Object, guard, Ai.Object, Batches.Object,
                 new ListeningInteractionGenerator(Store.Uow.Object, Ai.Object), NullLogger<ParentStoryPackageProcessor>.Instance, Moderation.Object, new StorySegmentService());
         }
-        public async Task Initialize(string? content = null, string language = "en")
+        public async Task Initialize(string? content = null, string language = "en", bool familyAi = false, bool finalize = true)
         {
             var draft = await Store.Service.CreateParentDraftAsync(1, new() { OperationId = "create", Title = "Tom and the dog", Language = language }, default);
             Assert.Null(draft.ChildProfileId);
@@ -107,7 +209,19 @@ public sealed partial class ParentStoryPackageTests
             StoryId = draft.Story.StoryId;
             Saved = await Store.Service.SaveContentAsync(1, StoryId, new() { OperationId = "save", RevisionToken = draft.Story.RevisionToken,
                 Title = "Tom and the dog", Content = content ?? Body }, default);
-            await Packages.FinalizeAsync(1, StoryId, Finalize("finalize"), default);
+            if (familyAi)
+            {
+                var story = Store.Items<Story>().Single();
+                story.Source = StorySource.Ai;
+                story.CreateOperationId = null;
+                story.FamilyAudienceChildIdsJson = "[3,4]";
+                story.OutputMode = StoryOutputMode.Learning;
+                story.Status = StoryStatus.ContentReview;
+                var version = Store.Items<StoryVersion>().Single();
+                version.OutlineApprovedAt = DateTime.UtcNow;
+                version.SafetyScore = 100;
+            }
+            if (finalize) await Packages.FinalizeAsync(1, StoryId, Finalize("finalize"), default);
         }
         public ParentPackageFinalizeRequest Finalize(string key) => new() { OperationId = key, RevisionToken = Saved.Story.RevisionToken, BaseVersionId = Saved.Version.VersionId };
         public CreateParentPackagesRequest Create(string key, params int[] ids) => new() { OperationId = key, RevisionToken = Saved.Story.RevisionToken,
@@ -127,6 +241,52 @@ public sealed partial class ParentStoryPackageTests
         }
         public ParentPackageBatchGrantRequest Grant(string key, params ParentPackageDto[] packages) => new() { OperationId = key,
             Packages = packages.Select(x => new ParentPackageGrantItem(x.PackageId, x.PackageToken)).ToArray() };
+    }
+
+    /// <summary>Tài khoản đang làm đủ 2 truyện AI, hết suất cho truyện AI thứ ba.</summary>
+    private static void FillAiStorySlots(ParentAuthoringTestStore store) => store.Items<Story>().AddRange(new[] { 901, 902 }.Select(id =>
+        new Story { Id = id, AuthorUserId = 1, Title = "AI " + id, Source = StorySource.Ai, Status = StoryStatus.OutlineReview, AiActivityMode = AiActivityMode.FullCreation }));
+
+    [Fact]
+    public async Task Manual_story_without_AI_parts_is_delivered_while_the_AI_story_limit_is_full()
+    {
+        var f = new Fixture(); await f.Initialize(); FillAiStorySlots(f.Store);
+        var packages = await f.Ready(3, 4);
+        Assert.Equal(2, (await f.Packages.DeliverAsync(1, f.StoryId, f.Grant("deliver", packages), default)).Length);
+        Assert.Equal(AiActivityMode.None, f.Store.Items<Story>().Single(x => x.Id == f.StoryId).AiActivityMode);
+    }
+
+    [Fact]
+    public async Task Manual_story_without_AI_parts_retries_its_check_while_the_AI_story_limit_is_full()
+    {
+        var f = new Fixture(); await f.Initialize(); FillAiStorySlots(f.Store);
+        var created = Assert.Single(await f.Packages.CreateAsync(1, f.StoryId, f.Create("packages", 3), default));
+        f.Store.Items<ParentStoryPackage>().Single().Status = "Failed";
+        f.Store.Items<StoryGenerationJob>().Single(x => x.ParentStoryPackageId == created.PackageId).Status = GenerationJobStatus.Failed;
+        var retried = await f.Packages.RetryAsync(1, f.StoryId, created.PackageId, new() { OperationId = "retry", PackageToken = created.PackageToken }, default);
+        Assert.Equal("PendingCheck", retried.Status);
+    }
+
+    [Fact]
+    public async Task Manual_story_with_an_AI_part_still_needs_a_free_AI_story_slot()
+    {
+        var f = new Fixture(); await f.Initialize(); FillAiStorySlots(f.Store);
+        var request = f.Create("packages", 3, 4);
+        request.Recipients[1] = request.Recipients[1] with { Components = new(Vocabulary: true) };
+        var error = await Assert.ThrowsAsync<ConflictException>(() => f.Packages.CreateAsync(1, f.StoryId, request, default));
+        Assert.Equal(AiStoryConcurrencyLimits.ErrorCode, error.ErrorCode);
+        Assert.Empty(f.Store.Items<ParentStoryPackage>());
+    }
+
+    [Fact]
+    public async Task Family_AI_story_still_needs_a_free_AI_story_slot_even_without_extra_parts()
+    {
+        var f = new Fixture(); await f.Initialize(familyAi: true, finalize: false);
+        f.Store.Items<Story>().Single().OutputMode = StoryOutputMode.ReadingMediaOnly;
+        await f.Packages.FinalizeAsync(1, f.StoryId, f.Finalize("finalize"), default);
+        FillAiStorySlots(f.Store);
+        var error = await Assert.ThrowsAsync<ConflictException>(() => f.Packages.CreateAsync(1, f.StoryId, f.Create("packages", 3, 4), default));
+        Assert.Equal(AiStoryConcurrencyLimits.ErrorCode, error.ErrorCode);
     }
 
     [Fact]

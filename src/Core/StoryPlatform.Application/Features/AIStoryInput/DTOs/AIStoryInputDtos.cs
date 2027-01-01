@@ -5,6 +5,7 @@ namespace StoryPlatform.Application.Features.AIStoryInput.DTOs;
 public sealed class AIStoryInputContextDto
 {
     public int ChildProfileId { get; init; }
+    public IReadOnlyList<int>? ChildProfileIds { get; init; }
     public string ChildNickname { get; init; } = string.Empty;
     public string AgeBand { get; init; } = string.Empty;
     /// <summary>Tuổi chính xác của bé (theo hồ sơ); null khi hồ sơ chưa có ngày sinh.</summary>
@@ -69,8 +70,9 @@ public sealed class SubmitAIStoryInputRequestDto : AIStoryCreativeInputDto
     public string OutputMode { get; init; } = "learning";
     public string GenerationMode { get; init; } = "standard";
     public int? QuizQuestionCount { get; init; }
-    [Range(1, int.MaxValue)]
     public int ChildProfileId { get; init; }
+
+    public IReadOnlyList<int>? ChildProfileIds { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public CreatorGenerationAudience? CreatorAudience { get; init; }
@@ -86,6 +88,8 @@ public sealed class SubmitAIStoryInputRequestDto : AIStoryCreativeInputDto
     [Required, StringLength(100, MinimumLength = 8)]
     public string IdempotencyKey { get; init; } = string.Empty;
 }
+
+public sealed record FamilyAIStoryContextRequest(IReadOnlyList<int> ChildProfileIds);
 
 /// <summary>Age: tuổi cụ thể 6–10 nằm trong AgeBand; bỏ trống thì truyện học tập tạo tương tác cho mọi tuổi của nhóm.</summary>
 public sealed record CreatorGenerationAudience(string AgeBand, int ReadingLevel, int? Age = null);
@@ -141,6 +145,7 @@ public sealed record AIStoryInputWarningDto(string Code, string Message);
 /// <summary>Yêu cầu gợi ý cho ô Nhân vật/Bối cảnh còn trống, dựa trên Ý tưởng và Bài học đã nhập.</summary>
 public sealed class SuggestStoryElementsRequestDto
 {
+    public IReadOnlyList<int>? ChildProfileIds { get; init; }
     [Required(ErrorMessage = "Hãy nhập ý tưởng trước khi gợi ý.")]
     [StringLength(5000, MinimumLength = 2, ErrorMessage = "Hãy nhập ý tưởng trước khi gợi ý.")]
     public string Topic { get; init; } = string.Empty;

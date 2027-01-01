@@ -151,7 +151,7 @@ public sealed class AccountAiActivityService(
         }
 
         // FullCreation lifecycle rules
-        if (ParentStoryContext.IsEditorStory(story))
+        if (ParentStoryContext.UsesFamilyPackages(story))
         {
             var currentVersion = await unitOfWork.Repository<StoryVersion>().FirstOrDefaultAsync(
                 v => v.StoryId == storyId && v.IsCurrent && !v.IsDeleted,

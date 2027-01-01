@@ -160,6 +160,9 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
             grayZoneStatus = ParentPackageAssessmentStatus.Unavailable;
             warnings.Add(ParentSafetyAssessment.GrayZoneUnavailable(ex));
         }
+        if (StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story) && errors.Count == 0 &&
+            (safetyStatus == ParentPackageAssessmentStatus.Unavailable || grayZoneStatus == ParentPackageAssessmentStatus.Unavailable))
+            throw new ConflictException("FAMILY_PACKAGE_ASSESSMENT_UNAVAILABLE");
         var passed = errors.Count == 0;
         var check = new ParentPackageCheck(passed, errors.Distinct().ToArray(),
             response is not null ? (decimal)response.SafetyScore!.Value : null,
@@ -192,6 +195,16 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
     private async Task GenerateAsync(StoryGenerationJob job, string token, ParentStoryPackage p, StoryVersion version, ParentPackageAudience audience, CancellationToken ct)
     {
         var c = ParentStoryPackageService.Components(p);
+        var story = await uow.Repository<Story>().GetByIdAsync(p.StoryId, ct);
+        IReadOnlyList<int> listeningAges = [];
+        if (c.Listening)
+        {
+            var familyAi = story is not null && StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story);
+            if (ListeningAgeSets.HasOwnSet(audience.ChildAge) && audience.ChildAge is int age)
+                listeningAges = familyAi ? [age] : ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), age);
+            else if (familyAi)
+                throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
+        }
         var state = JsonSerializer.Deserialize<ParentPackageWorkState>(job.GenerationMetadataJson ?? "{}", Json)!;
         // A moderator may have cleared this package after its check stopped before layout creation.
         await Checkpoint(job, token, async () => { await ParentStoryPackageLayout.EnsureAsync(uow, version, segments, ct); }, state, ct);
@@ -219,18 +232,33 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 state.Completed = state.Completed.Append("learning").ToArray();
             }, state, ct);
         }
-        foreach (var targetAge in c.Listening && ListeningAgeSets.HasOwnSet(audience.ChildAge) ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), audience.ChildAge) : [])
+        foreach (var targetAge in listeningAges)
         {
             var scope = ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id };
             if (scope.Plan.Items.Count == 0) throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
             foreach (var item in scope.Plan.Items)
             {
-                var key = $"listening:a{targetAge}:" + item.Type;
+                var key = ListeningKey(targetAge, item.Type);
                 if (state.Completed.Contains(key)) continue;
                 var listeningState = state.ListeningStates.GetValueOrDefault(key) ?? new ListeningJobState();
                 state.ListeningStates[key] = listeningState;
-                var result = await listening.GenerateAsync(scope, item.Type, $"parent-package-{p.Id}-a{targetAge}", ct, listeningState,
-                    async (value, cancellation) => await Checkpoint(job, token, () => Task.CompletedTask, state, cancellation));
+                ListeningGenerationResult result;
+                try
+                {
+                    result = await listening.GenerateAsync(scope, item.Type, $"parent-package-{p.Id}-a{targetAge}", ct, listeningState,
+                        async (value, cancellation) => await Checkpoint(job, token, () => Task.CompletedTask, state, cancellation));
+                }
+                // AI viết không đạt một hoạt động thì gói đi tiếp với các hoạt động còn lại; hoạt động cuối cùng thì vẫn báo lỗi.
+                catch (InvalidOperationException ex) when (ListeningInteractionGenerator.IsValidationFailure(ex, item.Type) &&
+                    scope.Plan.Items.Any(x => x.Type != item.Type && !state.SkippedListening.Contains(ListeningKey(targetAge, x.Type))))
+                {
+                    state.SkippedListening = [.. state.SkippedListening, key];
+                    state.Completed = [.. state.Completed, key];
+                    await Checkpoint(job, token, () => Task.CompletedTask, state, ct);
+                    logger.LogWarning("Listening type left out of package PackageId={PackageId} StoryId={StoryId} Type={Type} TargetAge={TargetAge} ValidationCode={ValidationCode}",
+                        p.Id, p.StoryId, item.Type, targetAge, ex.Data["ValidationCode"] as string);
+                    continue;
+                }
                 await Checkpoint(job, token, async () =>
                 {
                     if (!await uow.Repository<ListeningInteraction>().ExistsAsync(x => x.ParentStoryPackageId == p.Id && x.Type == item.Type && x.TargetAge == targetAge && !x.IsDeleted, ct))
@@ -239,9 +267,12 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 }, state, ct);
             }
         }
-        foreach (var targetAge in c.Listening && ListeningAgeSets.HasOwnSet(audience.ChildAge) ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), audience.ChildAge) : [])
-            if (!(await listening.InspectAsync(ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id }, ct)).Valid)
+        foreach (var targetAge in listeningAges)
+        {
+            var inspection = await listening.InspectAsync(ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id }, ct);
+            if (inspection.Issues.Any(x => x.Code != "LISTENING_MISSING" || x.Type is not { } missing || !state.SkippedListening.Contains(ListeningKey(targetAge, missing))))
                 throw new ConflictException("LISTENING_PACKAGE_INVALID");
+        }
         await Finish(job, token, p, async (_, package) =>
         {
             if (c.Images || c.Narration || c.Listening)
@@ -257,6 +288,8 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
             else package.Status = "Review";
         }, ct);
     }
+
+    private static string ListeningKey(int targetAge, ListeningInteractionType type) => $"listening:a{targetAge}:{type}";
 
     private async Task Checkpoint(StoryGenerationJob observed, string token, Func<Task> action, ParentPackageWorkState state, CancellationToken ct)
     {

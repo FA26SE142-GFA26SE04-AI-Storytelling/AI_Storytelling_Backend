@@ -11,6 +11,13 @@ namespace StoryPlatform.Api.Controllers;
 [Route("api/v1/parent/stories/{storyId:int}")]
 public sealed class ParentStoryPackagesController(ParentStoryPackageService service) : BaseApiController
 {
+    [HttpGet("family-ai")]
+    public async Task<ActionResult<ApiResponse<FamilyAiStoryWorkspace>>> FamilyAiWorkspace(int storyId, CancellationToken ct) =>
+        Ok(ApiResponse<FamilyAiStoryWorkspace>.Ok(await service.GetFamilyAiWorkspaceAsync(GetCurrentUserId(), storyId, ct)));
+
+    [HttpPost("package-grants/revoke")]
+    public async Task<ActionResult<ApiResponse<bool>>> RevokePackageGrant(int storyId, ParentFamilyRevokeRequest request, CancellationToken ct) =>
+        Ok(ApiResponse<bool>.Ok(await service.RevokePackageGrantAsync(GetCurrentUserId(), storyId, request, ct)));
     [HttpPost("content/finalize")]
     public async Task<ActionResult<ApiResponse<ParentContentFinalizationDto>>> FinalizeContent(int storyId, ParentPackageFinalizeRequest request, CancellationToken ct) =>
         Ok(ApiResponse<ParentContentFinalizationDto>.Ok(await service.FinalizeAsync(GetCurrentUserId(), storyId, request, ct)));

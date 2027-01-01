@@ -85,7 +85,9 @@ public static class ParentPackageContext
 
     internal static void EnsureSourceUnchanged(ParentStoryPackage package, Story? story, StoryVersion? version)
     {
-        if (story is null || !StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story) || story.AuthorUserId != package.CreatedByUserId ||
+        if (story is null || !StoryPlatform.Application.Common.ParentStoryContext.UsesFamilyPackages(story) || story.AuthorUserId != package.CreatedByUserId ||
+            (StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story) &&
+             (story.TrashedAt != null || story.ArchivedAt != null || !StoryPlatform.Application.Common.ParentStoryContext.FamilyAudienceChildIds(story).Contains(package.ChildProfileId))) ||
             version is null || version.StoryId != story.Id || Source(story, version) != package.SourceFingerprint)
             throw new ConflictException("PARENT_PACKAGE_SOURCE_CHANGED");
     }

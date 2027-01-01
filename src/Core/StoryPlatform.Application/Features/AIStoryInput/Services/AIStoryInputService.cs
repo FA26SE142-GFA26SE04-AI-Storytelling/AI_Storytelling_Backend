@@ -107,6 +107,11 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             if (request.AgeBand is not ("6-8" or "9-10")) throw new BadRequestException("AGE_BAND_INVALID");
             context = await ResolveCreatorContextAsync(userId, new(request.AgeBand, request.ReadingLevel), null, null, cancellationToken);
         }
+        else if (request.ChildProfileIds is not null)
+        {
+            if (request.ChildProfileId != 0) throw new BadRequestException("FAMILY_AUDIENCE_INVALID");
+            context = await ResolveFamilyContextAsync(userId, request.ChildProfileIds, null, null, cancellationToken);
+        }
         else
         {
             if (request.ChildProfileId <= 0) throw new BadRequestException("CHILD_REQUIRED");
@@ -205,18 +210,24 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var normalized = Normalize(request);
         ValidateCreativeInput(normalized, outputMode);
         var creator = request.CreatorAudience is not null;
+        var family = request.ChildProfileIds is not null;
+        if (family && (creator || request.ChildProfileId != 0 || request.EventId.HasValue || quick))
+            throw new BadRequestException("FAMILY_AUDIENCE_INVALID");
         if (request.SourceStoryId.HasValue && (!creator || request.ExistingStoryId.HasValue))
             throw new BadRequestException("SOURCE_STORY_INVALID");
-        if (!creator && request.ChildProfileId <= 0) throw new BadRequestException("CHILD_REQUIRED");
+        if (!creator && !family && request.ChildProfileId <= 0) throw new BadRequestException("CHILD_REQUIRED");
         var context = creator
             ? await ResolveCreatorContextAsync(userId, request.CreatorAudience!, normalized.VocabularyLevel, normalized.Language, cancellationToken)
+            : family ? await ResolveFamilyContextAsync(userId, request.ChildProfileIds, normalized.VocabularyLevel, normalized.Language, cancellationToken)
             : await ResolveContextAsync(
             userId,
             request.ChildProfileId,
             normalized.VocabularyLevel,
             normalized.Language,
             cancellationToken);
-        if (!creator && outputMode == StoryOutputMode.Learning && context.ChildAge is null)
+        if (family && outputMode == StoryOutputMode.Learning)
+            await EnsureFamilyListeningAudienceAsync(context.Snapshot.FamilyChildProfileIds!, cancellationToken);
+        if (!creator && !family && outputMode == StoryOutputMode.Learning && context.ChildAge is null)
             throw new ConflictException("CHILD_AGE_REQUIRED", "CHILD_AGE_REQUIRED");
         var targetAge = creator ? request.CreatorAudience!.Age : context.ChildAge;
         var listeningTargetAge = outputMode == StoryOutputMode.Learning &&
@@ -267,13 +278,14 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                 await _tokenQuotaService.EnsureParentEventWithinQuotaAsync(userId, request.ChildProfileId, request.EventId.Value, cancellationToken);
         }
         else if (creator) await _tokenQuotaService.EnsureCreatorWithinQuotaAsync(userId, cancellationToken);
-        else await _tokenQuotaService.EnsureWithinQuotaAsync(request.ChildProfileId, cancellationToken);
+        else if (!family) await _tokenQuotaService.EnsureWithinQuotaAsync(request.ChildProfileId, cancellationToken);
 
         Story story;
         if (request.ExistingStoryId.HasValue)
         {
             story = creator
                 ? await LoadCreatorDraftAsync(userId, request.ExistingStoryId.Value, cancellationToken)
+                : family ? await LoadFamilyDraftAsync(userId, request.ExistingStoryId.Value, context.Snapshot.FamilyChildProfileIds!, cancellationToken)
                 : await LoadReusableDraftAsync(userId, request.ChildProfileId, request.ExistingStoryId.Value, cancellationToken);
             var hasActiveRequest = await requestRepository.ExistsAsync(
                 item => item.StoryId == story.Id &&
@@ -300,7 +312,8 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             {
                 Title = null,
                 AuthorUserId = userId,
-                ChildProfileId = creator ? null : request.ChildProfileId,
+                ChildProfileId = creator || family ? null : request.ChildProfileId,
+                FamilyAudienceChildIdsJson = family ? JsonSerializer.Serialize(context.Snapshot.FamilyChildProfileIds, JsonOptions) : null,
                 Scope = creator ? StoryScope.Creator : StoryScope.Parent,
                 Source = StorySource.Ai,
                 OutputMode = outputMode,
@@ -374,6 +387,11 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
                     await _tokenQuotaService.IncrementParentEventUsageAsync(userId, request.ChildProfileId, story, request.EventId.Value, cancellationToken);
             }
             else if (creator) await _tokenQuotaService.IncrementCreatorUsageAsync(userId, story, cancellationToken);
+            else if (family)
+            {
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                await _tokenQuotaService.HoldStoryCreditOnceAsync(story.Id, cancellationToken);
+            }
             else await _tokenQuotaService.IncrementUsageAsync(request.ChildProfileId, story, cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
         }
@@ -442,7 +460,9 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         CancellationToken cancellationToken = default)
     {
         var request = await LoadRequestAsync(storyId, requestId, cancellationToken);
-        if (!await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, request.Story!, userId, cancellationToken))
+        if (ParentStoryContext.IsFamilyAiStory(request.Story!))
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, request.Story!, userId, cancellationToken);
+        else if (!await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, request.Story!, userId, cancellationToken))
             await EnsureGeneratePermissionAsync(userId, ParentStoryContext.RequireChildId(request.Story!), cancellationToken);
         return await RecoverIfStaleAsync(request, cancellationToken);
     }
@@ -808,6 +828,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
     private Task<EffectiveContext> ResolveStoryContextAsync(int userId, Story story, string vocabulary,
         string language, CancellationToken ct) => story.Scope == StoryScope.Creator
         ? ResolveCreatorContextAsync(userId, new(story.AgeBand, story.ReadingLevel ?? 2), vocabulary, language, ct)
+        : ParentStoryContext.IsFamilyAiStory(story) ? ResolveFamilyStoryContextAsync(userId, story, vocabulary, language, ct)
         : ResolveContextAsync(userId, ParentStoryContext.RequireChildId(story), vocabulary, language, ct);
 
     private static EffectiveContext WithPinnedGenerationSettings(EffectiveContext context, AIStoryInputContextSnapshot? original)
@@ -1106,7 +1127,9 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
     }
 
     private static string InputFingerprint(AcceptedAIStoryInputSnapshot input, StoryOutputMode outputMode, AIStoryInputContextSnapshot context) =>
-        context.QuickGeneration
+        context.FamilyChildProfileIds is not null
+            ? Fingerprint(new { input, outputMode, childProfileIds = context.FamilyChildProfileIds })
+            : context.QuickGeneration
             ? Fingerprint(new { input, outputMode, quick = true, quizQuestionCount = outputMode == StoryOutputMode.Learning ? context.LearningProfile?.QuizTarget : null })
             : outputMode == StoryOutputMode.Learning
             ? Fingerprint(input) // Giữ tương thích fingerprint của request cũ.
@@ -1119,13 +1142,14 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
 
     private AIStoryInputContextDto ToContextDto(EffectiveContext context) => new()
     {
-        ChildProfileId = context.Snapshot.ChildProfileId ?? throw new InvalidOperationException("CHILD_REQUIRED"),
+        ChildProfileId = context.Snapshot.ChildProfileId ?? 0,
+        ChildProfileIds = context.Snapshot.FamilyChildProfileIds,
         ChildNickname = context.ChildNickname,
         AgeBand = context.AgeBand,
         Age = context.ChildAge,
         ReadingLevel = context.ReadingLevel,
         DefaultVocabularyLevel = context.VocabularyLevel,
-        AvailableVocabularyLevels = VocabularyLevels,
+        AvailableVocabularyLevels = context.Snapshot.FamilyChildProfileIds is null ? VocabularyLevels : VocabularyLevels.Take(context.ReadingLevel).ToArray(),
         DefaultLanguage = context.Language,
         AvailableLanguages = [context.Language],
         MaximumLength = context.MaximumLength,

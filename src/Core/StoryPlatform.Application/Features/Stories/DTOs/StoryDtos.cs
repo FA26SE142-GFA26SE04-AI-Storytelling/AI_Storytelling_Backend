@@ -32,6 +32,12 @@ public class StoryDto
     public bool AuthorIsPartner { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    /// <summary>Các bé của truyện AI viết chung cho nhóm. Chỉ có trong danh sách truyện của phụ huynh; truyện khác (kể cả thư viện cộng đồng) không trả trường này.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? FamilyChildProfileIds { get; set; }
+    /// <summary>Số bé đang có quyền đọc truyện AI viết chung (đã giao và chưa thu hồi); trả cùng lúc với <see cref="FamilyChildProfileIds"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? DeliveredChildCount { get; set; }
 }
 
 /// <summary>Một truyện trong thư viện cộng đồng, kèm số tổng hợp.</summary>
@@ -101,7 +107,8 @@ public class UpdateStoryRequestDto
 }
 
 /// <summary>Số truyện của phụ huynh cùng trạng thái, cùng việc đã công khai hay chưa và cùng nguồn; chuỗi giống <see cref="StoryDto"/>.</summary>
-public sealed record StoryStatusGroupDto(string Status, bool IsPublished, string Source, int Count);
+/// <remarks><c>Delivered</c>: truyện AI viết chung đã giao cho ít nhất một bé; trạng thái vẫn là chờ duyệt nhưng phụ huynh đã làm xong.</remarks>
+public sealed record StoryStatusGroupDto(string Status, bool IsPublished, string Source, int Count, bool Delivered = false);
 
 /// <summary>Số truyện của phụ huynh theo nhóm; không có truyện thì rỗng.</summary>
 public sealed record StorySummaryDto(IReadOnlyList<StoryStatusGroupDto> Groups);

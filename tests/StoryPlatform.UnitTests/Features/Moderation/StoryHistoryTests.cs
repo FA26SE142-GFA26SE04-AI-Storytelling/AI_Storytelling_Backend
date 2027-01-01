@@ -45,6 +45,16 @@ public class StoryHistoryTests
         story.Source = StorySource.Ai;
         story.ChildProfileId = null;
         await Assert.ThrowsAsync<NotFoundException>(() => service.ListAsync(CreatorId, StoryId, StoryScope.Parent, default));
+
+        // Truyện AI viết chung cho nhóm bé: chủ sở hữu xem và so sánh được lịch sử phiên bản, người khác nhận 404.
+        story.FamilyAudienceChildIdsJson = "[11,12]";
+        var v2 = _h.CloneVersion(VersionId, 53);
+        v2.Content = "Mở đầu mới. Kết thúc vui.";
+        var familyHistory = await service.ListAsync(CreatorId, StoryId, StoryScope.Parent, default);
+        Assert.Equal(new[] { 53, VersionId }, familyHistory.Select(v => v.Id));
+        var familyDiff = await service.CompareAsync(CreatorId, StoryId, StoryScope.Parent, VersionId, 53, default);
+        Assert.Contains(familyDiff.TextDiff, d => d.Type == "modified");
+        await Assert.ThrowsAsync<NotFoundException>(() => service.ListAsync(ModeratorId, StoryId, StoryScope.Parent, default));
     }
 
     [Fact]

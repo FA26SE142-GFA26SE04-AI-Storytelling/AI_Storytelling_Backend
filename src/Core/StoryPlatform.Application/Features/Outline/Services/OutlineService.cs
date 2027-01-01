@@ -726,6 +726,11 @@ public sealed partial class OutlineService : IOutlineService, IOutlineJobProcess
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
         if (await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken)) return story;
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, userId, cancellationToken);
+            return story;
+        }
         var user = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(userId, cancellationToken)
                    ?? throw new ForbiddenException();
         if (user.Status == AccountStatus.Suspended || user.Role != UserRole.User)
@@ -749,6 +754,11 @@ public sealed partial class OutlineService : IOutlineService, IOutlineJobProcess
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
         if (await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken)) return story;
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, userId, cancellationToken);
+            return story;
+        }
         var user = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(userId, cancellationToken)
                    ?? throw new ForbiddenException();
         if (user.Status == AccountStatus.Suspended || user.Role != UserRole.User)
@@ -772,6 +782,11 @@ public sealed partial class OutlineService : IOutlineService, IOutlineJobProcess
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
         if (await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken)) return story;
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, userId, cancellationToken);
+            return story;
+        }
         var user = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(userId, cancellationToken)
                    ?? throw new ForbiddenException();
         if (user.Status == AccountStatus.Suspended || user.Role != UserRole.User)
@@ -990,6 +1005,7 @@ public sealed partial class OutlineService : IOutlineService, IOutlineJobProcess
         {
             StoryId = story.Id,
             ChildProfileId = story.ChildProfileId,
+            FamilyChildProfileIds = ParentStoryContext.IsFamilyAiStory(story) ? ParentStoryContext.FamilyAudienceChildIds(story) : null,
             StoryStatus = ToSnake(story.Status.ToString()),
             CurrentVersion = current is null ? null : ToDto(current),
             CheckedParts = current is null || storyElements?.NeedsOutlineRefresh == true ? null

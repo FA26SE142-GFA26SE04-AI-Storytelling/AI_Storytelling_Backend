@@ -81,11 +81,22 @@ public sealed class StableVersionArtifactHandoffService : IStableVersionArtifact
             GenerationStoryAccess.EnsureSupported(story);
             if (story.Scope == StoryScope.Creator)
                 await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, requestedByUserId, cancellationToken);
+            if (ParentStoryContext.IsFamilyAiStory(story))
+                await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, requestedByUserId, cancellationToken);
             var version = await _unitOfWork.Repository<StoryVersion>().GetByIdAsync(storyVersionId, cancellationToken)
                           ?? throw new NotFoundException("StoryVersion", storyVersionId);
 
             ValidateHandoffContract(story, version);
             await GrayZoneGate.EnsureCanContinueAsync(_unitOfWork, story, version, cancellationToken);
+
+            if (ParentStoryContext.IsFamilyAiStory(story))
+            {
+                await EnsureGenerationRequestAsync(story, version, requestedByUserId, generationRequestId, cancellationToken);
+                story.Status = StoryStatus.ContentReview;
+                _unitOfWork.Repository<Story>().Update(story);
+                await _unitOfWork.CommitTransactionAsync(cancellationToken);
+                return new StableVersionHandoffResult(false, null);
+            }
 
             if (story.OutputMode == StoryOutputMode.ReadingMediaOnly)
             {
@@ -185,7 +196,7 @@ public sealed class StableVersionArtifactHandoffService : IStableVersionArtifact
             if (!version.OutlineApprovedAt.HasValue)
                 throw new BadRequestException("StoryVersion AI Story thiếu OutlineApprovedAt.");
             if (story.Status is not (StoryStatus.OutlineReview or StoryStatus.Draft or StoryStatus.ContentReview) ||
-                (story.Status == StoryStatus.ContentReview && story.OutputMode != StoryOutputMode.ReadingMediaOnly))
+                (story.Status == StoryStatus.ContentReview && story.OutputMode != StoryOutputMode.ReadingMediaOnly && !ParentStoryContext.IsFamilyAiStory(story)))
                 throw new ConflictException($"STORY_STATUS_INVALID:{story.Status}");
         }
         else

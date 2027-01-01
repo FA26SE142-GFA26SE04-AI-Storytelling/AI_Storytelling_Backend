@@ -32,6 +32,17 @@ public static class GenerationStoryAccess
     public static void EnsureCreatorWritable(Story story) =>
         CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
 
+    public static async Task AuthorizeFamilyAsync(IUnitOfWork uow, Story story, int userId, CancellationToken ct)
+    {
+        EnsureSupported(story);
+        if (!ParentStoryContext.IsFamilyAiStory(story) || story.AuthorUserId != userId)
+            throw new NotFoundException("Story", story.Id);
+        var user = await uow.Repository<UserAccount>().GetByIdAsync(userId, ct);
+        if (user is not { IsDeleted: false, Role: UserRole.User, Status: AccountStatus.Active } || user.LockedUntil > DateTime.UtcNow)
+            throw new ForbiddenException();
+        CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
+    }
+
     public static void ValidateSnapshot(Story story, AIStoryInputContextSnapshot context)
     {
         EnsureSupported(story);
@@ -40,6 +51,13 @@ public static class GenerationStoryAccess
             if (context.AudienceScope != "Creator" || context.CreatorUserId != story.AuthorUserId ||
                 context.ChildProfileId != null || context.RequiredApprovalMode != "always_manual")
                 throw new InvalidOperationException("CREATOR_CONTEXT_INVALID");
+            return;
+        }
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            if (context.AudienceScope != "ParentFamily" || context.ChildProfileId.HasValue || !context.ConsentRecordedAt.HasValue ||
+                context.FamilyChildProfileIds is null || !ParentStoryContext.FamilyAudienceChildIds(story).SequenceEqual(context.FamilyChildProfileIds))
+                throw new InvalidOperationException("FAMILY_CONTEXT_INVALID");
             return;
         }
         if (context.AudienceScope is not (null or "Parent") || !context.ConsentRecordedAt.HasValue || context.ConsentPolicyVersion <= 0)

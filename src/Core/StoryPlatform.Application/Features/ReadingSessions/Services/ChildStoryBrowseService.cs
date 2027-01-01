@@ -84,6 +84,7 @@ public class ChildStoryBrowseService : IChildStoryBrowseService
                      && story.Status == StoryStatus.Ready
                      && story.ArchivedAt == null
                      && (readingIds == null || readingIds.Contains(story.Id))
+                     && story.FamilyAudienceChildIdsJson == null
                      && ((wantMine && ((story.Scope == StoryScope.Parent && story.ChildProfileId == childProfileId) || selectedIds.Contains(story.Id)))
                          || (wantLibrary && story.Scope == StoryScope.Creator && story.IsPublished
                              && (childAge != null && story.TargetAge != null ? story.TargetAge == childAge : story.AgeBand == age)))

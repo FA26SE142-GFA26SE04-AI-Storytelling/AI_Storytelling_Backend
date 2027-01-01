@@ -12,6 +12,7 @@ using StoryPlatform.Application.Features.ExistingStories.Interfaces;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.ContentGeneration.Services;
 using StoryPlatform.Application.Features.ContentGeneration;
+using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
@@ -164,7 +165,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
                     ?? throw new NotFoundException("Story");
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
-        await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+        await EnsureContentPermissionAsync(story, userId, cancellationToken);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.StoryId == storyId && v.IsCurrent, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
         var readability = ReadabilityCalculator.Calculate(version.Content, story.Language);
@@ -229,8 +230,9 @@ public sealed partial class StoryReviewService : IStoryReviewService
                     ?? throw new NotFoundException("Story");
         if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
         GenerationStoryAccess.EnsureSupported(story);
-        await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+        await EnsureContentPermissionAsync(story, userId, cancellationToken);
         EnsureContentEditable(story);
+        await EnsureFamilyTextOpenAsync(story, cancellationToken);
         // Chốt lời nhắn và mô tả trước khi chấm an toàn: đoạn được chấm phải đúng là đoạn được lưu và bé sẽ gặp.
         var descriptionSent = input.Description is not null;
         input = input with
@@ -278,8 +280,9 @@ public sealed partial class StoryReviewService : IStoryReviewService
             // GetById uses EF Find: discard its tracked pre-provider copy before reading fresh rows.
             story = await _storyRepo.FirstOrDefaultAsync(x => x.Id == storyId, cancellationToken: cancellationToken)
                 ?? throw new NotFoundException("Story");
-            await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+            await EnsureContentPermissionAsync(story, userId, cancellationToken);
             EnsureContentEditable(story);
+            await EnsureFamilyTextOpenAsync(story, cancellationToken);
             var currentVersion = story.Scope == StoryScope.Creator
                 ? await RequireEditableCreatorVersionAsync(story, userId, input.VersionId, cancellationToken)
                 : await _versionRepo.FirstOrDefaultAsync(
@@ -395,8 +398,9 @@ public sealed partial class StoryReviewService : IStoryReviewService
     {
         await AuthorizeCreatorOperationAsync(userId, storyId, cancellationToken);
         var sourceStory = await _storyRepo.GetByIdAsync(storyId, cancellationToken) ?? throw new NotFoundException("Story");
-        await EnsureReviewPermissionAsync(sourceStory, userId, cancellationToken);
+        await EnsureContentPermissionAsync(sourceStory, userId, cancellationToken);
         EnsureContentEditable(sourceStory);
+        await EnsureFamilyTextOpenAsync(sourceStory, cancellationToken);
         var version = await _versionRepo.FirstOrDefaultAsync(v => v.Id == input.VersionId && v.StoryId == storyId, cancellationToken: cancellationToken)
             ?? throw new NotFoundException("StoryVersion");
         if (!version.IsCurrent) throw new ConflictException("STALE_STORY_VERSION");
@@ -1309,10 +1313,17 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 ?? throw new NotFoundException("Story");
             if (StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story)) throw new ConflictException("PARENT_MANUAL_USE_AUTHORING_API");
             GenerationStoryAccess.EnsureSupported(story);
-            await EnsureReviewPermissionAsync(story, userId, cancellationToken);
+            await EnsureContentPermissionAsync(story, userId, cancellationToken);
             CreatorPublicationGuard.EnsureActiveAndUnlocked(story);
             if (story.Status != StoryStatus.ContentReview)
                 throw new ConflictException("INVALID_STORY_STATUS");
+            if (ParentStoryContext.IsFamilyAiStory(story))
+            {
+                // Bé đang có quyền đọc thì phụ huynh phải thu hồi trước, để truyện không biến mất khỏi thư viện của bé ngoài ý muốn.
+                if (await ParentStoryPackageService.HasActiveGrantAsync(_unitOfWork, storyId, cancellationToken))
+                    throw new ConflictException("FAMILY_STORY_DELIVERED", "FAMILY_STORY_DELIVERED");
+                await ParentStoryPackageService.InvalidatePackagesAsync(_unitOfWork, storyId, cancellationToken);
+            }
             story.Status = StoryStatus.Rejected;
             _storyRepo.Update(story);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -1364,11 +1375,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
     private async Task<decimal?> EvaluateParentEditSafetyAsync(Story story, UpdateStoryRequestDto input, CancellationToken ct)
     {
-        var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
-            x => x.ChildProfileId == story.ChildProfileId && !x.IsDeleted, cancellationToken: ct);
-        if (policy?.SafetyScoreThreshold is null) return null;
+        var policies = await AudiencePoliciesAsync(story, ct);
+        if (policies.All(policy => policy.SafetyScoreThreshold is null)) return null;
+        var policyIds = policies.Select(policy => policy.Id).ToList();
         var rules = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
-            x => x.SafetyPolicyId == policy.Id && !x.IsDeleted, cancellationToken: ct);
+            x => policyIds.Contains(x.SafetyPolicyId) && !x.IsDeleted, cancellationToken: ct);
         var categoryIds = rules.Select(x => x.ContentCategoryId).ToList();
         var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
             x => categoryIds.Contains(x.Id) && x.IsActive && !x.IsDeleted, cancellationToken: ct);
@@ -1439,6 +1450,32 @@ public sealed partial class StoryReviewService : IStoryReviewService
         var story = await _storyRepo.GetByIdAsync(storyId, ct);
         if (story?.Scope == StoryScope.Creator)
             await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, ct);
+    }
+
+    /// <summary>
+    /// Quyền xem, sửa bản truyện và huỷ ở bước duyệt. Truyện AI chung không thuộc riêng bé nào nên xét theo người tạo;
+    /// các bước duyệt và học liệu của truyện một bé vẫn dùng <see cref="EnsureReviewPermissionAsync"/> và không mở cho truyện chung.
+    /// </summary>
+    private Task EnsureContentPermissionAsync(Story story, int userId, CancellationToken cancellationToken) =>
+        ParentStoryContext.IsFamilyAiStory(story)
+            ? GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, userId, cancellationToken)
+            : EnsureReviewPermissionAsync(story, userId, cancellationToken);
+
+    /// <summary>Bản chung đã chốt thì gói của các bé dựa vào nó: phải mở lại trước khi sửa.</summary>
+    private async Task EnsureFamilyTextOpenAsync(Story story, CancellationToken cancellationToken)
+    {
+        if (ParentStoryContext.IsFamilyAiStory(story) &&
+            await ParentStoryPackageService.IsContentFinalizedAsync(_unitOfWork, story.Id, cancellationToken))
+            throw new ConflictException("FAMILY_AI_CONTENT_FINALIZED");
+    }
+
+    private async Task<List<SafetyPolicy>> AudiencePoliciesAsync(Story story, CancellationToken ct)
+    {
+        var policies = new List<SafetyPolicy>();
+        foreach (var childId in ParentStoryContext.AudienceChildIds(story))
+            if (await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
+                    x => x.ChildProfileId == childId && !x.IsDeleted, cancellationToken: ct) is { } policy) policies.Add(policy);
+        return policies;
     }
 
     private async Task EnsureReviewPermissionAsync(

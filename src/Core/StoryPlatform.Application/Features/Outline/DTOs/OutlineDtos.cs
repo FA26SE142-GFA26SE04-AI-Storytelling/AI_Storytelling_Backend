@@ -4,6 +4,7 @@ namespace StoryPlatform.Application.Features.Outline.DTOs;
 
 public sealed class OutlineProgressDto
 {
+    public IReadOnlyList<int>? FamilyChildProfileIds { get; init; }
     public int StoryId { get; init; }
     /// <summary>Bé của truyện (chỉ trả cho người có quyền xem truyện); null với truyện của Creator.</summary>
     public int? ChildProfileId { get; init; }

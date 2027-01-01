@@ -438,6 +438,41 @@ public sealed class ParentManualApiFlowTests
     }
 
     [Fact]
+    public async Task ParentTrash_FamilyStory_NotifiesChildrenHoldingActiveFamilyConfirmationGrants()
+    {
+        await using var host = await ApiHost.StartAsync();
+        const int storyId = 96;
+        host.Store.Items<Story>().Add(new Story
+        {
+            Id = storyId, Scope = StoryScope.Parent, Source = StorySource.Ai, AuthorUserId = 1,
+            ChildProfileId = null, FamilyAudienceChildIdsJson = "[11,12,13]"
+        });
+        host.Store.Items<ParentStoryOperation>().AddRange([
+            new ParentStoryOperation { Id = 1, StoryId = storyId, Kind = "FamilyConfirmation", ChildProfileId = 11, RevokedAt = null },
+            new ParentStoryOperation { Id = 2, StoryId = storyId, Kind = "FamilyConfirmation", ChildProfileId = 12, RevokedAt = null },
+            new ParentStoryOperation { Id = 3, StoryId = storyId, Kind = "FamilyConfirmation", ChildProfileId = 13, RevokedAt = DateTime.UtcNow.AddMinutes(-5) }
+        ]);
+        var interrupt = new Mock<StoryPlatform.Application.Features.ReadingSessions.Interfaces.IReadingSessionInterruptService>();
+        interrupt.Setup(i => i.InterruptStoryForChildrenAsync(storyId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<int>)new[] { 12 });
+        var realtime = new Mock<StoryPlatform.Application.Abstractions.Realtime.IRealtimeActivityPublisher>();
+        var service = new ParentStoryTrashService(host.Store.Uow.Object,
+            StoryPlatform.Application.Features.AccessControl.Services.AccessPolicy.Default(host.Store.Uow.Object),
+            new Mock<StoryPlatform.Application.Features.AuditLogs.Interfaces.IAuditLogWriter>().Object,
+            interrupt: interrupt.Object, realtime: realtime.Object);
+
+        await service.MoveAsync(1, storyId, CancellationToken.None, confirm: true);
+
+        // Bé 11 (có grant) và bé 12 (có cả grant lẫn phiên đọc) đều được báo đúng một lần; bé 13 đã thu hồi thì không báo.
+        foreach (var childId in new[] { 11, 12 })
+            realtime.Verify(r => r.PublishToChildAsync(childId, It.Is<StoryPlatform.Application.Abstractions.Realtime.RealtimeActivityEvent>(e =>
+                e.Topic == ParentStoryTrashService.ChildStoryTopic && e.Action == ParentStoryTrashService.ChildStoryTrashedAction && e.StoryId == storyId),
+                It.IsAny<CancellationToken>()), Times.Once);
+        realtime.Verify(r => r.PublishToChildAsync(13, It.IsAny<StoryPlatform.Application.Abstractions.Realtime.RealtimeActivityEvent>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ParentTrash_UsesTheConfiguredDays()
     {
         await using var host = await ApiHost.StartAsync();

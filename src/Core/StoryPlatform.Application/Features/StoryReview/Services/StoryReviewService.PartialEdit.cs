@@ -71,18 +71,21 @@ public sealed partial class StoryReviewService
 
     private async Task<AssistanceChildPolicy?> ChildPolicyAsync(Story story, CancellationToken ct)
     {
-        var policy = await _unitOfWork.Repository<SafetyPolicy>().FirstOrDefaultAsync(
-            x => x.ChildProfileId == story.ChildProfileId && !x.IsDeleted, cancellationToken: ct);
-        if (policy is null) return null;
-        var learning = await _unitOfWork.Repository<LearningProfile>().FirstOrDefaultAsync(
-            x => x.ChildProfileId == story.ChildProfileId && !x.IsDeleted, cancellationToken: ct);
+        // Truyện chung lấy mức chặt nhất của cả nhóm, giống lúc tạo truyện; truyện một bé chỉ có một chính sách.
+        var policies = await AudiencePoliciesAsync(story, ct);
+        if (policies.Count == 0) return null;
+        var readingLevels = new List<int?>();
+        foreach (var childId in StoryPlatform.Application.Common.ParentStoryContext.AudienceChildIds(story))
+            readingLevels.Add((await _unitOfWork.Repository<LearningProfile>().FirstOrDefaultAsync(
+                x => x.ChildProfileId == childId && !x.IsDeleted, cancellationToken: ct))?.ReadingLevel);
+        var policyIds = policies.Select(policy => policy.Id).ToList();
         var rules = await _unitOfWork.Repository<SafetyPolicyCategory>().FindAsync(
-            x => x.SafetyPolicyId == policy.Id && !x.IsDeleted, cancellationToken: ct);
+            x => policyIds.Contains(x.SafetyPolicyId) && !x.IsDeleted, cancellationToken: ct);
         var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(x => x.IsActive && !x.IsDeleted, cancellationToken: ct);
         string[] Terms(PolicyRule rule) => categories.Where(c => rules.Any(r => r.ContentCategoryId == c.Id && r.Rule == rule))
             .OrderBy(c => c.Id).Select(c => c.Code + ": " + c.DisplayName).ToArray();
-        return new(policy.MaxStoryLength, learning?.ReadingLevel, Terms(PolicyRule.Blocked), Terms(PolicyRule.Restricted),
-            policy.ReadabilityScoreThreshold, policy.SafetyScoreThreshold);
+        return new(policies.Min(policy => policy.MaxStoryLength), readingLevels.Min(), Terms(PolicyRule.Blocked), Terms(PolicyRule.Restricted),
+            policies.Max(policy => policy.ReadabilityScoreThreshold), policies.Max(policy => policy.SafetyScoreThreshold));
     }
 
     private async Task<LearningItemSource> LearningSourceAsync(Story story, StoryVersion version, CancellationToken ct)

@@ -105,6 +105,93 @@ public sealed partial class ParentStoryPackageTests
         Assert.Empty(f.Store.Items<ModerationItem>());
     }
 
+    [Theory]
+    [InlineData("GRAY_ZONE_SERVICE_FAILED", 502)]
+    [InlineData("GRAY_ZONE_TIMEOUT", 504)]
+    [InlineData("GRAY_ZONE_OUTPUT_INVALID", 502)]
+    [InlineData("GRAY_ZONE_VERTEX_NOT_CONFIGURED", 503)]
+    public async Task Real_gray_zone_provider_failure_warns_parent_instead_of_failing_the_package(string code, int status)
+    {
+        var f = new Fixture(); await f.Initialize();
+        f.Moderation.Setup(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StoryPlatform.Infrastructure.AI.GrayZoneProviderException(code, status));
+        var packages = await f.Packages.CreateAsync(1, f.StoryId, f.Create("gz-provider", 3), default);
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+
+        var actual = await f.Packages.GetAsync(1, f.StoryId, packages[0].PackageId, default);
+        Assert.Equal("Review", actual.Status);
+        Assert.Null(actual.LastErrorCode);
+        Assert.Equal(ParentPackageAssessmentStatus.Unavailable, actual.Check!.GrayZoneStatus);
+        Assert.True(actual.Check.RequiresParentAcknowledgement);
+        Assert.Equal(code, Assert.Single(actual.Check.Warnings).Code);
+    }
+
+    [Theory]
+    [InlineData("low", 90, "CONTENT_SAFETY_LOW_RISK")]
+    [InlineData("moderate", 70, "CONTENT_SAFETY_MODERATE_RISK")]
+    public async Task Allowed_but_not_risk_free_story_warns_with_evidence_and_can_continue_after_acknowledgement(string risk, int score, string code)
+    {
+        var f = new Fixture(); await f.Initialize();
+        f.Ai.Setup(x => x.EvaluateContentSafetyAsync(It.IsAny<EvaluateContentSafetyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EvaluateContentSafetyResponse { IsAllowed = true, RiskLevel = risk, SafetyScore = score,
+                Violations = ["Sợ hãi"], Evidence = ["Tom has a red ball."], ScoreRuleVersion = ContentSafetyScoring.Version });
+        var packages = await f.Packages.CreateAsync(1, f.StoryId, f.Create("risk-" + risk, 3), default);
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+
+        var actual = await f.Packages.GetAsync(1, f.StoryId, packages[0].PackageId, default);
+        Assert.Equal("Review", actual.Status);
+        Assert.True(actual.Check!.Passed);
+        Assert.Equal(ParentPackageAssessmentStatus.Warning, actual.Check.SafetyStatus);
+        var warning = Assert.Single(actual.Check.Warnings);
+        Assert.Equal(("ContentSafety", code), (warning.Source, warning.Code));
+        Assert.Contains("Sợ hãi", warning.Reason);
+        Assert.Equal(["Tom has a red ball."], warning.Evidence);
+        var confirm = new ParentPackageConfirmRequest { OperationId = "no-ack", PackageToken = actual.PackageToken };
+        await Assert.ThrowsAsync<ConflictException>(() => f.Packages.ConfirmAsync(1, f.StoryId, actual.PackageId, confirm, default));
+        Assert.Equal("Confirmed", (await f.Packages.ConfirmAsync(1, f.StoryId, actual.PackageId,
+            confirm with { OperationId = "ack", AcknowledgeAssessmentWarnings = true }, default)).Status);
+    }
+
+    [Theory]
+    [InlineData(true, "Review", null)]
+    [InlineData(false, "Failed", "FAMILY_PACKAGE_ASSESSMENT_UNAVAILABLE")]
+    public async Task Family_AI_story_accepts_a_low_risk_warning_but_still_needs_the_evaluator(bool evaluatorAnswers, string status, string? error)
+    {
+        var f = new Fixture(); await f.Initialize();
+        var setup = f.Ai.Setup(x => x.EvaluateContentSafetyAsync(It.IsAny<EvaluateContentSafetyRequest>(), It.IsAny<CancellationToken>()));
+        if (evaluatorAnswers)
+            setup.ReturnsAsync(new EvaluateContentSafetyResponse { IsAllowed = true, RiskLevel = "low", SafetyScore = 90,
+                Evidence = ["Tom has a red ball."], ScoreRuleVersion = ContentSafetyScoring.Version });
+        else setup.ThrowsAsync(new TimeoutException("timeout"));
+        var packages = await f.Packages.CreateAsync(1, f.StoryId, f.Create("family-ai-risk", 3), default);
+        var story = f.Store.Items<Story>().Single(x => x.Id == f.StoryId);
+        (story.Source, story.ChildProfileId, story.FamilyAudienceChildIdsJson) = (StorySource.Ai, null, "[3,4]");
+        Assert.True(StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story));
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+
+        var package = f.Store.Items<ParentStoryPackage>().Single(x => x.Id == packages[0].PackageId);
+        Assert.Equal((status, error), (package.Status, package.LastErrorCode));
+    }
+
+    [Fact]
+    public async Task Hard_block_tells_the_parent_which_sentence_to_fix()
+    {
+        var f = new Fixture(); await f.Initialize();
+        f.Moderation.Setup(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GrayZoneAssessment(ModerationZone.HardBlock, "fingerprint", "phase3", "1", "test", "test", 95,
+            [new ModerationFinding("paragraph", "paragraph:0", "GZ03", "Có cảnh bạo lực") { EvidenceQuote = "Tom has a red ball." }]));
+        var created = await f.Packages.CreateAsync(1, f.StoryId, f.Create("hard-block-evidence", 3), default);
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+
+        var blocked = await f.Packages.GetAsync(1, f.StoryId, created[0].PackageId, default);
+        Assert.Equal("Blocked", blocked.Status);
+        Assert.False(blocked.Check!.Passed);
+        var warning = Assert.Single(blocked.Check.Warnings);
+        Assert.Equal("MODERATION_HARD_BLOCK", warning.Code);
+        Assert.Equal("Có cảnh bạo lực", warning.Reason);
+        Assert.Equal(["Tom has a red ball."], warning.Evidence);
+    }
+
     [Fact]
     public async Task Hard_block_and_safety_rejection_remain_blocked_even_if_ack_true()
     {

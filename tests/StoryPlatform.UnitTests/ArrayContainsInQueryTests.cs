@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -13,7 +14,8 @@ namespace StoryPlatform.UnitTests;
 /// </summary>
 public class ArrayContainsInQueryTests
 {
-    private const byte LdToken = 0xD0;
+    private static readonly Dictionary<short, OpCode> OpCodesByValue = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Select(x => (OpCode)x.GetValue(null)!).ToDictionary(x => x.Value);
 
     [Theory]
     [InlineData("StoryPlatform.Application")]
@@ -51,14 +53,30 @@ public class ArrayContainsInQueryTests
             var method = reader.GetMethodDefinition(handle);
             if (method.RelativeVirtualAddress == 0) continue;
             var il = pe.GetMethodBody(method.RelativeVirtualAddress).GetILBytes()!;
-            for (var i = 0; i + 4 < il.Length; i++)
-            {
-                if (il[i] != LdToken || !spanCalls.Contains(BitConverter.ToInt32(il, i + 1))) continue;
+            if (LoadedTokens(il).Any(spanCalls.Contains))
                 found.Add($"{TypeName(reader, method.GetDeclaringType())}.{reader.GetString(method.Name)}");
-                break;
-            }
         }
         return found;
+    }
+
+    // Đi theo từng lệnh: byte 0xD0 cũng có thể là số thứ tự biến (ldloc.s 208), dò từng byte sẽ báo nhầm.
+    private static IEnumerable<int> LoadedTokens(byte[] il)
+    {
+        for (var i = 0; i < il.Length;)
+        {
+            var op = OpCodesByValue[il[i] == 0xFE ? (short)(0xFE00 | il[i + 1]) : il[i]];
+            i += op.Size;
+            if (op == OpCodes.Ldtoken) yield return BitConverter.ToInt32(il, i);
+            i += op.OperandType switch
+            {
+                OperandType.InlineNone => 0,
+                OperandType.ShortInlineBrTarget or OperandType.ShortInlineI or OperandType.ShortInlineVar => 1,
+                OperandType.InlineVar => 2,
+                OperandType.InlineI8 or OperandType.InlineR => 8,
+                OperandType.InlineSwitch => 4 + 4 * BitConverter.ToInt32(il, i),
+                _ => 4
+            };
+        }
     }
 
     private static bool IsMemoryExtension(MetadataReader reader, EntityHandle method)

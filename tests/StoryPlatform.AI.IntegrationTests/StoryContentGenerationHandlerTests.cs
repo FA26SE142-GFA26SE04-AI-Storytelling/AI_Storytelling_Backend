@@ -396,6 +396,30 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Contains("requiredQuestionTypes",llm.LastPrompt);
     }
     [Fact]
+    public async Task Content_prompt_sends_Vietnamese_as_typed_and_rewrites_broken_words_copied_from_the_outline()
+    {
+        const string story = """{"title":"Tình bạn","storySections":[{"order":1,"heading":"Mở đầu","content":"Lan WORD đọc sách."}],"lesson":"Biết chia sẻ"}""";
+        var llm = new StubLlmClient(story.Replace("WORD", "yáu thích"), story.Replace("WORD", "yêu thích"));
+        var handler = new GenerateStoryContentHandler(new StoryContentGenerationExecutor(llm,
+            Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 })), new StubPromptProvider());
+
+        var response = await handler.HandleAsync(new GenerateStoryContentRequest
+        {
+            RequestId = "content-vi", AgeBand = "6-8", ReadingLevel = "2", VocabularyLevel = "level_2", Language = "vi",
+            ApprovedOutlineReference = "version-1", Outline = new StoryOutlineDto("Lan yáu thích sách", "Hai bạn đọc", "Hai bạn chia sẻ"),
+            StoryParameters = new StoryParametersDto { Topic = "Tình bạn", Lesson = "Biết chia sẻ", RequestedLength = 500 },
+            Constraints = new GenerationConstraintsDto { MaximumWords = 700 }
+        });
+
+        Assert.Equal(2, llm.CallCount);
+        Assert.Equal("Lan yêu thích đọc sách.", response.Story.StorySections[0].Content);
+        // Lời nhắc có mã \u thì AI bắt chước và viết hỏng dấu.
+        Assert.Contains("Hai bạn chia sẻ", llm.LastPrompt);
+        Assert.DoesNotContain("\\u1", llm.LastPrompt);
+        Assert.DoesNotContain("\\u00", llm.LastPrompt);
+    }
+
+    [Fact]
     public async Task Content_handler_retries_invalid_payload_and_returns_content_only()
     {
         var llm = new StubLlmClient("not-json", """{"title":"Tình bạn","storySections":[{"order":1,"heading":"Mở đầu","content":"Lan chia sẻ sách với Minh."}],"lesson":"Biết chia sẻ"}""");

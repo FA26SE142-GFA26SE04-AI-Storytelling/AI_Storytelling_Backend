@@ -44,6 +44,18 @@ public sealed class OutlineExpansionHandlerTests
         Assert.Equal(1, llm.Calls);
     }
 
+    [Fact]
+    public async Task Asks_again_once_when_the_words_are_broken_and_sends_Vietnamese_as_typed()
+    {
+        var llm = new FakeLlm("""{"text":"Thỏ mất búñt nên buồn.","coveredLineKeys":["event","emo"],"warnings":[],"assumptions":[]}""",
+            """{"text":"Thỏ mất bút nên buồn.","coveredLineKeys":["event","emo"],"warnings":[],"assumptions":[]}""");
+        // Lần gọi thứ ba là kiểm tra an toàn, bản giả trả lại chữ của lần hai nên bị từ chối ở bước đó.
+        await Assert.ThrowsAsync<AssistanceOutputException>(() => new OutlineExpansionHandler(llm).HandleAsync(Request, default));
+        Assert.Equal(3, llm.Calls);
+        Assert.Contains("Thỏ tìm bóng.", llm.Prompts[0]);
+        Assert.Contains("Thỏ mất bút nên buồn.", llm.Prompts[2]);
+    }
+
     private sealed class FakeLlm(string draft, string safety = """{"isAppropriate":true}""") : ILlmClient
     {
         public int Calls { get; private set; }

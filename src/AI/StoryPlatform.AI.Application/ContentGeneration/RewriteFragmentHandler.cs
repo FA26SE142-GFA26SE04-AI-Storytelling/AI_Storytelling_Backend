@@ -25,7 +25,8 @@ public sealed class RewriteFragmentHandler
         Validate(request);
         var generated = await _executor.ExecuteAsync(
             RewriteFragmentPrompt.Build(request), "fragment_rewrite_" + request.PartType, GenerationSchemas.FragmentRewrite(request.PartType),
-            json => Deserialize(json, request.Original), cancellationToken, executionBudgetSeconds: request.ExecutionBudgetSeconds);
+            json => Deserialize(json, request.Original), cancellationToken, executionBudgetSeconds: request.ExecutionBudgetSeconds,
+            writing: new(request.Language, VietnameseTextCheck.SourceOf(new { request.Original, request.KeepTerms, request.CreatorNote })));
         return new RewriteFragmentResponse
         {
             RequestId = request.RequestId,

@@ -31,7 +31,7 @@ public sealed class SuggestStoryElementsHandler
         var generated = await _executor.ExecuteAsync(
             PromptComposer.Compose(template, request), "story_element_suggestion", GenerationSchemas.StoryElementSuggestion,
             json => JsonSerializer.Deserialize<SuggestionPayload>(json, JsonDefaults.Options), cancellationToken,
-            executionBudgetSeconds: 30);
+            executionBudgetSeconds: 30, writing: new(request.Language, VietnameseTextCheck.SourceOf(request)));
         return new SuggestStoryElementsResponse
         {
             RequestId = request.RequestId,

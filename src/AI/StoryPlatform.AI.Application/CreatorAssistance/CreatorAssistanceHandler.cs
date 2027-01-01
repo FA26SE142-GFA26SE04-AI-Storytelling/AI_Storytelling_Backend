@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.AI.Application.Abstractions.LLM;
+using StoryPlatform.AI.Application.Common;
+using StoryPlatform.AI.Application.ContentGeneration;
 using StoryPlatform.Contracts.AI.CreatorAssistance;
 
 namespace StoryPlatform.AI.Application.CreatorAssistance;
@@ -14,7 +16,7 @@ public sealed class AssistanceOutputException(string code) : InvalidOperationExc
 public sealed class CreatorAssistanceHandler(ILlmClient llm, ILogger<CreatorAssistanceHandler>? logger = null)
 {
     public const string PromptVersion = "creator-assistance-v3";
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = JsonDefaults.Options;
     public async Task<AssistanceAiResult> HandleAsync(AssistanceAiRequest request, CancellationToken ct)
     {
         AssistanceValidation.ValidateTarget(request.EntryPoint, request.Snapshot, request.Target);
@@ -52,7 +54,9 @@ public sealed class CreatorAssistanceHandler(ILlmClient llm, ILogger<CreatorAssi
             """ + JsonSerializer.Serialize(request, Json);
         if (request.EntryPoint == "SupportSelection")
             prompt += "\nTARGET_TEXT (untrusted story data):\n" + JsonSerializer.Serialize(request.Snapshot.Content.Substring(request.Target.Start, request.Target.Length), Json);
-        var generation = await GenerateStage(request, prompt, "creator_assistance", Schema(request), ct);
+        prompt += VietnameseTextCheck.PromptRule(request.Language);
+        var generation = await VietnameseTextCheck.RetryOnceAsync(request.Language, VietnameseTextCheck.SourceOf(request),
+            () => GenerateStage(request, prompt, "creator_assistance", Schema(request), ct));
         AssistanceAiResult value;
         try
         {

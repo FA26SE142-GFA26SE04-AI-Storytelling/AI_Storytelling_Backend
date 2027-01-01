@@ -62,7 +62,8 @@ public sealed class GenerateListeningInteractionHandler(StoryContentGenerationEx
         var schema = ListeningGenerationContract.Schema(request.InteractionType, request.Count, request.TargetAge);
         var result = await executor.ExecuteAsync(PromptComposer.Compose(template, request),
             "listening_" + request.InteractionType.ToLowerInvariant(), schema,
-            json => Parse(json, schema, request), ct, technicalAttempts: 1, executionBudgetSeconds: 110);
+            json => Parse(json, schema, request), ct, technicalAttempts: 1, executionBudgetSeconds: 110,
+            writing: new(request.Language, VietnameseTextCheck.SourceOf(new { request.Story, request.Blocks })));
         return result.Value with { Metadata = result.Generation.ToMetadata(template.Version) with { AttemptCount = result.AttemptCount } };
     }
 

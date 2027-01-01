@@ -6,6 +6,9 @@ For Parent Manual `/packages` (single-child or multi-child), deterministic backe
 Gray-zone warnings (`ModerationZone.GrayZone`) and evaluator unavailability (`Unavailable` for Content Safety AI and/or Gray-Zone AI) are advisory:
 - Valid `GrayZone` results become a parent warning with redacted `EvidenceQuote` items and do **not** create a new `ModerationItem`.
 - Content Safety and Gray-Zone evaluators run independently; failure of one preserves the completed result of the other.
+- When Content Safety AI allows the story but reports a `low` or `moderate` risk, `SafetyStatus` is `Warning` with code `CONTENT_SAFETY_LOW_RISK` or `CONTENT_SAFETY_MODERATE_RISK`, the topics and the quoted sentences. A score below the child's own threshold still blocks.
+- A `HardBlock` also carries a `MODERATION_HARD_BLOCK` warning so the parent sees the reason and the sentence to fix. It cannot be acknowledged away.
+- Gray-zone provider errors (`GRAY_ZONE_*` with a 5xx status) count as evaluator unavailability.
 - If an evaluator is unavailable, `Check.Passed` remains `true` (eligible) as long as deterministic backend checks pass and no valid blocker exists.
 
 ## Status Vocabulary
@@ -29,6 +32,11 @@ Gray-zone warnings (`ModerationZone.GrayZone`) and evaluator unavailability (`Un
 When `RequiresParentAcknowledgement` is `true` and `acknowledgeAssessmentWarnings` is `false` (or omitted), the endpoint returns `409 Conflict` with error code `PACKAGE_ASSESSMENT_ACKNOWLEDGEMENT_REQUIRED`.
 
 When `acknowledgeAssessmentWarnings` is `true`, the backend persists `Acknowledgement` (`packageId`, `packageRevision`, `acknowledgedByUserId`, `acknowledgedAtUtc`, `sourceFingerprint`, `contextFingerprint`, `warnings`) inside `CheckResultJson` and the returned `ParentPackageDto` (stored in `StoryAuthoringOperation.OperationResponseJson`).
+
+## One-Child Manual Route
+`POST /parent/stories/{storyId}/content/checks` applies the same gray-zone rules when moderation AI is configured. `ParentCheckDto` adds `GrayZoneStatus` (`null` when the AI is not configured), `AssessmentWarnings` and `RequiresParentAcknowledgement`. An unavailable AI no longer fails the request.
+`POST /parent/stories/{storyId}/content/confirm` then needs `acknowledgeAssessmentWarnings: true`; otherwise it returns `409` with `CONTENT_ASSESSMENT_ACKNOWLEDGEMENT_REQUIRED`.
+A finished `GrayZoneCheck` job is soft-deleted before the same version is checked again, because only one live job per operation and version is allowed.
 
 ## Delivery, Revisions, and Legacy Behavior
 - `POST /api/v1/parent/stories/{storyId}/family-confirmations/batch` verifies per-package eligibility, absence of package-specific `ModerationItem` holds (`Pending`, `Claimed`, `Blocked`), and an exact matching `Acknowledgement` for new-format packages requiring acknowledgement.

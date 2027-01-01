@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
@@ -69,7 +70,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             if (request.Recipients.Length is < 1 or > 100 || request.Recipients.Select(x => x.ChildProfileId).Distinct().Count() != request.Recipients.Length)
                 throw new BadRequestException("PACKAGE_RECIPIENTS_INVALID");
             foreach (var recipient in request.Recipients) EnsureConversationNeedsNarration(recipient.Components);
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, request.Recipients.Select(x => x.Components), ct);
             var result = new List<ParentPackageDto>();
             foreach (var recipient in request.Recipients.OrderBy(x => x.ChildProfileId))
                 result.Add(Dto(await AddPackage(story, version, actor, recipient.ChildProfileId,
@@ -87,7 +88,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             var known = new[] { "vocabulary", "quiz", "listening", "images", "narration" };
             if (request.Regenerate.Any(x => !known.Contains(x))) throw new BadRequestException("PACKAGE_COMPONENT_INVALID");
             EnsureConversationNeedsNarration(request.Components);
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, [request.Components], ct);
             return Dto(await AddPackage(story, version, actor, previous.ChildProfileId, request.Components, previous, request.Regenerate, ct));
         }, ct, packageId);
 
@@ -99,7 +100,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             await EnsureNoPackageModerationHoldAsync(p.Id, ct);
             if (!IsPackageCheckEligible(p, Check(p))) throw new ConflictException("PACKAGE_CHECK_NOT_PASSED");
             if (await ActivePackageJob(p.Id, ct)) throw new ConflictException("PACKAGE_JOB_ACTIVE");
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, [Components(p)], ct);
             var checkJob = await uow.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.ParentStoryPackageId == p.Id && x.Operation == GenerationJobOperation.CheckParentPackage, cancellationToken: ct);
             await HoldMediaCreditAsync(p, ct);
             await Queue(p, GenerationJobOperation.BuildParentPackage, ct, JsonSerializer.Deserialize<ParentPackageWorkState>(checkJob?.GenerationMetadataJson ?? "{}", Json));
@@ -155,9 +156,14 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             await HoldMediaCreditAsync(p, ct);
             p.Status = targets.Any(x => x.Operation == GenerationJobOperation.CheckParentPackage) ? "PendingCheck" : "Generating";
             p.LastErrorCode = null; Rotate(p); uow.Repository<ParentStoryPackage>().Update(p);
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, [Components(p)], ct);
             return Dto(p);
         }, ct, packageId);
+
+    /// <summary>Truyện tự viết chỉ chiếm suất truyện AI khi gói có phần do AI tạo; kiểm tra an toàn không tính là làm truyện AI.</summary>
+    private Task AdmitAiWorkAsync(int actor, Story story, IEnumerable<ParentPackageComponents?> parts, CancellationToken ct) =>
+        ParentStoryContext.IsEditorStory(story) && parts.All(x => x is null || x == new ParentPackageComponents())
+            ? Task.CompletedTask : _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
 
     public async Task<ParentPackageDto[]> ListAsync(int actor, int storyId, CancellationToken ct)
     {

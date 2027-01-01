@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Abstractions.AI;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AiActivity.Services;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
@@ -22,6 +23,9 @@ public sealed record GrayZoneCheckFindingDto(
 
 public sealed record GrayZoneContentCheckDto(int StoryVersionId, string Status, bool WaitingForModeration)
 {
+    /// <summary>Trạng thái khi AI không trả được kết quả, chỉ dùng cho nơi gọi chấp nhận trường hợp đó.</summary>
+    public const string Unavailable = "Unavailable";
+    [System.Text.Json.Serialization.JsonIgnore] public Exception? Failure { get; init; }
     public decimal? RiskScore { get; init; }
     public IReadOnlyList<GrayZoneCheckFindingDto> Findings { get; init; } = [];
 }
@@ -34,7 +38,9 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
     private readonly IAccountAiActivityService _aiActivity = aiActivity ?? new AccountAiActivityService(uow);
     public bool IsConfigured => evaluator.IsConfigured;
 
-    public async Task<GrayZoneContentCheckDto> CheckAsync(int userId, int storyId, int versionId, CancellationToken ct)
+    /// <param name="isAdvisoryFailure">Lỗi của AI được trả về dưới dạng kết quả "Unavailable" thay vì ném ra; lỗi khác vẫn ném.</param>
+    public async Task<GrayZoneContentCheckDto> CheckAsync(int userId, int storyId, int versionId, CancellationToken ct,
+        Func<Exception, bool>? isAdvisoryFailure = null)
     {
         var user = await uow.Repository<UserAccount>().FirstOrDefaultAsync(x => x.Id == userId, cancellationToken: ct);
         var story = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == storyId && !x.IsDeleted, cancellationToken: ct)
@@ -116,9 +122,12 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
             {
                 await uow.AcquireAccountAiActivityLockAsync(story.AuthorUserId, ct);
                 await uow.AcquireTransactionLockAsync(storyId, ct);
-                await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.TaskOnly, ct);
+                // Kiểm tra truyện phụ huynh tự viết không phải là làm truyện AI nên không chiếm suất.
+                if (!ParentStoryContext.IsEditorStory(story))
+                    await _aiActivity.AdmitStoryAsync(story.AuthorUserId, story, AiActivityMode.TaskOnly, ct);
                 checkJob.StartedAt = DateTime.UtcNow;
                 checkJob.LeaseExpiresAt = checkJob.StartedAt.Add(GrayZoneCheckRecoveryService.ExecutionTimeout);
+                await RetireFinishedChecksAsync(storyId, versionId, ct);
                 await uow.Repository<StoryGenerationJob>().AddAsync(checkJob, ct);
                 await uow.CommitTransactionAsync(ct);
             }
@@ -130,6 +139,8 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
 
             var succeeded = false;
             var ownsResult = false;
+            Exception? failure = null;
+            assessment = null!;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var remaining = checkJob.LeaseExpiresAt!.Value - DateTime.UtcNow;
             deadline.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
@@ -138,6 +149,10 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
                 deadline.Token.ThrowIfCancellationRequested();
                 assessment = await evaluator.EvaluateAsync(scan, deadline.Token).WaitAsync(deadline.Token);
                 succeeded = true;
+            }
+            catch (Exception ex) when (isAdvisoryFailure?.Invoke(ex) == true)
+            {
+                failure = ex;
             }
             finally
             {
@@ -178,12 +193,33 @@ public sealed class GrayZoneContentCheckService(IUnitOfWork uow, IGrayZoneEvalua
                     }
                 }
             }
+            if (failure is not null)
+                return new(versionId, GrayZoneContentCheckDto.Unavailable, false) { Failure = failure };
             if (!ownsResult) throw new ConflictException("STALE_JOB_RESULT");
         }
 
         assessment = assessment with { AudienceRevision = story.AudienceRevision };
         var waiting = await workflow.RecordAsync(storyId, versionId, null, assessment, true, ct);
         return ToDto(versionId, assessment, waiting);
+    }
+
+    /// <summary>
+    /// Mỗi phiên bản truyện chỉ có một lượt kiểm tra chưa xoá (unique index theo Operation và StoryVersionId),
+    /// nên lượt đã kết thúc phải nhường chỗ thì mới kiểm tra lại được. Xoá mềm để giữ lịch sử.
+    /// </summary>
+    private async Task RetireFinishedChecksAsync(int storyId, int versionId, CancellationToken ct)
+    {
+        var finished = await uow.Repository<StoryGenerationJob>().FindAsync(x => x.StoryId == storyId && x.StoryVersionId == versionId
+            && x.Operation == GenerationJobOperation.GrayZoneCheck && !x.IsDeleted
+            && (x.Status == GenerationJobStatus.Failed || x.Status == GenerationJobStatus.Completed || x.Status == GenerationJobStatus.Cancelled),
+            cancellationToken: ct);
+        if (finished.Count == 0) return;
+        foreach (var job in finished)
+        {
+            uow.Repository<StoryGenerationJob>().Update(job);
+            job.IsDeleted = true;
+        }
+        await uow.SaveChangesAsync(ct);
     }
 
     private static GrayZoneContentCheckDto ToDto(int versionId, GrayZoneAssessment assessment, bool waiting) =>

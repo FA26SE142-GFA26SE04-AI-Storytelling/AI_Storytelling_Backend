@@ -120,12 +120,17 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 safetyStatus = ParentPackageAssessmentStatus.Blocked;
                 errors.Add("CONTENT_SAFETY_NOT_PASSED");
             }
+            else if (ParentSafetyAssessment.FromAllowedContentSafety(response) is { } risk)
+            {
+                safetyStatus = ParentPackageAssessmentStatus.Warning;
+                warnings.Add(risk);
+            }
         }
-        catch (Exception ex) when (IsEvaluatorFailure(ex, ct))
+        catch (Exception ex) when (ParentSafetyAssessment.IsEvaluatorFailure(ex, ct))
         {
             response = null;
             safetyStatus = ParentPackageAssessmentStatus.Unavailable;
-            warnings.Add(BuildUnavailableWarning("ContentSafety", ex, "CONTENT_SAFETY_UNAVAILABLE",
+            warnings.Add(ParentSafetyAssessment.Unavailable(ParentSafetyAssessment.ContentSafety, ex, "CONTENT_SAFETY_UNAVAILABLE",
                 "Chưa đánh giá được mức an toàn bằng AI. Bạn hãy tự đọc lại truyện và xác nhận trước khi tiếp tục."));
         }
         GrayZoneAssessment? assessment = null;
@@ -141,19 +146,19 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
             {
                 grayZoneStatus = ParentPackageAssessmentStatus.Blocked;
                 errors.Add("MODERATION_HARD_BLOCK");
+                warnings.Add(GrayZoneWarning(assessment));
             }
             else if (assessment.Zone == ModerationZone.GrayZone)
             {
                 grayZoneStatus = ParentPackageAssessmentStatus.Warning;
-                warnings.Add(BuildGrayZoneWarning(assessment));
+                warnings.Add(GrayZoneWarning(assessment));
             }
         }
-        catch (Exception ex) when (IsEvaluatorFailure(ex, ct))
+        catch (Exception ex) when (ParentSafetyAssessment.IsEvaluatorFailure(ex, ct))
         {
             assessment = null;
             grayZoneStatus = ParentPackageAssessmentStatus.Unavailable;
-            warnings.Add(BuildUnavailableWarning("GrayZone", ex, "MODERATION_UNAVAILABLE",
-                "Chưa kiểm tra được nội dung nhạy cảm bằng AI. Bạn hãy tự đọc lại truyện và xác nhận trước khi tiếp tục."));
+            warnings.Add(ParentSafetyAssessment.GrayZoneUnavailable(ex));
         }
         var passed = errors.Count == 0;
         var check = new ParentPackageCheck(passed, errors.Distinct().ToArray(),
@@ -180,48 +185,9 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
         }, ct);
     }
 
-    private static bool IsEvaluatorFailure(Exception ex, CancellationToken ct)
-    {
-        if (ct.IsCancellationRequested && ex is OperationCanceledException) return false;
-        if (ex is AppException app)
-            return app is ConflictException && (app.Message.StartsWith("MODERATION_", StringComparison.Ordinal) ||
-                app.Message.StartsWith("CONTENT_SAFETY_", StringComparison.Ordinal) ||
-                app.Message.StartsWith("AI_", StringComparison.Ordinal));
-        if (ex is InvalidOperationException)
-            return ex.Message.StartsWith("MODERATION_", StringComparison.Ordinal) ||
-                ex.Message.StartsWith("CONTENT_SAFETY_", StringComparison.Ordinal) ||
-                ex.Message.StartsWith("AI_", StringComparison.Ordinal);
-        return ex is AIServiceRequestException or System.Net.Http.HttpRequestException or TimeoutException or JsonException or FormatException ||
-            ex is OperationCanceledException && !ct.IsCancellationRequested;
-    }
-
-    private static ParentPackageAssessmentWarning BuildUnavailableWarning(string source, Exception ex, string fallbackCode, string reason)
-    {
-        var raw = ex is AIServiceRequestException ai && !string.IsNullOrWhiteSpace(ai.ErrorCode) ? ai.ErrorCode :
-            ex is TimeoutException or OperationCanceledException ? "AI_EVALUATION_TIMEOUT" :
-            ex is System.Net.Http.HttpRequestException ? "AI_PROVIDER_UNAVAILABLE" :
-            System.Text.RegularExpressions.Regex.IsMatch(ex.Message ?? "", "^[A-Z][A-Z0-9_]{2,99}$") ? ex.Message! : fallbackCode;
-        var code = System.Text.RegularExpressions.Regex.IsMatch(raw, "^[A-Z][A-Z0-9_]{2,99}$") ? raw : fallbackCode;
-        return new(source, code, reason, [], DateTime.UtcNow);
-    }
-
-    private static ParentPackageAssessmentWarning BuildGrayZoneWarning(GrayZoneAssessment assessment)
-    {
-        var reasons = assessment.Findings
-            .Select(f => string.IsNullOrWhiteSpace(f.Category) ? f.Reason : $"{f.Category}: {f.Reason}")
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(GrayZoneEvaluator.Redact)
-            .Distinct()
-            .ToArray();
-        var evidence = assessment.Findings
-            .Select(f => f.EvidenceQuote)
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => GrayZoneEvaluator.Redact(x!))
-            .Distinct()
-            .ToArray();
-        var reason = reasons.Length > 0 ? string.Join("; ", reasons) : "Gray-zone content requires parent review and acknowledgement.";
-        return new("GrayZone", "GRAY_ZONE_WARNING", reason, evidence, DateTime.UtcNow);
-    }
+    private static ParentPackageAssessmentWarning GrayZoneWarning(GrayZoneAssessment assessment) =>
+        ParentSafetyAssessment.FromGrayZone(assessment.Zone == ModerationZone.HardBlock,
+            assessment.Findings.Select(f => (f.Category, f.Reason, f.EvidenceQuote)));
 
     private async Task GenerateAsync(StoryGenerationJob job, string token, ParentStoryPackage p, StoryVersion version, ParentPackageAudience audience, CancellationToken ct)
     {

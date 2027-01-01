@@ -207,6 +207,7 @@ public static partial class UserFacingMessages
         ["PACKAGE_MANIFEST_INVALID"] = "Dữ liệu gói truyện chưa hợp lệ. Bạn tạo lại gói nhé.",
         ["PACKAGE_RECIPIENTS_INVALID"] = "Danh sách bé nhận truyện chưa hợp lệ.",
         ["PACKAGE_CHECK_NOT_PASSED"] = "Gói truyện chưa qua bước kiểm tra.",
+        ["CONTENT_ASSESSMENT_ACKNOWLEDGEMENT_REQUIRED"] = "Bạn cần đọc cảnh báo an toàn và tích xác nhận trước khi tiếp tục.",
         ["PACKAGE_ASSESSMENT_ACKNOWLEDGEMENT_REQUIRED"] = "Bạn cần xác nhận đã đọc kết quả đánh giá trước khi tiếp tục.",
         ["PACKAGE_CONFIRMATION_RECEIPT_INVALID"] = "Xác nhận gói truyện không hợp lệ. Bạn tải lại trang rồi thử lại nhé.",
         ["PACKAGE_CONFIRMATION_RECEIPT_MISSING"] = "Gói truyện chưa được xác nhận.",

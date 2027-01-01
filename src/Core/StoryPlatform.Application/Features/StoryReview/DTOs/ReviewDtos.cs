@@ -128,6 +128,20 @@ public sealed record VocabularyItemDto
     public bool Reviewed { get; init; }
 }
 
+/// <summary>Nghĩa tham khảo cho một từ; người soạn chọn rồi sửa, hệ thống không tự lưu.</summary>
+public sealed class VocabularySuggestionsDto
+{
+    /// <summary>false khi từ điển đang không trả lời; khác với tra được nhưng không có từ này.</summary>
+    public bool DictionaryAvailable { get; init; }
+    public IReadOnlyList<string> Dictionary { get; init; } = [];
+    /// <summary>Trang của từ trong từ điển, để ghi nguồn.</summary>
+    public string? DictionaryUrl { get; init; }
+    public IReadOnlyList<PastMeaningDto> Stories { get; init; } = [];
+}
+
+/// <summary>Nghĩa đã được duyệt ở một truyện khác.</summary>
+public sealed record PastMeaningDto(string Definition, string StoryTitle);
+
 public sealed record UpdateVocabularyRequestDto
 {
     public int VersionId { get; init; }

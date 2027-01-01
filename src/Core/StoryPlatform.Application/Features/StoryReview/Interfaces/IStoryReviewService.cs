@@ -25,6 +25,8 @@ public interface IStoryReviewService
     #region Vocabulary Review
 
     Task<VocabularyReviewDto> GetVocabularyForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default);
+    /// <summary>Nghĩa tham khảo cho một từ: từ điển và các truyện đã duyệt mà người này được xem. Chỉ đọc, không gọi AI.</summary>
+    Task<VocabularySuggestionsDto> GetVocabularySuggestionsAsync(int userId, int storyId, string? term, CancellationToken cancellationToken = default);
     Task<VocabularyReviewDto> UpdateVocabularyAsync(int userId, int storyId, UpdateVocabularyRequestDto input, CancellationToken cancellationToken = default);
     Task<CreateProposalResponseDto> CreateVocabularyProposalAsync(int userId, int storyId, CancellationToken cancellationToken = default);
 

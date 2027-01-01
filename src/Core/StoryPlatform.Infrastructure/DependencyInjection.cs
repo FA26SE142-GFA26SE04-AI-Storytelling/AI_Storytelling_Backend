@@ -20,6 +20,7 @@ using StoryPlatform.Infrastructure.AI;
 using StoryPlatform.Infrastructure.BackgroundServices;
 using StoryPlatform.Infrastructure.Caching;
 using StoryPlatform.Infrastructure.Communication;
+using StoryPlatform.Infrastructure.Dictionary;
 using StoryPlatform.Infrastructure.Payments;
 using StoryPlatform.Infrastructure.Persistence;
 using StoryPlatform.Infrastructure.Persistence.Repositories;
@@ -110,6 +111,17 @@ public static class DependencyInjection
         services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
         services.Configure<ResendOptions>(configuration.GetSection(ResendOptions.SectionName));
         services.AddHttpClient<IEmailSender, ResendEmailSender>();
+        services.AddHttpClient(WiktionaryDictionary.ClientName, client =>
+        {
+            client.BaseAddress = new Uri("https://vi.wiktionary.org/");
+            client.Timeout = TimeSpan.FromSeconds(5);
+            client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+            // Wikimedia khuyên ghi thông tin liên hệ ở đây khi chạy thật; đặt qua Dictionary:UserAgent.
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent",
+                configuration["Dictionary:UserAgent"] is { Length: > 0 } agent ? agent : "StoryVocabularyLookup/1.0");
+        });
+        // Một bản dùng chung để nhớ các từ đã tra và cùng tạm nghỉ khi bị từ điển chặn.
+        services.AddSingleton<StoryPlatform.Application.Features.StoryReview.Interfaces.IDictionaryLookup, WiktionaryDictionary>();
 
         services.Configure<AIServiceOptions>(options =>
         {

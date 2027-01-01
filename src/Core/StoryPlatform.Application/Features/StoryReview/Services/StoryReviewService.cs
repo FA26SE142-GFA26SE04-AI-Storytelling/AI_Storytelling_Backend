@@ -67,6 +67,9 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
     private readonly ILearningRegenerationLedger? _regenerations;
 
+    /// <summary>null khi chưa gắn từ điển: gợi ý chỉ còn nghĩa từ truyện cũ.</summary>
+    private readonly IDictionaryLookup? _dictionary;
+
     public StoryReviewService(
         IUnitOfWork unitOfWork,
         IAIStoryGenerationClient aiClient,
@@ -78,9 +81,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
         IAccountAiActivityService? aiActivity = null,
         StoryPlatform.Application.Features.CreatorAssistance.Interfaces.ICreatorAssistanceAiClient? assistance = null,
         LearningItemGenerator? learningItems = null,
-        ILearningRegenerationLedger? regenerations = null)
+        ILearningRegenerationLedger? regenerations = null,
+        IDictionaryLookup? dictionary = null)
     {
         _regenerations = regenerations;
+        _dictionary = dictionary;
         _assistance = assistance;
         _learningItems = learningItems ?? new LearningItemGenerator(aiClient, new LearningBatchOptions());
         _tokenQuota = tokenQuota;

@@ -1812,6 +1812,10 @@
     "ContentCreator",
     "User"
   ],
+  "ReviewController.GetVocabularySuggestions#GET vocabulary/suggestions": [
+    "ContentCreator",
+    "User"
+  ],
   "ReviewController.PartialEdit#POST story/ai/partial-edit": [
     "ContentCreator",
     "User"

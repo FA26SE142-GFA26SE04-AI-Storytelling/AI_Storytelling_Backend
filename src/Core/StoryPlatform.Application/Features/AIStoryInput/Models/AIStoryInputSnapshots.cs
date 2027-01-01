@@ -51,7 +51,7 @@ public sealed record AcceptedAIStoryInputSnapshot(
     /// <summary>Ô Nhân vật ghi "tên – mô tả".</summary>
     private static string CharacterName(string value) => value.Split([" – ", " - ", " — ", ":", ","], 2, StringSplitOptions.None)[0].Trim();
 
-    private static bool ContainsName(string text, string name) =>
+    internal static bool ContainsName(string text, string name) =>
         $" {text} ".Contains($" {name} ", StringComparison.OrdinalIgnoreCase);
 }
 

@@ -19,5 +19,7 @@ public enum GenerationJobOperation
     GenerateListeningInteraction = 14,
     CheckParentPackage = 15,
     BuildParentPackage = 16,
-    GrayZoneCheck = 17
+    GrayZoneCheck = 17,
+    /// <summary>Một lượt nhờ AI sửa một phần dàn ý; ghi sau khi AI đã làm đúng nên luôn là Completed, không có worker nào xử lý.</summary>
+    EditOutlineSection = 18
 }

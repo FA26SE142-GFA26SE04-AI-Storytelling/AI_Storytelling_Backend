@@ -11,6 +11,8 @@ public interface IAIStoryGenerationClient
         string interactionType, string ageBand, string language, CancellationToken cancellationToken = default) =>
         throw new AIServiceRequestException(501, "LISTENING_PROVIDER_UNSUPPORTED", "Listening snapshots are not supported by this client.");
     Task<GenerateOutlineResponse> GenerateOutlineAsync(GenerateOutlineRequest request, CancellationToken cancellationToken = default);
+    Task<EditOutlineSectionResponse> EditOutlineSectionAsync(EditOutlineSectionRequest request, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
     Task<GenerateStoryResponse> GenerateStoryAsync(GenerateStoryRequest request, CancellationToken cancellationToken = default);
     Task<RefineStoryResponse> RefineStoryAsync(RefineStoryRequest request, CancellationToken cancellationToken = default);
     Task<EvaluateStoryResponse> EvaluateStoryAsync(EvaluateStoryRequest request, CancellationToken cancellationToken = default);

@@ -63,6 +63,16 @@ public sealed class OutlineController : ControllerBase
         return Ok(ApiResponse<OutlineProgressDto>.Ok(result, "Đã lưu nhân vật và bối cảnh. Hãy viết lại dàn ý trước khi duyệt."));
     }
 
+    /// <summary>Nhờ AI viết lại một phần dàn ý theo lời dặn. Chỉ trả đề xuất; muốn dùng thì lưu bằng API sửa dàn ý.</summary>
+    [HttpPost("versions/{versionNo:int}/section-edits")]
+    [EnableRateLimiting(RateLimitPolicies.Ai)]
+    public async Task<ActionResult<ApiResponse<OutlineSectionProposalDto>>> EditSectionWithAi(
+        int storyId, int versionNo, [FromBody] EditOutlineSectionRequestDto input, CancellationToken cancellationToken)
+    {
+        var result = await _service.EditSectionWithAiAsync(CurrentUserId(), storyId, versionNo, input, cancellationToken);
+        return Ok(ApiResponse<OutlineSectionProposalDto>.Ok(result));
+    }
+
     [HttpPost("versions/{versionNo:int}/regenerate")]
     [EnableRateLimiting(RateLimitPolicies.Ai)]
     public async Task<ActionResult<ApiResponse<OutlineProgressDto>>> Regenerate(

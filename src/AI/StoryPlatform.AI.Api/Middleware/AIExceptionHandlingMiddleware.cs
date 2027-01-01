@@ -76,7 +76,8 @@ public sealed class AIExceptionHandlingMiddleware
         }
         catch (OutlineRejectedException exception)
         {
-            _logger.LogWarning(exception, "Generated outline failed output safety validation: {ReasonCode}.", exception.ReasonCode);
+            // Câu lý do có thể trích truyện của bé: trả cho Core, không ghi vào log.
+            _logger.LogWarning("Generated outline rejected. ReasonCode={ReasonCode}", exception.ReasonCode);
             await WriteErrorAsync(context, HttpStatusCode.UnprocessableEntity, exception.Message, exception.ReasonCode);
         }
         catch (ArgumentException exception)

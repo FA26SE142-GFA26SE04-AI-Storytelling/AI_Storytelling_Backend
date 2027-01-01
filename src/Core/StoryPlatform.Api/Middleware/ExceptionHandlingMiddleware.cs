@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
+using StoryPlatform.Application.Features.Outline.Services;
 
 namespace StoryPlatform.Api.Middleware;
 
@@ -49,7 +50,11 @@ public class ExceptionHandlingMiddleware
             case AppException appEx:
                 statusCode = appEx.StatusCode;
                 // Log giữ mã gốc; người dùng nhận câu tiếng Việt thân thiện.
-                _logger.LogWarning(appEx, "Ngoại lệ nghiệp vụ [{StatusCode}]: {Message}", statusCode, appEx.Message);
+                // Riêng câu "AI chưa làm đúng lời dặn" có trích truyện của người dùng nên chỉ ghi mã.
+                if (appEx.ErrorCode == OutlineService.RequestNotMetCode)
+                    _logger.LogWarning("Ngoại lệ nghiệp vụ [{StatusCode}]: {ErrorCode}", statusCode, appEx.ErrorCode);
+                else
+                    _logger.LogWarning(appEx, "Ngoại lệ nghiệp vụ [{StatusCode}]: {Message}", statusCode, appEx.Message);
                 message = UserFacingMessages.Translate(appEx.Message);
                 break;
 

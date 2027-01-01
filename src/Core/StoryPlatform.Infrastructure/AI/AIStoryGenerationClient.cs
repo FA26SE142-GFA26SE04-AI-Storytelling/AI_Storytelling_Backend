@@ -32,6 +32,9 @@ public sealed class AIStoryGenerationClient : IAIStoryGenerationClient
     public Task<GenerateOutlineResponse> GenerateOutlineAsync(GenerateOutlineRequest request, CancellationToken cancellationToken = default) =>
         PostAsync<GenerateOutlineRequest, GenerateOutlineResponse>("api/ai/outline", request, cancellationToken);
 
+    public Task<EditOutlineSectionResponse> EditOutlineSectionAsync(EditOutlineSectionRequest request, CancellationToken cancellationToken = default) =>
+        PostAsync<EditOutlineSectionRequest, EditOutlineSectionResponse>("api/ai/outline/section-edit", request, cancellationToken);
+
     public Task<GenerateStoryResponse> GenerateStoryAsync(GenerateStoryRequest request, CancellationToken cancellationToken = default) =>
         PostAsync<GenerateStoryRequest, GenerateStoryResponse>("api/ai/story", request, cancellationToken);
 

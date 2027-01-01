@@ -25,6 +25,7 @@ public static class SystemSettingKeys
     public const string AiRetryRefundGraceDays = "AiRetry_RefundGraceDays";
     public const string StoryTrashRetentionDays = "Story_TrashRetentionDays";
     public const string StoryMaxConcurrentAiStories = "Story_MaxConcurrentAiStories";
+    public const string StoryOutlineSectionEditLimit = "Story_OutlineSectionEditLimit";
     public const string SubscriptionRenewalReminderDaysBefore = "Subscription_RenewalReminderDaysBefore";
     public const string TaleEnabled = "Tale_Enabled";
     public const string TaleMemoryTurns = "Tale_MemoryTurns";
@@ -46,7 +47,7 @@ public sealed record SystemSettingDefinition(
         $"{Description} {(value == 0 && ZeroExample is not null ? ZeroExample : string.Format(Example, value))}";
 }
 
-/// <summary>23 cấu hình vận hành Admin sửa được. Thêm khóa ở đây thì SystemSettingSeeder tự thêm vào DB lúc khởi động.</summary>
+/// <summary>24 cấu hình vận hành Admin sửa được. Thêm khóa ở đây thì SystemSettingSeeder tự thêm vào DB lúc khởi động.</summary>
 public static class SystemSettingCatalog
 {
     public const string ModerationGroup = "Moderation";
@@ -186,6 +187,11 @@ public static class SystemSettingCatalog
             "Bắt đầu tạo truyện bằng AI",
             "Hiện tại: tối đa {0} truyện. Giảm số này không dừng truyện đang làm.",
             [Parent, Creator], 2, 1, 5),
+        new(SystemSettingKeys.StoryOutlineSectionEditLimit, StoryGroup, "Số lần nhờ AI sửa dàn ý", "lần",
+            "Số lần mỗi truyện được nhờ AI sửa một phần dàn ý (Mở đầu, Diễn biến hoặc Kết thúc). Chỉ tính khi AI làm đúng lời dặn. Tăng số này làm tăng chi phí AI.",
+            "Nhờ AI sửa từng phần dàn ý",
+            "Hiện tại: tối đa {0} lần mỗi truyện, tách riêng với số lần viết lại cả dàn ý.",
+            [Parent, Creator], 5, 1, 20),
 
         new(SystemSettingKeys.SubscriptionRenewalReminderDaysBefore, SubscriptionGroup, "Nhắc gia hạn trước khi hết gói", "ngày",
             "Gửi thông báo cho người dùng trước khi gói tháng hết hạn. Mỗi chu kỳ chỉ nhắc một lần. Đặt 0 để không nhắc.",

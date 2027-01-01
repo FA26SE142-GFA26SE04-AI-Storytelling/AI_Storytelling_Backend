@@ -15,6 +15,7 @@ using StoryPlatform.Application.Features.Outline.Guardrails;
 using StoryPlatform.Application.Features.Outline.Interfaces;
 using StoryPlatform.Application.Features.PlanBenefits.DTOs;
 using StoryPlatform.Application.Features.PlanBenefits.Interfaces;
+using StoryPlatform.Application.Features.SystemSettings.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Interfaces;
 using StoryPlatform.Application.Features.TokenQuota.Services;
 using StoryPlatform.Contracts.AI.Models;
@@ -25,7 +26,7 @@ using StoryPlatform.Domain.Enums;
 
 namespace StoryPlatform.Application.Features.Outline.Services;
 
-public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
+public sealed partial class OutlineService : IOutlineService, IOutlineJobProcessor
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan JobLease = TimeSpan.FromMinutes(4);
@@ -40,6 +41,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
     private readonly IPlanSettingsProvider? _planSettings;
     private readonly IBlockedContentAttributor? _attributor;
     private readonly IInputGuardrail? _inputGuardrail;
+    private readonly ISystemSettingsProvider? _systemSettings;
 
     public OutlineService(
         IUnitOfWork unitOfWork,
@@ -47,10 +49,12 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         IOutlineReviewGuardrail guardrail,
         IOutlineJobFailureFinalizer failureFinalizer, IGrayZoneEvaluator? moderation = null,
         ITokenQuotaService? tokenQuota = null, IPlanSettingsProvider? planSettings = null,
-        IAccountAiActivityService? aiActivity = null, IBlockedContentAttributor? attributor = null, IInputGuardrail? inputGuardrail = null)
+        IAccountAiActivityService? aiActivity = null, IBlockedContentAttributor? attributor = null, IInputGuardrail? inputGuardrail = null,
+        ISystemSettingsProvider? systemSettings = null)
     {
         _attributor = attributor;
         _inputGuardrail = inputGuardrail;
+        _systemSettings = systemSettings;
         _tokenQuota = tokenQuota;
         _planSettings = planSettings;
         _unitOfWork = unitOfWork;
@@ -70,7 +74,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var current = versions.FirstOrDefault(item => item.IsCurrent);
         var request = await _unitOfWork.Repository<StoryGenerationRequest>().FirstOrDefaultAsync(
             item => item.StoryId == storyId && item.Status == GenerationInputStatus.InputAccepted, cancellationToken: cancellationToken);
-        return ToProgress(story, current, jobs, usage.Outline, ReadStoryElements(request?.AcceptedInputJson, current, story));
+        return ToProgress(story, current, jobs, usage.Outline, ReadStoryElements(request?.AcceptedInputJson, current, story),
+            await SectionEditUsageAsync(storyId, cancellationToken));
     }
 
     public async Task<OutlineProgressDto> UpdateStoryElementsAsync(
@@ -186,6 +191,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         CancellationToken cancellationToken = default)
     {
         ValidateObject(input);
+        var instruction = await CheckInstructionAsync(input.Instruction, cancellationToken);
         await InAccountAndStoryTransactionAsync(userId, storyId, async () =>
         {
             var story = await LoadAuthorizedStoryAsync(userId, storyId, cancellationToken);
@@ -211,6 +217,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                     await _tokenQuota.HoldStoryCreditForRetryAsync(storyId, cancellationToken);
                 await _aiActivity.AdmitStoryAsync(userId, story, AiActivityMode.FullCreation, cancellationToken);
                 var generationRequest = await LoadAcceptedRequestAsync(storyId, cancellationToken);
+                if (input.KeepTitle) EnsureTitleCanBeKept(current.Title, generationRequest);
                 var job = new StoryGenerationJob
                 {
                     StoryId = storyId,
@@ -221,6 +228,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
                     Stage = JobStage.OutlinePending,
                     Status = GenerationJobStatus.Pending,
                     BaseStoryVersionId = current.Id,
+                    GenerationMetadataJson = WithRewriteOptions(null, new(instruction, input.KeepTitle)),
                     AttemptNo = 0,
                     MaxAttempts = 3,
                     StartedAt = DateTime.UtcNow
@@ -513,8 +521,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"[OutlineJob {job.Id} Error] {exception}");
             var errorCode = PublicErrorCode(exception);
+            Console.Error.WriteLine($"[OutlineJob {job.Id} Error] {errorCode} {DescribeForLog(exception)}");
             if (_attributor is not null && GenerationFailureClassifier.NeedsAttribution(errorCode))
             {
                 var failure = await _attributor.AttributeAsync(
@@ -567,12 +575,17 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             throw new InvalidOperationException("STORY_STATE_CHANGED");
         }
 
+        var rewrite = baseVersion is null ? new(null, false) : RewriteOptionsOf(job);
+        IReadOnlyList<StoryVersion> written = baseVersion is null ? [] : await VersionsAsync(story.Id, cancellationToken);
+        var lesson = EditedLessonOf(written) ?? input.Lesson;
         var aiRequest = new GenerateOutlineRequest
         {
-            PreviousTitle = job.Operation == GenerationJobOperation.RegenerateOutline && baseVersion is not null ? baseVersion.Title : null,
-            PreviousOutline = job.Operation == GenerationJobOperation.RegenerateOutline && baseVersion is not null
-                ? new StoryOutlineDto(baseVersion.OutlineOpening ?? string.Empty, baseVersion.OutlineDevelopment ?? string.Empty, baseVersion.OutlineEnding ?? string.Empty)
-                : null,
+            RevisionInstruction = rewrite.Instruction,
+            KeepTitle = rewrite.KeepTitle,
+            PreviousTitle = baseVersion?.Title,
+            PreviousOutline = baseVersion is null ? null : OutlineOf(baseVersion),
+            // Có lời dặn thì AI sửa từ bản đang có, không cần tránh các bản trước.
+            EarlierOutlines = baseVersion is null || rewrite.Instruction is not null ? null : EarlierOutlinesOf(written, baseVersion),
             RequestId = $"outline-job-{job.Id}",
             AgeBand = context.AgeBand,
             ReadingLevel = context.ReadingLevel.ToString(),
@@ -583,7 +596,7 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             StrongSafetyGuidance = await WasPreviousOutlineBlockedAsync(job, cancellationToken),
             Interests = context.Interests,
             ComprehensionGoal = context.ComprehensionGoal,
-            StoryParameters = input.ToStoryParameters(),
+            StoryParameters = input.ToStoryParameters() with { Lesson = lesson },
             Constraints = new GenerationConstraintsDto
             {
                 Readability = ContentReadabilityLimits.ForLevel(context.ReadingLevel, context.ReadabilityScoreThreshold),
@@ -651,9 +664,9 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         var current = versions.FirstOrDefault(item => item.IsCurrent);
         var created = NewVersion(story.Id, versions.Select(item => item.VersionNo).DefaultIfEmpty().Max() + 1,
             job.Operation == GenerationJobOperation.GenerateOutline ? VersionEditType.Initial : VersionEditType.AiRegenerated,
-            null, result.Title, result.Outline.Opening, result.Outline.Development, result.Outline.Ending,
-            string.IsNullOrWhiteSpace(result.Lesson) ? input.Lesson : result.Lesson);
-        var metadataJson = JsonSerializer.Serialize(result.Metadata, JsonOptions);
+            null, rewrite.KeepTitle ? baseVersion!.Title : result.Title, result.Outline.Opening, result.Outline.Development, result.Outline.Ending,
+            string.IsNullOrWhiteSpace(result.Lesson) ? lesson : result.Lesson);
+        var metadataJson = WithCheckedParts(WithRewriteOptions(JsonSerializer.Serialize(result.Metadata, JsonOptions), rewrite), result.CheckedParts);
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
@@ -867,6 +880,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             var baseVersionId = lastEdit?["baseVersionId"]?.GetValue<int>();
             return new StoryElementsDto
             {
+                Topic = accepted.Topic,
+                Lesson = accepted.Lesson,
                 Characters = accepted.Characters ?? [],
                 Setting = accepted.Setting,
                 Edited = lastEdit is not null,
@@ -957,7 +972,8 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
         StoryVersion? current,
         IReadOnlyList<StoryGenerationJob> jobs,
         RegenerationCounter? regeneration = null,
-        StoryElementsDto? storyElements = null)
+        StoryElementsDto? storyElements = null,
+        RegenerationCounter? sectionEdit = null)
     {
         var outlineJobs = jobs.Where(item => !item.IsDeleted && item.Operation is
             GenerationJobOperation.GenerateOutline or GenerationJobOperation.RegenerateOutline).ToArray();
@@ -976,13 +992,26 @@ public sealed class OutlineService : IOutlineService, IOutlineJobProcessor
             ChildProfileId = story.ChildProfileId,
             StoryStatus = ToSnake(story.Status.ToString()),
             CurrentVersion = current is null ? null : ToDto(current),
+            CheckedParts = current is null || storyElements?.NeedsOutlineRefresh == true ? null
+                : CheckedPartsOf(outlineJobs.FirstOrDefault(item => item.StoryVersionId == current.Id)),
             ActiveOperation = active is null ? null : ToSnake(active.Operation.ToString()),
             ActiveJobStatus = active is null ? null : ToSnake(active.Status.ToString()),
             LastErrorCode = lastErrorCode,
             LastErrorSource = GenerationFailure.ApiSource(lastErrorCode, latest?.FailureSource),
             Regeneration = regeneration is null ? null : RegenerationCounterDto.From(regeneration),
+            SectionEdit = sectionEdit is null ? null : RegenerationCounterDto.From(sectionEdit),
             StoryElements = storyElements
         };
+    }
+
+    /// <summary>Câu lỗi AI API trả về có thể trích truyện hoặc lời dặn của người dùng nên không ghi vào log, chỉ ghi loại lỗi và mã.</summary>
+    private static string DescribeForLog(Exception exception)
+    {
+        var chain = new List<Exception>();
+        for (var current = exception; current is not null; current = current.InnerException) chain.Add(current);
+        return !chain.OfType<AIServiceRequestException>().Any() ? exception.ToString() : string.Join(" <- ", chain.Select(item =>
+            item is AIServiceRequestException ai ? $"{item.GetType().Name} {ai.StatusCode} {ai.ErrorCode}" : item.GetType().Name)) +
+            Environment.NewLine + exception.StackTrace;
     }
 
     private static string PublicErrorCode(Exception exception) => exception.Message switch

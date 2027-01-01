@@ -1381,6 +1381,10 @@
     "ContentCreator",
     "User"
   ],
+  "OutlineController.EditSectionWithAi#POST versions/{versionNo:int}/section-edits": [
+    "ContentCreator",
+    "User"
+  ],
   "OutlineController.GetCurrent#GET ": [
     "ContentCreator",
     "User"

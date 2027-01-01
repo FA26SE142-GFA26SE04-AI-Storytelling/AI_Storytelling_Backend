@@ -15,6 +15,7 @@ public static class DependencyInjection
         services.AddScoped<OutlineExpansion.OutlineExpansionHandler>();
         services.AddScoped<Moderation.EvaluateGrayZoneHandler>();
         services.AddScoped<GenerateOutlineHandler>();
+        services.AddScoped<EditOutlineSectionHandler>();
         services.AddSingleton<IOutlineOutputGuardrail, RuleBasedOutlineOutputGuardrail>();
         services.AddScoped<GenerateStoryHandler>();
         services.AddScoped<RefineStoryHandler>();

@@ -712,11 +712,15 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         }
     }
 
-    /// <summary>Bài học người dùng đã duyệt cùng dàn ý là bản chốt: AI viết truyện theo nó, không được thay bằng bài học khác.</summary>
+    /// <summary>Tên truyện và bài học người dùng đã duyệt cùng dàn ý là bản chốt: AI viết truyện theo đó, không được đổi sang tên hay bài học khác.</summary>
     private static StoryContentDto Accept(StoryContentDto generated, StoryVersion approved)
     {
         var story = CanonicalStoryContent.WithoutHeadings(generated);
-        return string.IsNullOrWhiteSpace(approved.Lesson) ? story : story with { Lesson = approved.Lesson.Trim() };
+        return story with
+        {
+            Title = string.IsNullOrWhiteSpace(approved.Title) ? story.Title : approved.Title.Trim(),
+            Lesson = string.IsNullOrWhiteSpace(approved.Lesson) ? story.Lesson : approved.Lesson.Trim()
+        };
     }
 
     private async Task<GrayZoneAssessment> ModerateAsync(

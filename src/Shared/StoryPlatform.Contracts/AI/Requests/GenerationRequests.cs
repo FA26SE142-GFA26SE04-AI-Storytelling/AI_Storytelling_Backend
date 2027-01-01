@@ -11,6 +11,15 @@ public sealed record GenerateOutlineRequest
     public string? PreviousTitle { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StoryOutlineDto? PreviousOutline { get; init; }
+    /// <summary>Điều người dùng muốn đổi khi bấm Viết lại; có thì sửa từ dàn ý trước thay vì viết một truyện khác.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RevisionInstruction { get; init; }
+    /// <summary>Giữ nguyên <see cref="PreviousTitle"/> khi viết lại; tình tiết mới phải hợp với tên đó.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepTitle { get; init; }
+    /// <summary>Các dàn ý AI đã viết trước <see cref="PreviousOutline"/>, để bản mới không quay lại tình tiết cũ.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StoryOutlineDto>? EarlierOutlines { get; init; }
     public AiGenerationSnapshot? Snapshot { get; init; }
     public string RequestId { get; init; } = string.Empty;
     public string AgeBand { get; init; } = string.Empty;
@@ -22,6 +31,27 @@ public sealed record GenerateOutlineRequest
     public string? ComprehensionGoal { get; init; }
     public StoryParametersDto StoryParameters { get; init; } = new();
     public GenerationConstraintsDto Constraints { get; init; } = new();
+}
+
+/// <summary>Viết lại đúng một phần dàn ý theo lời dặn của người dùng; chỉ trả đề xuất, không lưu.</summary>
+public sealed record EditOutlineSectionRequest
+{
+    public string RequestId { get; init; } = string.Empty;
+    public string AgeBand { get; init; } = string.Empty;
+    public string ReadingLevel { get; init; } = string.Empty;
+    public string VocabularyLevel { get; init; } = string.Empty;
+    public string Language { get; init; } = "vi";
+    public string Title { get; init; } = string.Empty;
+    public string? Lesson { get; init; }
+    /// <summary>Cả ba phần đang hiện trên màn hình, kể cả chữ người dùng chưa lưu.</summary>
+    public StoryOutlineDto Outline { get; init; } = new(string.Empty, string.Empty, string.Empty);
+    /// <summary>opening, development hoặc ending.</summary>
+    public string Section { get; init; } = string.Empty;
+    public string Instruction { get; init; } = string.Empty;
+    public IReadOnlyList<string> Characters { get; init; } = [];
+    public string? Setting { get; init; }
+    /// <summary>Chủ đề không được có trong truyện của bé.</summary>
+    public IReadOnlyList<string> AvoidTopics { get; init; } = [];
 }
 
 public sealed record GenerateStoryRequest

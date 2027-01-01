@@ -14,4 +14,10 @@ public sealed class OutlineGenerationController : ControllerBase
         [FromBody] GenerateOutlineRequest request,
         [FromServices] GenerateOutlineHandler handler,
         CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);
+
+    [HttpPost("section-edit")]
+    public Task<EditOutlineSectionResponse> EditSection(
+        [FromBody] EditOutlineSectionRequest request,
+        [FromServices] EditOutlineSectionHandler handler,
+        CancellationToken cancellationToken) => handler.HandleAsync(request, cancellationToken);
 }

@@ -1135,6 +1135,27 @@ public sealed class ContentGenerationServiceTests
         Assert.Equal(approved, store.Items<Story>().Single().MoralLesson);
     }
 
+    [Theory]
+    [InlineData(false, " Chiếc còi gỗ trong vườn ", "Chiếc còi gỗ trong vườn")]
+    [InlineData(true, "Chiếc còi gỗ trong vườn", "Chiếc còi gỗ trong vườn")]
+    [InlineData(false, " ", "Tình bạn")] // Dàn ý cũ chưa có tên: dùng tên AI đặt, không lưu truyện không tên
+    public async Task Title_approved_with_the_outline_is_never_replaced(bool refined, string approved, string expected)
+    {
+        var store = Seed();
+        var outline = store.Items<StoryVersion>().Single();
+        outline.Title = approved;
+        var ai = new FakeAIClient(); // AI trả tên khác: "Tình bạn"
+        IContentQualityEvaluator quality = refined ? new FailOnceQualityEvaluator() : new PassingQualityEvaluator();
+        var service = new ContentGenerationService(store, ai, quality, new FakeFailureFinalizer(store), new RecordingHandoffService(store), new ContentGenerationOptions());
+
+        Assert.True(await service.ProcessNextAsync());
+
+        if (refined) Assert.Equal(expected, ai.LastRefinement!.Story.Title);
+        Assert.All(store.Items<StoryVersion>().Where(v => v.Id != outline.Id), version => Assert.Equal(expected, version.Title));
+        Assert.NotSame(outline, store.Items<StoryVersion>().Single(v => v.IsCurrent));
+        Assert.Equal(expected, store.Items<Story>().Single().Title);
+    }
+
     [Fact]
     public async Task Refinable_content_creates_new_immutable_version_before_stable_promotion()
     {

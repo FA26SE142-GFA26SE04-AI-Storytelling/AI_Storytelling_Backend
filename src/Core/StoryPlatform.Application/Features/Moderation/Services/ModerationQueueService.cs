@@ -110,8 +110,9 @@ public class ModerationQueueService : IModerationQueueService
             && (!onlyOverdue || (item.SlaDueAt != null && item.SlaDueAt < now))
             && (!hideOwnItems || item.CreatedByUserId != actorId);
 
-        var resubmissionCutoff = now.AddHours(
-            -await _settings.GetIntAsync(SystemSettingKeys.ModerationResubmissionPriorityHours, cancellationToken));
+        var resubmissionHours = await _settings.GetIntAsync(
+            SystemSettingKeys.ModerationResubmissionPriorityHours, cancellationToken);
+        var resubmissionCutoff = now.AddHours(-resubmissionHours);
         var hasEventRepos = _unitOfWork.Repository<EventSubmission>() != null && _unitOfWork.Repository<Event>() != null;
 
         if (onlyMyEventSubmissions && !hasEventRepos)
@@ -177,6 +178,18 @@ public class ModerationQueueService : IModerationQueueService
         var claimHours = await _settings.GetIntAsync(SystemSettingKeys.ModerationClaimTimeoutHours, cancellationToken);
         var summaries = items.Select(item => MapSummary(item, now, claimHours)).ToList();
         await FillCoversAsync(summaries, items, cancellationToken);
+        var reservations = await ResubmissionReservations.LoadAsync(
+            _unitOfWork, _accessPolicy, items, resubmissionHours, now,
+            (item, moderatorId) => activeMap == null || item.StoryId is not int storyId || item.StoryVersionId is not int versionId
+                || !activeMap.TryGetValue((storyId, versionId), out var info) || info.CanModeratorReview(moderatorId),
+            cancellationToken);
+        foreach (var summary in summaries)
+        {
+            if (!reservations.TryGetValue(summary.Id, out var reservation)) continue;
+            summary.ReservedForUserId = reservation.Reviewer.Id;
+            summary.ReservedForName = DisplayName(reservation.Reviewer);
+            summary.ReservedUntil = reservation.Until;
+        }
         if (activeMap != null)
         {
             foreach (var summary in summaries)
@@ -259,6 +272,17 @@ public class ModerationQueueService : IModerationQueueService
             cancellationToken);
 
         var now = DateTime.UtcNow;
+        var reservation = await ResubmissionReservations.FindAsync(
+            _unitOfWork, _accessPolicy, item,
+            await _settings.GetIntAsync(SystemSettingKeys.ModerationResubmissionPriorityHours, cancellationToken),
+            now, cancellationToken);
+        if (reservation != null && reservation.Reviewer.Id != actor.Id)
+        {
+            throw new ConflictException(
+                $"Truyện này đang dành cho {DisplayName(reservation.Reviewer)}, người đã yêu cầu sửa. Hết thời gian dành riêng thì bạn mới nhận được.",
+                "RESUBMISSION_RESERVED");
+        }
+
         var hasEventRepos = item.ItemType == ModerationItemType.PublicStoryReview
                             && item.StoryId.HasValue
                             && item.StoryVersionId.HasValue

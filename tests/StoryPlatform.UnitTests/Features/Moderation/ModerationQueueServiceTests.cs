@@ -938,6 +938,105 @@ public class ModerationQueueServiceTests
         public IQueryable<ModerationItem> Query() => inner.Query();
     }
 
+    /// <summary>Bài gửi lại số 30 (gửi cách đây <paramref name="hoursAgo"/> giờ) sau khi Moderator A quyết định mục 20.</summary>
+    private StoryPlatform.UnitTests.Features.TokenQuota.InMemoryUnitOfWork ResubmissionStore(
+        double hoursAgo = 1, ModerationItemStatus previousStatus = ModerationItemStatus.ChangesRequested,
+        ModerationItemType previousType = ModerationItemType.PublicStoryReview)
+    {
+        var store = new StoryPlatform.UnitTests.Features.TokenQuota.InMemoryUnitOfWork();
+        store.Seed(_moderatorA);
+        store.Seed(_moderatorB);
+        store.Seed(new Story { Id = 4, Title = "Truyện 4" });
+        store.Seed(new StoryVersion { Id = 40, StoryId = 4, VersionNo = 2, IsCurrent = true });
+        store.Seed(new ModerationItem { Id = 20, ItemType = previousType, Status = previousStatus, StoryId = 4, DecidedByUserId = _moderatorA.Id });
+        store.Seed(new ModerationItem
+        {
+            Id = 30, ItemType = ModerationItemType.PublicStoryReview, Status = ModerationItemStatus.Pending, StoryId = 4, StoryVersionId = 40,
+            CreatedByUserId = 8, IsResubmission = true, PreviousItemId = 20, CreatedAt = DateTime.UtcNow.AddHours(-hoursAgo)
+        });
+        return store;
+    }
+
+    private async Task<(bool OtherCanClaim, ModerationItemSummaryDto Row)> TryResubmissionAsync(
+        StoryPlatform.UnitTests.Features.TokenQuota.InMemoryUnitOfWork store, int hours = 24)
+    {
+        var sut = new ModerationQueueService(store, _auditLogWriterMock.Object,
+            settings: new StubSystemSettings((SystemSettingKeys.ModerationResubmissionPriorityHours, hours),
+                (SystemSettingKeys.ModerationClaimTimeoutHours, 2)));
+        var row = Assert.Single((await sut.ListAsync(_moderatorB.Id, new ModerationQueueQueryDto())).Items);
+        try
+        {
+            await sut.ClaimAsync(_moderatorB.Id, 30);
+            return (true, row);
+        }
+        catch (ConflictException error)
+        {
+            Assert.Equal("RESUBMISSION_RESERVED", error.ErrorCode);
+            Assert.Contains(_moderatorA.FullName!, error.Message);
+            Assert.Equal(ModerationItemStatus.Pending, store.Items<ModerationItem>().Single(item => item.Id == 30).Status);
+            // Người đã yêu cầu sửa vẫn nhận được ngay.
+            Assert.Equal(_moderatorA.Id, (await sut.ClaimAsync(_moderatorA.Id, 30)).ClaimedByUserId);
+            return (false, row);
+        }
+    }
+
+    [Theory]
+    [InlineData(ModerationItemType.PublicStoryReview)]
+    [InlineData(ModerationItemType.ContentReport)]
+    public async Task Resubmission_IsReservedForTheModeratorWhoRequestedTheChanges(ModerationItemType previousType)
+    {
+        var store = ResubmissionStore(previousType: previousType);
+        var createdAt = store.Items<ModerationItem>().Single(item => item.Id == 30).CreatedAt;
+
+        var (otherCanClaim, row) = await TryResubmissionAsync(store);
+
+        Assert.False(otherCanClaim);
+        Assert.Equal(_moderatorA.Id, row.ReservedForUserId);
+        Assert.Equal(_moderatorA.FullName, row.ReservedForName);
+        Assert.Equal(createdAt.AddHours(24), row.ReservedUntil);
+    }
+
+    [Theory]
+    [InlineData(25, 24, ModerationItemStatus.ChangesRequested)]
+    [InlineData(1, 0, ModerationItemStatus.ChangesRequested)]
+    [InlineData(1, 24, ModerationItemStatus.Rejected)]
+    public async Task Resubmission_IsOpenToEveryone_WhenExpiredOrDisabledOrNotAfterAChangeRequest(
+        double hoursAgo, int hours, ModerationItemStatus previousStatus)
+    {
+        var (otherCanClaim, row) = await TryResubmissionAsync(ResubmissionStore(hoursAgo, previousStatus), hours);
+
+        Assert.True(otherCanClaim);
+        Assert.Null(row.ReservedForUserId);
+        Assert.Null(row.ReservedUntil);
+    }
+
+    [Theory]
+    [InlineData("suspended")]
+    [InlineData("locked")]
+    [InlineData("role")]
+    [InlineData("event")]
+    public async Task Resubmission_IsOpenToEveryone_WhenThatModeratorCanNoLongerReviewIt(string reason)
+    {
+        var store = ResubmissionStore();
+        switch (reason)
+        {
+            case "suspended": _moderatorA.Status = AccountStatus.Suspended; break;
+            case "locked": _moderatorA.LockedUntil = DateTime.UtcNow.AddHours(3); break;
+            case "role": _moderatorA.Role = UserRole.User; break;
+            default:
+                // Bài đang dự thi sự kiện chỉ do Moderator B phụ trách.
+                store.Seed(new Event { Id = 5, Title = "Sự kiện 5", Status = EventStatus.Published, ConfigVersion = EventConfigVersion.ActivityBased, AssignedModeratorId = _moderatorB.Id });
+                store.Seed(new EventActivity { Id = 5, EventId = 5, ActivityType = EventActivityType.Submission, ReviewCutoffAt = DateTime.UtcNow.AddHours(2) });
+                store.Seed(new EventSubmission { Id = 50, EventId = 5, StoryId = 4, CurrentStoryVersionId = 40, Status = EventSubmissionStatus.PendingReview });
+                break;
+        }
+
+        var (otherCanClaim, row) = await TryResubmissionAsync(store);
+
+        Assert.True(otherCanClaim);
+        Assert.Null(row.ReservedForUserId);
+    }
+
     [Fact]
     public async Task Queue_SafetyConcernReport_SortsBeforeOtherReports()
     {

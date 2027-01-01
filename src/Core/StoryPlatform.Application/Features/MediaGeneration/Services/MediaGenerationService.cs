@@ -677,7 +677,7 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         {
             await GetOrCreateBeatsAsync(jobId, claimedToken, state.Version.Id, mediaContext, batch, cancellationToken, quick, singleBeat);
             foreach (var scene in batch)
-                await PrepareSegmentsAsync(scene, cancellationToken);
+                await PrepareSegmentsAsync(state.Story, scene, null, cancellationToken);
         }
         var layoutElapsed = Stopwatch.GetElapsedTime(layoutStart);
         if (CreatorMediaSelection.Mode(state.Job) == "choose")
@@ -1147,25 +1147,15 @@ public sealed partial class MediaGenerationService : IMediaGenerationService, IM
         _ => null
     };
 
-    private async Task PrepareSegmentsAsync(StoryScene scene, CancellationToken cancellationToken)
+    private async Task PrepareSegmentsAsync(Story story, StoryScene scene, IReadOnlySet<string>? keepTexts, CancellationToken cancellationToken)
     {
-        // Get or create StorySegments for this scene.
-        var segments = _segmentService.CreateSegmentsForScene(scene);
+        // Cảnh đã chia đoạn thì giữ nguyên: giọng đọc cũ gắn với đúng các đoạn đó.
+        if (await _unitOfWork.Repository<StorySegment>().ExistsAsync(x => x.StorySceneId == scene.Id, cancellationToken)) return;
+        var segments = _segmentService.CreateSegmentsForScene(scene, StorySegmentService.MaxWordsFor(story), keepTexts);
         if (segments.Count == 0) return;
-
-        // Persist segments that don't exist yet.
         foreach (var segment in segments)
-        {
-            var existing = await _unitOfWork.Repository<StorySegment>().FirstOrDefaultAsync(
-                x => x.StorySceneId == scene.Id && x.SegmentOrder == segment.SegmentOrder,
-                cancellationToken: cancellationToken);
-            if (existing is null)
-            {
-                await _unitOfWork.Repository<StorySegment>().AddAsync(segment, cancellationToken);
-            }
-        }
+            await _unitOfWork.Repository<StorySegment>().AddAsync(segment, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-
     }
 
     private async Task EnsureSegmentAudioAsync(

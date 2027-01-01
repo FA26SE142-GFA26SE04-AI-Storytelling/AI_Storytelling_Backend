@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using StoryPlatform.Application.Common;
+using StoryPlatform.Application.Features.ChildProfiles.Learning;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Services;
 using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.ParentAuthoring;
@@ -133,6 +134,10 @@ public class ChildReadingService : IChildReadingService
             throw new ForbiddenException(ChildReadingPolicy.StoryUnavailableMessage);
         }
 
+        var learning = await _unitOfWork.Repository<LearningProfile>().FirstOrDefaultAsync(
+            value => value.ChildProfileId == childProfileId && !value.IsDeleted, cancellationToken: ct);
+        var preferredReadingMode = learning?.ReadingMode ?? ReadingModeDefaults.ForAgeBand(child.AgeBand);
+
         var storyId = story.Id;
         await _unitOfWork.BeginTransactionAsync(ct);
         var committed = false;
@@ -262,6 +267,7 @@ public class ChildReadingService : IChildReadingService
                 Resumed = resumed,
                 LastPage = progress.LastPageRead,
                 LastReadingMode = progress.LastReadingMode,
+                PreferredReadingMode = preferredReadingMode.ToString(),
                 IsBookmarked = progress.IsBookmarked,
                 IsFavorited = progress.IsFavorited
             };

@@ -4938,6 +4938,9 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int>("AddOnFundPercent")
+                        .HasColumnType("integer");
+
                     b.Property<int>("AiCreditRefundMaxUsedPercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -5099,6 +5102,8 @@ namespace StoryPlatform.Infrastructure.Migrations
 
                     b.ToTable("plan_settings", null, t =>
                         {
+                            t.HasCheckConstraint("CK_plan_settings_add_on_fund_percent", "\"AddOnFundPercent\" BETWEEN 0 AND 100");
+
                             t.HasCheckConstraint("CK_plan_settings_ai_media_price", "CAST(\"AiImageOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000 AND CAST(\"AiSpeechOutputPricePerMillionTokensVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000 AND CAST(\"AiSpeechToTextPricePerMinuteVnd\" AS DOUBLE PRECISION) BETWEEN 0 AND 10000000");
 
                             t.HasCheckConstraint("CK_plan_settings_ai_token_budget", "\"AiTokenBudgetPerCredit\" BETWEEN 10000 AND 5000000 AND \"AiCreditRefundMaxUsedPercent\" BETWEEN 0 AND 100");
@@ -5124,6 +5129,7 @@ namespace StoryPlatform.Infrastructure.Migrations
                         new
                         {
                             Id = 1,
+                            AddOnFundPercent = 30,
                             AiCreditRefundMaxUsedPercent = 30,
                             AiImageOutputPricePerMillionTokensVnd = 0m,
                             AiInputPricePerMillionTokensVnd = 0m,

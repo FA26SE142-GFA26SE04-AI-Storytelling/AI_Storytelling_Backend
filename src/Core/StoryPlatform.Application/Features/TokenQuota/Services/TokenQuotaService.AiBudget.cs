@@ -37,6 +37,8 @@ public partial class TokenQuotaService
 
     private const string TokenBudgetExhaustedMessage =
         "Truyện này đã dùng hết lượt AI cho lần tạo này. Hãy dùng thêm 1 lượt để tiếp tục thử lại.";
+    private const string TokenBudgetExhaustedOutOfCreditsMessage =
+        "Truyện này đã dùng hết lượt AI và tài khoản của bạn cũng đã hết lượt. Hãy mua thêm lượt để tiếp tục.";
     private const string TokenBudgetNotApplicableMessage =
         "Truyện này không có lượt tạo truyện AI đang dùng nên không cần dùng thêm lượt.";
     private const string GenerationInProgressMessage =
@@ -377,7 +379,9 @@ public partial class TokenQuotaService
         if (await RetryAvailableAtAsync(_unitOfWork, storyId, DateTime.UtcNow, ct) is not null)
             throw new ConflictException(RetryCooldownMessage, RetryCooldownCode);
         if (await GetUsedTokensAsync(_unitOfWork, current.Id, ct) >= current.TokenBudget!.Value)
-            throw new ConflictException(TokenBudgetExhaustedMessage, TokenBudgetExhaustedCode);
+            throw new ConflictException(
+                await HasCreditForTopUpAsync(storyId, ct) ? TokenBudgetExhaustedMessage : TokenBudgetExhaustedOutOfCreditsMessage,
+                TokenBudgetExhaustedCode);
         if (current.ConsumedAt is not { } chargedAt) return;
 
         current.ConsumedAt = null;
@@ -390,6 +394,19 @@ public partial class TokenQuotaService
                 current.UserId, "StoryCreditHoldReopened", nameof(CreditUsage), current.Id,
                 new { storyId, consumedAt = chargedAt, settlement = nameof(CreditSettlement.AbandonedCharged) },
                 new { storyId, reopenedAt = current.UpdatedAt }, ct);
+    }
+
+    /// <summary>Tài khoản trả lượt còn lượt để dùng thêm cho truyện không; xét đúng các lô mà dùng thêm lượt sẽ lấy.</summary>
+    private async Task<bool> HasCreditForTopUpAsync(int storyId, CancellationToken ct)
+    {
+        var story = await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, ct)
+                    ?? throw new NotFoundException("Truyện", storyId);
+        var userId = await PayerOfAsync(story, ct);
+        if (story.Scope == StoryScope.Creator)
+            await EnsureCreatorMonthlyGrantedAsync(userId, DateTime.UtcNow, ct);
+        var parentEventId = story.Scope == StoryScope.Parent ? await StoryGenerationEventAsync(storyId, ct) : null;
+        var lots = await GetStoryLotsAsync(userId, story, CreditType.AI, parentEventId, ct, fallbackWhenEventClosed: true);
+        return lots.Any(lot => lot.Remaining > 0);
     }
 
     /// <summary>
@@ -430,6 +447,7 @@ public partial class TokenQuotaService
             UsedTokens = used,
             UsedPercent = budget <= 0 ? 100 : (int)Math.Min(100, used * 100 / budget),
             Exhausted = used >= budget,
+            OutOfCredits = used >= budget && !await HasCreditForTopUpAsync(held.StoryId!.Value, ct),
             RefundOnAbandon = refundable,
             RefundUsableUntil = usableUntil,
             RetryAvailableAt = await RetryAvailableAtAsync(_unitOfWork, held.StoryId!.Value, now, ct)

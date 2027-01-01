@@ -457,6 +457,23 @@ public sealed class StoryContentGenerationHandlerTests
         Assert.Contains("say plainly the whole lesson", llm.LastPrompt);
     }
 
+    [Theory]
+    [InlineData(400, 400)] // mô tả 3-4 câu giữ nguyên, không bị cắt ở 300 như trước
+    [InlineData(700, 500)]
+    public async Task Content_handler_asks_for_a_fuller_description_and_keeps_up_to_500_characters(int sent, int longest)
+    {
+        var description = string.Concat(Enumerable.Repeat("Lan ", sent / 4)).TrimEnd();
+        var llm = new StubLlmClient($$"""{"title":"Tình bạn","description":"{{description}}","storySections":[{"order":1,"heading":"","content":"Lan chia sẻ sách với Minh."}],"lesson":"Biết chia sẻ"}""");
+        var options = Options.Create(new StoryContentGenerationOptions { BaseRetryDelaySeconds = 0 });
+
+        var response = await new GenerateStoryContentHandler(new StoryContentGenerationExecutor(llm, options), new StubPromptProvider()).HandleAsync(ValidRequest());
+
+        Assert.InRange(response.Story.Description!.Length, longest - 10, longest);
+        Assert.Equal(sent > 500, response.Story.Description.EndsWith('…'));
+        Assert.Contains("description: always return it", llm.LastPrompt);
+        Assert.Contains("3 to 4 sentences, about 50 to 80 words, at most 500 characters", llm.LastPrompt);
+    }
+
     [Fact]
     public async Task Content_handler_retries_vertex_rate_limit_and_then_succeeds()
     {

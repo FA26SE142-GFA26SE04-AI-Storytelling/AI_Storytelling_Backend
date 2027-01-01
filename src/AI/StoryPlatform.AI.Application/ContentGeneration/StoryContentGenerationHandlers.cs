@@ -97,10 +97,11 @@ public sealed class GenerateStoryContentHandler
             ? story.StorySections.OrderBy(item => item.Order).First().Content
             : story.Description;
         var normalized = string.Join(' ', source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        if (normalized.Length > 300)
+        const int max = ContentWritingPrompt.DescriptionMaxLength;
+        if (normalized.Length > max)
         {
-            var cut = normalized.LastIndexOf(' ', 299);
-            normalized = normalized[..(cut >= 120 ? cut : 299)].TrimEnd() + "…";
+            var cut = normalized.LastIndexOf(' ', max - 1);
+            normalized = normalized[..(cut >= 120 ? cut : max - 1)].TrimEnd() + "…";
         }
 
         return story with { Description = normalized };

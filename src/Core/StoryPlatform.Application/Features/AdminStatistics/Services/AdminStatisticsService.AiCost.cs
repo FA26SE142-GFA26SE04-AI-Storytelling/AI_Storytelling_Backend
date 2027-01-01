@@ -269,6 +269,7 @@ public partial class AdminStatisticsService
                 ("user", "Người dùng", FailedJobs(GenerationFailureSource.User)),
                 ("unknown", "Chưa rõ", FailedJobs(GenerationFailureSource.Unknown))
             ]),
+            RevenueVnd = TotalAmount(PaidInWindow(payments, window)),
             CurrentBudget = new AiCostBudgetSettingsDto
             {
                 TokenBudgetPerCredit = settings.AiTokenBudgetPerCredit,

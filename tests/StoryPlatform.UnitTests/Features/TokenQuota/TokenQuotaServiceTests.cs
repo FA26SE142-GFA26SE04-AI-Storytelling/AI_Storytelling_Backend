@@ -624,6 +624,46 @@ public class TokenQuotaServiceTests
         Assert.Contains("\"amount\":3", afterJson);
     }
 
+    [Theory]
+    [InlineData(3, 5)]
+    [InlineData(-2, 0)]
+    public async Task AdjustAsync_NotifiesParentOnceAfterCommit(int amount, int totalRemaining)
+    {
+        SeedAdmin();
+        SeedLot(CreditSource.Legacy, remaining: 2);
+        var notifications = new Mock<StoryPlatform.Application.Features.Notifications.Interfaces.INotificationService>();
+        string? payload = null, lastCall = null;
+        notifications.Setup(n => n.CreateAsync(
+                OwnerId, NotificationType.CreditAdjusted, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback((int _, NotificationType _, string? json, CancellationToken _) =>
+                (payload, lastCall) = (json, _store.Calls.Last()));
+        var sut = new TokenQuotaService(_store, notifications: notifications.Object);
+
+        await sut.AdjustAsync(AdminId, Adjust(amount));
+
+        notifications.Verify(n => n.CreateAsync(
+            OwnerId, NotificationType.CreditAdjusted, It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+        notifications.VerifyNoOtherCalls();
+        Assert.Equal("commit", lastCall);
+        using var json = System.Text.Json.JsonDocument.Parse(payload!);
+        Assert.Equal(amount, json.RootElement.GetProperty("amount").GetInt32());
+        Assert.Equal(totalRemaining, json.RootElement.GetProperty("totalRemaining").GetInt32());
+        Assert.Equal("Bù lỗi sinh truyện", json.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task AdjustAsync_RejectedDeduction_DoesNotNotify()
+    {
+        SeedAdmin();
+        SeedLot(CreditSource.Legacy, remaining: 2);
+        var notifications = new Mock<StoryPlatform.Application.Features.Notifications.Interfaces.INotificationService>();
+        var sut = new TokenQuotaService(_store, notifications: notifications.Object);
+
+        await Assert.ThrowsAsync<BadRequestException>(() => sut.AdjustAsync(AdminId, Adjust(-3)));
+
+        notifications.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task GetMyQuotaAsync_AdminLotsCountAsOtherCredits()
     {
@@ -1218,6 +1258,21 @@ public class TokenQuotaServiceTests
         var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
 
         Assert.Equal("AI_TOKEN_BUDGET_EXHAUSTED", error.ErrorCode);
+        Assert.Contains("Hãy dùng thêm 1 lượt", error.Message);
+    }
+
+    [Fact]
+    public async Task HoldForRetry_BudgetExhausted_NoCreditLeft_AsksToBuyMore()
+    {
+        var (lot, held) = HeldStory(budget: 250000);
+        lot.Remaining = 0;
+        SpendTokens(held, 200000, 50000);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => _sut.HoldStoryCreditForRetryAsync(held.StoryId!.Value));
+
+        Assert.Equal("AI_TOKEN_BUDGET_EXHAUSTED", error.ErrorCode);
+        Assert.Contains("Hãy mua thêm lượt", error.Message);
+        Assert.DoesNotContain("dùng thêm 1 lượt", error.Message);
     }
 
     [Fact]

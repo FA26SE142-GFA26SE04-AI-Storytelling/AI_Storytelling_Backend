@@ -15,6 +15,8 @@ public class PlanSettingsConfiguration : IEntityTypeConfiguration<PlanSettings>
         {
             table.HasCheckConstraint("CK_plan_settings_fund_percent",
                 "\"ReadingFundPercent\" BETWEEN 0 AND 100 AND \"CreativeFundPercent\" BETWEEN 0 AND 100");
+            table.HasCheckConstraint("CK_plan_settings_add_on_fund_percent",
+                "\"AddOnFundPercent\" BETWEEN 0 AND 100");
             table.HasCheckConstraint("CK_plan_settings_min_read_seconds",
                 "\"MinimumReadSeconds\" BETWEEN 1 AND 3600");
             table.HasCheckConstraint("CK_plan_settings_min_payout",

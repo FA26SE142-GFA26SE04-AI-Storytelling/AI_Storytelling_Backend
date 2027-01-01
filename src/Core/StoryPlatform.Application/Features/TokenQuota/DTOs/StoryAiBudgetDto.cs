@@ -14,6 +14,8 @@ public class StoryAiBudgetDto
     public int UsedPercent { get; set; }
     /// <summary>Đã dùng hết ngân sách: thử lại bị chặn, cần dùng thêm 1 lượt.</summary>
     public bool Exhausted { get; set; }
+    /// <summary>Đã hết ngân sách mà tài khoản cũng không còn lượt nào để dùng thêm cho truyện này: phải mua thêm lượt.</summary>
+    public bool OutOfCredits { get; set; }
     /// <summary>Bỏ hoặc từ chối dàn ý ngay bây giờ thì có được trả lượt còn dùng được không.</summary>
     public bool RefundOnAbandon { get; set; }
     /// <summary>Hạn dùng (UTC) của lượt sau khi trả; null khi không hết hạn hoặc không được trả.</summary>

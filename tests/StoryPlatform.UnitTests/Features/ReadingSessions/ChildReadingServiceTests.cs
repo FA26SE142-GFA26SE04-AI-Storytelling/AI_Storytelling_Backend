@@ -64,6 +64,34 @@ public class ChildReadingServiceTests
         Assert.Equal(1, result.LastPage);
     }
 
+    [Theory]
+    [InlineData(ReadingMode.ListenFirst)]
+    [InlineData(ReadingMode.ReadFirst)]
+    public async Task StartAsync_ReturnsReadingModeChosenInLearningProfile(ReadingMode mode)
+    {
+        _h.LearningProfiles.Add(new LearningProfile { Id = 1, ChildProfileId = ReadingHarness.OtherChild, ReadingMode = ReadingMode.ListenFirst });
+        _h.LearningProfiles.Add(new LearningProfile { Id = 2, ChildProfileId = ReadingHarness.Child, ReadingMode = mode });
+        _h.Progress.Add(new ReadingProgress
+            { Id = 1, ChildProfileId = ReadingHarness.Child, StoryId = ReadingHarness.Story, LastReadingMode = "ListenFirst" });
+
+        var result = await _sut.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey, Start());
+
+        Assert.Equal(mode.ToString(), result.PreferredReadingMode);
+        Assert.Equal("ListenFirst", result.LastReadingMode);
+    }
+
+    [Theory]
+    [InlineData(AgeBand.Age_6_8, "ListenFirst")]
+    [InlineData(AgeBand.Age_9_10, "ReadFirst")]
+    public async Task StartAsync_WithoutLearningProfile_SuggestsReadingModeByAge(AgeBand ageBand, string expected)
+    {
+        _h.Children.Single(child => child.Id == ReadingHarness.Child).AgeBand = ageBand;
+
+        var result = await _sut.StartAsync(ReadingHarness.Child, ReadingHarness.SessionKey, Start());
+
+        Assert.Equal(expected, result.PreferredReadingMode);
+    }
+
     [Fact]
     public async Task StartAsync_UnfinishedSessionOfSameStory_IsResumed()
     {

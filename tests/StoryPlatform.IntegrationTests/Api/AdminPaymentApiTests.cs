@@ -81,6 +81,21 @@ public sealed class AdminPaymentApiTests(ApiFactory factory) : IClassFixture<Api
                 $"{item.GetProperty("amount").GetInt32()}:{item.GetProperty("reason").GetString()}"));
         await factory.WithDbAsync(async db => Assert.Equal(
             2, await db.AuditLogs.CountAsync(log => log.Action == "CreditAdjusted" && log.ActorUserId == adminUser.Id)));
+
+        // Hai lần thành công báo phụ huynh hai lần; các lần bị từ chối không báo.
+        await factory.WithDbAsync(async db =>
+        {
+            var payloads = await db.Notifications
+                .Where(item => item.RecipientUserId == parent.Id && item.Type == NotificationType.CreditAdjusted)
+                .OrderBy(item => item.Id).Select(item => item.Payload!).ToListAsync();
+            Assert.Equal(
+                ["3:3:Bù lỗi sinh truyện", "-2:1:Thu hồi lượt cấp nhầm"],
+                payloads.Select(payload =>
+                {
+                    using var json = JsonDocument.Parse(payload);
+                    return $"{json.RootElement.GetProperty("amount").GetInt32()}:{json.RootElement.GetProperty("totalRemaining").GetInt32()}:{json.RootElement.GetProperty("reason").GetString()}";
+                }));
+        });
     }
 
     [Fact]

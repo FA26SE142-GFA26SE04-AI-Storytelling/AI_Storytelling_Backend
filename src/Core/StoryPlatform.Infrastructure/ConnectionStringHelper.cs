@@ -10,6 +10,10 @@ public static class ConnectionStringHelper
 {
     public const string DefaultConnectionName = "DefaultConnection";
 
+    // Khi deploy, bản API cũ và mới cùng chạy một lúc. Mặc định của Npgsql (100 mỗi bản) làm db.t4g.micro hết chỗ kết nối.
+    // Lệnh vượt mức chờ kết nối rảnh thay vì lỗi. Chuỗi kết nối tự ghi Maximum Pool Size thì giá trị đó được dùng.
+    private const string DefaultPoolLimit = "Maximum Pool Size=30;";
+
     public static string GetConnectionString(IConfiguration? configuration, string connectionName = DefaultConnectionName)
     {
         // 1. Đọc từ IConfiguration (appsettings.json hoặc secrets)
@@ -28,6 +32,7 @@ public static class ConnectionStringHelper
             connectionString = "Host=localhost;Port=5432;Database=ai_storytelling_db;Username=postgres;Password=postgres";
         }
 
-        return connectionString;
+        // Đặt ở đầu vì khoá ghi sau sẽ thắng khoá ghi trước.
+        return DefaultPoolLimit + connectionString;
     }
 }

@@ -757,7 +757,7 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(StoryStatus.MediaReview, uow.Items<Story>().Single().Status);
         Assert.Equal(2, uow.Items<IllustrationBeat>().Count);
         Assert.Equal(2, uow.Items<MediaAsset>().Count(x => x.Type == MediaType.Illustration));
-        Assert.Equal(new[] { "The fox jumps and waves.", "The rabbit smiles." }, tts.Inputs);
+        Assert.Equal(new[] { text }, tts.Inputs);
         var package = await service.GetPackageAsync(1, 1);
         Assert.Equal(new[] { 1, 2 }, package.Scenes.Single().Illustrations.Select(x => x.BeatOrder));
         Assert.Equal(2, (await service.GetProgressAsync(1, 1)).RequiredIllustrations);
@@ -2639,6 +2639,49 @@ public sealed partial class MediaGenerationServiceTests
     }
 
     [Fact]
+    public async Task ShortParagraphsOfOneScene_AreReadAsOneRecording()
+    {
+        var uow = Seed();
+        uow.Items<StoryVersion>().Single().Content = "A\n\nB\n\nC";
+        var tts = new RecordingTtsProvider();
+
+        Assert.True((await Create(uow, tts: tts, segmenter: new WholeStorySegmenter()).RunPackageAsync()).Success);
+
+        Assert.Equal(["A\n\nB\n\nC"], tts.Inputs);
+        Assert.Single(uow.Items<StorySegment>());
+    }
+
+    [Fact]
+    public async Task RevisionOfAStoryVoicedParagraphByParagraph_OnlyRereadsTheEditedParagraph()
+    {
+        // Truyện tạo trước khi có gộp đoạn: một cảnh, mỗi đoạn văn một giọng đọc.
+        var (store, _, tts) = await RunRevisionAsync("A\n\nB moi\n\nC", segmenter: new WholeStorySegmenter(), flag: s =>
+        {
+            var whole = s.Items<StorySegment>().Single();
+            var voice = s.Items<MediaAsset>().Single(x => x.StorySegmentId == whole.Id);
+            (whole.TextContent, whole.EndOffset, voice.Url) = ("A", 1, "old-a.wav");
+            foreach (var (text, order) in new[] { ("B", 2), ("C", 3) })
+            {
+                var start = (order - 1) * 3;
+                s.Seed(new StorySegment { Id = 500 + order, StorySceneId = whole.StorySceneId, SegmentOrder = order, StartOffset = start, EndOffset = start + 1, TextContent = text });
+                s.Seed(new MediaAsset
+                {
+                    Id = 600 + order, StoryVersionId = 10, StorySceneId = whole.StorySceneId, StorySegmentId = 500 + order, Type = MediaType.TtsAudio,
+                    Status = MediaStatus.Ready, ValidationStatus = ValidationStatus.Passed, IsCurrent = true, Url = $"old-{text.ToLowerInvariant()}.wav"
+                });
+            }
+        });
+
+        Assert.Equal(["B moi"], tts.Inputs);
+        var scene = store.Items<StoryScene>().Single(x => x.StoryVersionId == 11);
+        var segments = store.Items<StorySegment>().Where(x => x.StorySceneId == scene.Id).OrderBy(x => x.SegmentOrder).ToArray();
+        Assert.Equal(["A", "B moi", "C"], segments.Select(x => x.TextContent));
+        string? Voice(int i) => store.Items<MediaAsset>().Single(x => x.StorySegmentId == segments[i].Id && x.IsCurrent).Url;
+        Assert.Equal("old-a.wav", Voice(0));
+        Assert.Equal("old-c.wav", Voice(2));
+    }
+
+    [Fact]
     public async Task RevisionSavedAgainWithOnlyANewTitle_KeepsAllMedia()
     {
         // Tạo bản sửa (11) rồi lưu tiêu đề ở bước Duyệt (12): bản có media cách hai đời.
@@ -2798,7 +2841,7 @@ public sealed partial class MediaGenerationServiceTests
     private static async Task<(StoryReviewServiceTests.FakeUnitOfWork Store, CapturingImageProvider Images, RecordingTtsProvider Tts)> RunRevisionAsync(
         string content, Action<StoryReviewServiceTests.FakeUnitOfWork>? flag = null,
         StoryModerationOutcome outcome = StoryModerationOutcome.RequestEditAndResubmit, bool manual = false, string? jobMetadata = null,
-        Action<StoryReviewServiceTests.FakeUnitOfWork>? seed = null, FakeLocator? locator = null)
+        Action<StoryReviewServiceTests.FakeUnitOfWork>? seed = null, FakeLocator? locator = null, ISceneSegmentationProvider? segmenter = null)
     {
         var store = Seed();
         var story = store.Items<Story>().Single();
@@ -2810,7 +2853,7 @@ public sealed partial class MediaGenerationServiceTests
         first.Content = "A\n\nB\n\nC";
         seed?.Invoke(store);
         IMediaStorage storage = locator is null ? new RecordingMediaStorage() : new ReadableStorage();
-        var original = await Create(store, storage: storage, locator: locator).RunPackageAsync();
+        var original = await Create(store, storage: storage, locator: locator, segmenter: segmenter).RunPackageAsync();
         Assert.True(original.Success, original.ErrorCode);
         CopyLearningContent(store);
 
@@ -2828,7 +2871,7 @@ public sealed partial class MediaGenerationServiceTests
 
         var images = new CapturingImageProvider();
         var tts = new RecordingTtsProvider();
-        var result = await Create(store, image: images, tts: tts, storage: storage, locator: locator).RunPackageAsync();
+        var result = await Create(store, image: images, tts: tts, storage: storage, locator: locator, segmenter: segmenter).RunPackageAsync();
         Assert.True(result.Success, result.ErrorCode);
         return (store, images, tts);
     }

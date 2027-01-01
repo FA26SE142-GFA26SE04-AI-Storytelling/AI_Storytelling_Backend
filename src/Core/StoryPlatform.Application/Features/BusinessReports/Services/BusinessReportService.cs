@@ -3,6 +3,7 @@ using StoryPlatform.Application.Abstractions.Caching;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Common.Models;
+using StoryPlatform.Application.Common.Time;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.BusinessReports.DTOs;
 using StoryPlatform.Application.Features.BusinessReports.Interfaces;
@@ -36,14 +37,17 @@ public class BusinessReportService : IBusinessReportService
     private static readonly TimeSpan LatestPublishedCacheTtl = TimeSpan.FromHours(1);
 
     private readonly IAccessPolicy _accessPolicy;
+    private readonly TimeProvider _clock;
 
     public BusinessReportService(
         IUnitOfWork unitOfWork, IAuditLogWriter auditLogWriter, IRevenueStatisticsService revenueStatisticsService,
         IUserAccountStatisticsService userAccountStatisticsService,
         ICreatorStatisticsService? creatorStatisticsService = null,
         IAppCache? cache = null,
-        IAccessPolicy? accessPolicy = null)
+        IAccessPolicy? accessPolicy = null,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _accessPolicy = accessPolicy ?? AccessPolicy.Default(unitOfWork);
         _cache = cache;
         _creatorStatisticsService = creatorStatisticsService;
@@ -69,11 +73,12 @@ public class BusinessReportService : IBusinessReportService
             throw new ConflictException("Kỳ báo cáo này trùng hoặc chồng lên một Business Report đã có.");
         }
 
-        // Kỳ đã kết thúc thì chốt ngay; kỳ còn chạy là tạm tính: số liệu lưu lúc này chỉ để tham khảo,
-        // mỗi lần đọc sẽ tính lại cho tới khi kỳ kết thúc và báo cáo được chốt.
+        // Kỳ chốt được thì chốt ngay; còn lại là tạm tính: số liệu lưu lúc này chỉ để tham khảo,
+        // mỗi lần đọc sẽ tính lại cho tới khi báo cáo được chốt.
         var figures = await ComputeAsync(from, lastDay, cancellationToken);
-        var now = DateTime.UtcNow;
-        var finalized = now >= toExclusive;
+        var now = UtcNow;
+        var phase = await GetPhaseAsync(from, lastDay, now, cancellationToken);
+        var finalized = phase == ReportPhase.ReadyToFinalize;
 
         var report = new BusinessReport
         {
@@ -97,7 +102,7 @@ public class BusinessReportService : IBusinessReportService
             },
             cancellationToken);
 
-        return ToAdminDto(report, figures, now);
+        return ToAdminDto(report, figures, now, phase == ReportPhase.AwaitingEarningsClose);
     }
 
     public async Task<AdminBusinessReportDto> PublishAsync(
@@ -112,21 +117,24 @@ public class BusinessReportService : IBusinessReportService
             throw new ConflictException("Business Report đã được publish trước đó.");
         }
 
-        // Báo cáo công bố hiện cho phụ huynh nên phải là số liệu đủ kỳ.
-        if (!PeriodEnded(report, DateTime.UtcNow))
-        {
-            throw new ConflictException("Kỳ báo cáo chưa kết thúc, chưa công bố được. Báo cáo đang ở dạng tạm tính.");
-        }
-
+        // Báo cáo công bố là bản chính thức nên phải là số liệu đã chốt.
         ReportFigures? figures = null;
         if (report.FinalizedAt == null)
         {
+            switch (await GetPhaseAsync(report, UtcNow, cancellationToken))
+            {
+                case ReportPhase.Running:
+                    throw new ConflictException("Kỳ báo cáo chưa kết thúc, chưa công bố được. Báo cáo đang ở dạng tạm tính.");
+                case ReportPhase.AwaitingEarningsClose:
+                    throw new ConflictException("Thu nhập tác giả của tháng này chưa chốt, chưa công bố được.");
+            }
+
             figures = await FinalizeAsync(report, adminUserId, "publish", cancellationToken);
         }
 
         var beforeState = new { status = report.Status.ToString() };
         report.Status = ReportStatus.Published;
-        report.PublishedAt = DateTime.UtcNow;
+        report.PublishedAt = UtcNow;
         _unitOfWork.Repository<BusinessReport>().Update(report);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -180,8 +188,8 @@ public class BusinessReportService : IBusinessReportService
     }
 
     /// <summary>
-    /// Số liệu của một báo cáo khi đọc: đã chốt thì trả số đã lưu; chưa chốt mà kỳ đã kết thúc thì chốt rồi trả;
-    /// kỳ còn chạy thì tính trực tiếp, không ghi DB.
+    /// Số liệu của một báo cáo khi đọc: đã chốt thì trả số đã lưu; chưa chốt mà chốt được thì chốt rồi trả;
+    /// kỳ còn chạy hoặc còn chờ chốt thu nhập tác giả thì tính trực tiếp, không ghi DB.
     /// </summary>
     private async Task<AdminBusinessReportDto> ResolveAsync(BusinessReport report, CancellationToken cancellationToken)
     {
@@ -190,16 +198,17 @@ public class BusinessReportService : IBusinessReportService
             return ToAdminDto(report, null, finalizedAt);
         }
 
-        if (PeriodEnded(report, DateTime.UtcNow))
+        var asOf = UtcNow;
+        var phase = await GetPhaseAsync(report, asOf, cancellationToken);
+        if (phase == ReportPhase.ReadyToFinalize)
         {
             var figures = await FinalizeAsync(report, null, "read", cancellationToken);
             return ToAdminDto(report, figures, report.FinalizedAt!.Value);
         }
 
-        var asOf = DateTime.UtcNow;
         var (from, toExclusive) = ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd);
         var live = await ComputeAsync(from, toExclusive.AddDays(-1), cancellationToken);
-        return ToAdminDto(report, live, asOf);
+        return ToAdminDto(report, live, asOf, phase == ReportPhase.AwaitingEarningsClose);
     }
 
     /// <summary>Tính lần cuối, lưu cố định và đánh dấu đã chốt. Báo cáo đang công bố thì xoá cache của phụ huynh.</summary>
@@ -209,7 +218,7 @@ public class BusinessReportService : IBusinessReportService
         var (from, toExclusive) = ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd);
         var figures = await ComputeAsync(from, toExclusive.AddDays(-1), cancellationToken);
         Apply(report, figures);
-        report.FinalizedAt = DateTime.UtcNow;
+        report.FinalizedAt = UtcNow;
         _unitOfWork.Repository<BusinessReport>().Update(report);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -231,8 +240,39 @@ public class BusinessReportService : IBusinessReportService
         return figures;
     }
 
-    private static bool PeriodEnded(BusinessReport report, DateTime utcNow) =>
-        utcNow >= ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd).ToExclusive;
+    private DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
+
+    private enum ReportPhase { Running, AwaitingEarningsClose, ReadyToFinalize }
+
+    private Task<ReportPhase> GetPhaseAsync(BusinessReport report, DateTime utcNow, CancellationToken cancellationToken)
+    {
+        var (from, toExclusive) = ReportPeriod.Resolve(report.PeriodStart, report.PeriodEnd);
+        return GetPhaseAsync(from, toExclusive.AddDays(-1), utcNow, cancellationToken);
+    }
+
+    /// <summary>
+    /// Báo cáo trọn tháng chờ thu nhập tác giả của tháng đó được chốt, để số đã chốt là số thực trả. Chỉ chờ trong tháng
+    /// liền sau (giờ Việt Nam): việc chốt thu nhập không chạy thì báo cáo cũng không bị treo mãi.
+    /// </summary>
+    private async Task<ReportPhase> GetPhaseAsync(
+        DateTime from, DateTime lastDay, DateTime utcNow, CancellationToken cancellationToken)
+    {
+        if (utcNow < lastDay.AddDays(1)) return ReportPhase.Running;
+
+        var nextMonth = from.AddMonths(1);
+        var isWholeMonth = from.Day == 1 && lastDay.AddDays(1) == nextMonth;
+        var today = VietnamTime.LocalDate(utcNow);
+        if (_creatorStatisticsService == null || !isWholeMonth
+            || today.Year != nextMonth.Year || today.Month != nextMonth.Month)
+        {
+            return ReportPhase.ReadyToFinalize;
+        }
+
+        return await _unitOfWork.Repository<CreatorEarningPeriod>().ExistsAsync(
+            period => period.PeriodEnd >= lastDay, cancellationToken)
+            ? ReportPhase.ReadyToFinalize
+            : ReportPhase.AwaitingEarningsClose;
+    }
 
     private sealed record ReportFigures(
         int StoriesGenerated, int StoriesApproved, int StoriesRejected, int ReadingSessionsCompleted,
@@ -286,7 +326,8 @@ public class BusinessReportService : IBusinessReportService
     /// DTO admin. <paramref name="figures"/> khác null thì dùng số vừa tính (tạm tính, hoặc vừa chốt);
     /// null thì đọc số đã lưu trên báo cáo.
     /// </summary>
-    private static AdminBusinessReportDto ToAdminDto(BusinessReport report, ReportFigures? figures, DateTime dataAsOf)
+    private static AdminBusinessReportDto ToAdminDto(
+        BusinessReport report, ReportFigures? figures, DateTime dataAsOf, bool awaitingEarningsClose = false)
     {
         var dto = figures == null ? MapStoredToAdminDto(report) : MapToDto(report, new AdminBusinessReportDto());
         if (figures != null)
@@ -301,6 +342,7 @@ public class BusinessReportService : IBusinessReportService
         }
 
         dto.IsFinalized = report.FinalizedAt != null;
+        dto.AwaitingEarningsClose = awaitingEarningsClose;
         dto.FinalizedAt = report.FinalizedAt;
         dto.DataAsOf = dataAsOf;
         return dto;

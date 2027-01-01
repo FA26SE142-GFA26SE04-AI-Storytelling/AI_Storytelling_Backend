@@ -544,7 +544,7 @@ Nguồn: [StoryRatingModerationService](../src/Core/StoryPlatform.Application/Fe
 - **Tài khoản:** một controller /StaffAccount cho cả Moderator và Administrator: GET list (?role= để lọc) → POST invite (body có role; expertise bắt buộc với Moderator) → resend-invite/cancel-invite (chỉ khi chưa kích hoạt) → deactivate/reactivate (sau khi kích hoạt). Thao tác theo userId tự đọc vai trò; response có field role. Deactivate cần reason; không tự vô hiệu hóa, không vô hiệu hóa Admin Active cuối cùng.
 - **Danh mục:** GET list/detail → POST tạo → PUT sửa → DELETE theo guard; defaultBlockedAgeBands ảnh hưởng preset.
 - **Quota:** GET/POST /TokenQuota/config, scope System/Personal/Child; không gửi User tự chế. Quota trẻ GET /TokenQuota/child/{id} theo quyền.
-- **Báo cáo:** POST /BusinessReport/generate → /{reportId}/publish → GET latest-published. Generate/publish chỉ Admin; latest cho người lớn xác thực.
+- **Báo cáo:** POST /BusinessReport/generate → /{reportId}/publish → GET latest-published. Generate/publish chỉ Admin; latest cho người lớn xác thực. Báo cáo chưa chốt có `isFinalized = false` và số liệu tính lại mỗi lần đọc. Báo cáo trọn tháng vừa hết còn chờ chốt thu nhập tác giả (`awaitingEarningsClose = true`, tối đa đến hết tháng liền sau); trong lúc đó publish trả 409. Publish là đánh dấu bản chính thức, không hoàn tác.
 - **Thống kê (AD2):** 5 API GET /AdminStatistics/{overview|learning|ai-safety|revenue|creators}, mỗi tab một lần gọi, cùng GET /AdminStatistics/meta. Xem AD2.
 - **Đối soát:** GET /Payment/mismatched → xác minh → POST /transactions/{id}/mark-paid. Local badge không chứng minh đã đối soát.
 - **Kiểm duyệt:** MO1–MO10 theo guard từng luồng; không bỏ cấm tự duyệt/eligibility. Admin không được suy có quyền tạo/sửa RoadmapTemplate hoặc tạo PublishedContentReview review-item khi action chỉ cho Moderator. Admin không xử lý report nội dung (ContentReportReview 403) và không claim mục ContentReport.
@@ -605,6 +605,8 @@ Mọi tab có chung các trường sau:
 
 Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. Frontend dùng danh sách này để dựng ô lọc, không cần quyền gọi API gói.
 
+Từ 28/12/2026, tab Doanh thu trả thêm `transactions`: `{ totalCount, payersVisible, items }`. `items` là tối đa 100 giao dịch đã thanh toán mới nhất trong kỳ theo bộ lọc gói, mỗi dòng gồm `id`, `paidAt` (UTC), `planName`, `planType`, `amountVnd`, `payerName`. `totalCount` bằng `summary.paidTransactions`. Người xem không có quyền `payment.manage` thì `payersVisible` là false và `payerName` null.
+
 **Lưu ý khi tích hợp**
 
 - Mỗi lần đổi bộ lọc chỉ gọi một API. Huỷ request cũ khi có request mới.
@@ -614,6 +616,8 @@ Tab Doanh thu trả thêm `planOptions` dạng `{ id, name, type, isActive }`. F
 - Quỹ nhà sáng tạo (`creatorFund` / `creatorFundVnd`, cập nhật 08/12/2026) không theo ngày tiền về như doanh thu: phần trích của mỗi gói Đọc / Sáng tạo được chia đều theo những ngày gói còn hạn, kỳ chỉ nhận phần của các ngày trong kỳ. Vì vậy kỳ có thể có quỹ dù không có giao dịch nào, và doanh thu cao chưa chắc quỹ cao. Chi tiết ở `PARENT_PLANS_PAYMENT_API_GUIDE.md` mục 7.2. `aiCreditsGranted` / `aiCreditsUsed` là số toàn hệ thống, không chịu bộ lọc Creator.
 - Từ 26/12/2026, `creatorFund` của tab Doanh thu (tổng kỳ, kỳ trước và từng điểm biểu đồ) lấy quỹ đã lưu cho ngày đã chốt, giống tab Nhà sáng tạo. Khi lọc `planIds` / `planTypes`, và ở `planDetails`, quỹ vẫn là số ước tính vì quỹ đã chốt không lưu theo gói.
 - Từ 26/12/2026, `ai-errors` không tính yêu cầu bị bộ lọc an toàn chặn ở bước nhập (`InputBlocked`). Các lần này nằm ở `guardrailBlocked` của `ai-safety`, gồm cả truyện phụ huynh tải lên; `pipeline` vẫn chỉ gồm truyện AI.
+- `ai-safety` có `sampleSizes` (khoá `approvalRate`, `avgReviewHours`): số bản ghi làm nên tỉ lệ hoặc trung bình. Bằng 0 thì hiện "—", không hiện 0.
+- `revenue.creatorPayouts`: `paidOutVnd`, `payoutCount`, `creatorsPaid` tính theo ngày chuyển khoản, kể cả khi ghi nhận sau cuối kỳ. `outstandingBalanceVnd` theo sổ đã ghi nhận tới cuối kỳ.
 - `topStories[]` của tab Bé học tập gồm `storyId`, `title`, `source`, `scope`, `authorName`, `completedReadings`. `authorName` là tên nhà sáng tạo (trống thì username), "Phụ huynh" với truyện phụ huynh chia sẻ, và null với truyện gia đình.
 - Các API cũ `/BusinessReport/admin/revenue|accounts|creators` vẫn giữ để phục vụ Báo cáo đã lưu.
 

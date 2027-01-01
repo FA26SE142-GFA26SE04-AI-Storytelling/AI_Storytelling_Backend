@@ -89,6 +89,16 @@ public class AiCostStatsTabTests
     }
 
     [Fact]
+    public async Task RevenueVnd_IsPaidRevenueOfPeriod()
+    {
+        Assert.Equal(0m, (await GetStats()).RevenueVnd);
+
+        _store.Seed(new PaymentTransaction { Id = 1, Status = PaymentStatus.Paid, Amount = 100000, PaidAt = At });
+        _store.Seed(new PaymentTransaction { Id = 2, Status = PaymentStatus.Paid, Amount = 5000, PaidAt = At.AddDays(-1) });
+        Assert.Equal(100000m, (await GetStats(compare: true)).RevenueVnd);
+    }
+
+    [Fact]
     public async Task CompletedStories_MedianP90()
     {
         for (var story = 1; story <= 10; story++)

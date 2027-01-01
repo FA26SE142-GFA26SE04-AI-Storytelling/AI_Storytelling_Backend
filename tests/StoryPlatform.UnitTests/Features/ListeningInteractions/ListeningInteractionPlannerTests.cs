@@ -137,6 +137,46 @@ public sealed class ListeningInteractionPlannerTests
         Assert.Null(kept.ShortfallReason);
     }
 
+    // Rút gọn từ truyện 910 trên local: mọi câu đều dài hơn 8 chữ nên "Ghép câu" lần nào cũng bị loại và truyện kẹt ở bước học liệu.
+    private static IReadOnlyList<StoryTextBlock> LongSentenceStory(string first = "", string last = "") => new StoryBlockParser().Parse(string.Join("\n\n",
+        first + "Thỏ Bông tung tăng chạy nhảy quanh những gốc cây to lớn râm mát.",
+        "Thỏ Bông nói: “Chúng mình cùng sang bờ bên kia hái hoa nhé!”",
+        "Dòng suối sâu chắn ngang lối đi khiến hai bạn phải dừng lại.",
+        "Gấu Nâu cẩn thận đem thân cây lớn đặt ngang qua dòng nước xiết.",
+        "Cả hai bạn cùng bắt tay ngay vào công việc dựng cầu qua suối.",
+        "Tiếng cười trong trẻo của đôi bạn vang xa khắp khu rừng xanh." + last));
+
+    [Fact]
+    public void Age7_SentenceBuilderIsDroppedWhenNoSentenceIsShortEnough_WithoutMovingOtherTypes()
+    {
+        var dropped = ListeningInteractionPlanner.Create(7, LongSentenceStory());
+        var kept = ListeningInteractionPlanner.Create(7, LongSentenceStory(first: "Hai bạn đi dạo trong rừng. "));
+
+        Assert.Equal(T.SentenceBuilder, Assert.Single(dropped.Optional).Type);
+        Assert.Equal(new[] { T.PictureSearch, T.TrueFalse, T.FollowAction, T.EventOrdering }, dropped.Items.Select(x => x.Type));
+        Assert.Empty(kept.Optional);
+        Assert.Equal(
+            kept.Items.Where(x => x.Type != T.SentenceBuilder).Select(x => $"{x.Type}:{string.Join("|", x.Zones.SelectMany(z => z))}"),
+            dropped.Items.Select(x => $"{x.Type}:{string.Join("|", x.Zones.SelectMany(z => z))}"));
+        Assert.Contains("“Ghép từ thành câu”", dropped.ShortfallReason);
+        Assert.Contains("3 đến 8 chữ", dropped.ShortfallReason);
+        Assert.Null(kept.ShortfallReason);
+    }
+
+    [Fact]
+    public void Age7_SentenceBuilderIgnoresAShortSentenceAfterItsZone() =>
+        Assert.DoesNotContain(ListeningInteractionPlanner.Create(7, LongSentenceStory(last: " Hai bạn về nhà.")).Items,
+            x => x.Type == T.SentenceBuilder);
+
+    // Câu dài nhưng vế đầu đủ ngắn và trọn ý thì vẫn ghép câu được: không bỏ oan hoạt động.
+    [Fact]
+    public void Age7_SentenceBuilderIsKeptWhenALongSentenceStartsWithAShortClause()
+    {
+        var plan = ListeningInteractionPlanner.Create(7, LongSentenceStory(first: "Thỏ Bông bỗng đứng lại rồi vươn cao mũi để ngửi thật sâu. "));
+        Assert.Contains(plan.Items, x => x.Type == T.SentenceBuilder);
+        Assert.Empty(plan.Optional);
+    }
+
     [Fact]
     public void Age8_ReadingAlongIsDroppedWhenItsLinesAreTooLongToReadAloud()
     {

@@ -24,6 +24,7 @@ public sealed class CorsApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
         Assert.Equal(ApiFactory.AllowedOrigin, Header(response, "Access-Control-Allow-Origin"));
         Assert.Contains("POST", Header(response, "Access-Control-Allow-Methods"));
         Assert.Null(Header(response, "Access-Control-Allow-Credentials"));
+        Assert.Equal("7200", Header(response, "Access-Control-Max-Age"));
     }
 
     [Theory]

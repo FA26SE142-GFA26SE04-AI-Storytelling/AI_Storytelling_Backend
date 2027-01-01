@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using StoryPlatform.Api.Authorization;
 using StoryPlatform.Application.Common.Models;
 using StoryPlatform.Application.Features.AccessControl;
+using StoryPlatform.Application.Features.AccessControl.Interfaces;
 using StoryPlatform.Application.Features.AdminStatistics.DTOs;
 using StoryPlatform.Application.Features.AdminStatistics.Interfaces;
 
@@ -61,14 +62,15 @@ public class AdminStatisticsController(IAdminStatisticsService adminStatistics) 
 
     /// <summary>
     /// Lấy thống kê doanh thu theo kỳ, lọc theo gói và loại gói.
-    /// Trả thêm số liệu kỳ trước khi <c>compare=true</c>.
+    /// Trả thêm số liệu kỳ trước khi <c>compare=true</c>. Danh sách giao dịch chỉ kèm tên người mua khi có quyền quản lý thanh toán.
     /// </summary>
     [HttpGet("revenue")]
     [HasPermission(Permissions.Admin.BusinessReportView)]
     public async Task<ActionResult<ApiResponse<RevenueStatsTabDto>>> Revenue(
-        [FromQuery] RevenueStatsQuery query, CancellationToken ct)
+        [FromQuery] RevenueStatsQuery query, [FromServices] IPermissionService permissions, CancellationToken ct)
     {
-        var result = await adminStatistics.GetRevenueAsync(query, ct);
+        var canSeePayers = await permissions.RoleHasAsync(GetCurrentUserRole() ?? "", Permissions.Admin.PaymentManage, ct);
+        var result = await adminStatistics.GetRevenueAsync(query, canSeePayers, ct);
         return HandleResult(result, "Lấy thống kê doanh thu thành công.");
     }
 

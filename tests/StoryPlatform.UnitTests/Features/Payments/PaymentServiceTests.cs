@@ -686,6 +686,54 @@ public class PaymentServiceTests
         Assert.Contains("db down", System.Text.Json.JsonSerializer.Serialize(auditState));
     }
 
+    /// <summary>Trang của người mua tải lại lượt ngay khi nhận thông báo, nên gói phải được áp trước.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PaymentConfirmed_IsSentAfterPlanIsApplied(bool viaWebhook)
+    {
+        var transaction = SeedTransaction(CreativePlanId);
+        var steps = new List<string>();
+        _subscriptionService
+            .Setup(service => service.ApplyPaidTransactionAsync(
+                It.IsAny<PaymentTransaction>(), It.IsAny<SubscriptionPlan>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .Callback(() => steps.Add("apply"));
+        _notificationService
+            .Setup(service => service.CreateAsync(
+                ParentId, NotificationType.PaymentConfirmed, It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(() => steps.Add("notify"))
+            .ReturnsAsync(new NotificationDto());
+
+        if (viaWebhook)
+        {
+            await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+        }
+        else
+        {
+            await _sut.MarkPaidManuallyAsync(AdminId, transaction.Id);
+        }
+
+        Assert.Equal(["apply", "notify"], steps);
+    }
+
+    /// <summary>Áp gói lỗi thì tiền vẫn đã nhận, người mua vẫn được báo.</summary>
+    [Fact]
+    public async Task HandleWebhookAsync_ApplyThrows_StillSendsPaymentConfirmed()
+    {
+        var transaction = SeedTransaction(CreativePlanId);
+        _subscriptionService
+            .Setup(service => service.ApplyPaidTransactionAsync(
+                It.IsAny<PaymentTransaction>(), It.IsAny<SubscriptionPlan>(), It.IsAny<DateTime>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("db down"));
+
+        await _sut.HandleWebhookAsync("ok", new SePayWebhookPayloadDto { Content = transaction.TransactionCode, TransferAmount = transaction.Amount });
+
+        _notificationService.Verify(
+            service => service.CreateAsync(
+                ParentId, NotificationType.PaymentConfirmed, It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     [Fact]
     public async Task HandleWebhookAsync_PlanMissing_StaysPaidAndWritesCreditFailedAudit()
     {
@@ -1693,12 +1741,12 @@ public class PaymentServiceTests
     }
 
     [Theory]
-    [InlineData(20, 0, 30)]
-    [InlineData(20, 1, 20)]
+    [InlineData(20, 0, 25)]
+    [InlineData(20, 1, 25)]
     [InlineData(0, 1, null)]
     public async Task CreateTransaction_AddOnFundPercent_FollowsSettingsOnlyWhenSellingReads(int reads, int ai, int? expected)
     {
-        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20, AddOnFundPercent = 25 });
         HasActivePlan();
         Plan(AddOnPlanId).AddOnLibraryStories = reads;
         Plan(AddOnPlanId).AiCredits = ai;
@@ -1706,6 +1754,22 @@ public class PaymentServiceTests
         var result = await _sut.CreateTransactionAsync(ParentId, new CreatePaymentTransactionRequestDto { PlanId = AddOnPlanId });
 
         Assert.Equal(expected, Stored(result.Id).AddOnFundPercent);
+    }
+
+    [Fact]
+    public async Task CreateTransaction_AddOnRateChange_AffectsOnlyNewTransactions()
+    {
+        var settings = _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20, AddOnFundPercent = 25 });
+        HasActivePlan();
+        Plan(AddOnPlanId).AddOnLibraryStories = 20;
+        var first = Stored((await BuyAsync(AddOnPlanId, null)).Id);
+        first.Status = PaymentStatus.Paid;
+        first.PaidAt = DateTime.UtcNow;
+
+        settings.AddOnFundPercent = 0;
+        var second = Stored((await BuyAsync(AddOnPlanId, null)).Id);
+
+        Assert.Equal(((int?)25, (int?)0), (first.AddOnFundPercent, second.AddOnFundPercent));
     }
 
     [Theory]
@@ -1730,7 +1794,7 @@ public class PaymentServiceTests
     [InlineData(CreatorId, CreatorAddOnPlanId, null)]
     public async Task CreateTransaction_CycleFundPercent_SnapshotsSettingsOnlyForParentMonthlyPlans(int payerId, int planId, int? expected)
     {
-        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20 });
+        _store.Seed(new PlanSettings { Id = PlanSettings.SingletonId, ReadingFundPercent = 30, CreativeFundPercent = 20, AddOnFundPercent = 25 });
         SeedMonthlyLineup();
         HasActivePlan(CreatorId, SubmitPlanId);
 

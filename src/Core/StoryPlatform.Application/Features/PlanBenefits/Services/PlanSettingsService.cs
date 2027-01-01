@@ -36,6 +36,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
 
         settings.ReadingFundPercent = request.ReadingFundPercent;
         settings.CreativeFundPercent = request.CreativeFundPercent;
+        settings.AddOnFundPercent = request.AddOnFundPercent ?? settings.AddOnFundPercent;
         settings.MinimumPayoutVnd = request.MinimumPayoutVnd ?? settings.MinimumPayoutVnd;
         settings.CreatorPeriodCloseDay = request.CreatorPeriodCloseDay ?? settings.CreatorPeriodCloseDay;
         settings.PayoutAccountChangeHoldDays = request.PayoutAccountChangeHoldDays ?? settings.PayoutAccountChangeHoldDays;
@@ -117,7 +118,8 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
 
     private static void Validate(UpdatePlanSettingsRequestDto request)
     {
-        if (request.ReadingFundPercent is < 0 or > 100 || request.CreativeFundPercent is < 0 or > 100)
+        if (request.ReadingFundPercent is < 0 or > 100 || request.CreativeFundPercent is < 0 or > 100
+            || request.AddOnFundPercent is < 0 or > 100)
         {
             throw new BadRequestException("Tỷ lệ quỹ nhà sáng tạo phải từ 0 đến 100%.");
         }
@@ -232,6 +234,7 @@ public class PlanSettingsService(IUnitOfWork unitOfWork, IPlanSettingsProvider p
     {
         ReadingFundPercent = settings.ReadingFundPercent,
         CreativeFundPercent = settings.CreativeFundPercent,
+        AddOnFundPercent = settings.AddOnFundPercent,
         MinimumPayoutVnd = settings.MinimumPayoutVnd,
         CreatorPeriodCloseDay = settings.CreatorPeriodCloseDay,
         PayoutAccountChangeHoldDays = settings.PayoutAccountChangeHoldDays,

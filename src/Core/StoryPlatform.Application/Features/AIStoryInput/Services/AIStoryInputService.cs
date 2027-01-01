@@ -121,8 +121,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var topic = NormalizeText(request.Topic);
         var lesson = NormalizeText(request.Lesson);
         // Cùng bộ lọc như lúc gửi: không gửi chỉ dẫn lạ, dữ liệu cá nhân hay chủ đề bị chặn sang AI.
+        var genre = NormalizeGenre(request.Genre);
+        var customGenre = await ResolveCustomGenreAsync(genre, context.Snapshot, cancellationToken);
         var check = await _inputGuardrail.CheckAsync(new InputGuardrailRequest(topic, existing, null, lesson,
-            context.BlockedTerms, context.RestrictedTerms), cancellationToken);
+            context.BlockedTerms, context.RestrictedTerms, customGenre), cancellationToken);
         if (check.Decision != InputGuardrailDecision.Allow)
             throw new BadRequestException(string.IsNullOrWhiteSpace(check.FallbackMessage)
                 ? "Ý tưởng chưa thể dùng để gợi ý. Hãy chỉnh lại nội dung." : check.FallbackMessage);
@@ -139,7 +141,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             Language = context.Language,
             Topic = topic,
             Lesson = lesson,
-            Genre = string.IsNullOrWhiteSpace(request.Genre) ? null : NormalizeText(request.Genre),
+            Genre = genre,
             Fields = fields,
             ExistingCharacters = existing,
             MinimumCharacters = wanted,
@@ -241,6 +243,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var pinnedContext = context.Snapshot with { LearningProfile = profile, QuickGeneration = quick, EventId = request.EventId };
         context = context with { Snapshot = pinnedContext, Fingerprint = Fingerprint(pinnedContext) };
         ValidateAgainstContext(normalized, context);
+        await ResolveCustomGenreAsync(normalized.Genre, context.Snapshot, cancellationToken);
 
         var inputFingerprint = creator
             ? (request.SourceStoryId.HasValue
@@ -491,6 +494,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         if (normalized.TargetLength == 0 && pinnedProfile is not null) normalized = normalized with { TargetLength = pinnedProfile.TargetWords };
         normalized = normalized with { VocabularyLevel = context.VocabularyLevel, Language = context.Language };
         ValidateAgainstContext(normalized, context);
+        await ResolveCustomGenreAsync(normalized.Genre, context.Snapshot, cancellationToken);
 
         if (request.LastRetryKey == retry.RetryKey.Trim())
         {
@@ -574,13 +578,15 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(GuardrailTimeout);
+            var customGenre = await ResolveCustomGenreAsync(input.Genre, originalContext.Snapshot, timeout.Token);
             result = await _inputGuardrail.CheckAsync(new InputGuardrailRequest(
                 input.Topic,
                 input.Characters,
                 input.Setting,
                 input.Lesson,
                 originalContext.BlockedTerms,
-                originalContext.RestrictedTerms), timeout.Token);
+                originalContext.RestrictedTerms,
+                customGenre), timeout.Token);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -951,7 +957,10 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var topics = await _unitOfWork.Repository<LearningProfileTopic>().FindAsync(
             item => item.LearningProfileId == learning.Id && item.Relation == TopicRelation.FavoriteTopic,
             cancellationToken: cancellationToken);
-        var interests = topics.Select(item => item.Topic.Trim()).Where(item => item.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+        var excludedInterests = await TermsNotPermittedAsync(categoryRules, blockedTerms, cancellationToken);
+        var interests = topics.Select(item => item.Topic.Trim())
+            .Where(item => item.Length > 0 && !excludedInterests.Contains(item))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
         var ageBand = child.AgeBand == AgeBand.Age_6_8 ? "6-8" : "9-10";
         var storyLength = StoryLengthRules.ForGeneration(
             safety.StoryLengthTarget,
@@ -1027,6 +1036,63 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         return merged;
     }
 
+    /// <summary>
+    /// Tên và mã các chủ đề bé không được đọc (cùng quy tắc SafetyPolicyEvaluator: có Allowed thì chủ đề ngoài Allowed cũng bị chặn),
+    /// để không gửi chúng cho AI như sở thích của bé.
+    /// </summary>
+    private async Task<HashSet<string>> TermsNotPermittedAsync(
+        IReadOnlyDictionary<string, PolicyRule> rules,
+        IReadOnlyList<string> blockedTerms,
+        CancellationToken cancellationToken)
+    {
+        var terms = blockedTerms.Select(term => term.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!rules.Values.Contains(PolicyRule.Allowed)) return terms;
+
+        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
+            category => category.IsActive, cancellationToken: cancellationToken);
+        foreach (var category in categories)
+        {
+            if (rules.TryGetValue(category.Code, out var rule) && rule == PolicyRule.Allowed) continue;
+            terms.Add(category.Code.Trim());
+            terms.Add(category.DisplayName.Trim());
+        }
+
+        return terms;
+    }
+
+    /// <summary>
+    /// Kiểm ô Thể loại: tên trùng danh mục phải là chủ đề bé được đọc (cùng quy tắc SafetyPolicyEvaluator) và không thuộc nhóm cảnh báo an toàn.
+    /// Trả về phần người dùng tự nhập (không có trong danh mục) để bộ lọc đầu vào quét tiếp; null nếu không có.
+    /// </summary>
+    private async Task<string?> ResolveCustomGenreAsync(string? genre, AIStoryInputContextSnapshot context, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(genre)) return null;
+        var categories = await _unitOfWork.Repository<ContentCategory>().FindAsync(
+            category => category.IsActive && !category.IsDeleted, cancellationToken: cancellationToken);
+        var custom = new List<string>();
+        // Creator có thể chọn nhiều thể loại, ghép thành "A, B".
+        foreach (var name in genre.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var match = categories.FirstOrDefault(category =>
+                string.Equals(category.DisplayName.Trim().Normalize(), name, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(category.Code.Trim(), name, StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                custom.Add(name);
+                continue;
+            }
+
+            if (match.Group == ContentCategoryGroup.SafetyWarning ||
+                context.BlockedCategoryCodes.Contains(match.Code, StringComparer.OrdinalIgnoreCase))
+                throw new BadRequestException($"Thể loại hoặc chủ đề \"{match.DisplayName}\" không phù hợp với cài đặt an toàn đang áp dụng. Hãy chọn chủ đề khác.");
+            if (context.AllowedCategoryCodes.Count > 0 &&
+                !context.AllowedCategoryCodes.Contains(match.Code, StringComparer.OrdinalIgnoreCase))
+                throw new BadRequestException($"Thể loại hoặc chủ đề \"{match.DisplayName}\" chưa được Cho phép trong cài đặt an toàn của bé. Hãy chọn chủ đề khác.");
+        }
+
+        return custom.Count == 0 ? null : string.Join(", ", custom);
+    }
+
     private static IReadOnlyList<string> Terms(
         IReadOnlyDictionary<string, PolicyRule> rules,
         IReadOnlyDictionary<string, string> displayNames,
@@ -1100,7 +1166,7 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
         var settingMode = NormalizeToken(input.SettingMode);
         return new AcceptedAIStoryInputSnapshot(
             NormalizeText(input.Topic),
-            string.IsNullOrWhiteSpace(input.Genre) ? null : NormalizeText(input.Genre),
+            NormalizeGenre(input.Genre),
             characterMode,
             characterMode == "ai_suggested"
                 ? []
@@ -1113,6 +1179,8 @@ public sealed partial class AIStoryInputService : IAIStoryInputService
             input.TargetLength);
     }
 
+    /// <summary>Đưa về dạng Unicode dựng sẵn để so được với tên trong danh mục khi máy gõ dấu tổ hợp.</summary>
+    private static string? NormalizeGenre(string? value) => string.IsNullOrWhiteSpace(value) ? null : NormalizeText(value).Normalize();
     private static string NormalizeText(string value) => string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
     private static string NormalizeToken(string value) => NormalizeText(value).ToLowerInvariant();
 

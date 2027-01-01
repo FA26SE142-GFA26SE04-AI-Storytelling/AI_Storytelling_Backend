@@ -103,7 +103,7 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         var data = body.GetProperty("data");
-        Assert.Equal(5, data.GetProperty("summary").EnumerateObject().Count());
+        Assert.Equal(6, data.GetProperty("summary").EnumerateObject().Count());
         Assert.Equal(5, data.GetProperty("byFeeling").GetArrayLength());
         Assert.Equal(4, data.GetProperty("quizScoreBands").GetArrayLength());
         Assert.Equal(30, data.GetProperty("previousSeries").GetArrayLength());
@@ -284,6 +284,38 @@ public sealed class AdminStatisticsApiTests(ApiFactory factory) : IClassFixture<
         var data = await AdminApi.GetDataAsync(admin, $"{RevenueUrl}&compare=true");
 
         Assert.Equal(JsonValueKind.Object, data.GetProperty("previousPeriod").ValueKind);
+    }
+
+    [Fact]
+    public async Task Revenue_Transactions_AdminSeesPayerName()
+    {
+        const string url = BaseUrl + "/revenue?from=2032-01-01&to=2032-01-31";
+        var paidAt = new DateTime(2032, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+        var payer = await factory.AddUserAsync(UserRole.User);
+        using var admin = await factory.ClientForNewUserAsync(UserRole.Administrator);
+        await factory.WithDbAsync(db =>
+        {
+            db.Add(new PaymentTransaction
+            {
+                PlanId = 2, PayerUserId = payer.Id, TransactionCode = "SEPAYADMINSTATSLIST",
+                Amount = 49000, Status = PaymentStatus.Paid, CreatedAt = paidAt, PaidAt = paidAt,
+                ExpiresAt = paidAt.AddMinutes(30)
+            });
+            return Task.CompletedTask;
+        });
+
+        using var response = await admin.GetAsync(url);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var transactions = (await response.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("data").GetProperty("transactions");
+        Assert.True(transactions.GetProperty("payersVisible").GetBoolean());
+        Assert.Equal(1, transactions.GetProperty("totalCount").GetInt32());
+        var row = Assert.Single(transactions.GetProperty("items").EnumerateArray());
+        Assert.StartsWith("2032-01-15", row.GetProperty("paidAt").GetString());
+        Assert.Equal(49000, row.GetProperty("amountVnd").GetInt32());
+        Assert.Equal(string.IsNullOrWhiteSpace(payer.FullName) ? payer.Username : payer.FullName,
+            row.GetProperty("payerName").GetString());
     }
 
     [Fact]

@@ -418,6 +418,22 @@ public class RevenueStatsTabTests
     }
 
     [Fact]
+    public async Task Revenue_Payouts_FollowTransferDate_EvenWhenRecordedAfterPeriod()
+    {
+        Entry(20, CreatorBalanceEntryType.PeriodEarning, 60000, From);
+        // Chuyển khoản ngày cuối kỳ, hai ngày sau mới ghi nhận.
+        Entry(20, CreatorBalanceEntryType.Payout, -60000, To.AddDays(2)).TransferredOn = To.Date;
+
+        var current = (await _sut.GetRevenueAsync(Query())).CreatorPayouts;
+        var next = (await _sut.GetRevenueAsync(new RevenueStatsQuery { From = To.Date.AddDays(1), To = To.Date.AddDays(10) })).CreatorPayouts;
+
+        Assert.Equal((60000, 1, 1), (current.PaidOutVnd, current.PayoutCount, current.CreatorsPaid));
+        Assert.Equal((0, 0, 0), (next.PaidOutVnd, next.PayoutCount, next.CreatorsPaid));
+        // Số dư vẫn theo sổ: tới cuối kỳ lần chi chưa được ghi nhận.
+        Assert.Equal((60000, 0), (current.OutstandingBalanceVnd, next.OutstandingBalanceVnd));
+    }
+
+    [Fact]
     public async Task Revenue_Payouts_CountParentsWithinAuthors()
     {
         // Đã nhận tiền rồi xóa tài khoản: vẫn là phụ huynh.
@@ -654,6 +670,56 @@ public class RevenueStatsTabTests
         var result = await _sut.GetRevenueAsync(Query());
 
         Assert.Equal(0m, result.Summary["averageOrderValue"].Value);
+    }
+
+    [Fact]
+    public async Task Transactions_ListPaidInWindowNewestFirst_FollowingPlanFilter()
+    {
+        var older = Transaction(3, MidPeriod, payer: 1);
+        var newest = Transaction(3, To.AddHours(23), payer: 2);
+        Transaction(2, MidPeriod);
+        Transaction(3, MidPeriod, status: PaymentStatus.Pending);
+        Transaction(3, From.AddSeconds(-1));
+        Transaction(3, To.AddDays(1));
+        var query = Query();
+        query.PlanIds = [3];
+
+        var result = await _sut.GetRevenueAsync(query);
+
+        Assert.Equal([newest.Id, older.Id], result.Transactions.Items.Select(item => item.Id));
+        Assert.Equal(result.Summary["paidTransactions"].Value, result.Transactions.TotalCount);
+        Assert.Equal(result.Summary["revenue"].Value, result.Transactions.Items.Sum(item => item.AmountVnd));
+        var row = result.Transactions.Items[0];
+        Assert.Equal((newest.PaidAt, "Gói Sáng tạo", "Creative", 99000), (row.PaidAt, row.PlanName, row.PlanType, row.AmountVnd));
+    }
+
+    [Fact]
+    public async Task Transactions_KeepsNewest100ButCountsAll()
+    {
+        for (var i = 0; i < 101; i++) Transaction(2, From.AddMinutes(i));
+
+        var transactions = (await _sut.GetRevenueAsync(Query())).Transactions;
+
+        Assert.Equal(101, transactions.TotalCount);
+        Assert.Equal(100, transactions.Items.Count);
+        Assert.DoesNotContain(transactions.Items, item => item.PaidAt == From);
+    }
+
+    [Fact]
+    public async Task Transactions_PayerNames_OnlyWhenRequested()
+    {
+        _store.Seed(new UserAccount { Id = 1, Username = "lan", FullName = "Nguyễn Lan" });
+        _store.Seed(new UserAccount { Id = 2, Username = "minh", FullName = " ", IsDeleted = true });
+        Transaction(2, MidPeriod, payer: 1);
+        Transaction(2, MidPeriod.AddDays(1), payer: 2);
+
+        var hidden = (await _sut.GetRevenueAsync(Query())).Transactions;
+        var visible = (await _sut.GetRevenueAsync(Query(), includePayers: true)).Transactions;
+
+        Assert.False(hidden.PayersVisible);
+        Assert.All(hidden.Items, item => Assert.Null(item.PayerName));
+        Assert.True(visible.PayersVisible);
+        Assert.Equal(["minh", "Nguyễn Lan"], visible.Items.Select(item => item.PayerName));
     }
 
     private sealed class CreatorStatisticsStub : ICreatorStatisticsService

@@ -154,6 +154,27 @@ public sealed class ListeningInteractionAiMapperTests
         Assert.Equal(["P1|Mai cười. Bìn cười theo."], InferencePassages("Mai cười. Bìn cười theo.\n\nChỉ một câu thôi.\n\nHết truyện.", "P2"));
 
     [Fact]
+    public void SentenceBuilder_request_offers_short_opening_clauses_only_when_no_whole_sentence_is_short()
+    {
+        IReadOnlyList<(string, string)> Candidates(string text)
+        {
+            var blocks = new StoryPlatform.Application.Features.MediaGeneration.Services.StoryBlockParser().Parse(text + "\n\nHết truyện.");
+            return ListeningInteractionAiMapper.BuildRequest("age7", T.SentenceBuilder, 1, AgeBand.Age_6_8, "vi",
+                    "Story", "Lesson", blocks, [], [], [["P1"]], [], [], targetAge: 7)
+                .AllowedSentences.Select(x => (x.BlockId, x.Text)).ToArray();
+        }
+
+        const string clause = "Thỏ Bông bỗng đứng lại rồi vươn cao mũi để ngửi thật sâu.";
+        Assert.Equal([("P1", "Thỏ Bông bỗng đứng lại")], Candidates(clause));
+        Assert.Equal([("P1", "Trời bắt đầu tối.")], Candidates(clause + " Trời bắt đầu tối."));
+        // Vế phụ, vế có dấu phẩy, lời thoại và vế quá dài không tự thành câu cho bé ghép.
+        Assert.Empty(Candidates("Vì trời đổ mưa rất to nên cả hai bạn phải trú dưới gốc cây."));
+        Assert.Empty(Candidates("Sau một hồi, Thỏ đứng lại rồi quay sang nhìn người bạn của mình."));
+        Assert.Empty(Candidates("Thỏ Bông nói: “Tớ đứng đây rồi tớ sẽ đi tìm dây rừng thật dai.”"));
+        Assert.Empty(Candidates("Đôi tai dài của Thỏ Bông thỉnh thoảng khẽ vẫy vẫy vì vui sướng."));
+    }
+
+    [Fact]
     public void Age6_requests_carry_target_kind_and_allowed_letters()
     {
         var request = ListeningInteractionAiMapper.BuildRequest("age6", T.Checkpoint, 1, AgeBand.Age_6_8, "vi",

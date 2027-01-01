@@ -233,6 +233,7 @@ Truyện đã có nội dung không còn ngân sách token, nên thử lại h�
   "usedTokens": 62500,
   "usedPercent": 25,
   "exhausted": false,
+  "outOfCredits": false,
   "refundOnAbandon": false,
   "refundUsableUntil": null,
   "retryAvailableAt": null
@@ -240,6 +241,7 @@ Truyện đã có nội dung không còn ngân sách token, nên thử lại h�
 ```
 
 * `usedPercent` làm tròn xuống, tối đa 100. `exhausted` là `true` khi `usedTokens >= budgetTokens`.
+* `outOfCredits` là `true` khi `exhausted` và tài khoản không còn lượt nào để dùng thêm cho truyện này. Khi đó giao diện mời mua thêm lượt thay cho dùng thêm 1 lượt.
 * `refundOnAbandon` cho biết nếu bỏ truyện lúc này (từ chối dàn ý, đưa vào thùng rác) thì có được trả lượt không, theo quy tắc chốt ở trên. Chỉ là `true` khi lượt trả về còn dùng được.
 * `refundUsableUntil` là hạn dùng (UTC) của lượt sau khi trả, `null` khi lượt không hết hạn hoặc không được trả.
 * `retryAvailableAt` là giờ UTC được thử lại khi đang bị tạm khoá, `null` khi không bị khoá. Có thể khác `null` cả khi `hasBudget: false` (thử lại học liệu quá 5 lần).
@@ -268,7 +270,7 @@ Bỏ trống trường khi PUT thì giữ giá trị hiện tại. Trường cũ
 **Thống kê chi phí AI (Admin):** `GET /api/v1/AdminStatistics/ai-cost?from=YYYY-MM-DD&to=YYYY-MM-DD`, quyền `BusinessReportView` (Administrator). Tham số giống các tab thống kê khác: `groupBy` (`day`/`week`/`month`), `compare`, và `scopes` (`Parent`, `Creator`, lặp lại được; bỏ trống là cả hai). Dùng tab này để chọn lại ngân sách và xem lỗi đến từ đâu:
 
 * `summary`:
-  * Token và chi phí: `totalTokens`, `failedTokenShare` (tỷ lệ token của lần gọi lỗi, HTTP ngoài 200–299), `totalCostVnd`, `uncostedTokenShare` (tỷ lệ token chưa có giá), `costToRevenueRate` (chi phí / doanh thu đã thanh toán trong kỳ, doanh thu không lọc theo phạm vi).
+  * Token và chi phí: `totalTokens`, `failedTokenShare` (tỷ lệ token của lần gọi lỗi, HTTP ngoài 200–299), `totalCostVnd`, `uncostedTokenShare` (tỷ lệ token chưa có giá), `costToRevenueRate` (chi phí / doanh thu đã thanh toán trong kỳ, doanh thu không lọc theo phạm vi; trường `revenueVnd` ở cấp ngoài là doanh thu đó, bằng 0 thì tỷ lệ không có ý nghĩa).
   * Truyện hoàn thành: `completedStories`, `costPerCompletedStoryVnd` (chỉ tính truyện mà mọi lần gọi đều có giá), `medianTokensPerStory`, `p90TokensPerStory` (nearest-rank, cộng token của mọi lượt có ngân sách của truyện, kể cả lượt cũ đã dùng thêm).
   * Lượt: `budgetExhausted`, `toppedUp`, `abandonedCharged`, `abandonedRefunded`.
   * `totalCostVnd` và `costToRevenueRate` gồm cả ảnh và giọng đọc. Mọi số token, `uncostedTokenShare` và `costPerCompletedStoryVnd` chỉ tính phần văn bản (AI API).

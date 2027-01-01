@@ -7,6 +7,8 @@ public class PlanSettingsDto
     public int ReadingFundPercent { get; set; }
     /// <summary>Tỷ lệ quỹ Creator trên doanh thu Gói Sáng tạo (%), mặc định 10.</summary>
     public int CreativeFundPercent { get; set; }
+    /// <summary>Tỷ lệ quỹ Creator trên gói bổ sung phụ huynh có lượt đọc (%), mặc định 30.</summary>
+    public int AddOnFundPercent { get; set; }
     public int CreatorMonthlyAiCredits { get; set; }
     public int CreatorMonthlySubmitCredits { get; set; }
     /// <summary>Hạn mức hằng tháng của Creator đối tác.</summary>
@@ -68,6 +70,8 @@ public class UpdatePlanSettingsRequestDto
 {
     public int ReadingFundPercent { get; set; }
     public int CreativeFundPercent { get; set; }
+    /// <summary>Bỏ trống thì giữ tỷ lệ hiện tại (client cũ chưa gửi trường này).</summary>
+    public int? AddOnFundPercent { get; set; }
     /// <summary>Bỏ trống thì giữ mức hiện tại (client cũ chưa gửi trường này). 0 = không có mức tối thiểu.</summary>
     public long? MinimumPayoutVnd { get; set; }
     /// <summary>Bỏ trống thì giữ ngày chốt hiện tại (client cũ chưa gửi trường này).</summary>

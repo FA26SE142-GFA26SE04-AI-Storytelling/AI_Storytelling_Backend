@@ -47,19 +47,21 @@ public static class ListeningInteractionAiMapper
     /// <summary>
     /// Câu ghép thẻ hợp lệ: nguyên văn, 3–8 chữ, không thoại, nằm từ đầu truyện tới hết vùng neo (bé đã nghe trước điểm dừng).
     /// AI chỉ được chọn trong danh sách này nên không phải tự cắt câu dài cho vừa giới hạn.
+    /// Truyện toàn câu dài thì lấy vế mở đầu đủ ngắn của câu ("Thỏ Bông bỗng đứng lại" rồi…); vẫn không có thì danh sách rỗng.
     /// </summary>
-    private static IReadOnlyList<ListeningSentenceDto> SentenceCandidates(
+    internal static IReadOnlyList<ListeningSentenceDto> SentenceCandidates(
         IReadOnlyList<StoryTextBlock> blocks, IReadOnlyList<IReadOnlyList<string>> allowedBlockIds)
     {
         var zone = allowedBlockIds.SelectMany(x => x).ToHashSet(StringComparer.Ordinal);
         var lastIndex = -1;
         for (var i = 0; i < blocks.Count; i++)
             if (zone.Contains(blocks[i].BlockId)) lastIndex = i;
-        return blocks.Take(lastIndex + 1)
+        var narration = blocks.Take(lastIndex + 1)
             .SelectMany(block => SentenceSplitter.Split(block.Text).Select(sentence => new ListeningSentenceDto(block.BlockId, sentence)))
-            .Where(x => x.Text.IndexOfAny(['"', '“', '”']) < 0 &&
-                ListeningInteractionRules.CountWords(x.Text) is >= 3 and <= ListeningInteractionRules.SentenceMaxWords)
-            .ToArray();
+            .Where(x => x.Text.IndexOfAny(['"', '“', '”']) < 0).ToArray();
+        var whole = narration.Where(FitsCards).ToArray();
+        return whole.Length > 0 ? whole
+            : narration.Select(x => x with { Text = OpeningClause.Match(x.Text).Value }).Where(FitsCards).ToArray();
     }
 
     /// <summary>
@@ -87,6 +89,14 @@ public static class ListeningInteractionAiMapper
         return fitting.Contains(passage.Trim()) ? passage
             : fitting.Where(text => ClueSpans.Find(text, clues) is not null).MaxBy(ListeningInteractionRules.CountWords) ?? passage;
     }
+
+    private static bool FitsCards(ListeningSentenceDto sentence) =>
+        ListeningInteractionRules.CountWords(sentence.Text) is >= 3 and <= ListeningInteractionRules.SentenceMaxWords;
+
+    // Vế mở đầu trọn ý: đứng trước từ nối, không có dấu phẩy và không bắt đầu bằng từ mở vế phụ ("Vì trời mưa" chưa thành câu).
+    private static readonly System.Text.RegularExpressions.Regex OpeningClause = new(
+        @"^(?!(?:vì|do|bởi|nhờ|khi|sau|trước|nếu|để|dù|tuy|càng|từ|trong|trên)\s)[^,;:]+?(?=\s+(?:rồi|nhưng|để|vì|nên)\s)",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>Kết quả AI đổi sang draft; lời nói với bé luôn gọi bé là "Bé" dù AI có lỡ viết "Con".</summary>
     public static IReadOnlyList<ListeningInteractionDraft> ToDrafts(GenerateListeningInteractionResponse response, ListeningInteractionType type) =>

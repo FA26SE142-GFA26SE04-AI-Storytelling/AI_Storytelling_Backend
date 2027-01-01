@@ -60,6 +60,31 @@ public sealed partial class ParentStoryPackageTests
         Assert.Equal("MODERATION_NOT_CONFIGURED", warning.Code);
     }
 
+    [Theory]
+    [InlineData("GRAY_ZONE_OUTPUT_INVALID", 502)]
+    [InlineData("GRAY_ZONE_PROVIDER_FAILED", 502)]
+    [InlineData("GRAY_ZONE_SERVICE_FAILED", 502)]
+    [InlineData("GRAY_ZONE_VERTEX_NOT_CONFIGURED", 503)]
+    [InlineData("GRAY_ZONE_TIMEOUT", 504)]
+    public async Task Gray_zone_provider_error_completes_as_warning_requires_ack(string code, int status)
+    {
+        var f = new Fixture(); await f.Initialize();
+        f.Moderation.Setup(x => x.EvaluateAsync(It.IsAny<GrayZoneScan>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new StoryPlatform.Infrastructure.AI.GrayZoneProviderException(code, status));
+        var packages = await f.Packages.CreateAsync(1, f.StoryId, f.Create("gz-provider", 3), default);
+        Assert.True(await f.Worker.ProcessNextAsync(default));
+
+        var actual = await f.Packages.GetAsync(1, f.StoryId, packages[0].PackageId, default);
+        Assert.Equal("Review", actual.Status);
+        Assert.Null(actual.LastErrorCode);
+        Assert.Equal(100m, actual.Check!.SafetyScore);
+        Assert.Equal(ParentPackageAssessmentStatus.Unavailable, actual.Check.GrayZoneStatus);
+        Assert.True(actual.Check.RequiresParentAcknowledgement);
+        Assert.Equal(code, Assert.Single(actual.Check.Warnings).Code);
+        await Assert.ThrowsAsync<ConflictException>(() => f.Packages.ConfirmAsync(1, f.StoryId, actual.PackageId,
+            new() { OperationId = "confirm-no-ack", PackageToken = actual.PackageToken, AcknowledgeAssessmentWarnings = false }, default));
+    }
+
     [Fact]
     public async Task Both_evaluators_unavailable_completes_as_review_with_two_warnings()
     {

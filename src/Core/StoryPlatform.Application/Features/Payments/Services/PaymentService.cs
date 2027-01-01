@@ -222,7 +222,7 @@ public class PaymentService : IPaymentService
             if (isParentMonthly)
                 transaction.CycleFundPercent = plan.PlanType == PlanType.Reading ? settings.ReadingFundPercent : settings.CreativeFundPercent;
             else
-                transaction.AddOnFundPercent = plan.AiCredits > 0 ? settings.CreativeFundPercent : settings.ReadingFundPercent;
+                transaction.AddOnFundPercent = settings.AddOnFundPercent;
         }
 
         await _unitOfWork.Repository<PaymentTransaction>().AddAsync(transaction, cancellationToken);
@@ -291,11 +291,12 @@ public class PaymentService : IPaymentService
             await _auditLogWriter.LogAsync(
                 null, "PaymentPaidViaWebhook", nameof(PaymentTransaction), transaction.Id,
                 beforeState, new { status = transaction.Status.ToString() }, cancellationToken);
+
+            // Áp gói trước khi báo: trang của người mua tải lại lượt ngay khi nhận thông báo.
+            await ApplyPlanSafelyAsync(transaction, actorUserId: null, cancellationToken);
             await _notificationService.CreateAsync(
                 transaction.PayerUserId, NotificationType.PaymentConfirmed,
                 JsonSerializer.Serialize(new { transactionId = transaction.Id }), cancellationToken);
-
-            await ApplyPlanSafelyAsync(transaction, actorUserId: null, cancellationToken);
         }
         else
         {
@@ -870,11 +871,12 @@ public class PaymentService : IPaymentService
         await _auditLogWriter.LogAsync(
             adminUserId, "PaymentMarkedPaidManually", nameof(PaymentTransaction), transaction.Id,
             beforeState, new { status = transaction.Status.ToString() }, cancellationToken);
+
+        // Áp gói trước khi báo: trang của người mua tải lại lượt ngay khi nhận thông báo.
+        var plan = await ApplyPlanSafelyAsync(transaction, actorUserId: adminUserId, cancellationToken);
         await _notificationService.CreateAsync(
             transaction.PayerUserId, NotificationType.PaymentConfirmed,
             JsonSerializer.Serialize(new { transactionId = transaction.Id }), cancellationToken);
-
-        var plan = await ApplyPlanSafelyAsync(transaction, actorUserId: adminUserId, cancellationToken);
 
         return MapToDto(transaction, plan, DateTime.UtcNow);
     }

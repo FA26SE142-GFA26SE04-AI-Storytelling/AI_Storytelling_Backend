@@ -375,7 +375,9 @@ public static class ServiceExtensions
                 {
                     builder.WithOrigins(origins)
                            .AllowAnyMethod()
-                           .AllowAnyHeader();
+                           .AllowAnyHeader()
+                           // Trình duyệt nhớ kết quả preflight, không phải hỏi lại trước mỗi lần gọi API (Chrome tối đa 2 giờ).
+                           .SetPreflightMaxAge(TimeSpan.FromHours(2));
                 }
             });
         });

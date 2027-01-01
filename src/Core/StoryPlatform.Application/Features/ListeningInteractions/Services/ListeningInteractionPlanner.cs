@@ -23,7 +23,7 @@ public static class ListeningInteractionPlanner
             _ => ListeningInteractionPlan.Empty with { TargetAge = targetAge }
         };
         if (!ListeningAgeSets.HasOwnSet(targetAge)) return plan;
-        // Bỏ loại truyện không làm được (thiếu nhân vật, thiếu lượt thoại) sau khi đã chia vùng: các loại còn lại giữ nguyên vùng nên truyện đã tạo dở hoặc đã xong không lệch chỗ.
+        // Bỏ loại truyện không làm được (thiếu nhân vật, thiếu lượt thoại, thiếu câu ngắn) sau khi đã chia vùng: các loại còn lại giữ nguyên vùng nên truyện đã tạo dở hoặc đã xong không lệch chỗ.
         var characters = StoryCharacterNames.Find(blocks);
         var feasible = plan.Items.ToLookup(item => IsFeasible(item, characters, blocks));
         plan = plan with { Items = feasible[true].ToArray(), Optional = feasible[false].ToArray() };
@@ -45,6 +45,8 @@ public static class ListeningInteractionPlanner
             // AI chỉ được lấy các lượt thoại trong một đoạn của vùng; thiếu lượt hoặc lượt nào cũng quá dài thì lần thử nào cũng bị loại.
             ListeningInteractionType.AlternateReading => !HasOneSpeakerOnly(characters, blocks) && item.Zones.SelectMany(zone => zone)
                 .Any(id => ReadableLineCount(blocks.First(block => block.BlockId == id).Text) >= ListeningInteractionRules.AlternateMinLines),
+            // Truyện không có câu đủ ngắn trước điểm dừng thì AI phải tự cắt câu dài và dễ bị loại mãi, làm truyện kẹt ở bước học liệu.
+            ListeningInteractionType.SentenceBuilder => ListeningInteractionAiMapper.SentenceCandidates(blocks, item.Zones).Count > 0,
             _ => true
         };
 
@@ -96,6 +98,7 @@ public static class ListeningInteractionPlanner
     {
         [ListeningInteractionType.RolePlay] = "Nhập vai", [ListeningInteractionType.WhoSaidIt] = "Ai đã nói câu này",
         [ListeningInteractionType.CharacterLetter] = "Chữ cái trong tên nhân vật", [ListeningInteractionType.FollowAction] = "Làm theo lời kể",
+        [ListeningInteractionType.SentenceBuilder] = "Ghép từ thành câu",
         [ListeningInteractionType.AlternateReading] = "Đọc luân phiên", [ListeningInteractionType.ThoughtBubble] = "Bong bóng suy nghĩ",
         [ListeningInteractionType.RelationshipMap] = "Sơ đồ quan hệ nhân vật", [ListeningInteractionType.CharacterTrial] = "Phiên tòa nhân vật",
         [ListeningInteractionType.ParallelTracks] = "Ghép các tuyến truyện"
@@ -140,6 +143,8 @@ public static class ListeningInteractionPlanner
             ListeningInteractionType.AlternateReading =>
                 !dialogue ? "hãy thêm lời thoại trong dấu ngoặc kép giữa hai nhân vật (nằm ở đoạn không phải đoạn cuối)" :
                 HasOneSpeakerOnly(characters, blocks) ? SecondSpeakerNeed : MoreLinesNeed(plan, blocks),
+            ListeningInteractionType.SentenceBuilder => plan.Optional.Any(x => x.Type == type)
+                ? $"hãy thêm vào nửa đầu truyện một câu kể ngắn từ 3 đến {ListeningInteractionRules.SentenceMaxWords} chữ" : null,
             ListeningInteractionType.CharacterLetter or ListeningInteractionType.FollowAction or ListeningInteractionType.ThoughtBubble
                 or ListeningInteractionType.CharacterTrial => named == 0 ? "hãy thêm nhân vật có tên (viết hoa) vào truyện" : null,
             ListeningInteractionType.RelationshipMap => characters.Count < 3 ? "truyện cần ít nhất 3 nhân vật có tên (viết hoa)" :

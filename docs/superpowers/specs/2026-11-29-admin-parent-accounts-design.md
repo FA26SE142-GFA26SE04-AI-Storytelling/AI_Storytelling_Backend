@@ -31,7 +31,7 @@ Người dùng (chủ dự án) yêu cầu đúng hai việc: **xem chi tiết g
 - Mọi thao tác khóa và mở khóa đều ghi nhật ký.
 
 **Không làm**
-- Xem tên, ảnh hay lịch sử đọc của trẻ (chỉ hiện số hồ sơ).
+- Xem tên, ảnh hay lịch sử đọc của trẻ (chỉ hiện số hồ sơ; từ 28/12/2026 thêm tuổi và trạng thái từng hồ sơ).
 - Sửa thông tin tài khoản, đổi gói, hoàn tiền, cộng lượt (cộng lượt AI đã có ở trang "Lượt tạo truyện").
 - Đặt `WeeklyNewLibraryStoriesOverride`.
 - Tạm dừng hay kéo dài chu kỳ khi bị khóa.

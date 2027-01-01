@@ -87,9 +87,7 @@ public class BusinessReportRevenueSnapshotTests
         _store.Seed(new UserAccount { Id = 50, Username = "creator_a", Role = UserRole.ContentCreator, Status = AccountStatus.Active });
         _store.Seed(new Story { Id = 100, AuthorUserId = 50, Scope = StoryScope.Creator, Status = StoryStatus.Draft, CreatedAt = November1.AddDays(3) });
         SeedCycle(SeedPaid(November1.AddDays(9)));
-        var revenue = new RevenueStatisticsService(_store);
-        var sut = new BusinessReportService(_store, _auditLogWriter.Object, revenue, new UserAccountStatisticsService(_store),
-            new StoryPlatform.Application.Features.CreatorStatistics.Services.CreatorStatisticsService(_store, revenue));
+        var sut = ServiceAt(Utc("2027-01-15"));   // tháng 11 đã qua hạn chờ chốt thu nhập nên báo cáo chốt ngay khi tạo
 
         var generated = await sut.GenerateAsync(AdminId, Period(November1, November30));
         _store.Seed(new Story { Id = 101, AuthorUserId = 50, Scope = StoryScope.Creator, Status = StoryStatus.Draft, CreatedAt = November1.AddDays(5) });
@@ -225,4 +223,133 @@ public class BusinessReportRevenueSnapshotTests
 
     private static DateTime Utc(string date) =>
         DateTime.SpecifyKind(DateTime.Parse(date, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc);
+
+    // ---------- Chờ chốt thu nhập tác giả ----------
+
+    private static readonly DateTime December1 = new(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime December31 = new(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc);
+
+    private sealed class FixedClock(DateTime utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utcNow);
+    }
+
+    private BusinessReportService ServiceAt(DateTime utcNow)
+    {
+        var revenue = new RevenueStatisticsService(_store);
+        var clock = new FixedClock(utcNow);
+        return new BusinessReportService(_store, _auditLogWriter.Object, revenue, new UserAccountStatisticsService(_store),
+            new StoryPlatform.Application.Features.CreatorStatistics.Services.CreatorStatisticsService(_store, revenue, clock: clock),
+            clock: clock);
+    }
+
+    private BusinessReport SeedOpenReport(DateTime start, DateTime end)
+    {
+        var report = new BusinessReport { Id = 900, PeriodStart = start, PeriodEnd = end, Status = ReportStatus.Compiling };
+        _store.Seed(report);
+        return report;
+    }
+
+    private void SeedClosedEarnings(DateTime lastDay) => _store.Seed(new CreatorEarningPeriod
+    {
+        Id = 700, PeriodMonth = December1, PeriodStart = December1, PeriodEnd = lastDay, ClosedAt = lastDay.AddDays(2)
+    });
+
+    private void VerifyAudited(string action, Times times) => _auditLogWriter.Verify(writer => writer.LogAsync(
+        It.IsAny<int?>(), action, It.IsAny<string>(), It.IsAny<int>(),
+        It.IsAny<object?>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()), times);
+
+    [Fact]
+    public async Task GetByIdAsync_MonthEndedBeforeEarningsClose_StaysProvisional()
+    {
+        var report = SeedOpenReport(December1, December31);
+        SeedPaid(December1.AddDays(3));
+
+        var result = await ServiceAt(Utc("2027-01-01").AddHours(1)).GetByIdAsync(report.Id);
+
+        Assert.Equal((false, true, 99000L), (result.IsFinalized, result.AwaitingEarningsClose, result.Revenue!.TotalRevenueVnd));
+        Assert.Null(report.FinalizedAt);
+        Assert.Null(report.RevenueSnapshotJson);
+        VerifyAudited("BusinessReportFinalized", Times.Never());
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_MonthStillRunning_IsNotAwaitingEarnings()
+    {
+        var report = SeedOpenReport(December1, December31);
+
+        var result = await ServiceAt(Utc("2026-12-31").AddHours(20)).GetByIdAsync(report.Id);
+
+        Assert.Equal((false, false), (result.IsFinalized, result.AwaitingEarningsClose));
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_EarningsClosedThroughMonthEnd_FinalizesTheReport()
+    {
+        var report = SeedOpenReport(December1, December31);
+        SeedClosedEarnings(December31);
+
+        var result = await ServiceAt(Utc("2027-01-02")).GetByIdAsync(report.Id);
+
+        Assert.Equal((true, false), (result.IsFinalized, result.AwaitingEarningsClose));
+        Assert.Equal(Utc("2027-01-02"), report.FinalizedAt);
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_EarningsClosedForPartOfTheMonth_StillWaits()
+    {
+        var report = SeedOpenReport(December1, December31);
+        SeedClosedEarnings(December1.AddDays(19));
+
+        var result = await ServiceAt(Utc("2027-01-02")).GetByIdAsync(report.Id);
+
+        Assert.True(result.AwaitingEarningsClose);
+        Assert.Null(report.FinalizedAt);
+    }
+
+    [Theory]
+    [InlineData("2027-01-31T16:59:00Z", true)]    // 23:59 ngày 31/1 giờ Việt Nam
+    [InlineData("2027-01-31T17:00:00Z", false)]   // 00:00 ngày 1/2 giờ Việt Nam
+    public async Task GetByIdAsync_EarningsNeverClosed_WaitsOnlyThroughTheNextVietnamMonth(string utcNow, bool awaiting)
+    {
+        var report = SeedOpenReport(December1, December31);
+
+        var result = await ServiceAt(DateTimeOffset.Parse(utcNow).UtcDateTime).GetByIdAsync(report.Id);
+
+        Assert.Equal((!awaiting, awaiting), (result.IsFinalized, result.AwaitingEarningsClose));
+    }
+
+    [Fact]
+    public async Task GetByIdAsync_PartOfAMonthEnded_FinalizesWithoutWaiting()
+    {
+        var report = SeedOpenReport(December1, December1.AddDays(14));
+
+        var result = await ServiceAt(Utc("2027-01-01").AddHours(1)).GetByIdAsync(report.Id);
+
+        Assert.Equal((true, false), (result.IsFinalized, result.AwaitingEarningsClose));
+    }
+
+    [Fact]
+    public async Task PublishAsync_AwaitingEarningsClose_ThrowsConflict_NoChanges()
+    {
+        var report = SeedOpenReport(December1, December31);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(
+            () => ServiceAt(Utc("2027-01-01").AddHours(1)).PublishAsync(AdminId, report.Id));
+
+        Assert.Equal("Thu nhập tác giả của tháng này chưa chốt, chưa công bố được.", error.Message);
+        Assert.Equal(ReportStatus.Compiling, report.Status);
+        Assert.Null(report.FinalizedAt);
+        VerifyAudited("BusinessReportPublished", Times.Never());
+        VerifyAudited("BusinessReportFinalized", Times.Never());
+    }
+
+    [Fact]
+    public async Task GenerateAsync_LastMonthBeforeEarningsClose_IsNotFinalized()
+    {
+        var result = await ServiceAt(Utc("2027-01-01").AddHours(1)).GenerateAsync(AdminId, Period(December1, December31));
+
+        Assert.Equal((false, true), (result.IsFinalized, result.AwaitingEarningsClose));
+        Assert.Null(result.FinalizedAt);
+    }
 }

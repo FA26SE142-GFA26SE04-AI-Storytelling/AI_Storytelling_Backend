@@ -24,7 +24,7 @@ public sealed partial class StoryReviewService
     public async Task<ListeningReviewDto> GetListeningForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default)
     {
         var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
-        var dto = await WithRegenerationsAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
+        var dto = await ForReviewerAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
         var packageReviewed = await _unitOfWork.Repository<StoryAuthoringOperation>().ExistsAsync(
             x => x.StoryId == storyId && x.StoryVersionId == version.Id && x.Kind == "package-confirm", cancellationToken);
         return dto with { Reviewed = dto.Reviewed || packageReviewed };
@@ -169,12 +169,54 @@ public sealed partial class StoryReviewService
         await _listening.RetireMediaAsync([interaction.Id], options.Select(x => x.Id).ToArray(), cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         _reviewCompletionStore?.ClearListeningReviewed(storyId, version.Id);
-        return await WithRegenerationsAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
+        return await ForReviewerAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
     }
 
-    /// <summary>Gắn bộ đếm sinh lại cho người duyệt. Bản xem trước công khai không đi qua đây.</summary>
-    private async Task<ListeningReviewDto> WithRegenerationsAsync(ListeningReviewDto dto, CancellationToken ct) =>
-        _regenerations is null ? dto : dto with { Regenerations = ToRegenerations(dto.Plan, await _regenerations.GetUsageAsync(dto.StoryId, ct)) };
+    /// <summary>Bỏ một loại tương tác khỏi bộ của một tuổi: bé không gặp, truyện vẫn duyệt được. Không gọi AI.</summary>
+    public Task<ListeningReviewDto> SkipListeningTypeAsync(int userId, int storyId, ListeningInteractionType type,
+        ListeningSkipRequestDto input, CancellationToken cancellationToken = default) =>
+        ChangeListeningSkipAsync(userId, storyId, type, input, async version =>
+        {
+            // Mỗi tuổi phải còn ít nhất một tương tác, như khi bỏ ở bước media.
+            if ((await _listening.LoadSavedAsync(version.Id, cancellationToken, targetAge: input.TargetAge)).All(x => x.Type == type))
+                throw new ConflictException("LISTENING_INTERACTION_REQUIRED");
+            await ListeningSkips.SkipAsync(_unitOfWork, _listening, storyId, version.Id, userId, input.TargetAge, type, cancellationToken);
+        }, cancellationToken);
+
+    /// <summary>Đưa loại đã bỏ trở lại với đúng nội dung cũ. Không gọi AI.</summary>
+    public Task<ListeningReviewDto> RestoreListeningTypeAsync(int userId, int storyId, ListeningInteractionType type,
+        ListeningSkipRequestDto input, CancellationToken cancellationToken = default) =>
+        ChangeListeningSkipAsync(userId, storyId, type, input, version =>
+            ListeningSkips.RestoreAsync(_unitOfWork, storyId, version.Id, userId, input.TargetAge, type, cancellationToken), cancellationToken);
+
+    private Task<ListeningReviewDto> ChangeListeningSkipAsync(int userId, int storyId, ListeningInteractionType type,
+        ListeningSkipRequestDto input, Func<StoryVersion, Task> change, CancellationToken cancellationToken) =>
+        CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, input.VersionId, async () =>
+        {
+            var (story, version) = await LoadListeningTargetAsync(userId, storyId, cancellationToken);
+            EnsureContentEditable(story);
+            if (version.Id != input.VersionId) throw new ConflictException("STALE_STORY_VERSION");
+            if (story.Source != StorySource.Ai) throw new ConflictException("LISTENING_NOT_SUPPORTED");
+            var review = await ForReviewerAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
+            if (review.Plan.All(x => x.TargetAge != input.TargetAge || x.Type != type.ToString()) &&
+                review.Skipped.All(x => x.TargetAge != input.TargetAge || x.Type != type.ToString()))
+                throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+            await change(version);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            _reviewCompletionStore?.ClearListeningReviewed(storyId, version.Id);
+            return await ForReviewerAsync(await BuildListeningReviewAsync(story, version, cancellationToken), cancellationToken);
+        }, cancellationToken);
+
+    /// <summary>Gắn bộ đếm sinh lại và các loại đang bỏ cho người duyệt. Bản xem trước công khai không đi qua đây.</summary>
+    private async Task<ListeningReviewDto> ForReviewerAsync(ListeningReviewDto dto, CancellationToken ct)
+    {
+        if (!dto.Required) return dto;
+        var skipped = (await ListeningSkips.LoadReviewAsync(_unitOfWork, dto.VersionId, ct))
+            .Where(x => dto.Items.All(i => i.TargetAge != x.Age || i.Type != x.Type.ToString()))
+            .Select(x => new ListeningSkippedDto(x.Age, x.Type.ToString(), x.InteractionIds.Count > 0, x.BySystem)).ToList();
+        dto = dto with { Skipped = skipped };
+        return _regenerations is null ? dto : dto with { Regenerations = ToRegenerations(dto.Plan, await _regenerations.GetUsageAsync(dto.StoryId, ct)) };
+    }
 
     internal static IReadOnlyList<ListeningRegenerationDto> ToRegenerations(
         IReadOnlyList<ListeningPlanItemDto> plan, LearningRegenerationUsage usage) =>
@@ -386,6 +428,8 @@ public sealed partial class StoryReviewService
         var age = targetAge ?? ages[0];
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age);
         if (scope.Plan.Find(type) is null) throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        if (await ListeningSkips.IsReviewSkippedAsync(_unitOfWork, version.Id, age, type, cancellationToken))
+            throw new ConflictException("LISTENING_TYPE_SKIPPED");
         return await _regenerations.CountAsync(storyId, userId, LearningPart.Listening(type, age), async () =>
         {
             IReadOnlyList<ListeningInteractionDraft> drafts;
@@ -439,6 +483,8 @@ public sealed partial class StoryReviewService
             throw new ConflictException("LISTENING_PROPOSAL_INVALID");
         var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age.Value);
         var planItem = scope.Plan.Find(type) ?? throw new ConflictException("LISTENING_TYPE_NOT_IN_PLAN");
+        if (await ListeningSkips.IsReviewSkippedAsync(_unitOfWork, version.Id, age.Value, type, cancellationToken))
+            throw new ConflictException("LISTENING_TYPE_SKIPPED"); // bỏ sau khi đề xuất được tạo
         // Gói có thể đã đổi từ lúc tạo đề xuất (loại khác vừa được thay): kiểm lại với neo đang chiếm hiện tại.
         var occupied = (await _listening.LoadSavedAsync(version.Id, cancellationToken, targetAge: age))
             .Where(x => x.TargetAge == age && x.Type != type).Select(x => x.AnchorOffset).ToArray();

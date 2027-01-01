@@ -280,7 +280,19 @@ public sealed class ContentGenerationServiceTests
         Assert.True(await Service(store, ai).ProcessNextAsync());
         Assert.Equal(2, ai.ListeningRequests.Count);
         Assert.Equal("SCHEMA_INVALID", Assert.Single(ai.ListeningRequests[1].PreviousErrors).Code);
-        Assert.Equal("CHECKPOINT_VALIDATION_FAILED", store.Items<StoryGenerationJob>().Single().ErrorCode);
+        Assert.Empty(store.Items<ListeningInteraction>());
+        await AssertLeftOutAsync(store, ListeningInteractionType.Checkpoint);
+    }
+
+    /// <summary>Loại AI viết không đạt: job vẫn xong, loại được ghi là hệ thống bỏ.</summary>
+    private static async Task AssertLeftOutAsync(FakeUnitOfWork store, ListeningInteractionType type)
+    {
+        var job = store.Items<StoryGenerationJob>().Single(x => x.ListeningInteractionType == type);
+        Assert.Equal(GenerationJobStatus.Completed, job.Status);
+        Assert.Null(job.ErrorCode);
+        var skip = Assert.Single(await StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningSkips.LoadReviewAsync(store, 1, default));
+        Assert.Equal(type, skip.Type);
+        Assert.True(skip.BySystem);
     }
 
     [Fact]
@@ -678,10 +690,8 @@ public sealed class ContentGenerationServiceTests
 
         Assert.True(await service.ProcessNextAsync());
 
-        var job = store.Items<StoryGenerationJob>().Single();
-        Assert.Equal(GenerationJobStatus.Failed, job.Status);
-        Assert.Equal("CHECKPOINT_VALIDATION_FAILED", job.ErrorCode); // "Cùng nghe tiếp nhé" bị chặn
-        Assert.Empty(store.Items<ListeningInteraction>());
+        Assert.Empty(store.Items<ListeningInteraction>()); // "Cùng nghe tiếp nhé" bị chặn
+        await AssertLeftOutAsync(store, ListeningInteractionType.Checkpoint);
     }
 
     private static GenerateListeningInteractionResponse CheckpointOnLastBlock()
@@ -732,18 +742,16 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
-    public async Task Listening_fails_with_type_code_after_last_attempt()
+    public async Task Listening_type_is_left_out_only_after_the_last_attempt()
     {
         var store = SeedListening();
         var ai = new FakeAIClient { Listening = _ => CheckpointOnLastBlock() };
 
         Assert.True(await Service(store, ai).ProcessNextAsync());
 
-        var job = store.Items<StoryGenerationJob>().Single();
-        Assert.Equal(GenerationJobStatus.Failed, job.Status);
-        Assert.Equal("CHECKPOINT_VALIDATION_FAILED", job.ErrorCode);
         Assert.Equal(new ContentGenerationOptions().ArtifactMaxAttempts, ai.ListeningRequests.Count);
         Assert.Empty(store.Items<ListeningInteraction>());
+        await AssertLeftOutAsync(store, ListeningInteractionType.Checkpoint);
     }
 
     [Fact]
@@ -898,14 +906,14 @@ public sealed class ContentGenerationServiceTests
     public async Task Progress_reports_failed_listening_type()
     {
         var store = SeedListening();
-        var service = Service(store, new FakeAIClient { Listening = _ => CheckpointOnLastBlock() });
+        var service = Service(store, new FakeAIClient { Listening = _ => throw new AIServiceRequestException(403, "AI_PROVIDER_ACCESS_DENIED", "fixture") });
 
         Assert.True(await service.ProcessNextAsync());
         var progress = await service.GetProgressAsync(1, 1);
 
         Assert.False(progress.IsComplete);
         Assert.Equal("failed_listening", progress.CurrentStep);
-        Assert.Equal("CHECKPOINT_VALIDATION_FAILED", progress.LastErrorCode);
+        Assert.Equal("AI_PROVIDER_ACCESS_DENIED", progress.LastErrorCode);
         Assert.Equal("failed", progress.Listening);
     }
 
@@ -1516,13 +1524,55 @@ public sealed class ContentGenerationServiceTests
     }
 
     [Fact]
-    public async Task One_failed_listening_type_lets_the_others_finish_but_never_opens_review_and_frees_the_account_slot()
+    public async Task Listening_type_the_ai_cannot_write_is_left_out_and_the_story_still_reaches_review()
+    {
+        var store = SeedAge6Listening();
+        var ai = new FakeAIClient
+        {
+            Listening = request => request.InteractionType == nameof(ListeningInteractionType.Checkpoint)
+                ? CheckpointOnLastBlock() : ListeningTestStory.Age6AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType))
+        };
+        var service = ParallelService(store, ai, perStory: 4);
+
+        while (await service.ProcessNextAsync()) { }
+
+        Assert.All(store.Items<StoryGenerationJob>(), x => Assert.Equal(GenerationJobStatus.Completed, x.Status));
+        Assert.Equal(StoryStatus.ContentReview, store.Items<Story>().Single().Status);
+        Assert.Equal(4, store.Items<ListeningInteraction>().Count);
+        // Vẫn thử đủ số lần trước khi bỏ, và người duyệt thấy loại đã bỏ để khôi phục nếu muốn.
+        Assert.Equal(new ContentGenerationOptions().ArtifactMaxAttempts,
+            ai.ListeningRequests.Count(x => x.InteractionType == nameof(ListeningInteractionType.Checkpoint)));
+        var skip = Assert.Single(await StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningSkips.LoadReviewAsync(store, 1, default));
+        Assert.Equal((6, ListeningInteractionType.Checkpoint), (skip.Age, skip.Type));
+        Assert.Empty(skip.InteractionIds);
+        Assert.True(skip.BySystem);
+        var progress = await service.GetProgressAsync(1, 1);
+        Assert.True(progress.IsComplete);
+        Assert.Null(progress.LastErrorCode);
+    }
+
+    [Fact]
+    public async Task Listening_never_leaves_out_the_last_type_of_an_age()
+    {
+        var store = SeedAge6Listening();
+        var service = ParallelService(store, new FakeAIClient { Listening = _ => CheckpointOnLastBlock() }, perStory: 4);
+
+        while (await service.ProcessNextAsync()) { }
+
+        Assert.Single(store.Items<StoryGenerationJob>(), x => x.Status == GenerationJobStatus.Failed);
+        Assert.NotEqual(StoryStatus.ContentReview, store.Items<Story>().Single().Status);
+        Assert.EndsWith("_VALIDATION_FAILED", (await service.GetProgressAsync(1, 1)).LastErrorCode);
+    }
+
+    [Fact]
+    public async Task One_listening_type_stopped_by_the_provider_lets_the_others_finish_but_never_opens_review_and_frees_the_account_slot()
     {
         var store = SeedAge6Listening(holdsSlot: true);
         var ai = new FakeAIClient
         {
             Listening = request => request.InteractionType == nameof(ListeningInteractionType.Checkpoint)
-                ? CheckpointOnLastBlock() : ListeningTestStory.Age6AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType))
+                ? throw new AIServiceRequestException(403, "AI_PROVIDER_ACCESS_DENIED", "fixture")
+                : ListeningTestStory.Age6AiResponse(Enum.Parse<ListeningInteractionType>(request.InteractionType))
         };
         var service = ParallelService(store, ai, perStory: 4);
 
@@ -1538,7 +1588,8 @@ public sealed class ContentGenerationServiceTests
         var progress = await service.GetProgressAsync(1, 1);
         Assert.Equal("failed_listening", progress.CurrentStep);
         Assert.Equal("failed", progress.Listening);
-        Assert.Equal("CHECKPOINT_VALIDATION_FAILED", progress.LastErrorCode);
+        Assert.Equal("AI_PROVIDER_ACCESS_DENIED", progress.LastErrorCode);
+        Assert.Empty(await StoryPlatform.Application.Features.ListeningInteractions.Services.ListeningSkips.LoadReviewAsync(store, 1, default));
     }
 
     [Fact]

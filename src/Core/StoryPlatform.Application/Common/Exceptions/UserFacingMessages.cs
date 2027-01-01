@@ -256,6 +256,7 @@ public static partial class UserFacingMessages
         ["LISTENING_PROPOSAL_INVALID"] = "Đề xuất luyện nghe chưa hợp lệ.",
         ["LISTENING_INTERACTION_REQUIRED"] = "Không bỏ được tương tác này vì bé cần ít nhất một tương tác cho độ tuổi của mình.",
         ["LISTENING_INTERACTION_NOT_STUCK"] = "Tương tác này không bị lỗi nên không cần bỏ.",
+        ["LISTENING_TYPE_SKIPPED"] = "Hoạt động này đang được bỏ. Hãy khôi phục trước khi tạo lại.",
         ["LISTENING_PACKAGE_INVALID"] = "Gói luyện nghe chưa hợp lệ.",
         ["LISTENING_PLAN_INFEASIBLE"] = "Truyện chưa đủ nội dung để tạo bài luyện nghe.",
         ["LISTENING_TYPE_NOT_IN_PLAN"] = "Dạng bài luyện nghe này không có trong kế hoạch của truyện.",

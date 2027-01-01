@@ -304,6 +304,32 @@ public sealed class CreatorPublicationServiceTests
         Assert.Equal(4, h.ListeningInteractions.Count(x => x.StoryVersionId == VersionId)); // bản cũ giữ nguyên
     }
 
+    [Fact]
+    public async Task Revision_keeps_a_skipped_activity_skipped_and_restorable()
+    {
+        h.Stories[0].IsPublished = false; h.Versions[0].Moderation.ReviewStatus = VersionReviewStatus.ChangesRequested;
+        h.Items.Add(new()
+        {
+            Id = 1, ItemType = ModerationItemType.PublicStoryReview, StoryId = StoryId, StoryVersionId = VersionId,
+            Status = ModerationItemStatus.ChangesRequested, CreatedByUserId = Creator
+        });
+        h.ListeningInteractions.Add(new() { Id = 7, StoryVersionId = VersionId, Type = ListeningInteractionType.Checkpoint, TargetAge = 6, Prompt = "kept" });
+        h.ListeningInteractions.Add(new() { Id = 8, StoryVersionId = VersionId, Type = ListeningInteractionType.RolePlay, TargetAge = 6, Prompt = "skipped" });
+        h.ListeningOptions.Add(new() { Id = 1, ListeningInteractionId = 8, SortOrder = 1, Text = "a" });
+        await ListeningSkips.SkipAsync(h.UnitOfWork.Object, new ListeningInteractionGenerator(h.UnitOfWork.Object, null!),
+            StoryId, VersionId, Creator, 6, ListeningInteractionType.RolePlay, default);
+
+        var revision = await service.CreateRevisionAsync(Creator, StoryId, new() { SourceVersionId = VersionId });
+
+        var copied = h.ListeningInteractions.Where(x => x.StoryVersionId == revision.VersionId).ToArray();
+        Assert.Equal("kept", Assert.Single(copied, x => !x.IsDeleted).Prompt);
+        Assert.Contains((6, ListeningInteractionType.RolePlay), await ListeningSkips.LoadAsync(h.UnitOfWork.Object, revision.VersionId, default));
+        await ListeningSkips.RestoreAsync(h.UnitOfWork.Object, StoryId, revision.VersionId, Creator, 6, ListeningInteractionType.RolePlay, default);
+        var restored = Assert.Single(copied, x => x.Prompt == "skipped");
+        Assert.False(restored.IsDeleted);
+        Assert.Equal("a", Assert.Single(h.ListeningOptions, x => x.ListeningInteractionId == restored.Id && !x.IsDeleted).Text);
+    }
+
     [Theory]
     [InlineData(6, "6-8")]
     [InlineData(9, "9-10")]

@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Moq;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using System.Text.Json;
@@ -448,6 +449,32 @@ public sealed class StoryReviewListeningTests
     }
 
     [Fact]
+    public async Task Update_saves_a_new_passage_and_a_new_correct_answer()
+    {
+        var uow = ListeningTestStory.SeedReviewStory();
+        await ListeningTestStory.SeedPackageAsync(uow);
+        var (service, store, _) = Build(uow);
+        var target = First(uow, ListeningInteractionType.Checkpoint);
+        var options = uow.Items<ListeningInteractionOption>().Where(o => o.ListeningInteractionId == target.Id).ToArray();
+        var right = options.Single(o => o.IsMatch);
+        var other = options.First(o => !o.IsMatch);
+        var passage = ListeningTestStory.Block("P1").Text.Trim();
+        Assert.NotEqual(passage, target.SourceQuote);
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+
+        await service.UpdateListeningInteractionAsync(1, 1, target.Id, new UpdateListeningInteractionRequestDto
+        {
+            VersionId = 1, SourceQuote = passage,
+            Options = [new() { Id = right.Id, IsMatch = false }, new() { Id = other.Id, IsMatch = true }]
+        });
+
+        Assert.Equal(passage, target.SourceQuote);
+        Assert.False(right.IsMatch);
+        Assert.True(other.IsMatch);
+        Assert.False(store.IsListeningReviewed(1, 1));
+    }
+
+    [Fact]
     public async Task Update_rejects_option_of_another_interaction_and_stale_version()
     {
         var uow = ListeningTestStory.SeedReviewStory();
@@ -463,6 +490,278 @@ public sealed class StoryReviewListeningTests
 
         Assert.Equal("LISTENING_OPTION_NOT_FOUND", notFound.Message);
         Assert.Equal("STALE_STORY_VERSION", stale.Message);
+    }
+
+    private static ListeningSkipRequestDto SkipAge6 => new() { VersionId = 1, TargetAge = 6 };
+
+    [Fact]
+    public async Task Skip_hides_the_activity_and_the_story_stays_approvable()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var (service, store, _) = Build(uow);
+        var target = First(uow, ListeningInteractionType.Checkpoint);
+        var others = Active(uow).Where(x => x.Type != target.Type).ToArray();
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+
+        var review = await service.SkipListeningTypeAsync(1, 1, target.Type, SkipAge6);
+
+        Assert.Empty(review.Issues);
+        Assert.DoesNotContain(review.Items, x => x.Type == nameof(ListeningInteractionType.Checkpoint));
+        var skipped = Assert.Single(review.Skipped);
+        Assert.Equal((6, nameof(ListeningInteractionType.Checkpoint), true), (skipped.TargetAge, skipped.Type, skipped.HasContent));
+        Assert.True(target.IsDeleted);
+        Assert.All(uow.Items<ListeningInteractionOption>().Where(x => x.ListeningInteractionId == target.Id), x => Assert.True(x.IsDeleted));
+        Assert.All(others, x => Assert.False(x.IsDeleted));
+        Assert.False(store.IsListeningReviewed(1, 1)); // bộ đã đổi: người duyệt xác nhận lại
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+        Assert.True(Check(await service.ValidateAsync(1, 1), "listening_valid").Passed);
+        // Bước media và bước kiểm tra trước khi mở cho bé cũng không đòi loại đã bỏ.
+        Assert.Contains((6, target.Type), await ListeningSkips.LoadAsync(uow, 1, default));
+    }
+
+    [Fact]
+    public async Task Restore_brings_back_the_same_activity_without_ai()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var store = new InMemoryReviewCompletionStore();
+        var ai = ListeningTestStory.AiClient();
+        ai.Invocations.Clear();
+        var service = new StoryReviewService(uow, ai.Object, new InMemoryProposalCache(), store);
+        var target = First(uow, ListeningInteractionType.Checkpoint);
+        var before = Active(uow).Select(x => x.Id).ToArray();
+        var options = uow.Items<ListeningInteractionOption>().Where(x => x.ListeningInteractionId == target.Id).ToArray();
+        await service.SkipListeningTypeAsync(1, 1, target.Type, SkipAge6);
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+
+        var review = await service.RestoreListeningTypeAsync(1, 1, target.Type, SkipAge6);
+
+        Assert.Empty(review.Skipped);
+        Assert.Empty(review.Issues);
+        Assert.Equal(before, Active(uow).Select(x => x.Id).ToArray());
+        Assert.NotEmpty(options);
+        Assert.All(options, x => Assert.False(x.IsDeleted));
+        Assert.False(store.IsListeningReviewed(1, 1));
+        VerifyAiCalls(ai, 0);
+        // Bỏ lại lần nữa vẫn được.
+        Assert.Single((await service.SkipListeningTypeAsync(1, 1, target.Type, SkipAge6)).Skipped);
+        Assert.Single(uow.Items<StoryAuthoringOperation>());
+    }
+
+    [Fact]
+    public async Task Restore_does_not_bring_back_rows_replaced_before_the_skip()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var (service, _, cache) = Build(uow);
+        var replaced = First(uow, ListeningInteractionType.Checkpoint);
+        var proposal = await service.CreateListeningProposalAsync(1, 1, replaced.Type, targetAge: 6);
+        await new ProposalService(cache, uow, service).ApplyProposalAsync(1, 1, proposal.ProposalId);
+        var current = First(uow, ListeningInteractionType.Checkpoint);
+
+        await service.SkipListeningTypeAsync(1, 1, current.Type, SkipAge6);
+        await service.RestoreListeningTypeAsync(1, 1, current.Type, SkipAge6);
+
+        Assert.True(replaced.IsDeleted);
+        Assert.False(current.IsDeleted);
+    }
+
+    [Fact]
+    public async Task Skip_a_type_the_ai_could_not_make_unblocks_the_story_and_restore_asks_for_it_again()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var (service, _, _) = Build(uow);
+        foreach (var row in Active(uow).Where(x => x.Type == ListeningInteractionType.Checkpoint)) row.IsDeleted = true;
+        await Assert.ThrowsAsync<ConflictException>(() => service.CompleteListeningReviewAsync(1, 1));
+
+        var review = await service.SkipListeningTypeAsync(1, 1, ListeningInteractionType.Checkpoint, SkipAge6);
+
+        Assert.False(Assert.Single(review.Skipped).HasContent);
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+        var restored = await service.RestoreListeningTypeAsync(1, 1, ListeningInteractionType.Checkpoint, SkipAge6);
+        Assert.Equal("LISTENING_MISSING", Assert.Single(restored.Issues).Code);
+    }
+
+    [Fact]
+    public async Task Skip_keeps_at_least_one_activity_for_the_age()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var (service, _, _) = Build(uow);
+        var types = Active(uow).Select(x => x.Type).Distinct().ToArray();
+        foreach (var type in types[..^1]) await service.SkipListeningTypeAsync(1, 1, type, SkipAge6);
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.SkipListeningTypeAsync(1, 1, types[^1], SkipAge6));
+
+        Assert.Equal("LISTENING_INTERACTION_REQUIRED", error.Message);
+        Assert.Equal(types[^1], Assert.Single(Active(uow)).Type);
+        Assert.True(await service.CompleteListeningReviewAsync(1, 1));
+    }
+
+    [Fact]
+    public async Task Skipped_type_is_not_generated_or_regenerated_by_ai()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var (service, _, cache) = Build(uow);
+        var type = ListeningInteractionType.Checkpoint;
+        var early = await service.CreateListeningProposalAsync(1, 1, type, targetAge: 6);
+        await service.SkipListeningTypeAsync(1, 1, type, SkipAge6);
+        var kept = Active(uow).Select(x => x.Type).Distinct().Count();
+        var ai = ListeningTestStory.AiClient();
+
+        Assert.Equal(0, (await Artifacts(uow, ai, new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, MissingOnly)).ListeningRemaining);
+        VerifyAiCalls(ai, 0);
+        await Artifacts(uow, ai, new InMemoryReviewCompletionStore()).GenerateArtifactsAsync(1, 1, ListeningOnly);
+        VerifyAiCalls(ai, kept);
+        Assert.DoesNotContain(Active(uow), x => x.Type == type);
+
+        var regenerate = await Assert.ThrowsAsync<ConflictException>(() => service.CreateListeningProposalAsync(1, 1, type, targetAge: 6));
+        Assert.Equal("LISTENING_TYPE_SKIPPED", regenerate.Message);
+        var apply = await Assert.ThrowsAsync<ConflictException>(() => new ProposalService(cache, uow, service).ApplyProposalAsync(1, 1, early.ProposalId));
+        Assert.Equal("LISTENING_TYPE_SKIPPED", apply.Message);
+    }
+
+    [Theory]
+    [InlineData("version", "STALE_STORY_VERSION")]
+    [InlineData("locked", null)]
+    [InlineData("owner", null)]
+    [InlineData("type", "LISTENING_TYPE_NOT_IN_PLAN")]
+    [InlineData("age", "LISTENING_TYPE_NOT_IN_PLAN")]
+    [InlineData("confirmed", "CONFIRMED_CONTENT_PACKAGE_IMMUTABLE")]
+    public async Task Skip_and_restore_keep_the_review_rules(string scenario, string? message)
+    {
+        var uow = await SeedAge6PackageAsync();
+        var (service, _, _) = Build(uow);
+        var type = scenario == "type" ? ListeningInteractionType.FillBlank : ListeningInteractionType.Checkpoint;
+        var request = new ListeningSkipRequestDto { VersionId = scenario == "version" ? 99 : 1, TargetAge = scenario == "age" ? 10 : 6 };
+        if (scenario == "locked") uow.Items<Story>().Single().Status = StoryStatus.Ready;
+        if (scenario == "confirmed")
+            uow.Seed(new StoryAuthoringOperation { Id = 50, StoryId = 1, StoryVersionId = 1, Kind = "package-confirm", OperationId = "p" });
+        var before = Active(uow).Length;
+
+        foreach (var call in new Func<Task>[]
+                 {
+                     () => service.SkipListeningTypeAsync(scenario == "owner" ? 77 : 1, 1, type, request),
+                     () => service.RestoreListeningTypeAsync(scenario == "owner" ? 77 : 1, 1, type, request)
+                 })
+        {
+            var error = await Assert.ThrowsAnyAsync<Exception>(call);
+            if (message is not null) Assert.Equal(message, error.Message);
+            else if (scenario == "owner") Assert.IsType<ForbiddenException>(error);
+            else Assert.IsType<ConflictException>(error);
+        }
+        Assert.Equal(before, Active(uow).Length);
+    }
+
+    [Fact]
+    public async Task Applying_an_ai_edit_also_moves_the_skipped_activity()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var ai = ListeningTestStory.AiClient();
+        ai.Setup(x => x.EvaluateContentSafetyAsync(It.IsAny<StoryPlatform.Contracts.AI.Requests.EvaluateContentSafetyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoryPlatform.Contracts.AI.Responses.EvaluateContentSafetyResponse { IsAllowed = true, SafetyScore = 99 });
+        var cache = new InMemoryProposalCache();
+        const string longer = "Ngày xửa ngày xưa, ở một khu rừng nhỏ có rất nhiều hoa, ";
+        var service = new StoryReviewService(uow, ai.Object, cache, new InMemoryReviewCompletionStore(), assistance: new FakeAssistanceClient(longer));
+        var target = First(uow, ListeningInteractionType.Checkpoint);
+        var options = uow.Items<ListeningInteractionOption>().Where(x => x.ListeningInteractionId == target.Id).ToArray();
+        await service.SkipListeningTypeAsync(1, 1, target.Type, SkipAge6);
+        var before = (target.AnchorOffset, target.SourceStart, target.SourceEnd);
+        var optionStarts = options.Select(x => x.SourceStart).ToArray();
+        var oldLength = uow.Items<StoryVersion>().Single().Content!.Length;
+
+        var proposal = await service.CreateProposalAsync(1, 1, new PartialEditRequestDto
+            { VersionId = 1, Selection = new() { Start = 0, EndExclusive = 1 }, Instruction = "Mở đầu dài hơn" });
+        await new ProposalService(cache, uow, service).ApplyProposalAsync(1, 1, proposal.ProposalId);
+
+        var moved = uow.Items<StoryVersion>().Single().Content!.Length - oldLength;
+        Assert.True(moved > 40);
+        Assert.Equal((before.AnchorOffset + moved, before.SourceStart + moved, before.SourceEnd + moved),
+            (target.AnchorOffset, target.SourceStart, target.SourceEnd));
+        Assert.Equal(optionStarts.Select(x => x + moved), options.Select(x => x.SourceStart));
+        Assert.True(target.IsDeleted);
+        Assert.Empty((await service.RestoreListeningTypeAsync(1, 1, target.Type, SkipAge6)).Issues);
+    }
+
+    [Fact]
+    public async Task Editing_the_story_keeps_the_skip_and_it_can_still_be_restored()
+    {
+        var uow = await SeedAge6PackageAsync();
+        var ai = ListeningTestStory.AiClient();
+        ai.Setup(x => x.EvaluateContentSafetyAsync(It.IsAny<StoryPlatform.Contracts.AI.Requests.EvaluateContentSafetyRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new StoryPlatform.Contracts.AI.Responses.EvaluateContentSafetyResponse { IsAllowed = true, SafetyScore = 99 });
+        var service = new StoryReviewService(uow, ai.Object, new InMemoryProposalCache(), new InMemoryReviewCompletionStore());
+        var target = First(uow, ListeningInteractionType.Checkpoint);
+        await service.SkipListeningTypeAsync(1, 1, target.Type, SkipAge6);
+        var before = uow.Items<StoryVersion>().Single();
+
+        await service.UpdateStoryAsync(1, 1, new UpdateStoryRequestDto
+            { VersionId = before.Id, Title = before.Title + " nhỏ", Content = before.Content!, Lesson = before.Lesson! });
+
+        var review = await service.GetListeningForReviewAsync(1, 1);
+        Assert.Empty(review.Issues);
+        Assert.True(Assert.Single(review.Skipped).HasContent);
+        Assert.DoesNotContain(review.Items, x => x.Type == target.Type.ToString());
+        var restored = await service.RestoreListeningTypeAsync(1, 1, target.Type, new() { VersionId = review.VersionId, TargetAge = 6 });
+        Assert.NotEqual(before.Id, review.VersionId);
+        Assert.Empty(restored.Issues);
+        var item = Assert.Single(restored.Items, x => x.Type == target.Type.ToString());
+        Assert.Equal(target.Prompt, item.Prompt);
+        Assert.NotEmpty(item.Options);
+        Assert.True(target.IsDeleted); // dòng của bản cũ giữ nguyên
+    }
+
+    [Fact]
+    public async Task Skip_and_restore_work_on_a_real_database()
+    {
+        await using var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var dbOptions = new DbContextOptionsBuilder<StoryPlatform.Infrastructure.Persistence.ApplicationDbContext>().UseSqlite(connection).Options;
+        var version = new StoryVersion { Id = 1, StoryId = 1, VersionNo = 1, IsCurrent = true, Title = "Thỏ con",
+            Content = ListeningTestStory.Content, Lesson = "Nhờ người lớn giúp khi bị lạc" };
+        var scope = ListeningInteractionGenerator.CreateScope(version,
+            new StoryPlatform.Application.Features.AIStoryInput.Models.AIStoryInputContextSnapshot(
+                1, "6-8", 2, "level_2", "vi", 1000, "always_manual", [], [], [], []), 6);
+        var type = ListeningInteractionType.Checkpoint;
+        async Task InDbAsync(Func<StoryPlatform.Infrastructure.Persistence.Repositories.UnitOfWork, ListeningInteractionGenerator, Task> action)
+        {
+            await using var db = new CreatorManualMediaPersistenceTests.Db(dbOptions);
+            var uow = new StoryPlatform.Infrastructure.Persistence.Repositories.UnitOfWork(db);
+            await action(uow, new ListeningInteractionGenerator(uow, ListeningTestStory.AiClient().Object));
+            await uow.SaveChangesAsync();
+        }
+        await using (var db = new CreatorManualMediaPersistenceTests.Db(dbOptions))
+        {
+            await db.Database.EnsureCreatedAsync();
+            db.Add(new UserAccount { Id = 1, Username = "parent", Email = "parent@example.com", FullName = "Parent", PasswordHash = "x", Role = UserRole.User });
+            db.Add(new Story { Id = 1, Title = "Thỏ con", AuthorUserId = 1 });
+            db.Add(version);
+            await db.SaveChangesAsync();
+        }
+        await InDbAsync(async (_, generator) =>
+        {
+            foreach (var item in scope.Plan.Items)
+                await generator.InsertAsync(1, (await generator.GenerateAsync(scope, item.Type, "sqlite", default)).Drafts, default);
+        });
+        var total = scope.Plan.Items.Sum(x => x.Count);
+
+        for (var round = 0; round < 2; round++) // bỏ lại sau khi khôi phục dùng chung một dòng ghi nhận
+        {
+            await InDbAsync((uow, generator) => ListeningSkips.SkipAsync(uow, generator, 1, 1, 1, 6, type, default));
+            await InDbAsync(async (uow, generator) =>
+            {
+                var inspection = await generator.InspectAsync(scope, default);
+                Assert.True(inspection.Valid);
+                Assert.DoesNotContain(inspection.Items, x => x.Interaction.Type == type);
+                Assert.Contains((6, type), await ListeningSkips.LoadAsync(uow, 1, default));
+            });
+            await InDbAsync((uow, _) => ListeningSkips.RestoreAsync(uow, 1, 1, 1, 6, type, default));
+            await InDbAsync(async (uow, generator) =>
+            {
+                var inspection = await generator.InspectAsync(scope, default);
+                Assert.True(inspection.Valid);
+                Assert.Equal(total, inspection.Items.Count);
+                Assert.All(inspection.Items.Where(x => x.Interaction.Type == type), x => Assert.NotEmpty(x.Options));
+                Assert.Empty(await ListeningSkips.LoadAsync(uow, 1, default));
+            });
+        }
     }
 
     [Fact]

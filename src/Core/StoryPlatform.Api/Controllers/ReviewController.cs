@@ -220,6 +220,24 @@ public sealed class ReviewController : ControllerBase
         return Accepted(ApiResponse<CreateProposalResponseDto>.Ok(result, "Đã tạo đề xuất tương tác lúc nghe để xem trước."));
     }
 
+    [HttpPost("listening/{type}/skip")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
+    public async Task<ActionResult<ApiResponse<ListeningReviewDto>>> SkipListening(
+        int storyId, ListeningInteractionType type, [FromBody] ListeningSkipRequestDto input, CancellationToken cancellationToken)
+    {
+        var result = await _reviewService.SkipListeningTypeAsync(CurrentUserId(), storyId, type, input, cancellationToken);
+        return Ok(ApiResponse<ListeningReviewDto>.Ok(result, "Đã bỏ hoạt động khi nghe."));
+    }
+
+    [HttpPost("listening/{type}/restore")]
+    [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
+    public async Task<ActionResult<ApiResponse<ListeningReviewDto>>> RestoreListening(
+        int storyId, ListeningInteractionType type, [FromBody] ListeningSkipRequestDto input, CancellationToken cancellationToken)
+    {
+        var result = await _reviewService.RestoreListeningTypeAsync(CurrentUserId(), storyId, type, input, cancellationToken);
+        return Ok(ApiResponse<ListeningReviewDto>.Ok(result, "Đã khôi phục hoạt động khi nghe."));
+    }
+
     [HttpPost("listening/complete")]
     [HasAnyPermission(Permissions.Parent.StoryAuthor, Permissions.Creator.Studio)]
     public async Task<ActionResult<ApiResponse<bool>>> CompleteListening(

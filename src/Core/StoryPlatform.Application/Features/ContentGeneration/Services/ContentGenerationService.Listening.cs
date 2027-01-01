@@ -8,6 +8,7 @@ using StoryPlatform.Domain.Entities;
 using StoryPlatform.Domain.Enums;
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace StoryPlatform.Application.Features.ContentGeneration.Services;
 
@@ -68,11 +69,16 @@ public sealed partial class ContentGenerationService
             throw new InvalidOperationException("INVALID_PHASE3_HANDOFF");
         IReadOnlyList<ListeningInteractionDraft> drafts = [];
         var metadata = new GenerationMetadataDto();
+        Exception? rejected = null;
         if (!skipped && !await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
         {
             if (receipt.PinnedRequest is null) receipt.MaximumValidationAttempts = _artifactMaxAttempts;
-            (drafts, metadata) = await _listeningGenerator.GenerateAsync(scope, type, $"listening-job-{state.Job.Id}", cancellationToken,
-                receipt, (value, ct) => PersistListeningStateAsync(state, claimedToken, value, ct));
+            try
+            {
+                (drafts, metadata) = await _listeningGenerator.GenerateAsync(scope, type, $"listening-job-{state.Job.Id}", cancellationToken,
+                    receipt, (value, ct) => PersistListeningStateAsync(state, claimedToken, value, ct));
+            }
+            catch (InvalidOperationException ex) when (ListeningInteractionGenerator.IsValidationFailure(ex, type)) { rejected = ex; }
         }
 
         var recoveringMedia = ListeningMediaRecovery.IsRecoveryJob(state.Job);
@@ -80,12 +86,34 @@ public sealed partial class ContentGenerationService
         await CompleteArtifactAsync(state, claimedToken, metadata, async () =>
         {
             if (!skipped && !await HasListeningTypeAsync(versionId, type, scope.TargetAge, cancellationToken))
-                await _listeningGenerator.InsertAsync(versionId, drafts, cancellationToken, targetAge: scope.TargetAge);
+            {
+                if (rejected is null)
+                    await _listeningGenerator.InsertAsync(versionId, drafts, cancellationToken, targetAge: scope.TargetAge);
+                else
+                    await LeaveOutListeningAsync(state, scope, type, rejected, cancellationToken);
+            }
             // Job bù cho media không đổi bước của truyện; ListeningMediaRecovery tự nối tiếp.
             if (recoveringMedia) return new ArtifactOutcome([], PackageComplete: true);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             return await ListeningOutcomeAsync(state, scope, cancellationToken);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// AI viết không đạt một loại thì bỏ riêng loại đó để truyện đi tiếp; bước duyệt hiện loại này là đã bỏ và cho khôi phục.
+    /// Loại cuối cùng của một tuổi thì không bỏ: lỗi được báo như trước, vì bộ nghe rỗng không dùng được.
+    /// </summary>
+    private async Task LeaveOutListeningAsync(ArtifactState state, ListeningScope scope, ListeningInteractionType type, Exception rejected, CancellationToken cancellationToken)
+    {
+        var left = await ListeningSkips.LoadAsync(_unitOfWork, state.Version.Id, cancellationToken);
+        if (scope.Plan.Items.All(x => x.Type == type || left.Contains((scope.TargetAge, x.Type))))
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(rejected);
+        var story = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(x => x.Id == state.Job.StoryId, cancellationToken: cancellationToken)
+            ?? throw new InvalidOperationException("STORY_NOT_FOUND");
+        await ListeningSkips.SkipAsync(_unitOfWork, _listeningGenerator, story.Id, state.Version.Id, state.Job.RequestedByUserId ?? story.AuthorUserId,
+            scope.TargetAge, type, cancellationToken, bySystem: true);
+        _logger.LogWarning("Listening type left out after validation failures JobId={JobId} StoryId={StoryId} VersionId={VersionId} Type={Type} TargetAge={TargetAge} ValidationCode={ValidationCode}",
+            state.Job.Id, story.Id, state.Version.Id, type, scope.TargetAge, rejected.Data["ValidationCode"] as string);
     }
 
     private static ListeningJobState ReadListeningState(string? json) => string.IsNullOrWhiteSpace(json)

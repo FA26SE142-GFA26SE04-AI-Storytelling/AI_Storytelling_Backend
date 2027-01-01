@@ -105,7 +105,8 @@ public sealed class ListeningWorkflowPersistenceTests
         protected override void OnModelCreating(ModelBuilder builder)
         {
             Type[] types = [typeof(UserAccount), typeof(Story), typeof(StoryVersion), typeof(StoryGenerationRequest), typeof(StoryGenerationJob),
-                typeof(StoryVocabulary), typeof(QuizItem), typeof(ListeningInteraction), typeof(ListeningInteractionOption)];
+                typeof(StoryVocabulary), typeof(QuizItem), typeof(ListeningInteraction), typeof(ListeningInteractionOption),
+                typeof(StoryAuthoringOperation)];
             foreach (var type in types)
                 foreach (var property in type.GetProperties().Where(p => typeof(BaseEntity).IsAssignableFrom(p.PropertyType) ||
                     p.PropertyType.IsGenericType && p.PropertyType.GetGenericArguments().Any(t => typeof(BaseEntity).IsAssignableFrom(t))))

@@ -138,6 +138,20 @@ public sealed class ListeningInteractionPlannerTests
     }
 
     [Fact]
+    public void Age8_ReadingAlongIsDroppedWhenItsLinesAreTooLongToReadAloud()
+    {
+        const string wind = "Gió hôm nay thổi mạnh quá nên mình sợ con diều giấy này sẽ bị rách mất";
+        const string calm = "Cậu đừng lo vì mình đã dán thêm mấy lớp giấy thật chắc ở hai bên cánh";
+
+        var dropped = ListeningInteractionPlanner.Create(8, KiteStory($"Nam nói: “{wind}.” Lan đáp: “{calm}.”"));
+        Assert.Equal(T.AlternateReading, Assert.Single(dropped.Optional).Type);
+        Assert.Contains("câu thoại ngắn", dropped.ShortfallReason);
+
+        // Lượt thoại dài nhưng có một câu đủ ngắn thì vẫn đọc được câu đó.
+        Assert.Empty(ListeningInteractionPlanner.Create(8, KiteStory($"Nam nói: “Gió to quá! {wind}.” Lan đáp: “Đừng lo. {calm}.”")).Optional);
+    }
+
+    [Fact]
     public void Age8_ReadingAlongCountsDashLines() =>
         Assert.Contains(ListeningInteractionPlanner.Create(8, KiteStory("Nam và Lan nhìn trời.\n- Gió to quá.\n- Ừ, to thật.")).Items,
             x => x.Type == T.AlternateReading);

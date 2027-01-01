@@ -35,7 +35,12 @@ public static class ListeningInteractionAiMapper
         VocabularyTerms = type is ListeningInteractionType.FillBlank or ListeningInteractionType.ReadAloud ? vocabularyTerms.ToArray() : [],
         DialogueBlockIds = type is ListeningInteractionType.RolePlay or ListeningInteractionType.WhoSaidIt or ListeningInteractionType.AlternateReading ? dialogueBlockIds.ToArray() : [],
         AllowedBlockIds = allowedBlockIds,
-        AllowedSentences = type == ListeningInteractionType.SentenceBuilder ? SentenceCandidates(blocks, allowedBlockIds) : [],
+        AllowedSentences = type switch
+        {
+            ListeningInteractionType.SentenceBuilder => SentenceCandidates(blocks, allowedBlockIds),
+            ListeningInteractionType.InferenceQuestion => PassageCandidates(blocks, allowedBlockIds),
+            _ => []
+        },
         PreviousErrors = previousErrors.Select(e => new ListeningPreviousErrorDto(e.Code, e.ItemIndex, e.Field)).ToArray()
     };
 
@@ -55,6 +60,32 @@ public static class ListeningInteractionAiMapper
             .Where(x => x.Text.IndexOfAny(['"', '“', '”']) < 0 &&
                 ListeningInteractionRules.CountWords(x.Text) is >= 3 and <= ListeningInteractionRules.SentenceMaxWords)
             .ToArray();
+    }
+
+    /// <summary>
+    /// Đoạn trích hợp lệ cho câu hỏi suy luận, lấy trong vùng neo của từng mục; vùng không có đoạn nào vừa thì lấy ở các đoạn đã nghe trước đó.
+    /// AI hay đếm sai giới hạn 40 chữ nên chỉ chọn trong danh sách này.
+    /// </summary>
+    private static IReadOnlyList<ListeningSentenceDto> PassageCandidates(
+        IReadOnlyList<StoryTextBlock> blocks, IReadOnlyList<IReadOnlyList<string>> allowedBlockIds)
+    {
+        return allowedBlockIds.SelectMany(zone =>
+        {
+            var inZone = From(blocks.Where(b => zone.Contains(b.BlockId)));
+            return inZone.Length > 0 ? inZone : From(blocks.TakeWhile(b => !zone.Contains(b.BlockId)));
+        }).Distinct().ToArray();
+
+        static ListeningSentenceDto[] From(IEnumerable<StoryTextBlock> source) => source
+            .SelectMany(b => ListeningInteractionRules.PassagesIn(b.Text).Select(text => new ListeningSentenceDto(b.BlockId, text))).ToArray();
+    }
+
+    // AI vẫn chép quá dài: giữ phần dài nhất vừa giới hạn mà còn đủ mọi manh mối; không có thì để nguyên cho luật báo lỗi.
+    private static string? FitPassage(string? passage, IReadOnlyList<string> clues)
+    {
+        if (string.IsNullOrWhiteSpace(passage)) return passage;
+        var fitting = ListeningInteractionRules.PassagesIn(passage);
+        return fitting.Contains(passage.Trim()) ? passage
+            : fitting.Where(text => ClueSpans.Find(text, clues) is not null).MaxBy(ListeningInteractionRules.CountWords) ?? passage;
     }
 
     /// <summary>Kết quả AI đổi sang draft; lời nói với bé luôn gọi bé là "Bé" dù AI có lỡ viết "Con".</summary>
@@ -201,7 +232,8 @@ public static class ListeningInteractionAiMapper
         }).ToArray(),
         ListeningInteractionType.InferenceQuestion => (response.InferenceQuestions ?? []).Select(x => new ListeningInteractionDraft
         {
-            Type = type, AnchorBlockId = x.AfterBlockId ?? string.Empty, SourceQuote = x.Passage, Prompt = x.Question,
+            Type = type, AnchorBlockId = x.AfterBlockId ?? string.Empty, Prompt = x.Question,
+            SourceQuote = FitPassage(x.Passage, (x.Clues ?? []).Select(c => c ?? string.Empty).ToArray()),
             Explanation = x.Explanation, MatchFeedback = x.MatchFeedback,
             Options = (x.Answers ?? []).Select(a => new ListeningOptionDraft { Text = a.Text ?? string.Empty, IsMatch = a.IsCorrect })
                 .Concat((x.Clues ?? []).Select(c => new ListeningOptionDraft { Text = c ?? string.Empty, Role = ListeningOptionRole.Clue })).ToArray()

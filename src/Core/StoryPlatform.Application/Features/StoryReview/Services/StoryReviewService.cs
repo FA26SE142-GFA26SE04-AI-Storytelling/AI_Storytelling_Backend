@@ -329,7 +329,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
             // Mục nào dính tới đoạn vừa sửa sẽ không còn khớp và bị đánh dấu cần xem lại ở bước kiểm tra trước khi duyệt.
             // Bản cũ giữ nguyên học liệu của nó để còn audit trail.
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await CarryLearningArtifactsAsync(currentVersion, newVersion, cancellationToken);
+            await CarryLearningArtifactsAsync(currentVersion, newVersion, userId, cancellationToken);
 
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
 
@@ -1447,7 +1447,7 @@ public sealed partial class StoryReviewService : IStoryReviewService
     }
 
     /// <summary>Chép học liệu của bản cũ sang bản mới sau khi sửa chữ; không gọi AI, không tạo lại.</summary>
-    private async Task CarryLearningArtifactsAsync(StoryVersion from, StoryVersion to, CancellationToken cancellationToken)
+    private async Task CarryLearningArtifactsAsync(StoryVersion from, StoryVersion to, int userId, CancellationToken cancellationToken)
     {
         var shift = new ContentShift(from.Content ?? string.Empty, to.Content ?? string.Empty);
         foreach (var v in await _vocabRepo.FindAsync(x => x.StoryVersionId == from.Id && x.ParentStoryPackageId == null, cancellationToken: cancellationToken))
@@ -1472,8 +1472,12 @@ public sealed partial class StoryReviewService : IStoryReviewService
 
         var interactions = _unitOfWork.Repository<ListeningInteraction>();
         var optionRepo = _unitOfWork.Repository<ListeningInteractionOption>();
+        // Loại đang bỏ cũng được chép (vẫn ẩn) để bản mới khôi phục được.
+        var skips = await ListeningSkips.LoadReviewAsync(_unitOfWork, from.Id, cancellationToken);
+        var hidden = await ListeningSkips.LoadHiddenAsync(_unitOfWork, skips, cancellationToken);
+        var newIds = new Dictionary<int, int>();
         foreach (var item in (await interactions.FindAsync(x => x.StoryVersionId == from.Id && x.ParentStoryPackageId == null && !x.IsDeleted,
-                     cancellationToken: cancellationToken)).OrderBy(x => x.Id))
+                     cancellationToken: cancellationToken)).Concat(hidden.Rows).OrderBy(x => x.Id))
         {
             var (start, end) = shift.Rebind(item.SourceQuote, item.SourceStart, item.SourceEnd);
             var copy = new ListeningInteraction
@@ -1485,11 +1489,16 @@ public sealed partial class StoryReviewService : IStoryReviewService
                 StorySceneId = null, Kind = item.Kind, Prompt = item.Prompt, SourceQuote = item.SourceQuote, SourceStart = start, SourceEnd = end,
                 CharacterName = item.CharacterName, HiddenWord = item.HiddenWord, Hint = item.Hint,
                 RevealOffset = item.RevealOffset is { } reveal ? shift.MapAnchor(reveal) : null,
-                Explanation = item.Explanation, MatchFeedback = item.MatchFeedback, NoMatchFeedback = item.NoMatchFeedback, WaitFeedback = item.WaitFeedback
+                Explanation = item.Explanation, MatchFeedback = item.MatchFeedback, NoMatchFeedback = item.NoMatchFeedback, WaitFeedback = item.WaitFeedback,
+                IsDeleted = item.IsDeleted
             };
             await interactions.AddAsync(copy, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-            foreach (var o in await optionRepo.FindAsync(x => x.ListeningInteractionId == item.Id && !x.IsDeleted, cancellationToken: cancellationToken))
+            newIds[item.Id] = copy.Id;
+            var itemOptions = item.IsDeleted
+                ? hidden.Options.Where(x => x.ListeningInteractionId == item.Id).ToArray()
+                : await optionRepo.FindAsync(x => x.ListeningInteractionId == item.Id && !x.IsDeleted, cancellationToken: cancellationToken);
+            foreach (var o in itemOptions)
             {
                 var (os, oe) = shift.Rebind(o.SourceQuote, o.SourceStart, o.SourceEnd);
                 await optionRepo.AddAsync(new ListeningInteractionOption
@@ -1497,10 +1506,11 @@ public sealed partial class StoryReviewService : IStoryReviewService
                     ListeningInteractionId = copy.Id, SortOrder = o.SortOrder, Role = o.Role, HotspotJson = o.HotspotJson, Text = o.Text,
                     Feedback = o.Feedback, Counterpoint = o.Counterpoint, IsMatch = o.IsMatch, CorrectOrder = o.CorrectOrder,
                     SourceQuote = o.SourceQuote, SourceStart = os, SourceEnd = oe, ImageDescription = o.ImageDescription,
-                    Speaker = o.Speaker, Emotion = o.Emotion
+                    Speaker = o.Speaker, Emotion = o.Emotion, IsDeleted = o.IsDeleted
                 }, cancellationToken);
             }
         }
+        await ListeningSkips.CopyReviewAsync(_unitOfWork, skips, to.StoryId, to.Id, userId, newIds, cancellationToken);
     }
 
     private static bool IsValidQuizItem(QuizItem item)

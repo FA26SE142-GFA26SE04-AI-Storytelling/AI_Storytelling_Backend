@@ -1832,6 +1832,14 @@
     "Administrator",
     "User"
   ],
+  "ReviewController.RestoreListening#POST listening/{type}/restore": [
+    "ContentCreator",
+    "User"
+  ],
+  "ReviewController.SkipListening#POST listening/{type}/skip": [
+    "ContentCreator",
+    "User"
+  ],
   "ReviewController.UpdateListening#PUT listening/{interactionId:int}": [
     "ContentCreator",
     "User"

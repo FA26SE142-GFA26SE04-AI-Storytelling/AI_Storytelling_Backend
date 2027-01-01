@@ -1,6 +1,7 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common.Exceptions;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaGeneration.Services;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Contracts.AI.Models;
@@ -247,14 +248,18 @@ internal sealed class ContentShift
         var options = unitOfWork.Repository<ListeningInteractionOption>();
         var items = await interactions.FindAsync(x => x.StoryVersionId == versionId && !x.IsDeleted, cancellationToken: cancellationToken);
         var ids = items.Select(x => x.Id).ToList();
-        foreach (var item in items)
+        // Hoạt động đang Bỏ cũng dời theo, để lúc Khôi phục vẫn nằm đúng chỗ.
+        var hidden = await ListeningSkips.LoadHiddenAsync(unitOfWork,
+            await ListeningSkips.LoadReviewAsync(unitOfWork, versionId, cancellationToken), cancellationToken);
+        foreach (var item in items.Concat(hidden.Rows))
         {
             (item.SourceStart, item.SourceEnd) = Rebind(item.SourceQuote, item.SourceStart, item.SourceEnd);
             item.AnchorOffset = MapAnchor(item.AnchorOffset);
             if (item.RevealOffset is { } reveal) item.RevealOffset = MapAnchor(reveal);
             interactions.Update(item);
         }
-        foreach (var o in await options.FindAsync(x => ids.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: cancellationToken))
+        var shown = await options.FindAsync(x => ids.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: cancellationToken);
+        foreach (var o in shown.Concat(hidden.Options))
         {
             (o.SourceStart, o.SourceEnd) = Rebind(o.SourceQuote, o.SourceStart, o.SourceEnd);
             options.Update(o);

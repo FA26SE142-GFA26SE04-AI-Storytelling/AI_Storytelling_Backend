@@ -1,5 +1,6 @@
 using System.Text.Json;
 using StoryPlatform.Application.Abstractions.Persistence;
+using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ChildProfiles.Profiles.Interfaces;
 using StoryPlatform.Application.Features.CreatorAuthoring.DTOs;
@@ -30,6 +31,29 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
         return rows.OrderByDescending(x => x.Id).FirstOrDefault()?.Kind == "parent-content-finalize";
     }
 
+    /// <summary>Có bé đang giữ quyền đọc truyện (đã giao và chưa thu hồi).</summary>
+    internal static Task<bool> HasActiveGrantAsync(IUnitOfWork uow, int storyId, CancellationToken ct) =>
+        uow.Repository<ParentStoryOperation>().ExistsAsync(x => x.StoryId == storyId && x.Kind == "FamilyConfirmation" &&
+            !x.IsDeleted && x.RevokedAt == null, ct);
+
+    /// <summary>Bản chung đổi hoặc bị huỷ: mọi gói thành cũ và job của gói dừng. Gọi khi đã giữ khoá truyện; người gọi tự lưu.</summary>
+    internal static async Task InvalidatePackagesAsync(IUnitOfWork uow, int storyId, CancellationToken ct)
+    {
+        var packages = await uow.Repository<ParentStoryPackage>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
+        foreach (var package in packages)
+        {
+            package.Status = "Stale"; Rotate(uow, package); uow.Repository<ParentStoryPackage>().Update(package);
+        }
+        var jobs = await uow.Repository<StoryGenerationJob>().FindAsync(x => x.StoryId == storyId && x.ParentStoryPackageId != null &&
+            (x.Status == GenerationJobStatus.Pending || x.Status == GenerationJobStatus.Processing), cancellationToken: ct);
+        foreach (var job in jobs)
+        {
+            uow.Repository<StoryGenerationJob>().Update(job); // Attach the observed token before changing it.
+            job.Status = GenerationJobStatus.Cancelled; job.ConcurrencyToken = Guid.NewGuid().ToString("N");
+            uow.Repository<StoryGenerationJob>().Update(job);
+        }
+    }
+
     public Task<ParentContentFinalizationDto> FinalizeAsync(int actor, int storyId, ParentPackageFinalizeRequest request, CancellationToken ct) =>
         Command(actor, storyId, "parent-content-finalize", request, async story =>
         {
@@ -37,6 +61,16 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             if (string.IsNullOrWhiteSpace(version.Title) || string.IsNullOrWhiteSpace(version.Content)) throw new BadRequestException("CONTENT_REQUIRED");
             await GrayZoneGate.EnsureCanContinueAsync(uow, story, version, ct);
             if (await HasActiveJobs(storyId, ct)) throw new ConflictException("AUTHORING_JOB_ACTIVE");
+            if (StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story))
+            {
+                if (story.Status != StoryStatus.ContentReview || !version.OutlineApprovedAt.HasValue)
+                    throw new ConflictException("FAMILY_AI_CONTENT_NOT_READY");
+                // Bé không còn hoạt động không nhận được gói nên không giữ chân các bé còn lại.
+                var remaining = (await AssessFamilyAiStoryAsync(actor, story, version, ct)).Where(x => !x.Issues.Contains(ChildNotActive)).ToArray();
+                if (remaining.Length == 0) throw new ConflictException(ChildNotActive);
+                var issues = remaining.SelectMany(x => x.Issues.Select(issue => $"child:{x.ChildProfileId}:{issue}")).ToArray();
+                if (issues.Length > 0) throw new ConflictException("FAMILY_AI_CONTENT_NOT_SUITABLE: " + string.Join("; ", issues));
+            }
             return new ParentContentFinalizationDto(storyId, version.Id, ParentPackageContext.Source(story, version), true);
         }, ct);
 
@@ -44,21 +78,8 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
         Command(actor, storyId, "parent-content-reopen", request, async story =>
         {
             var version = await Source(story, request, ct);
-            if (await uow.Repository<ParentStoryOperation>().ExistsAsync(x => x.StoryId == storyId && x.Kind == "FamilyConfirmation" &&
-                !x.IsDeleted && x.RevokedAt == null, ct)) throw new ConflictException("PARENT_STORY_FINALIZED");
-            var packages = await uow.Repository<ParentStoryPackage>().FindAsync(x => x.StoryId == storyId && !x.IsDeleted, cancellationToken: ct);
-            foreach (var package in packages)
-            {
-                package.Status = "Stale"; Rotate(package); uow.Repository<ParentStoryPackage>().Update(package);
-            }
-            var jobs = await uow.Repository<StoryGenerationJob>().FindAsync(x => x.StoryId == storyId && x.ParentStoryPackageId != null &&
-                (x.Status == GenerationJobStatus.Pending || x.Status == GenerationJobStatus.Processing), cancellationToken: ct);
-            foreach (var job in jobs)
-            {
-                uow.Repository<StoryGenerationJob>().Update(job); // Attach the observed token before changing it.
-                job.Status = GenerationJobStatus.Cancelled; job.ConcurrencyToken = Guid.NewGuid().ToString("N");
-                uow.Repository<StoryGenerationJob>().Update(job);
-            }
+            if (await HasActiveGrantAsync(uow, storyId, ct)) throw new ConflictException("PARENT_STORY_FINALIZED");
+            await InvalidatePackagesAsync(uow, storyId, ct);
             uow.Repository<Story>().Update(story); // Attach the observed token before changing it.
             story.AuthoringRevisionToken = Guid.NewGuid().ToString("N"); uow.Repository<Story>().Update(story);
             await uow.SaveChangesAsync(ct);
@@ -74,7 +95,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             if (request.Recipients.Length is < 1 or > 100 || request.Recipients.Select(x => x.ChildProfileId).Distinct().Count() != request.Recipients.Length)
                 throw new BadRequestException("PACKAGE_RECIPIENTS_INVALID");
             foreach (var recipient in request.Recipients) EnsureConversationNeedsNarration(recipient.Components);
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, request.Recipients.Select(x => x.Components), ct);
             var result = new List<ParentPackageDto>();
             foreach (var recipient in request.Recipients.OrderBy(x => x.ChildProfileId))
                 result.Add(Dto(await AddPackage(story, version, actor, recipient.ChildProfileId,
@@ -92,7 +113,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             var known = new[] { "vocabulary", "quiz", "listening", "images", "narration" };
             if (request.Regenerate.Any(x => !known.Contains(x))) throw new BadRequestException("PACKAGE_COMPONENT_INVALID");
             EnsureConversationNeedsNarration(request.Components);
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, [request.Components], ct);
             return Dto(await AddPackage(story, version, actor, previous.ChildProfileId, request.Components, previous, request.Regenerate, ct));
         }, ct, packageId);
 
@@ -104,7 +125,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             await EnsureNoPackageModerationHoldAsync(p.Id, ct);
             if (!IsPackageCheckEligible(p, Check(p))) throw new ConflictException("PACKAGE_CHECK_NOT_PASSED");
             if (await ActivePackageJob(p.Id, ct)) throw new ConflictException("PACKAGE_JOB_ACTIVE");
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, [Components(p)], ct);
             var checkJob = await uow.Repository<StoryGenerationJob>().FirstOrDefaultAsync(x => x.ParentStoryPackageId == p.Id && x.Operation == GenerationJobOperation.CheckParentPackage, cancellationToken: ct);
             await HoldMediaCreditAsync(p, ct);
             await Queue(p, GenerationJobOperation.BuildParentPackage, ct, JsonSerializer.Deserialize<ParentPackageWorkState>(checkJob?.GenerationMetadataJson ?? "{}", Json));
@@ -160,9 +181,14 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
             await HoldMediaCreditAsync(p, ct);
             p.Status = targets.Any(x => x.Operation == GenerationJobOperation.CheckParentPackage) ? "PendingCheck" : "Generating";
             p.LastErrorCode = null; Rotate(p); uow.Repository<ParentStoryPackage>().Update(p);
-            await _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
+            await AdmitAiWorkAsync(actor, story, [Components(p)], ct);
             return Dto(p);
         }, ct, packageId);
+
+    /// <summary>Truyện tự viết chỉ chiếm suất truyện AI khi gói có phần do AI tạo; kiểm tra an toàn không tính là làm truyện AI.</summary>
+    private Task AdmitAiWorkAsync(int actor, Story story, IEnumerable<ParentPackageComponents?> parts, CancellationToken ct) =>
+        ParentStoryContext.IsEditorStory(story) && parts.All(x => x is null || x == new ParentPackageComponents())
+            ? Task.CompletedTask : _aiActivity.AdmitStoryAsync(actor, story, AiActivityMode.FullCreation, ct);
 
     public async Task<ParentPackageDto[]> ListAsync(int actor, int storyId, CancellationToken ct)
     {
@@ -253,6 +279,7 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
         ParentPackageComponents components, ParentStoryPackage? previous, string[] regenerate, CancellationToken ct)
     {
         await guard.EnsureOwnerAsync(childId, actor, ct);
+        EnsureFamilyAiPackageSelection(story, childId, components);
         _ = await uow.Repository<ChildProfile>().GetByIdAsync(childId, ct) ?? throw new NotFoundException("ChildProfile", childId);
         var audience = await ParentPackageContext.CaptureAsync(uow, guard, actor, childId, ct, learningOptions: learningOptions);
         var revisions = await uow.Repository<ParentStoryPackage>().FindAsync(x => x.StoryVersionId == version.Id && x.ChildProfileId == childId, cancellationToken: ct);
@@ -280,7 +307,9 @@ public sealed partial class ParentStoryPackageService(IUnitOfWork uow, IChildPro
         var story = await uow.Repository<Story>().FirstOrDefaultAsync(x => x.Id == storyId && !x.IsDeleted, cancellationToken: ct) ?? throw new NotFoundException("Story", storyId);
         var user = await uow.Repository<UserAccount>().FirstOrDefaultAsync(x => x.Id == actor && !x.IsDeleted, cancellationToken: ct);
         if (user?.Role != UserRole.User || user.Status != AccountStatus.Active || user.LockedUntil > DateTime.UtcNow) throw new ForbiddenException();
-        if (!StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story) || story.AuthorUserId != actor) throw new NotFoundException("Story", storyId);
+        if (!StoryPlatform.Application.Common.ParentStoryContext.UsesFamilyPackages(story) || story.AuthorUserId != actor) throw new NotFoundException("Story", storyId);
+        if (StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story))
+            await StoryPlatform.Application.Common.GenerationStoryAccess.AuthorizeFamilyAsync(uow, story, actor, ct);
         return story;
     }
     private async Task<ParentStoryPackage> Package(int actor, int storyId, int id, CancellationToken ct)

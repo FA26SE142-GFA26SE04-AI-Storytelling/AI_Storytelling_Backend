@@ -120,12 +120,17 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 safetyStatus = ParentPackageAssessmentStatus.Blocked;
                 errors.Add("CONTENT_SAFETY_NOT_PASSED");
             }
+            else if (ParentSafetyAssessment.FromAllowedContentSafety(response) is { } risk)
+            {
+                safetyStatus = ParentPackageAssessmentStatus.Warning;
+                warnings.Add(risk);
+            }
         }
-        catch (Exception ex) when (IsEvaluatorFailure(ex, ct))
+        catch (Exception ex) when (ParentSafetyAssessment.IsEvaluatorFailure(ex, ct))
         {
             response = null;
             safetyStatus = ParentPackageAssessmentStatus.Unavailable;
-            warnings.Add(BuildUnavailableWarning("ContentSafety", ex, "CONTENT_SAFETY_UNAVAILABLE",
+            warnings.Add(ParentSafetyAssessment.Unavailable(ParentSafetyAssessment.ContentSafety, ex, "CONTENT_SAFETY_UNAVAILABLE",
                 "Chưa đánh giá được mức an toàn bằng AI. Bạn hãy tự đọc lại truyện và xác nhận trước khi tiếp tục."));
         }
         GrayZoneAssessment? assessment = null;
@@ -141,20 +146,23 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
             {
                 grayZoneStatus = ParentPackageAssessmentStatus.Blocked;
                 errors.Add("MODERATION_HARD_BLOCK");
+                warnings.Add(GrayZoneWarning(assessment));
             }
             else if (assessment.Zone == ModerationZone.GrayZone)
             {
                 grayZoneStatus = ParentPackageAssessmentStatus.Warning;
-                warnings.Add(BuildGrayZoneWarning(assessment));
+                warnings.Add(GrayZoneWarning(assessment));
             }
         }
-        catch (Exception ex) when (IsEvaluatorFailure(ex, ct))
+        catch (Exception ex) when (ParentSafetyAssessment.IsEvaluatorFailure(ex, ct))
         {
             assessment = null;
             grayZoneStatus = ParentPackageAssessmentStatus.Unavailable;
-            warnings.Add(BuildUnavailableWarning("GrayZone", ex, "MODERATION_UNAVAILABLE",
-                "Chưa kiểm tra được nội dung nhạy cảm bằng AI. Bạn hãy tự đọc lại truyện và xác nhận trước khi tiếp tục."));
+            warnings.Add(ParentSafetyAssessment.GrayZoneUnavailable(ex));
         }
+        if (StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story) && errors.Count == 0 &&
+            (safetyStatus == ParentPackageAssessmentStatus.Unavailable || grayZoneStatus == ParentPackageAssessmentStatus.Unavailable))
+            throw new ConflictException("FAMILY_PACKAGE_ASSESSMENT_UNAVAILABLE");
         var passed = errors.Count == 0;
         var check = new ParentPackageCheck(passed, errors.Distinct().ToArray(),
             response is not null ? (decimal)response.SafetyScore!.Value : null,
@@ -180,54 +188,23 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
         }, ct);
     }
 
-    private static bool IsEvaluatorFailure(Exception ex, CancellationToken ct)
-    {
-        if (ct.IsCancellationRequested && ex is OperationCanceledException) return false;
-        // Dịch vụ kiểm duyệt vùng xám hỏng (GrayZoneProviderException, mã 5xx) cũng là "chưa đánh giá được", không phải gói lỗi.
-        if (ex is AppException { StatusCode: >= 500 } provider && provider.Message.StartsWith("GRAY_ZONE_", StringComparison.Ordinal)) return true;
-        if (ex is AppException app)
-            return app is ConflictException && (app.Message.StartsWith("MODERATION_", StringComparison.Ordinal) ||
-                app.Message.StartsWith("CONTENT_SAFETY_", StringComparison.Ordinal) ||
-                app.Message.StartsWith("AI_", StringComparison.Ordinal));
-        if (ex is InvalidOperationException)
-            return ex.Message.StartsWith("MODERATION_", StringComparison.Ordinal) ||
-                ex.Message.StartsWith("CONTENT_SAFETY_", StringComparison.Ordinal) ||
-                ex.Message.StartsWith("AI_", StringComparison.Ordinal);
-        return ex is AIServiceRequestException or System.Net.Http.HttpRequestException or TimeoutException or JsonException or FormatException ||
-            ex is OperationCanceledException && !ct.IsCancellationRequested;
-    }
-
-    private static ParentPackageAssessmentWarning BuildUnavailableWarning(string source, Exception ex, string fallbackCode, string reason)
-    {
-        var raw = ex is AIServiceRequestException ai && !string.IsNullOrWhiteSpace(ai.ErrorCode) ? ai.ErrorCode :
-            ex is TimeoutException or OperationCanceledException ? "AI_EVALUATION_TIMEOUT" :
-            ex is System.Net.Http.HttpRequestException ? "AI_PROVIDER_UNAVAILABLE" :
-            System.Text.RegularExpressions.Regex.IsMatch(ex.Message ?? "", "^[A-Z][A-Z0-9_]{2,99}$") ? ex.Message! : fallbackCode;
-        var code = System.Text.RegularExpressions.Regex.IsMatch(raw, "^[A-Z][A-Z0-9_]{2,99}$") ? raw : fallbackCode;
-        return new(source, code, reason, [], DateTime.UtcNow);
-    }
-
-    private static ParentPackageAssessmentWarning BuildGrayZoneWarning(GrayZoneAssessment assessment)
-    {
-        var reasons = assessment.Findings
-            .Select(f => string.IsNullOrWhiteSpace(f.Category) ? f.Reason : $"{f.Category}: {f.Reason}")
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(GrayZoneEvaluator.Redact)
-            .Distinct()
-            .ToArray();
-        var evidence = assessment.Findings
-            .Select(f => f.EvidenceQuote)
-            .Where(x => !string.IsNullOrWhiteSpace(x))
-            .Select(x => GrayZoneEvaluator.Redact(x!))
-            .Distinct()
-            .ToArray();
-        var reason = reasons.Length > 0 ? string.Join("; ", reasons) : "Gray-zone content requires parent review and acknowledgement.";
-        return new("GrayZone", "GRAY_ZONE_WARNING", reason, evidence, DateTime.UtcNow);
-    }
+    private static ParentPackageAssessmentWarning GrayZoneWarning(GrayZoneAssessment assessment) =>
+        ParentSafetyAssessment.FromGrayZone(assessment.Zone == ModerationZone.HardBlock,
+            assessment.Findings.Select(f => (f.Category, f.Reason, f.EvidenceQuote)));
 
     private async Task GenerateAsync(StoryGenerationJob job, string token, ParentStoryPackage p, StoryVersion version, ParentPackageAudience audience, CancellationToken ct)
     {
         var c = ParentStoryPackageService.Components(p);
+        var story = await uow.Repository<Story>().GetByIdAsync(p.StoryId, ct);
+        IReadOnlyList<int> listeningAges = [];
+        if (c.Listening)
+        {
+            var familyAi = story is not null && StoryPlatform.Application.Common.ParentStoryContext.IsFamilyAiStory(story);
+            if (ListeningAgeSets.HasOwnSet(audience.ChildAge) && audience.ChildAge is int age)
+                listeningAges = familyAi ? [age] : ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), age);
+            else if (familyAi)
+                throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
+        }
         var state = JsonSerializer.Deserialize<ParentPackageWorkState>(job.GenerationMetadataJson ?? "{}", Json)!;
         // A moderator may have cleared this package after its check stopped before layout creation.
         await Checkpoint(job, token, async () => { await ParentStoryPackageLayout.EnsureAsync(uow, version, segments, ct); }, state, ct);
@@ -255,18 +232,33 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 state.Completed = state.Completed.Append("learning").ToArray();
             }, state, ct);
         }
-        foreach (var targetAge in c.Listening && ListeningAgeSets.HasOwnSet(audience.ChildAge) ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), audience.ChildAge) : [])
+        foreach (var targetAge in listeningAges)
         {
             var scope = ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id };
             if (scope.Plan.Items.Count == 0) throw new ConflictException("LISTENING_PLAN_INFEASIBLE");
             foreach (var item in scope.Plan.Items)
             {
-                var key = $"listening:a{targetAge}:" + item.Type;
+                var key = ListeningKey(targetAge, item.Type);
                 if (state.Completed.Contains(key)) continue;
                 var listeningState = state.ListeningStates.GetValueOrDefault(key) ?? new ListeningJobState();
                 state.ListeningStates[key] = listeningState;
-                var result = await listening.GenerateAsync(scope, item.Type, $"parent-package-{p.Id}-a{targetAge}", ct, listeningState,
-                    async (value, cancellation) => await Checkpoint(job, token, () => Task.CompletedTask, state, cancellation));
+                ListeningGenerationResult result;
+                try
+                {
+                    result = await listening.GenerateAsync(scope, item.Type, $"parent-package-{p.Id}-a{targetAge}", ct, listeningState,
+                        async (value, cancellation) => await Checkpoint(job, token, () => Task.CompletedTask, state, cancellation));
+                }
+                // AI viết không đạt một hoạt động thì gói đi tiếp với các hoạt động còn lại; hoạt động cuối cùng thì vẫn báo lỗi.
+                catch (InvalidOperationException ex) when (ListeningInteractionGenerator.IsValidationFailure(ex, item.Type) &&
+                    scope.Plan.Items.Any(x => x.Type != item.Type && !state.SkippedListening.Contains(ListeningKey(targetAge, x.Type))))
+                {
+                    state.SkippedListening = [.. state.SkippedListening, key];
+                    state.Completed = [.. state.Completed, key];
+                    await Checkpoint(job, token, () => Task.CompletedTask, state, ct);
+                    logger.LogWarning("Listening type left out of package PackageId={PackageId} StoryId={StoryId} Type={Type} TargetAge={TargetAge} ValidationCode={ValidationCode}",
+                        p.Id, p.StoryId, item.Type, targetAge, ex.Data["ValidationCode"] as string);
+                    continue;
+                }
                 await Checkpoint(job, token, async () =>
                 {
                     if (!await uow.Repository<ListeningInteraction>().ExistsAsync(x => x.ParentStoryPackageId == p.Id && x.Type == item.Type && x.TargetAge == targetAge && !x.IsDeleted, ct))
@@ -275,9 +267,12 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
                 }, state, ct);
             }
         }
-        foreach (var targetAge in c.Listening && ListeningAgeSets.HasOwnSet(audience.ChildAge) ? ListeningAgeSets.RequiredAgesFor(ListeningInteractionGenerator.ToAgeBand(audience.Profile.AgeBand), audience.ChildAge) : [])
-            if (!(await listening.InspectAsync(ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id }, ct)).Valid)
+        foreach (var targetAge in listeningAges)
+        {
+            var inspection = await listening.InspectAsync(ListeningInteractionGenerator.CreateScope(version, audience.Profile, targetAge) with { ParentStoryPackageId = p.Id }, ct);
+            if (inspection.Issues.Any(x => x.Code != "LISTENING_MISSING" || x.Type is not { } missing || !state.SkippedListening.Contains(ListeningKey(targetAge, missing))))
                 throw new ConflictException("LISTENING_PACKAGE_INVALID");
+        }
         await Finish(job, token, p, async (_, package) =>
         {
             if (c.Images || c.Narration || c.Listening)
@@ -293,6 +288,8 @@ public sealed partial class ParentStoryPackageProcessor(IUnitOfWork uow, IChildP
             else package.Status = "Review";
         }, ct);
     }
+
+    private static string ListeningKey(int targetAge, ListeningInteractionType type) => $"listening:a{targetAge}:{type}";
 
     private async Task Checkpoint(StoryGenerationJob observed, string token, Func<Task> action, ParentPackageWorkState state, CancellationToken ct)
     {

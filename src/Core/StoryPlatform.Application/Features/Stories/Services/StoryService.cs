@@ -76,11 +76,17 @@ public class StoryService : IStoryService
         var storyIds = items.Select(story => story.Id).ToList();
         var categories = await CategoryNamesAsync(storyIds, cancellationToken);
         var lessonMessages = await LessonMessagesAsync(storyIds, cancellationToken);
+        var delivered = await DeliveredChildCountsAsync(items.Where(ParentStoryContext.IsFamilyAiStory).Select(story => story.Id).ToList(), cancellationToken);
         // Danh sách không trả nội dung truyện: màn nào cần thì gọi API chi tiết.
         var dtos = items.Select(story =>
         {
             var dto = WithCategories(MapToStoryDto(story, cover), categories);
             dto.Content = null;
+            if (ParentStoryContext.IsFamilyAiStory(story))
+            {
+                dto.FamilyChildProfileIds = ParentStoryContext.FamilyAudienceChildIds(story);
+                dto.DeliveredChildCount = delivered.GetValueOrDefault(story.Id);
+            }
             dto.LessonMessage = lessonMessages.GetValueOrDefault(story.Id);
             return dto;
         }).ToList();
@@ -97,8 +103,33 @@ public class StoryService : IStoryService
             .GroupBy(s => new { s.Status, s.IsPublished, s.Source })
             .Select(g => new { g.Key.Status, g.Key.IsPublished, g.Key.Source, Count = g.Count() })
             .ReadListAsync(cancellationToken);
+        // Truyện AI viết chung ở lại trạng thái chờ duyệt cả sau khi giao, nên tách riêng phần đã giao.
+        var familyStories = await _unitOfWork.Repository<DomainStory>().Query()
+            .Where(s => s.Scope == StoryScope.Parent && s.AuthorUserId == currentUserId && s.Source == StorySource.Ai &&
+                s.ChildProfileId == null && s.FamilyAudienceChildIdsJson != null)
+            .Select(s => new { s.Id, s.Status, s.IsPublished, s.Source })
+            .ReadListAsync(cancellationToken);
+        var delivered = await DeliveredChildCountsAsync(familyStories.Select(s => s.Id).ToList(), cancellationToken);
+        var deliveredGroups = familyStories.Where(s => delivered.ContainsKey(s.Id))
+            .GroupBy(s => new { s.Status, s.IsPublished, s.Source })
+            .Select(g => new { g.Key.Status, g.Key.IsPublished, g.Key.Source, Count = g.Count() }).ToList();
         return new StorySummaryDto(groups
-            .Select(g => new StoryStatusGroupDto(g.Status.ToString(), g.IsPublished, g.Source.ToString(), g.Count)).ToList());
+            .Select(g => new StoryStatusGroupDto(g.Status.ToString(), g.IsPublished, g.Source.ToString(), g.Count - deliveredGroups
+                .Where(d => d.Status == g.Status && d.IsPublished == g.IsPublished && d.Source == g.Source).Sum(d => d.Count)))
+            .Where(g => g.Count > 0)
+            .Concat(deliveredGroups.Select(d => new StoryStatusGroupDto(d.Status.ToString(), d.IsPublished, d.Source.ToString(), d.Count, true)))
+            .ToList());
+    }
+
+    /// <summary>Số bé đang có quyền đọc từng truyện AI viết chung; truyện chưa giao thì không có trong kết quả.</summary>
+    private async Task<Dictionary<int, int>> DeliveredChildCountsAsync(List<int> storyIds, CancellationToken cancellationToken)
+    {
+        if (storyIds.Count == 0) return [];
+        var grants = await _unitOfWork.Repository<ParentStoryOperation>().FindAsync(
+            grant => storyIds.Contains(grant.StoryId) && grant.Kind == "FamilyConfirmation" && !grant.IsDeleted && grant.RevokedAt == null,
+            cancellationToken: cancellationToken);
+        return grants.GroupBy(grant => grant.StoryId)
+            .ToDictionary(group => group.Key, group => group.Select(grant => grant.ChildProfileId).Distinct().Count());
     }
 
     /// <summary>Tên các chủ đề đang bật đã gắn cho từng truyện (StoryCategory), xếp theo tên.</summary>
@@ -390,6 +421,12 @@ public class StoryService : IStoryService
 
         var dto = WithCategories(MapToStoryDto(story, await CoverResolverAsync([story], cancellationToken)),
             await CategoryNamesAsync([story.Id], cancellationToken));
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            var delivered = await DeliveredChildCountsAsync([story.Id], cancellationToken);
+            dto.FamilyChildProfileIds = ParentStoryContext.FamilyAudienceChildIds(story);
+            dto.DeliveredChildCount = delivered.GetValueOrDefault(story.Id);
+        }
         dto.LessonMessage = (await LessonMessagesAsync([story.Id], cancellationToken)).GetValueOrDefault(story.Id);
         return dto;
     }
@@ -434,7 +471,7 @@ public class StoryService : IStoryService
             includeProperties: "Author",
             cancellationToken: cancellationToken);
 
-        if (story == null || story.Scope != StoryScope.Parent || StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
+        if (story == null || story.Scope != StoryScope.Parent || ParentStoryContext.UsesFamilyPackages(story))
         {
             throw new NotFoundException("Câu chuyện", id);
         }
@@ -487,7 +524,7 @@ public class StoryService : IStoryService
             await _unitOfWork.AcquireAccountAiActivityLockAsync(currentUserId, cancellationToken);
             await _unitOfWork.AcquireTransactionLockAsync(id, cancellationToken);
             var story = await storyRepo.GetByIdAsync(id, cancellationToken);
-            if (story == null || story.Scope != StoryScope.Parent || StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
+            if (story == null || story.Scope != StoryScope.Parent || ParentStoryContext.UsesFamilyPackages(story))
             {
                 throw new NotFoundException("Câu chuyện", id);
             }
@@ -517,7 +554,7 @@ public class StoryService : IStoryService
     {
         var storyRepo = _unitOfWork.Repository<DomainStory>();
         var story = await storyRepo.GetByIdAsync(id, cancellationToken);
-        if (story == null || story.Scope != StoryScope.Parent || StoryPlatform.Application.Common.ParentStoryContext.IsEditorStory(story))
+        if (story == null || story.Scope != StoryScope.Parent || ParentStoryContext.UsesFamilyPackages(story))
         {
             throw new NotFoundException("Câu chuyện", id);
         }

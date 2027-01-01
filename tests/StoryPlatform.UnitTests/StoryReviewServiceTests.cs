@@ -1616,6 +1616,12 @@ public sealed class StoryReviewServiceTests
             Task.FromResult(Items.FirstOrDefault(predicate.Compile()));
         public Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedAsync(int pageIndex, int pageSize, Expression<Func<T, bool>>? filter = null, Func<IQueryable<T>, IOrderedQueryable<T>>? orderBy = null, string? includeProperties = null, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+        public Task<(IReadOnlyList<T> Items, int TotalCount)> GetPagedIncludingDeletedAsync(int pageIndex, int pageSize,
+            Expression<Func<T, bool>> filter, Func<IQueryable<T>, IOrderedQueryable<T>> orderBy, CancellationToken cancellationToken = default)
+        {
+            var found = orderBy(Items.AsQueryable().Where(filter)).ToArray();
+            return Task.FromResult<(IReadOnlyList<T>, int)>((found.Skip((pageIndex - 1) * pageSize).Take(pageSize).ToArray(), found.Length));
+        }
         public Task<T> AddAsync(T entity, CancellationToken cancellationToken = default)
         {
             if (entity is BaseEntity baseEntity && baseEntity.Id == 0)

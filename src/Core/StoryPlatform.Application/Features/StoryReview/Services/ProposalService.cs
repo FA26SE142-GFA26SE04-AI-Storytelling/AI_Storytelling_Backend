@@ -4,6 +4,7 @@ using StoryPlatform.Application.Abstractions.Persistence;
 using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.ContentGeneration.Quality;
+using StoryPlatform.Application.Features.ParentAuthoring;
 using StoryPlatform.Application.Features.StoryReview.DTOs;
 using StoryPlatform.Application.Features.StoryReview.Interfaces;
 using StoryPlatform.Domain.Entities;
@@ -41,24 +42,37 @@ public sealed class ProposalService : IProposalService
 
     public async Task<ApplyDiscardResponseDto> ApplyProposalAsync(int userId, int storyId, string proposalId, CancellationToken cancellationToken = default)
     {
-        var targetStory = await _unitOfWork.Repository<Story>().GetByIdAsync(storyId, cancellationToken);
+        var targetStory = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(s => s.Id == storyId, cancellationToken: cancellationToken);
+        var isFamilyAi = targetStory is not null && ParentStoryContext.IsFamilyAiStory(targetStory);
         if (targetStory?.Scope == StoryScope.Creator)
         {
             await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, targetStory, userId, cancellationToken);
             CreatorPublicationGuard.EnsureActiveAndUnlocked(targetStory);
             if (targetStory.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
         }
+        else if (isFamilyAi)
+        {
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, targetStory!, userId, cancellationToken);
+            if (targetStory!.Status != StoryStatus.ContentReview) throw new ConflictException("INVALID_STORY_STATUS");
+            if (await ParentStoryPackageService.IsContentFinalizedAsync(_unitOfWork, storyId, cancellationToken))
+                throw new ConflictException("FAMILY_AI_CONTENT_FINALIZED");
+        }
         else if (!await ChildOwnership.IsOwnerAsync(_unitOfWork, targetStory?.ChildProfileId, userId, cancellationToken))
             throw new ForbiddenException("Bạn không có quyền sửa truyện này.");
         var proposal = await _cache.GetAsync(proposalId);
         EnsureProposalAccess(proposal, userId, storyId);
-        if (targetStory?.Scope == StoryScope.Creator && !await _versionRepo.ExistsAsync(
+        if ((targetStory?.Scope == StoryScope.Creator || isFamilyAi) && !await _versionRepo.ExistsAsync(
             x => x.Id == proposal!.StoryVersionId && x.StoryId == storyId && x.IsCurrent, cancellationToken))
             throw new ConflictException("STALE_PROPOSAL_VERSION");
 
         if (proposal!.Status != "pending")
         {
             throw new BadRequestException("Đề xuất này đã được xử lý rồi. Bạn tải lại trang để xem kết quả mới nhất.");
+        }
+
+        if (isFamilyAi && (proposal.ArtifactType != "story" || proposal.OperationType != "partial_edit"))
+        {
+            throw new ForbiddenException("Truyện AI viết chung chỉ hỗ trợ áp dụng đề xuất sửa nội dung truyện.");
         }
 
         // Cached proposals created before camelCase serialization still need to apply.
@@ -77,6 +91,8 @@ public sealed class ProposalService : IProposalService
                     await CreatorPublicationGuard.WriteAsync(_unitOfWork, storyId, proposal.StoryVersionId, async () =>
                     {
                         await EnsureEditableAsync(proposal, cancellationToken);
+                        if (isFamilyAi && await ParentStoryPackageService.IsContentFinalizedAsync(_unitOfWork, storyId, cancellationToken))
+                            throw new ConflictException("FAMILY_AI_CONTENT_FINALIZED");
                         await ApplyStoryProposalAsync(userId, proposal, checkedEdit, cancellationToken);
                         return true;
                     }, cancellationToken);
@@ -187,12 +203,51 @@ public sealed class ProposalService : IProposalService
 
         if (NextContent(version, proposal) is { } nextContent)
         {
-            var story = await _unitOfWork.Repository<Story>().GetByIdAsync(proposal.StoryId, cancellationToken);
+            var story = await _unitOfWork.Repository<Story>().FirstOrDefaultAsync(s => s.Id == proposal.StoryId, cancellationToken: cancellationToken);
             if (story?.Scope == StoryScope.Creator)
             {
                 if (_reviewService is null) throw new ConflictException("CREATOR_REVIEW_SERVICE_REQUIRED");
                 await _reviewService.UpdateStoryAsync(userId, story.Id, new UpdateStoryRequestDto
                 { VersionId = version.Id, Title = version.Title, Content = nextContent, Lesson = version.Lesson ?? string.Empty }, cancellationToken);
+                return;
+            }
+            if (story is not null && ParentStoryContext.IsFamilyAiStory(story))
+            {
+                // Truyện AI viết chung giữ lịch sử từng phiên bản và xoay revision token để các lệnh gói cũ không vượt qua bản sửa.
+                var versions = await _versionRepo.FindAsync(v => v.StoryId == story.Id, cancellationToken: cancellationToken);
+                var nextVersionNo = versions.Select(v => v.VersionNo).DefaultIfEmpty().Max() + 1;
+                var familyReadability = ReadabilityCalculator.Calculate(nextContent, story.Language ?? "vi");
+
+                version.IsCurrent = false;
+                _versionRepo.Update(version);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+                await _versionRepo.AddAsync(new StoryVersion
+                {
+                    StoryId = story.Id,
+                    VersionNo = nextVersionNo,
+                    BaseVersionId = version.Id,
+                    EditType = VersionEditType.AiRefined,
+                    EditorUserId = userId,
+                    Title = version.Title,
+                    Content = nextContent,
+                    Lesson = version.Lesson,
+                    LessonMessage = version.LessonMessage,
+                    OutlineOpening = version.OutlineOpening,
+                    OutlineDevelopment = version.OutlineDevelopment,
+                    OutlineEnding = version.OutlineEnding,
+                    ReadabilityFkgl = familyReadability.Fkgl,
+                    ReadabilityFre = familyReadability.Fre,
+                    SafetyScore = checkedEdit?.SafetyScore,
+                    IsCurrent = true,
+                    OutlineApprovedAt = version.OutlineApprovedAt,
+                    OutlineApprovedByUserId = version.OutlineApprovedByUserId
+                }, cancellationToken);
+
+                _unitOfWork.Repository<Story>().Update(story);
+                story.Content = nextContent;
+                story.AuthoringRevisionToken = Guid.NewGuid().ToString("N");
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
                 return;
             }
             // Học liệu giữ lại, câu trích dời theo chỗ sửa; mục dính tới đoạn vừa sửa sẽ bị đánh dấu cần xem lại.

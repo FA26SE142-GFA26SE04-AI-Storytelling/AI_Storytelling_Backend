@@ -263,13 +263,17 @@ public sealed class ListeningInteractionGenerator
         var planItems = scope.Plan.ItemsWithSaved(saved.Select(x => x.Type).ToHashSet());
         foreach (var type in saved.Select(x => x.Type).Distinct().Where(t => planItems.All(p => p.Type != t)))
             issues.Add(new("LISTENING_NOT_IN_PLAN", type));
+        // Loại người duyệt đã bỏ không tính là thiếu. Gói riêng của từng bé không có bước bỏ này.
+        var skipped = scope.ParentStoryPackageId is null && planItems.Any(p => saved.All(x => x.Type != p.Type))
+            ? (await ListeningSkips.LoadReviewAsync(_unitOfWork, scope.Version.Id, ct)).Where(x => x.Age == scope.TargetAge).Select(x => x.Type).ToHashSet()
+            : [];
         foreach (var planItem in planItems)
         {
             // Thứ tự lưu = thứ tự AI trả = thứ tự vùng, nên sắp theo Id.
             var rows = saved.Where(x => x.Type == planItem.Type).OrderBy(x => x.Id).ToArray();
             if (rows.Length == 0)
             {
-                issues.Add(new("LISTENING_MISSING", planItem.Type));
+                if (!skipped.Contains(planItem.Type)) issues.Add(new("LISTENING_MISSING", planItem.Type));
                 continue;
             }
             var rowOptions = rows.Select(x => (IReadOnlyList<ListeningInteractionOption>)options[x.Id].OrderBy(o => o.SortOrder).ToArray()).ToArray();
@@ -290,6 +294,10 @@ public sealed class ListeningInteractionGenerator
     public static bool IsSafe(string value, AIStoryInputContextSnapshot context) =>
         !PolicyTerms(context.BlockedCategoryTerms, context.BlockedCategoryCodes).Any(term => value.Contains(term.Trim(), StringComparison.OrdinalIgnoreCase)) &&
         !PolicyTerms(context.RestrictedCategoryTerms, context.RestrictedCategoryCodes).Any(term => value.Contains(term.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>AI đã dùng hết lượt thử mà nội dung loại này vẫn không qua luật; không phải lỗi nhà cung cấp hay lỗi hệ thống.</summary>
+    public static bool IsValidationFailure(Exception error, ListeningInteractionType type) =>
+        error is InvalidOperationException && error.Message == $"{UpperSnake(type.ToString())}_VALIDATION_FAILED";
 
     public static InvalidOperationException Failure(ListeningInteractionType type, ListeningValidationError error)
     {

@@ -26,6 +26,25 @@ public static partial class ListeningInteractionRules
     private static int SentenceCount(string text) =>
         text.Split(['.', '!', '?', '…'], StringSplitOptions.RemoveEmptyEntries).Count(s => s.Any(char.IsLetterOrDigit));
 
+    private static bool IsPassageLength(string text) =>
+        CountWords(text) <= PassageMaxWords && SentenceCount(text) is >= PassageMinSentences and <= PassageMaxSentences;
+
+    /// <summary>Mọi đoạn trích nguyên văn gồm hai, ba câu liền nhau trong text và vừa giới hạn chữ của câu hỏi suy luận.</summary>
+    public static IReadOnlyList<string> PassagesIn(string text)
+    {
+        var spans = new List<(int Start, int End)>();
+        foreach (var sentence in SentenceSplitter.Split(text))
+        {
+            var start = text.IndexOf(sentence, spans.Count == 0 ? 0 : spans[^1].End, StringComparison.Ordinal);
+            spans.Add((start, start + sentence.Length));
+        }
+        return Enumerable.Range(0, spans.Count)
+            .SelectMany(first => Enumerable.Range(PassageMinSentences, PassageMaxSentences - PassageMinSentences + 1)
+                .Where(count => first + count <= spans.Count)
+                .Select(count => text[spans[first].Start..spans[first + count - 1].End]))
+            .Where(IsPassageLength).ToArray();
+    }
+
     private static void ValidateAlternateReading(ListeningInteractionDraft item, int index, ListeningRuleContext context,
         List<ListeningValidationError> errors)
     {
@@ -64,7 +83,7 @@ public static partial class ListeningInteractionRules
         var passage = item.SourceQuote?.Trim();
         if (string.IsNullOrWhiteSpace(passage) || PositionBefore(context.Content, passage, item.AnchorOffset) < 0)
             errors.Add(new("NOT_GROUNDED", index, "passage"));
-        else if (CountWords(passage) > PassageMaxWords || SentenceCount(passage) is < PassageMinSentences or > PassageMaxSentences)
+        else if (!IsPassageLength(passage))
             errors.Add(new("LENGTH_LIMIT", index, "passage"));
         if (string.IsNullOrWhiteSpace(item.Prompt) || !item.Prompt.TrimEnd().EndsWith('?')) errors.Add(new("SCHEMA_INVALID", index, "question"));
 

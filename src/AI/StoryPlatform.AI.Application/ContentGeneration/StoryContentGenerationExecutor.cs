@@ -37,18 +37,20 @@ public sealed class StoryContentGenerationExecutor
         string schemaName,
         JsonElement schema,
         Func<string, T?> deserialize,
-        CancellationToken cancellationToken, int? technicalAttempts = null, int? executionBudgetSeconds = null)
+        CancellationToken cancellationToken, int? technicalAttempts = null, int? executionBudgetSeconds = null,
+        WritingLanguage? writing = null)
         where T : class
     {
+        prompt += VietnameseTextCheck.PromptRule(writing?.Language);
         if (executionBudgetSeconds is null)
-            return await ExecuteWithinBudgetAsync(prompt, schemaName, schema, deserialize, cancellationToken, technicalAttempts);
+            return await ExecuteWithinBudgetAsync(prompt, schemaName, schema, deserialize, cancellationToken, technicalAttempts, writing);
         if (executionBudgetSeconds is < 1 or > 300)
             throw new ArgumentOutOfRangeException(nameof(executionBudgetSeconds));
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(TimeSpan.FromSeconds(executionBudgetSeconds.Value));
         try
         {
-            return await ExecuteWithinBudgetAsync(prompt, schemaName, schema, deserialize, budget.Token, technicalAttempts);
+            return await ExecuteWithinBudgetAsync(prompt, schemaName, schema, deserialize, budget.Token, technicalAttempts, writing);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && budget.IsCancellationRequested)
         {
@@ -58,7 +60,7 @@ public sealed class StoryContentGenerationExecutor
 
     private async Task<StoryContentGenerationResult<T>> ExecuteWithinBudgetAsync<T>(
         string prompt, string schemaName, JsonElement schema, Func<string, T?> deserialize,
-        CancellationToken cancellationToken, int? technicalAttempts)
+        CancellationToken cancellationToken, int? technicalAttempts, WritingLanguage? writing)
         where T : class
     {
         var maxAttempts = Math.Clamp(technicalAttempts ?? _options.MaxTechnicalAttempts, 1, 3);
@@ -80,6 +82,7 @@ public sealed class StoryContentGenerationExecutor
                 timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(_options.TimeoutSeconds, 10, 300)));
                 var result = await _llmClient.GenerateStructuredAsync(prompt, schemaName, schema, timeout.Token);
                 var value = deserialize(result.Content) ?? throw new JsonException("The LLM returned an empty payload.");
+                if (writing is { } text) VietnameseTextCheck.Ensure(text.Language, text.Source, result.Content);
                 _logger.LogInformation("AI output parsed and validated. SchemaName={SchemaName} Attempt={Attempt} ElapsedMs={ElapsedMs}", schemaName, attempt, elapsed.ElapsedMilliseconds);
                 return new StoryContentGenerationResult<T>(value, result, attempt);
             }

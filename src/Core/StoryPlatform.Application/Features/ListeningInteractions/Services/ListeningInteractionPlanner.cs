@@ -42,9 +42,9 @@ public static class ListeningInteractionPlanner
                 blocks.TakeWhile(block => block.BlockId != item.Zones[^1][^1]).Append(blocks.First(block => block.BlockId == item.Zones[^1][^1])).ToArray()),
             ListeningInteractionType.ParallelTracks => HasTwoJourneys(characters, blocks),
             ListeningInteractionType.WhoSaidIt => !HasOneSpeakerOnly(characters, blocks),
-            // AI chỉ được lấy các lượt thoại trong một đoạn của vùng; thiếu lượt thì lần thử nào cũng bị loại.
+            // AI chỉ được lấy các lượt thoại trong một đoạn của vùng; thiếu lượt hoặc lượt nào cũng quá dài thì lần thử nào cũng bị loại.
             ListeningInteractionType.AlternateReading => !HasOneSpeakerOnly(characters, blocks) && item.Zones.SelectMany(zone => zone)
-                .Any(id => DialogueLineCount(blocks.First(block => block.BlockId == id).Text) >= ListeningInteractionRules.AlternateMinLines),
+                .Any(id => ReadableLineCount(blocks.First(block => block.BlockId == id).Text) >= ListeningInteractionRules.AlternateMinLines),
             // Truyện không có câu đủ ngắn trước điểm dừng thì AI phải tự cắt câu dài và dễ bị loại mãi, làm truyện kẹt ở bước học liệu.
             ListeningInteractionType.SentenceBuilder => ListeningInteractionAiMapper.SentenceCandidates(blocks, item.Zones).Count > 0,
             _ => true
@@ -161,7 +161,7 @@ public static class ListeningInteractionPlanner
         var zone = dropped.Zones.SelectMany(x => x).ToArray();
         var target = zone.FirstOrDefault(plan.DialogueBlockIds.Contains) ?? zone[0];
         var number = blocks.TakeWhile(block => block.BlockId != target).Count() + 1;
-        return $"hãy thêm vào đoạn {number} ít nhất hai câu thoại ngắn trong dấu ngoặc kép của hai nhân vật";
+        return $"hãy thêm vào đoạn {number} ít nhất hai câu thoại ngắn (không quá {ListeningInteractionRules.AlternateLineMaxWords} chữ) trong dấu ngoặc kép của hai nhân vật";
     }
 
     private const string SecondSpeakerNeed = "hãy thêm nhân vật thứ hai có lời thoại vào truyện";
@@ -375,9 +375,16 @@ public static class ListeningInteractionPlanner
     private const int AlternateWantedLines = 4;
 
     /// <summary>Số lượt thoại trong một đoạn: mỗi cặp ngoặc kép và mỗi dòng mở đầu bằng gạch ngang tính một lượt.</summary>
-    public static int DialogueLineCount(string text) =>
-        System.Text.RegularExpressions.Regex.Matches(text, "[“\"][^”\"\n]+[”\"]").Count +
-        text.Split('\n').Count(line => line.TrimStart() is { Length: > 0 } trimmed && trimmed[0] is '-' or '–' or '—');
+    public static int DialogueLineCount(string text) => DialogueLines(text).Count();
+
+    // Lượt thoại bé đọc được: cả lượt hoặc ít nhất một câu trong đó không quá số chữ của một dòng đọc luân phiên.
+    private static int ReadableLineCount(string text) => DialogueLines(text).Count(line =>
+        line.Split(['.', '!', '?', '…'], StringSplitOptions.RemoveEmptyEntries).Select(ListeningInteractionRules.CountWords)
+            .Any(words => words is > 0 and <= ListeningInteractionRules.AlternateLineMaxWords));
+
+    private static IEnumerable<string> DialogueLines(string text) =>
+        System.Text.RegularExpressions.Regex.Matches(text, "[“\"]([^”\"\n]+)[”\"]").Select(match => match.Groups[1].Value)
+            .Concat(text.Split('\n').Select(line => line.TrimStart()).Where(line => line.Length > 0 && (line[0] is '-' or '–' or '—')).Select(line => line[1..]));
 
     public static bool HasDialogue(string text) =>
         text.IndexOfAny(['"', '“', '”']) >= 0 ||

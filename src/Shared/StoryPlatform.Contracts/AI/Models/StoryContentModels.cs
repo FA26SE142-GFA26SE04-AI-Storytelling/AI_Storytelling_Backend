@@ -83,7 +83,7 @@ public sealed record ListeningStoryInfoDto
 
 public sealed record ListeningBlockDto(string BlockId, string Text);
 
-/// <summary>Câu nguyên văn Core cho phép AI chọn (ghép câu): đã nghe tới vùng neo và nằm trong giới hạn chữ.</summary>
+/// <summary>Câu nguyên văn Core cho phép AI chọn (một câu để ghép thẻ, hoặc đoạn hai, ba câu để hỏi suy luận): đã nghe tới vùng neo và nằm trong giới hạn chữ.</summary>
 public sealed record ListeningSentenceDto(string BlockId, string Text);
 
 /// <summary>Only the error codes of the previous attempt are sent back, never the generated text.</summary>

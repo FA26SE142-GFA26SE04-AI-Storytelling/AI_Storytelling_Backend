@@ -117,8 +117,9 @@ public sealed class LearningArtifactService : ILearningArtifactService
             foreach (var age in ListeningAges(story, targetAge))
                 scopes.Add((age, await _listening.LoadScopeAsync(story, version, cancellationToken, age)));
             var (missing, _) = await InspectMissingAsync(scopes, cancellationToken);
+            var skipped = (await ListeningSkips.LoadReviewAsync(_unitOfWork, version.Id, cancellationToken)).Select(x => (x.Age, x.Type));
             parts.AddRange(scopes.SelectMany(x => x.Scope.Plan.Items.Select(item => (x.Age, item.Type)))
-                .Except(missing).Select(x => LearningPart.Listening(x.Type, x.Age)));
+                .Except(missing).Except(skipped).Select(x => LearningPart.Listening(x.Type, x.Age)));
         }
         return parts;
     }
@@ -312,10 +313,11 @@ public sealed class LearningArtifactService : ILearningArtifactService
         // Gói sắp đổi: bỏ xác nhận cũ ngay từ đầu, kể cả khi giữa chừng có loại hỏng.
         _reviewCompletionStore?.ClearListeningReviewed(story.Id, version.Id);
         var count = 0;
+        var skipped = await ListeningSkips.LoadReviewAsync(_unitOfWork, version.Id, cancellationToken);
         foreach (var age in ListeningAges(story, targetAge))
         {
             var scope = await _listening.LoadScopeAsync(story, version, cancellationToken, age);
-            foreach (var item in scope.Plan.Items)
+            foreach (var item in scope.Plan.Items.Where(x => skipped.All(s => s.Age != age || s.Type != x.Type)))
             {
                 count += await GenerateListeningTypeAsync(story, version, scope, item.Type, age, cancellationToken);
                 saved.Add(LearningPart.Listening(item.Type, age));

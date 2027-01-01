@@ -40,6 +40,9 @@ public sealed class CreatorManualMediaPersistenceTests
             b.Entity<StoryGenerationJob>().Property(x => x.ConcurrencyToken).IsConcurrencyToken();
             b.Entity<Story>().Property(x => x.AuthoringRevisionToken).IsConcurrencyToken();
             b.Entity<ModerationItem>().Property(x => x.RowVersion).IsConcurrencyToken();
+            // Như cấu hình thật: dòng xóa mềm chỉ đọc được khi bỏ bộ lọc.
+            b.Entity<ListeningInteraction>().HasQueryFilter(x => !x.IsDeleted);
+            b.Entity<ListeningInteractionOption>().HasQueryFilter(x => !x.IsDeleted);
             new StoryPlatform.Infrastructure.Persistence.Configurations.StoryVersionConfiguration().Configure(b.Entity<StoryVersion>());
             new StoryPlatform.Infrastructure.Persistence.Configurations.StoryAuthoringOperationConfiguration().Configure(b.Entity<StoryAuthoringOperation>());
             new StoryPlatform.Infrastructure.Persistence.Configurations.MediaAssetConfiguration().Configure(b.Entity<MediaAsset>());
@@ -307,7 +310,7 @@ public sealed class CreatorManualMediaPersistenceTests
         }
         Register<UserAccount>(); Register<Story>(); Register<StoryVersion>(); Register<ModerationItem>();
         Empty<StoryVocabulary>(); Empty<QuizItem>();
-        Register<ListeningInteraction>(); Register<ListeningInteractionOption>(); // EF thật: kiểm câu truy vấn chép tương tác dịch được
+        Register<ListeningInteraction>(); Register<ListeningInteractionOption>(); Register<StoryAuthoringOperation>(); // EF thật: kiểm câu truy vấn chép tương tác dịch được
         uow.Setup(x => x.SaveChangesAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => real.SaveChangesAsync(ct));
         uow.Setup(x => x.BeginTransactionAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => real.BeginTransactionAsync(ct));
         uow.Setup(x => x.CommitTransactionAsync(It.IsAny<CancellationToken>())).Returns((CancellationToken ct) => real.CommitTransactionAsync(ct));

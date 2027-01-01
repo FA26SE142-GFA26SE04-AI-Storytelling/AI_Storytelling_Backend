@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using StoryPlatform.AI.Application.Common;
 using StoryPlatform.AI.Domain.Generation;
 using StoryPlatform.Contracts.AI.Moderation;
 
@@ -24,7 +25,7 @@ public sealed class GrayZoneAiException(string code, int statusCode) : Exception
 
 public sealed class EvaluateGrayZoneHandler(IGrayZoneLlmClient client, IOptions<GrayZoneAiOptions> options)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = JsonDefaults.Options;
 
     public async Task<EvaluateGrayZoneResponse> HandleAsync(EvaluateGrayZoneRequest request, CancellationToken ct = default)
     {

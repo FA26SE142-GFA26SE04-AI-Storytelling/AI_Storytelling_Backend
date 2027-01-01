@@ -8,6 +8,7 @@ using StoryPlatform.Application.Common;
 using StoryPlatform.Application.Common.Exceptions;
 using StoryPlatform.Application.Features.AuditLogs.Interfaces;
 using StoryPlatform.Application.Features.Events.Interfaces;
+using StoryPlatform.Application.Features.ListeningInteractions.Services;
 using StoryPlatform.Application.Features.MediaStorage.Interfaces;
 using StoryPlatform.Application.Features.Moderation.DTOs;
 using StoryPlatform.Application.Features.Moderation.Interfaces;
@@ -556,7 +557,7 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 await uow.Repository<QuizItem>().AddAsync(new() { StoryVersionId = revision.Id, Type = x.Type, Question = x.Question, CorrectAnswer = x.CorrectAnswer, Choices = x.Choices,
                     SourceQuote = x.SourceQuote, SourceStart = x.SourceStart, SourceEnd = x.SourceEnd, Explanation = x.Explanation,
                     Hint = x.Hint, LearningGoal = x.LearningGoal, OptionFeedbackJson = x.OptionFeedbackJson }, ct);
-            await CopyListeningInteractionsAsync(source.Id, revision.Id, ct);
+            await CopyListeningInteractionsAsync(storyId, source.Id, revision.Id, userId, ct);
 
             // Media remain bound to the historical version; the new version must prepare its own media.
             if (startedWhilePublic)
@@ -590,14 +591,18 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
     /// Revision giữ nguyên nội dung nên neo và câu trích vẫn đúng. Chép theo Id để giữ thứ tự vùng;
     /// Không chép liên kết scene hoặc hotspot có asset ID vì chúng thuộc media của version cũ.
     /// </summary>
-    private async Task CopyListeningInteractionsAsync(int sourceVersionId, int revisionId, CancellationToken ct)
+    private async Task CopyListeningInteractionsAsync(int storyId, int sourceVersionId, int revisionId, int userId, CancellationToken ct)
     {
+        // Loại người duyệt đang bỏ cũng được chép (vẫn ẩn) để revision khôi phục được.
+        var skips = await ListeningSkips.LoadReviewAsync(uow, sourceVersionId, ct);
+        var hidden = await ListeningSkips.LoadHiddenAsync(uow, skips, ct);
+        var newIds = new Dictionary<int, int>();
         var interactions = (await uow.Repository<ListeningInteraction>().FindAsync(
             x => x.StoryVersionId == sourceVersionId && x.ParentStoryPackageId == null && !x.IsDeleted,
-            cancellationToken: ct)).OrderBy(x => x.Id).ToArray();
+            cancellationToken: ct)).Concat(hidden.Rows).OrderBy(x => x.Id).ToArray();
         var ids = interactions.Select(x => x.Id).ToList(); // List: int[].Contains thành ReadOnlySpan, EF không dịch được
         var options = (await uow.Repository<ListeningInteractionOption>().FindAsync(
-            x => ids.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct)).ToLookup(x => x.ListeningInteractionId);
+            x => ids.Contains(x.ListeningInteractionId) && !x.IsDeleted, cancellationToken: ct)).Concat(hidden.Options).ToLookup(x => x.ListeningInteractionId);
         foreach (var x in interactions)
         {
             var copy = await uow.Repository<ListeningInteraction>().AddAsync(new()
@@ -607,18 +612,20 @@ public sealed class CreatorPublicationService(IUnitOfWork uow, IModerationQueueS
                 HiddenWord = x.HiddenWord, Hint = x.Hint, RevealOffset = x.RevealOffset, Explanation = x.Explanation,
                 MatchFeedback = x.MatchFeedback, NoMatchFeedback = x.NoMatchFeedback, WaitFeedback = x.WaitFeedback,
                 BlankIndex = x.BlankIndex, TargetLabel = x.TargetLabel, AcceptedOrdersJson = x.AcceptedOrdersJson,
-                RelationsJson = x.RelationsJson, LayoutJson = x.LayoutJson
+                RelationsJson = x.RelationsJson, LayoutJson = x.LayoutJson, IsDeleted = x.IsDeleted
             }, ct);
             await uow.SaveChangesAsync(ct); // option cần Id của bản chép
+            newIds[x.Id] = copy.Id;
             foreach (var o in options[x.Id].OrderBy(o => o.SortOrder))
                 await uow.Repository<ListeningInteractionOption>().AddAsync(new()
                 {
                     ListeningInteractionId = copy.Id, SortOrder = o.SortOrder, Role = o.Role, Text = o.Text,
                     Feedback = o.Feedback, Counterpoint = o.Counterpoint, IsMatch = o.IsMatch,
                     CorrectOrder = o.CorrectOrder, SourceQuote = o.SourceQuote, SourceStart = o.SourceStart, SourceEnd = o.SourceEnd,
-                    ImageDescription = o.ImageDescription, Speaker = o.Speaker, Emotion = o.Emotion
+                    ImageDescription = o.ImageDescription, Speaker = o.Speaker, Emotion = o.Emotion, IsDeleted = o.IsDeleted
                 }, ct);
         }
+        await ListeningSkips.CopyReviewAsync(uow, skips, storyId, revisionId, userId, newIds, ct);
     }
 
     private async Task<Story> AuthorizeCreator(int userId, int storyId, CancellationToken ct)

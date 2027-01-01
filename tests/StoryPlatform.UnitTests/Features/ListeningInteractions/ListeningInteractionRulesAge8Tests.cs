@@ -210,6 +210,52 @@ public sealed class ListeningInteractionRulesAge8Tests
         }));
     }
 
+    private const string LongContent =
+        "Một buổi chiều mùa hạ, bầu trời cao vút và trong xanh. Bìn kéo tay quá nhanh nên mép giấy mỏng liền bị giằng mạnh. " +
+        "Một tiếng xoẹt vang lên rõ to giữa bãi cỏ ven đê. Bìn buông tay và ngồi thẫn thờ trên cỏ.\n\nMai chạy lại gần.";
+
+    private static (ListeningInteractionDraft Draft, string[] Errors) FromAi(string passage, params string[] clues)
+    {
+        var blocks = new StoryBlockParser().Parse(LongContent);
+        var response = new GenerateListeningInteractionResponse { InferenceQuestions = [new InferenceQuestionItemDto
+        {
+            AfterBlockId = "P1", Question = "Vì sao Bìn ngồi thẫn thờ?", Passage = passage, Clues = clues,
+            Explanation = "Giấy bị giằng mạnh và có tiếng xoẹt nên diều rách.", MatchFeedback = "Con suy luận giỏi quá!",
+            Answers = [new("Vì diều của Bìn bị rách", true), new("Vì Bìn buồn ngủ", false), new("Vì Bìn đói bụng", false)]
+        }] };
+        var drafts = ListeningInteractionAiMapper.ToDrafts(response, T.InferenceQuestion).Select(d => d with { TargetAge = 8 }).ToArray();
+        var mapped = ListeningInteractionMapper.Resolve(drafts, LongContent, blocks);
+        var context = Ctx(T.InferenceQuestion) with { Content = LongContent, Blocks = blocks, GroundingSource = LongContent };
+        return (mapped.Items.Single(), mapped.Errors.Concat(ListeningInteractionRules.Validate(mapped.Items, context)).Select(e => $"{e.Code}@{e.Field}").ToArray());
+    }
+
+    private static readonly string LongPassage = LongContent[..LongContent.IndexOf("\n\n", StringComparison.Ordinal)];
+
+    [Fact]
+    public void Inference_TooLongPassageFromAi_IsCutToTheSentencesHoldingEveryClue()
+    {
+        var (draft, errors) = FromAi(LongPassage, "giằng mạnh", "tiếng xoẹt", "ngồi thẫn thờ");
+
+        Assert.Empty(errors);
+        Assert.Equal("Bìn kéo tay quá nhanh nên mép giấy mỏng liền bị giằng mạnh. Một tiếng xoẹt vang lên rõ to giữa bãi cỏ ven đê. " +
+            "Bìn buông tay và ngồi thẫn thờ trên cỏ.", draft.SourceQuote);
+        Assert.Equal(draft.SourceQuote, LongContent[draft.SourceStart!.Value..draft.SourceEnd!.Value]);
+    }
+
+    [Fact]
+    public void Inference_TooLongPassageFromAi_StillRejectedWhenCuttingWouldLoseAClue() =>
+        Assert.Contains("LENGTH_LIMIT@passage", FromAi(LongPassage, "trong xanh", "tiếng xoẹt", "ngồi thẫn thờ").Errors);
+
+    [Fact]
+    public void Inference_PassageWithinTheLimit_IsKeptAsTheAiWroteIt()
+    {
+        const string passage = "Một tiếng xoẹt vang lên rõ to giữa bãi cỏ ven đê. Bìn buông tay và ngồi thẫn thờ trên cỏ.";
+        var (draft, errors) = FromAi(passage, "tiếng xoẹt", "buông tay", "ngồi thẫn thờ");
+
+        Assert.Empty(errors);
+        Assert.Equal(passage, draft.SourceQuote);
+    }
+
     [Fact]
     public void Inference_PassageNotInTheStory_Rejected() =>
         Assert.Contains("QUOTE_NOT_FOUND", Codes(Base(T.InferenceQuestion) with { SourceQuote = "Thỏ chạy rất nhanh. Thỏ đi đến nhà bạn." }));

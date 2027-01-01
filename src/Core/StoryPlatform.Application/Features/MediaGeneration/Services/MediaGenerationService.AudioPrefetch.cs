@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -29,7 +30,8 @@ public sealed partial class MediaGenerationService
         { ErrorCode: "MEDIA_CIRCUIT_OPEN" or "MEDIA_PROVIDER_COOLDOWN" };
 
     /// <summary>
-    /// Chỉ gọi nhà cung cấp song song. Một consumer kiểm tra, upload và ghi DB theo thứ tự hoàn thành.
+    /// Gọi nhà cung cấp và tải tệp lên song song, mỗi loại tối đa <c>window</c> câu. Kiểm tra và ghi DB vẫn lần lượt từng câu
+    /// vì cả lượt dùng chung một DbContext: câu nào cũng giữ <c>_database</c>, chỉ nhả ra trong lúc tải tệp.
     /// </summary>
     private sealed class AudioPrefetch(
         IReadOnlyList<(string Key, Func<CancellationToken, Task<PrefetchedAudio>> Generate)> clips, int window,
@@ -39,9 +41,16 @@ public sealed partial class MediaGenerationService
         private readonly Dictionary<string, int> _positions = clips.Select((clip, index) => (clip.Key, index))
             .ToDictionary(x => x.Key, x => x.index, StringComparer.Ordinal);
         private readonly Dictionary<string, Task<PrefetchedAudio>> _active = new(StringComparer.Ordinal);
+        // Câu đã đọc xong và đang được xử lý. Các câu chạy trên nhiều luồng nên không đọc thẳng _active, vốn chỉ RunAsync được sửa.
+        private readonly ConcurrentDictionary<string, Task<PrefetchedAudio>> _ready = new(StringComparer.Ordinal);
         private readonly long _queued = Stopwatch.GetTimestamp();
+        private readonly SemaphoreSlim _database = new(1, 1);
+        private ExceptionDispatchInfo? _fatal;
         private int _next;
         private bool _scheduled;
+
+        /// <summary>Số tệp có thể được tải lên cùng lúc.</summary>
+        public int ParallelUploads => _scheduled ? window : 1;
 
         private async Task<PrefetchedAudio> GenerateAsync(string key, Func<CancellationToken, Task<PrefetchedAudio>> generate)
         {
@@ -57,9 +66,9 @@ public sealed partial class MediaGenerationService
             }
         }
 
-        private void Fill()
+        private void Fill(int consuming)
         {
-            while (_active.Count < window && _next < clips.Count)
+            while (_active.Count - consuming < window && _next < clips.Count)
             {
                 _stop.Token.ThrowIfCancellationRequested();
                 var (key, generate) = clips[_next++];
@@ -67,56 +76,116 @@ public sealed partial class MediaGenerationService
             }
         }
 
+        private async Task ConsumeAsync(Func<Task> consume)
+        {
+            await _database.WaitAsync(_stop.Token);
+            try
+            {
+                // Một câu đã hỏng hẳn thì câu còn đợi lượt không bắt đầu nữa, để không mất lượt thử.
+                if (_fatal is null) await consume();
+            }
+            catch (Exception ex) when (!IsRetryable(ex))
+            {
+                _fatal ??= ExceptionDispatchInfo.Capture(ex);
+                throw;
+            }
+            finally { _database.Release(); }
+        }
+
+        private bool IsRetryable(Exception ex) => !_stop.IsCancellationRequested && !IsStale(ex) && !IsTerminalBranchFailure(ex)
+            && ex is TimeoutException or OperationCanceledException or TransientMediaGenerationException;
+
+        /// <summary>Nhường DB cho câu khác trong lúc chạy <paramref name="action"/>. Việc bên trong không được đụng tới DB.</summary>
+        public async Task<T> WithoutDatabaseAsync<T>(Func<Task<T>> action)
+        {
+            if (!_scheduled) return await action();
+            _database.Release();
+            try { return await action(); }
+            // Luôn lấy lại, kể cả khi bị hủy, vì bước sau còn ghi DB và ConsumeAsync sẽ nhả thêm một lần.
+            finally { await _database.WaitAsync(CancellationToken.None); }
+        }
+
         public async Task RunAsync(Dictionary<string, Func<Task>> work)
         {
             _scheduled = true;
             ExceptionDispatchInfo? failure = null;
             var consecutiveFailures = 0;
-            Fill();
-            while (_active.Count != 0)
+            var consuming = new Dictionary<string, Task>(StringComparer.Ordinal);
+            try
             {
-                await Task.WhenAny(_active.Values).WaitAsync(_stop.Token);
-                _stop.Token.ThrowIfCancellationRequested();
-                var (key, task) = _active.First(x => x.Value.IsCompleted);
-                var consume = work[key];
-                work.Remove(key);
-                try
+                Fill(0);
+                while (_active.Count != 0)
                 {
-                    // The consumer records the attempt and validates the current revision before accepting the result.
-                    await consume();
-                    consecutiveFailures = 0;
-                }
-                catch (Exception ex) when (!_stop.IsCancellationRequested && !IsStale(ex) && !IsTerminalBranchFailure(ex)
-                    && ex is TimeoutException or OperationCanceledException or TransientMediaGenerationException)
-                {
-                    failure ??= ExceptionDispatchInfo.Capture(ex);
-                    if (++consecutiveFailures >= window) _next = clips.Count;
-                    if (AudioDeferred(ex) || ex is TransientMediaGenerationException { RetryAfter: not null })
+                    if (_fatal is null)
+                        foreach (var key in _active.Where(x => x.Value.IsCompleted && !consuming.ContainsKey(x.Key))
+                                     .Select(x => x.Key).Take(window - consuming.Count).ToArray())
+                        {
+                            work.Remove(key, out var consume);
+                            _ready[key] = _active[key];
+                            // The consumer records the attempt and validates the current revision before accepting the result.
+                            consuming.Add(key, ConsumeAsync(consume!));
+                        }
+                    else if (consuming.Count == 0) break;
+                    // A clip that is ready no longer uses a provider slot. After a failed one, call nobody until its backoff is known.
+                    if (_fatal is null && !_active.Values.Any(x => x.IsFaulted || x.IsCanceled))
+                        Fill(consuming.Keys.Count(key => _active[key].IsCompletedSuccessfully));
+
+                    var waiting = consuming.Values.ToList();
+                    if (_fatal is null && consuming.Count < window)
+                        waiting.AddRange(_active.Where(x => !consuming.ContainsKey(x.Key)).Select(x => x.Value));
+                    await Task.WhenAny(waiting).WaitAsync(_stop.Token);
+                    _stop.Token.ThrowIfCancellationRequested();
+
+                    foreach (var (key, task) in consuming.Where(x => x.Value.IsCompleted).ToArray())
                     {
-                        // Respect provider-wide backoff. Keep completed siblings, but do not start more calls.
-                        if (failure.SourceException is not TransientMediaGenerationException { RetryAfter: { } previous } ||
-                            ex is TransientMediaGenerationException { RetryAfter: { } delay } && delay > previous)
-                            failure = ExceptionDispatchInfo.Capture(ex);
-                        _next = clips.Count;
+                        try
+                        {
+                            await task;
+                            consecutiveFailures = 0;
+                        }
+                        catch (Exception ex) when (IsRetryable(ex))
+                        {
+                            failure ??= ExceptionDispatchInfo.Capture(ex);
+                            if (++consecutiveFailures >= window) _next = clips.Count;
+                            if (AudioDeferred(ex) || ex is TransientMediaGenerationException { RetryAfter: not null })
+                            {
+                                // Respect provider-wide backoff. Keep completed siblings, but do not start more calls.
+                                if (failure.SourceException is not TransientMediaGenerationException { RetryAfter: { } previous } ||
+                                    ex is TransientMediaGenerationException { RetryAfter: { } delay } && delay > previous)
+                                    failure = ExceptionDispatchInfo.Capture(ex);
+                                _next = clips.Count;
+                            }
+                        }
+                        catch
+                        {
+                            // Kept in _fatal. Nothing new may start, but uploads already running still own the shared DbContext.
+                        }
+                        finally
+                        {
+                            consuming.Remove(key);
+                            _ready.TryRemove(key, out _);
+                            _active.Remove(key, out var generation);
+                            _ = generation!.Exception;
+                        }
                     }
                 }
-                finally
-                {
-                    _active.Remove(key);
-                    _ = task.Exception;
-                }
-                Fill();
             }
+            finally
+            {
+                // The caller uses the same DbContext next, so no clip may outlive this method.
+                try { await Task.WhenAll(consuming.Values); } catch { }
+            }
+            _fatal?.Throw();
             failure?.Throw();
             // Resolve previews and cache hits after their dependencies have passed validation.
-            foreach (var consume in work.Values) await consume();
+            foreach (var consume in work.Values) await ConsumeAsync(consume);
         }
 
         /// <summary>Kết quả của câu này, hoặc null nếu câu không nằm trong kế hoạch (khi đó gọi TTS như thường).</summary>
         public Task<PrefetchedAudio>? Take(string key)
         {
             if (!_positions.Remove(key, out var position)) return null;
-            if (_scheduled) return _active[key];
+            if (_scheduled) return _ready[key];
             // Package selection callers consume the plan in order and can skip cached clips.
             while (_next < Math.Min(clips.Count, position + window))
             {
@@ -132,6 +201,7 @@ public sealed partial class MediaGenerationService
             // Câu gọi trước nhưng không dùng tới: chờ hủy xong và bỏ qua lỗi của nó.
             try { await Task.WhenAll(_active.Values); } catch { }
             _stop.Dispose();
+            _database.Dispose();
         }
     }
 

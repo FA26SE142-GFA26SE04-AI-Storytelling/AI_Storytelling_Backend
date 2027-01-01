@@ -1,3 +1,4 @@
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using StoryPlatform.AI.Application.Abstractions.Prompting;
@@ -8,7 +9,9 @@ public static class JsonDefaults
 {
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        // Mặc định JSON đổi "ê" thành "\u00ea" trong lời nhắc; AI bắt chước rồi viết nhầm mã, ra chữ hỏng như "yáu", "búñt".
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 }
 

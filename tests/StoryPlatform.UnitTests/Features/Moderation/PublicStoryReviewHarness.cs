@@ -39,6 +39,7 @@ public sealed class PublicStoryReviewHarness
     public readonly List<StoryVocabulary> Vocabulary = new();
     public readonly List<ListeningInteraction> ListeningInteractions = new();
     public readonly List<ListeningInteractionOption> ListeningOptions = new();
+    public readonly List<StoryAuthoringOperation> AuthoringOperations = new();
     public readonly List<StoryCategory> StoryCategories = new();
     public readonly List<ContentCategory> ContentCategories = new();
     public readonly List<CreditLot> CreditLots = new();
@@ -93,7 +94,7 @@ public sealed class PublicStoryReviewHarness
         Back(new List<StoryAssistanceTask>());
         Back(new List<LearningArtifactGenerationBatch>());
         Back(new List<ParentStoryPackage>());
-        Back(new List<StoryAuthoringOperation>());
+        Back(AuthoringOperations);
 
         Users.Add(new UserAccount
         {
@@ -422,6 +423,13 @@ public sealed class PublicStoryReviewHarness
                 It.IsAny<Expression<Func<T, bool>>>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((Expression<Func<T, bool>> predicate, string? _, CancellationToken _) =>
                 (IReadOnlyList<T>)list.Where(predicate.Compile()).ToList());
+        repository.Setup(r => r.GetPagedIncludingDeletedAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<Expression<Func<T, bool>>>(),
+                It.IsAny<Func<IQueryable<T>, IOrderedQueryable<T>>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int page, int size, Expression<Func<T, bool>> filter, Func<IQueryable<T>, IOrderedQueryable<T>> order, CancellationToken _) =>
+            {
+                var found = order(list.AsQueryable().Where(filter)).ToList();
+                return ((IReadOnlyList<T>)found.Skip((page - 1) * size).Take(size).ToList(), found.Count);
+            });
         repository.Setup(r => r.AddAsync(It.IsAny<T>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((T entity, CancellationToken _) =>
             {

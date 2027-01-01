@@ -96,6 +96,11 @@ public sealed class ParentStoryTrashService(
                 affectedChildren.UnionWith(await interrupt.InterruptStoryForChildrenAsync(storyId, ct));
             if (story.ChildProfileId is int assignedChild)
                 affectedChildren.Add(assignedChild);
+            var grantedChildren = await uow.Repository<ParentStoryOperation>().FindAsync(
+                op => op.StoryId == storyId && op.Kind == "FamilyConfirmation" && !op.IsDeleted && op.RevokedAt == null && op.ChildProfileId != null,
+                cancellationToken: ct);
+            foreach (var grant in grantedChildren)
+                affectedChildren.Add(grant.ChildProfileId!.Value);
             return new CreatorTrashActionResultDto(storyId, TrashKind, now, deadline);
         }, "ParentStoryMovedToTrash", ct);
 

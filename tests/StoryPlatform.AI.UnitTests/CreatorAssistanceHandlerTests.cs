@@ -149,6 +149,16 @@ public sealed class CreatorAssistanceHandlerTests
         }
     }
 
+    [Fact]
+    public async Task Broken_Vietnamese_is_asked_again_once_and_never_returned()
+    {
+        var fake = new FakeLlm(Options with { Warnings = ["Hộp búñt màu"] });
+        var error = await Assert.ThrowsAsync<AssistanceOutputException>(() => new CreatorAssistanceHandler(fake).HandleAsync(Request, default));
+        Assert.Equal("AI_OUTPUT_INVALID", error.Code);
+        Assert.Equal(2, fake.Calls);
+        Assert.Contains(Request.Snapshot.Content, fake.GenerationPrompt);
+    }
+
     private sealed class FakeLlm(AssistanceAiResult output) : ILlmClient
     {
         public Action<string>? BeforeResponse { get; init; }

@@ -63,7 +63,8 @@ public sealed class ParentManualMediaTests
             BaseVersionId = saved.Version.VersionId,
             RevisionToken = saved.Story.RevisionToken,
             CheckId = check.CheckId,
-            Checklist = new(true, true, true, true)
+            Checklist = new(true, true, true, true),
+            AcknowledgeAssessmentWarnings = check.RequiresParentAcknowledgement
         }, default);
         return (saved.Story.StoryId, saved.Version.VersionId, saved.Story.RevisionToken, confirmed.ConfirmationId);
     }

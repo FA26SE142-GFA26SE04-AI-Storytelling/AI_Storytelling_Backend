@@ -21,7 +21,7 @@ public sealed class StoryHistoryService(IUnitOfWork db)
             throw new NotFoundException("Story", storyId);
         if (scope == StoryScope.Creator && story.Source == StorySource.Ai)
             await GenerationStoryAccess.AuthorizeCreatorAsync(db, story, actor, ct);
-        if (scope == StoryScope.Parent && !ParentStoryContext.IsEditorStory(story) &&
+        if (scope == StoryScope.Parent && !ParentStoryContext.UsesFamilyPackages(story) &&
             !await ChildOwnership.IsOwnerAsync(db, story.ChildProfileId, actor, ct))
             throw new NotFoundException("Story", storyId);
     }

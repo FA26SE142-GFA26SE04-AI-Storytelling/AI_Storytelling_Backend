@@ -32,6 +32,8 @@ public sealed record ParentContentConfirmRequest : CreatorVersionCommand
 {
     public int CheckId { get; init; }
     public ParentChecklist? Checklist { get; init; }
+    /// <summary>Bắt buộc true khi lần kiểm tra có cảnh báo (<see cref="ParentCheckDto.RequiresParentAcknowledgement"/>).</summary>
+    public bool AcknowledgeAssessmentWarnings { get; init; }
 }
 public sealed record ParentPrepareRequest : CreatorVersionCommand
 {
@@ -55,8 +57,17 @@ public sealed record ParentFamilyRevokeRequest : CreatorVersionCommand
     public int ConfirmationId { get; init; }
 }
 public sealed record ParentCheckDto(int CheckId, int StoryVersionId, string ContextFingerprint,
-    bool CanPrepare, string[] Errors, string[] Warnings, string Coverage);
-public sealed record ParentContentConfirmationDto(int ConfirmationId, int StoryVersionId, int CheckId, ParentChecklist Checklist);
+    bool CanPrepare, string[] Errors, string[] Warnings, string Coverage)
+{
+    /// <summary>Kết quả AI kiểm tra nội dung nhạy cảm (<see cref="ParentPackageAssessmentStatus"/>); null khi hệ thống không cấu hình AI này.</summary>
+    public string? GrayZoneStatus { get; init; }
+    public ParentPackageAssessmentWarning[] AssessmentWarnings { get; init; } = [];
+    public bool RequiresParentAcknowledgement { get; init; }
+}
+public sealed record ParentContentConfirmationDto(int ConfirmationId, int StoryVersionId, int CheckId, ParentChecklist Checklist)
+{
+    public bool AssessmentWarningsAcknowledged { get; init; }
+}
 public sealed record ParentSegmentDto(int Order, int StartOffset, int EndOffset, string Text);
 public sealed record ParentPreparationDto(int PreparationId, int StoryId, int StoryVersionId, int ChildProfileId, int AudienceRevision,
     string ContextFingerprint, string Title, string Language, string ExperienceMode,

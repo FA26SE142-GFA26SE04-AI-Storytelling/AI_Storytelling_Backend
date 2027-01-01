@@ -148,17 +148,18 @@ public sealed class ParentAuthoringService : ManualAuthoringService, IParentManu
 
     public async Task<ParentCheckDto> CheckAsync(int user, int id, ParentCheckRequest request, CancellationToken ct)
     {
+        GrayZoneContentCheckDto? moderation = null;
         if (_moderation?.IsConfigured == true)
         {
             var story = await StoryAsync(user, id, ct);
             await _policy.EnsureWritableAsync(story, ct);
             var version = await SourceAsync(story, request, ct) ?? throw new ConflictException("SAVED_VERSION_REQUIRED");
-            await _moderation.CheckAsync(user, id, version.Id, ct);
+            moderation = await _moderation.CheckAsync(user, id, version.Id, ct, ex => ParentSafetyAssessment.IsEvaluatorFailure(ex, ct));
         }
-        return await CheckCoreAsync(user, id, request, ct);
+        return await CheckCoreAsync(user, id, request, moderation, ct);
     }
 
-    private Task<ParentCheckDto> CheckCoreAsync(int user, int id, ParentCheckRequest request, CancellationToken ct) =>
+    private Task<ParentCheckDto> CheckCoreAsync(int user, int id, ParentCheckRequest request, GrayZoneContentCheckDto? moderation, CancellationToken ct) =>
         ExecuteAsync(user, id, "Check", request, async (story, operation) =>
         {
             var version = await SourceAsync(story, request, ct) ?? throw new ConflictException("SAVED_VERSION_REQUIRED");
@@ -193,9 +194,32 @@ public sealed class ParentAuthoringService : ManualAuthoringService, IParentManu
             }
             if (content.Contains("___") || content.Contains("{{")) warnings.Add("UNFILLED_PLACEHOLDER");
             operation.StoryVersionId = version.Id; operation.ContextFingerprint = context.Fingerprint;
+            var (status, assessmentWarnings) = DescribeModeration(moderation);
             return new ParentCheckDto(operation.Id, version.Id, context.Fingerprint, errors.Count == 0,
-                errors.Distinct().ToArray(), warnings.ToArray(), "Chỉ kiểm tra giới hạn kỹ thuật, từ khóa cấm đã cấu hình ở tiêu đề và nội dung, và độ dễ đọc của nội dung. Không đánh giá an toàn theo ngữ nghĩa và không dùng AI, nên bạn vẫn cần tự đọc lại.");
+                errors.Distinct().ToArray(), warnings.ToArray(), CheckCoverage(status))
+            {
+                GrayZoneStatus = status,
+                AssessmentWarnings = assessmentWarnings,
+                RequiresParentAcknowledgement = errors.Count == 0 && assessmentWarnings.Length > 0
+            };
         }, ct);
+
+    private static (string? Status, ParentPackageAssessmentWarning[] Warnings) DescribeModeration(GrayZoneContentCheckDto? result)
+    {
+        if (result is null) return (null, []);
+        if (result.Failure is { } failure) return (ParentPackageAssessmentStatus.Unavailable, [ParentSafetyAssessment.GrayZoneUnavailable(failure)]);
+        var blocked = result.Status == nameof(ModerationZone.HardBlock);
+        if (!blocked && result.Status != nameof(ModerationZone.GrayZone)) return (ParentPackageAssessmentStatus.Passed, []);
+        return (blocked ? ParentPackageAssessmentStatus.Blocked : ParentPackageAssessmentStatus.Warning,
+            [ParentSafetyAssessment.FromGrayZone(blocked, result.Findings.Select(f => (f.CriterionCode, f.Reason, f.EvidenceQuote)))]);
+    }
+
+    private static string CheckCoverage(string? grayZoneStatus) => grayZoneStatus switch
+    {
+        null => "Chỉ kiểm tra giới hạn kỹ thuật, từ khóa cấm đã cấu hình ở tiêu đề và nội dung, và độ dễ đọc của nội dung. Không đánh giá an toàn theo ngữ nghĩa và không dùng AI, nên bạn vẫn cần tự đọc lại.",
+        ParentPackageAssessmentStatus.Unavailable => "Đã kiểm tra giới hạn kỹ thuật, từ khóa cấm và độ dễ đọc. AI chưa kiểm tra được nội dung nhạy cảm, nên bạn cần tự đọc lại.",
+        _ => "Đã kiểm tra giới hạn kỹ thuật, từ khóa cấm, độ dễ đọc và dùng AI tìm nội dung nhạy cảm. AI có thể bỏ sót, nên bạn vẫn cần tự đọc lại."
+    };
 
     public Task<ParentContentConfirmationDto> ConfirmContentAsync(int user, int id, ParentContentConfirmRequest request, CancellationToken ct) =>
         ExecuteAsync(user, id, "ContentConfirmation", request, async (story, operation) =>
@@ -205,8 +229,11 @@ public sealed class ParentAuthoringService : ManualAuthoringService, IParentManu
             if (!check.CanPrepare) throw new ConflictException("CONTENT_CHECK_NOT_PASSED");
             if (request.Checklist is not { IntendedMeaning: true, SuitableForChild: true, PrivacyChecked: true, EndingChecked: true })
                 throw new BadRequestException("PARENT_SELF_CHECK_REQUIRED");
+            if (check.RequiresParentAcknowledgement && !request.AcknowledgeAssessmentWarnings)
+                throw new ConflictException("CONTENT_ASSESSMENT_ACKNOWLEDGEMENT_REQUIRED");
             operation.StoryVersionId = version.Id; operation.ContextFingerprint = check.ContextFingerprint;
-            return new ParentContentConfirmationDto(operation.Id, version.Id, check.CheckId, request.Checklist);
+            return new ParentContentConfirmationDto(operation.Id, version.Id, check.CheckId, request.Checklist)
+            { AssessmentWarningsAcknowledged = check.RequiresParentAcknowledgement };
         }, ct);
 
     public async Task<ParentMediaGenerationDto> GenerateMediaAsync(int user, int id, ParentMediaGenerateRequest request, CancellationToken ct)

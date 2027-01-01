@@ -35,6 +35,15 @@ public sealed class ListeningHttpContractTests
     }
 
     [Fact]
+    public void InferenceQuestion_prompt_picks_the_passage_from_the_list_core_already_measured()
+    {
+        var template = ListeningGenerationContract.Template("InferenceQuestion").Template;
+        Assert.Contains("passage MUST be copied exactly from one entry of allowedSentences", template);
+        Assert.Contains("never join two entries or add a sentence", template);
+        Assert.Contains("LENGTH_LIMIT on passage means the passage was not one entry of allowedSentences", template);
+    }
+
+    [Fact]
     public void CauseEffect_prompt_states_core_limits_and_quote_rules()
     {
         var template = ListeningGenerationContract.Template("CauseEffect").Template;
@@ -91,6 +100,15 @@ public sealed class ListeningHttpContractTests
         Assert.Contains("counts as ONE sentence", template);
         Assert.Contains("QUOTE_AFTER_ANCHOR", template);
         Assert.Contains("QUOTE_NOT_FOUND", template);
+    }
+
+    [Fact]
+    public void AlternateReading_prompt_explains_long_lines_and_every_core_error()
+    {
+        var template = ListeningGenerationContract.Template("AlternateReading").Template;
+        Assert.Contains("copy only one complete sentence of it", template);
+        Assert.All(["LENGTH_LIMIT", "NOT_GROUNDED", "SPEAKER_INVALID", "LINE_ORDER_INVALID", "OPTION_COUNT_INVALID", "DIALOGUE_BLOCK_INVALID"],
+            code => Assert.Contains(code, template));
     }
 
     [Fact]

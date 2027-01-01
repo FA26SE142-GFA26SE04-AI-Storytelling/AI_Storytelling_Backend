@@ -35,6 +35,26 @@ public sealed class AIExceptionHandlingMiddlewareTests
     }
 
     [Fact]
+    public async Task RejectedOutline_TellsTheCallerWhyButLogsOnlyTheReasonCode()
+    {
+        var context = new DefaultHttpContext();
+        context.Response.Body = new MemoryStream();
+        var logger = new RecordingLogger<AIExceptionHandlingMiddleware>();
+
+        await new AIExceptionHandlingMiddleware(
+            _ => throw new StoryPlatform.AI.Application.OutlineGeneration.OutlineRejectedException("OUTLINE_RELATION_NOT_MET", "Private child story"),
+            logger).InvokeAsync(context);
+
+        Assert.Equal(422, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        Assert.Contains("Private child story", await new StreamReader(context.Response.Body).ReadToEndAsync());
+        var entry = Assert.Single(logger.Entries);
+        Assert.Contains("OUTLINE_RELATION_NOT_MET", entry.Message);
+        Assert.DoesNotContain("Private child story", entry.Message);
+        Assert.Empty(logger.Exceptions);
+    }
+
+    [Fact]
     public async Task AbortedRequestWithoutTokens_DoesNotLogUndelivered()
     {
         using var aborted = new CancellationTokenSource();
@@ -269,7 +289,12 @@ internal sealed class StartingResponseFeature : Microsoft.AspNetCore.Http.Featur
 internal sealed class RecordingLogger<T> : ILogger<T>
 {
     public List<(LogLevel Level, string Message)> Entries { get; } = [];
+    public List<Exception> Exceptions { get; } = [];
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
     public bool IsEnabled(LogLevel level) => true;
-    public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> formatter) => Entries.Add((level, formatter(state, error)));
+    public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> formatter)
+    {
+        Entries.Add((level, formatter(state, error)));
+        if (error is not null) Exceptions.Add(error);
+    }
 }

@@ -102,5 +102,7 @@ public sealed record ParentPackageWorkState
 {
     public string[] Regenerate { get; init; } = [];
     public string[] Completed { get; set; } = [];
+    /// <summary>Hoạt động nghe AI viết không đạt nên gói này không có; cùng dạng khóa với Completed.</summary>
+    public string[] SkippedListening { get; set; } = [];
     public Dictionary<string, StoryPlatform.Application.Features.ListeningInteractions.Models.ListeningJobState> ListeningStates { get; set; } = new();
 }

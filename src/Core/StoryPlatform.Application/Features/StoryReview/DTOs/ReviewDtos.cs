@@ -128,6 +128,20 @@ public sealed record VocabularyItemDto
     public bool Reviewed { get; init; }
 }
 
+/// <summary>Nghĩa tham khảo cho một từ; người soạn chọn rồi sửa, hệ thống không tự lưu.</summary>
+public sealed class VocabularySuggestionsDto
+{
+    /// <summary>false khi từ điển đang không trả lời; khác với tra được nhưng không có từ này.</summary>
+    public bool DictionaryAvailable { get; init; }
+    public IReadOnlyList<string> Dictionary { get; init; } = [];
+    /// <summary>Trang của từ trong từ điển, để ghi nguồn.</summary>
+    public string? DictionaryUrl { get; init; }
+    public IReadOnlyList<PastMeaningDto> Stories { get; init; } = [];
+}
+
+/// <summary>Nghĩa đã được duyệt ở một truyện khác.</summary>
+public sealed record PastMeaningDto(string Definition, string StoryTitle);
+
 public sealed record UpdateVocabularyRequestDto
 {
     public int VersionId { get; init; }
@@ -213,6 +227,17 @@ public sealed record ListeningReviewDto
     public IReadOnlyList<ListeningInteractionReviewDto> Items { get; init; } = [];
     public IReadOnlyList<ListeningAgeSetReviewDto> AgeSets { get; init; } = [];
     public IReadOnlyList<ListeningIssueDto> Issues { get; init; } = [];
+    /// <summary>Loại người duyệt đang bỏ: bé không gặp, truyện vẫn duyệt được, khôi phục lại được. Rỗng ở bản xem trước công khai.</summary>
+    public IReadOnlyList<ListeningSkippedDto> Skipped { get; init; } = [];
+}
+
+/// <summary>HasContent = false: lúc bỏ loại này chưa có nội dung, khôi phục xong vẫn phải tạo.</summary>
+public sealed record ListeningSkippedDto(int TargetAge, string Type, bool HasContent, bool BySystem = false);
+
+public sealed record ListeningSkipRequestDto
+{
+    public int VersionId { get; init; }
+    public int TargetAge { get; init; }
 }
 
 /// <summary>Xem trước tương tác lúc nghe + câu đố của truyện Creator đã công khai; null = truyện không có phần đó.</summary>

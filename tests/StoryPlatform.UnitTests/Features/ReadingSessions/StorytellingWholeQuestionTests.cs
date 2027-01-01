@@ -818,7 +818,7 @@ public class StorytellingWholeQuestionTests
     {
         // Đoạn 2 chỉ lật qua, không nghe hết: Gấu Nâu chỉ xuất hiện lần đầu ở đó.
         _h.Telemetry.RemoveAll(log => log.EventType == TelemetryEventType.TtsCompleted && log.EventPayload!.Contains("\"sceneIndex\":1"));
-        Hears("trong chuyện này có bao nhiêu nhân vật");
+        Hears("trong chuyện này có bao nhiêu con vật");
         await Ask();
         Assert.Contains(_asked[^1].HeardSentences!, sentence => sentence.Text.Contains("tặng Thỏ Trắng"));
 
@@ -828,9 +828,92 @@ public class StorytellingWholeQuestionTests
         Assert.DoesNotContain(_asked[^1].HeardSentences!, sentence => sentence.Text.Contains("tặng Thỏ Trắng"));
     }
 
+    /// <summary>Vừa mở truyện: mới nghe được một chút đoạn đầu, hoặc chưa nghe gì.</summary>
+    private Task<StorytellingInteractResponseDto> AskAtTheStart(double heard)
+    {
+        _h.Telemetry.Clear();
+        if (heard > 0) Log(TelemetryEventType.PageViewed, new { page = 1 });
+        _turn++;
+        return Sut().InteractVoiceAsync(ReadingHarness.Child, _session.Id, new StorytellingVoiceInteractRequest
+        {
+            ClientEventId = $"evt-{_turn}", TurnId = $"turn-{_turn}", PackageRevision = 0, CalledByName = true, CurrentPage = 1,
+            SceneId = _scenes[0].Id, SegmentId = _segments[0].Id, HeardTextRatio = heard, Audio = [1, 2, 3]
+        });
+    }
+
+    [Theory]
+    [InlineData(0.3)]
+    [InlineData(0)]
+    public async Task HowManyCharacters_IsAnsweredAsSoonAsTheStoryOpens(double heard)
+    {
+        Hears("trong câu chuyện này có bao nhiêu nhân vật");
+        Drafts(Lists("Truyện có ba nhân vật là Thỏ Trắng, Gấu Nâu và Cáo Đỏ.", ["Thỏ Trắng", "Gấu Nâu", "Cáo Đỏ"]));
+
+        var reply = await AskAtTheStart(heard);
+
+        Assert.Equal(("Truyện có ba nhân vật là Thỏ Trắng, Gấu Nâu và Cáo Đỏ.", false), (reply.ResponseText, reply.IsFallback));
+        Assert.Equal(4, Assert.Single(_asked).HeardSentences!.Count);
+        Assert.True(_asked[0].HeardToTheEnd);
+    }
+
+    [Theory]
+    // AI kể thêm việc, đếm sai, kể thiếu tên hay quên dẫn câu: lời nói ra vẫn chỉ có con số và đủ tên.
+    [InlineData("Truyện có hai nhân vật là Thỏ Trắng, Gấu Nâu tặng cà rốt và Cáo Đỏ đứng đợi ở cửa rừng.", "s1")]
+    [InlineData("Truyện có Thỏ Trắng và Gấu Nâu.")]
+    public async Task NamingTheWholeCast_NeverTellsWhatHappensLater(string drafted, params string[] cited)
+    {
+        Hears("truyện này có mấy nhân vật");
+        Drafts(new GroundedAnswerDraft(GroundedAnswerStatuses.Answered, [new GroundedAnswerClaim(drafted, cited)], Listed: ["Thỏ Trắng", "Gấu Nâu", "Cáo Đỏ"]));
+        Assert.Equal("Truyện có ba nhân vật là Thỏ Trắng, Gấu Nâu và Cáo Đỏ.", (await AskAtTheStart(0.3)).ResponseText);
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("Thỏ Trắng", "Sói Xám")]
+    public async Task TheWholeCast_WithoutNamesFromTheStory_IsNotSaid(params string[] listed)
+    {
+        Hears("truyện này có mấy nhân vật");
+        Drafts(Lists("Cáo Đỏ đứng đợi Thỏ Trắng ở cửa rừng.", listed));
+        var reply = await AskAtTheStart(0.3);
+        Assert.True(reply.IsFallback);
+        Assert.DoesNotContain("Cáo Đỏ", reply.ResponseText);
+    }
+
+    [Theory]
+    [InlineData("vì sao thỏ trắng khóc")]
+    [InlineData("tới giờ mình đã gặp bao nhiêu nhân vật")]
+    [InlineData("đoạn này có mấy nhân vật")]
+    [InlineData("có bao nhiêu nhân vật đã giúp thỏ trắng")]
+    [InlineData("vì sao thỏ trắng khóc và truyện có bao nhiêu nhân vật")]
+    public async Task EveryOtherQuestion_StillKnowsOnlyWhatWasHeard(string question)
+    {
+        Hears(question);
+        await Ask();
+        Assert.All(_asked, request => Assert.DoesNotContain(request.HeardSentences!, sentence => sentence.Text.Contains("Cáo Đỏ")));
+    }
+
+    [Theory]
+    [InlineData("trong câu chuyện này có bao nhiêu nhân vật", true)]
+    [InlineData("câu chuyện có tất cả mấy nhân vật vậy tale", true)]
+    [InlineData("bao nhiêu nhân vật trong truyện", true)]
+    [InlineData("số lượng nhân vật trong câu chuyện là bao nhiêu", true)]
+    [InlineData("kể tên các nhân vật trong truyện này", true)]
+    [InlineData("truyện này có những nhân vật nào", true)]
+    [InlineData("trong truyện có những ai", true)]
+    [InlineData("truyện có mấy nhân vật và đó là những ai", true)]
+    [InlineData("có bao nhiêu nhân vật xuất hiện trong câu chuyện này", true)]
+    [InlineData("nhân vật chính là ai", false)]
+    [InlineData("những nhân vật nào đã giúp thỏ trắng", false)]
+    [InlineData("con thích các nhân vật trong truyện", false)]
+    [InlineData("nãy giờ có mấy nhân vật rồi", false)]
+    [InlineData("đoạn 2 có mấy nhân vật", false)]
+    [InlineData("truyện tên gì và có mấy nhân vật", false)]
+    public void AskingForTheWholeCast_IsRecognised(string question, bool expected) =>
+        Assert.Equal(expected, StorytellingTopicMatcher.AsksWholeCast(question));
+
     [Theory]
     [InlineData("nhân vật chính là ai", "Nhân vật chính là Thỏ Trắng.", "ANSWERED", "Thỏ Trắng")]
-    [InlineData("có mấy nhân vật phụ", "Trong câu chuyện có một nhân vật phụ là Gấu Nâu.", "ANSWERED", "Gấu Nâu")]
+    [InlineData("có mấy nhân vật phụ", "Truyện có một nhân vật phụ là Gấu Nâu.", "ANSWERED", "Gấu Nâu")]
     [InlineData("truyện này có mấy nhân vật", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", "INTERPRETED", "Thỏ Trắng", "Gấu Nâu")]
     public async Task NamingTheCharacters_IsNotRefusedForWordsTheStoryDoesNotUse(string question, string reply, string status, params string[] listed)
     {
@@ -842,7 +925,7 @@ public class StorytellingWholeQuestionTests
 
     [Theory]
     [InlineData("Truyện có ba nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.")]
-    [InlineData("Truyện có tất cả 1 nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có tất cả hai nhân vật là Thỏ Trắng và Gấu Nâu.")]
+    [InlineData("Truyện có tất cả 1 nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.")]
     public async Task TheNumberSaid_AlwaysMatchesTheNamesListed(string drafted, string reply)
     {
         Hears("truyện này có mấy nhân vật");
@@ -853,7 +936,7 @@ public class StorytellingWholeQuestionTests
     [Theory]
     // Hỏi bao nhiêu thì phải nói con số; có cả nhóm ("các em") thì không đếm bừa.
     [InlineData("truyện này có mấy nhân vật", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Gấu Nâu")]
-    [InlineData("kể tên các nhân vật", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Gấu Nâu")]
+    [InlineData("kể tên các nhân vật", "Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", "Truyện có hai nhân vật là Thỏ Trắng và Gấu Nâu.", "Thỏ Trắng", "Gấu Nâu")]
     [InlineData("truyện này có mấy nhân vật", "Truyện có hai nhân vật là Thỏ Trắng và các Gấu Nâu.", "Truyện có các nhân vật là Thỏ Trắng và các Gấu Nâu.", "Thỏ Trắng", "các Gấu Nâu")]
     public async Task HowMany_IsAnsweredWithANumber_UnlessAGroupCannotBeCounted(string question, string drafted, string reply, params string[] listed)
     {
@@ -965,7 +1048,8 @@ public class StorytellingWholeQuestionTests
     [Fact]
     public async Task ACharacterNotMetYet_IsNeverListed()
     {
-        Hears("truyện này có mấy nhân vật");
+        // Chỉ khi hỏi cả truyện mới kể tên người chưa gặp; hỏi "nãy giờ" thì vẫn chỉ tính phần đã nghe.
+        Hears("nãy giờ có mấy nhân vật rồi");
         Drafts(Lists("Truyện có hai nhân vật là Thỏ Trắng và Cáo Đỏ.", ["Thỏ Trắng", "Cáo Đỏ"]));
         var response = await Ask();
         Assert.True(response.IsFallback);
@@ -985,7 +1069,7 @@ public class StorytellingWholeQuestionTests
         Assert.True(check!.Lists);
         // Core đã đối chiếu con số với số tên; bộ kiểm tra độc lập từng đếm sai rồi loại câu đúng nên không giao cho nó đếm lại.
         Assert.Equal("Truyện có các nhân vật là Thỏ Trắng và Gấu Nâu.", check.Claims.Single().Text);
-        Assert.Equal(3, check.HeardSentences!.Count);
+        Assert.Equal(4, check.HeardSentences!.Count);
     }
 
     [Fact]

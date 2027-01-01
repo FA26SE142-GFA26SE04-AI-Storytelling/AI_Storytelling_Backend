@@ -25,6 +25,8 @@ public interface IStoryReviewService
     #region Vocabulary Review
 
     Task<VocabularyReviewDto> GetVocabularyForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default);
+    /// <summary>Nghĩa tham khảo cho một từ: từ điển và các truyện đã duyệt mà người này được xem. Chỉ đọc, không gọi AI.</summary>
+    Task<VocabularySuggestionsDto> GetVocabularySuggestionsAsync(int userId, int storyId, string? term, CancellationToken cancellationToken = default);
     Task<VocabularyReviewDto> UpdateVocabularyAsync(int userId, int storyId, UpdateVocabularyRequestDto input, CancellationToken cancellationToken = default);
     Task<CreateProposalResponseDto> CreateVocabularyProposalAsync(int userId, int storyId, CancellationToken cancellationToken = default);
 
@@ -43,6 +45,8 @@ public interface IStoryReviewService
 
     Task<ListeningReviewDto> GetListeningForReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<ListeningReviewDto> UpdateListeningInteractionAsync(int userId, int storyId, int interactionId, UpdateListeningInteractionRequestDto input, CancellationToken cancellationToken = default);
+    Task<ListeningReviewDto> SkipListeningTypeAsync(int userId, int storyId, ListeningInteractionType type, ListeningSkipRequestDto input, CancellationToken cancellationToken = default);
+    Task<ListeningReviewDto> RestoreListeningTypeAsync(int userId, int storyId, ListeningInteractionType type, ListeningSkipRequestDto input, CancellationToken cancellationToken = default);
     Task<bool> CompleteListeningReviewAsync(int userId, int storyId, CancellationToken cancellationToken = default);
     Task<CreateProposalResponseDto> CreateListeningProposalAsync(int userId, int storyId, ListeningInteractionType type, CancellationToken cancellationToken = default, int? targetAge = null);
     Task ApplyListeningProposalAsync(int userId, AIProposalDto proposal, CancellationToken cancellationToken = default);

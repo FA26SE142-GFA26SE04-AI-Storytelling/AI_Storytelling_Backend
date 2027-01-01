@@ -356,6 +356,11 @@ public partial class TokenQuotaService
                     ?? throw new NotFoundException("Story", storyId);
         GenerationStoryAccess.EnsureSupported(story);
         if (await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, ct)) return story;
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, userId, ct);
+            return story;
+        }
         var user = await _unitOfWork.Repository<UserAccount>().GetByIdAsync(userId, ct) ?? throw new ForbiddenException();
         if (user.Status == AccountStatus.Suspended || user.Role != UserRole.User ||
             !await ChildOwnership.IsOwnerAsync(_unitOfWork, story.ChildProfileId, userId, ct))

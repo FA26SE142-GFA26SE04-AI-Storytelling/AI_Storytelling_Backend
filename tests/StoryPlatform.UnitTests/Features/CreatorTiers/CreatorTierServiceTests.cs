@@ -330,7 +330,8 @@ public sealed class CreatorTierServiceTests : IDisposable
         var creator = SeedCreator();
         var oldEvaluation = _store.Seed(new CreatorTierEvaluation
         {
-            CreatorUserId = CreatorId, PeriodMonth = ThisMonth, Eligible = false,
+            // ReevaluateAsync reads the real clock, so the old evaluation must belong to the current month.
+            CreatorUserId = CreatorId, PeriodMonth = VietnamTime.StartOfMonthUtc(DateTime.UtcNow), Eligible = false,
             TierBefore = CreatorTier.Standard, TierAfter = CreatorTier.Standard,
             PublishedStories = 4, CompletionRate = 0.7m, ValidReads = 120, ViolationRemovals = 0
         });

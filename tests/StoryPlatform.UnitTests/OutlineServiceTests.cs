@@ -413,6 +413,152 @@ public sealed class OutlineServiceTests
         Assert.Equal("Thỏ trắng dũng cảm", versions[1].Title);
     }
 
+    private static async Task RewriteAsync(OutlineService service, int versionNo, bool keepTitle = true, string? wish = null)
+    {
+        await service.RegenerateAsync(1, 1, versionNo, new RegenerateOutlineRequestDto
+        { OperationKey = $"regen-keep-{versionNo}", KeepTitle = keepTitle, Instruction = wish });
+        Assert.True(await service.ProcessNextAsync());
+    }
+
+    [Fact]
+    public async Task Rewrite_that_keeps_the_title_saves_new_events_under_the_same_title()
+    {
+        var store = Seed();
+        var ai = new SequencedOutlineAIClient();
+        var service = Service(store, ai);
+        await service.ProcessNextAsync();
+        Assert.False(ai.Requests[0].KeepTitle);
+
+        await RewriteAsync(service, 1);
+
+        Assert.True(ai.Requests[1].KeepTitle);
+        var current = store.Items<StoryVersion>().Single(v => v.IsCurrent);
+        // AI trả tên khác thì máy chủ vẫn giữ đúng tên cũ, ở cả dàn ý lẫn truyện.
+        Assert.Equal(("Cáo nhỏ tốt bụng", "Phát triển mới"), (current.Title, current.OutlineDevelopment));
+        Assert.Equal("Cáo nhỏ tốt bụng", store.Items<Story>().Single().Title);
+
+        await RewriteAsync(service, 2, keepTitle: false);
+        Assert.Equal("Thỏ trắng dũng cảm", store.Items<Story>().Single().Title);
+    }
+
+    [Fact]
+    public async Task Checked_parts_are_shown_only_while_they_still_describe_the_current_outline()
+    {
+        var store = Seed();
+        var service = Service(store, new SequencedOutlineAIClient { CheckedParts = ["topic", "characters", "lesson", "title"] });
+        await service.ProcessNextAsync();
+        Assert.Null((await service.GetCurrentAsync(1, 1)).CheckedParts);
+
+        await RewriteAsync(service, 1);
+        Assert.Equal(["topic", "characters", "lesson", "title"], (await service.GetCurrentAsync(1, 1)).CheckedParts);
+
+        // Người dùng tự sửa: bản mới chưa ai soát.
+        await service.EditAsync(1, 1, 2, LessonEdit("Biết nói lời xin lỗi"));
+        Assert.Null((await service.GetCurrentAsync(1, 1)).CheckedParts);
+
+        await RewriteAsync(service, 3);
+        Assert.NotNull((await service.GetCurrentAsync(1, 1)).CheckedParts);
+        // Đổi nhân vật sau khi soát: kết quả cũ không còn đúng.
+        await service.UpdateStoryElementsAsync(1, 1, new UpdateStoryElementsRequestDto { VersionNo = 4, Characters = ["Mít", "Na"] });
+        Assert.Null((await service.GetCurrentAsync(1, 1)).CheckedParts);
+    }
+
+    [Fact]
+    public async Task Idea_and_lesson_the_user_entered_come_with_the_outline_for_comparison()
+    {
+        var service = Service(Seed());
+        await service.ProcessNextAsync();
+        await service.EditAsync(1, 1, 1, LessonEdit("Biết nói lời xin lỗi"));
+        var elements = (await service.GetCurrentAsync(1, 1)).StoryElements!;
+        // Vẫn là chữ người dùng nhập ở bước ý tưởng, không phải bài học đã sửa trong dàn ý.
+        Assert.Equal("Biết chia sẻ", elements.Lesson);
+        Assert.False(string.IsNullOrWhiteSpace(elements.Topic));
+    }
+
+    [Fact]
+    public async Task Rewrite_from_an_ai_service_that_does_not_check_shows_nothing()
+    {
+        var store = Seed();
+        var service = Service(store, new SequencedOutlineAIClient());
+        await service.ProcessNextAsync();
+        await RewriteAsync(service, 1);
+        Assert.Null((await service.GetCurrentAsync(1, 1)).CheckedParts);
+    }
+
+    [Fact]
+    public async Task Rewrite_sends_the_lesson_the_user_edited_not_the_one_from_the_idea()
+    {
+        var store = Seed();
+        var ai = new SequencedOutlineAIClient();
+        var service = Service(store, ai);
+        await service.ProcessNextAsync();
+        await RewriteAsync(service, 1);
+        // Chưa ai sửa: vẫn là bài học ở bước ý tưởng, không phải câu AI diễn giải.
+        Assert.Equal("Biết chia sẻ", ai.Requests.Last().StoryParameters.Lesson);
+
+        await service.EditAsync(1, 1, 2, LessonEdit("Biết nói lời xin lỗi"));
+        await RewriteAsync(service, 3);
+        Assert.Equal("Biết nói lời xin lỗi", ai.Requests.Last().StoryParameters.Lesson);
+        // Lần viết lại sau vẫn nhớ bài học người dùng đã sửa.
+        await RewriteAsync(service, 4);
+        Assert.Equal("Biết nói lời xin lỗi", ai.Requests.Last().StoryParameters.Lesson);
+    }
+
+    [Fact]
+    public async Task Rewrite_sends_earlier_ai_outlines_so_events_do_not_come_back()
+    {
+        var store = Seed();
+        var ai = new SequencedOutlineAIClient();
+        var service = Service(store, ai);
+        await service.ProcessNextAsync();
+        await RewriteAsync(service, 1);
+        Assert.Null(ai.Requests.Last().EarlierOutlines);
+
+        await RewriteAsync(service, 2);
+        Assert.Equal([new StoryOutlineDto("Mở đầu", "Phát triển", "Kết thúc")], ai.Requests.Last().EarlierOutlines);
+    }
+
+    [Fact]
+    public async Task Rewrite_with_a_wish_edits_the_current_outline_and_sends_no_earlier_ones()
+    {
+        var store = Seed();
+        var ai = new SequencedOutlineAIClient();
+        var service = Service(store, ai);
+        await service.ProcessNextAsync();
+        await RewriteAsync(service, 1);
+        await RewriteAsync(service, 2, wish: "Kết thúc vui hơn");
+
+        Assert.Null(ai.Requests.Last().EarlierOutlines);
+        Assert.Equal((true, "Kết thúc vui hơn"), (ai.Requests.Last().KeepTitle, ai.Requests.Last().RevisionInstruction));
+    }
+
+    [Fact]
+    public async Task Title_naming_a_removed_character_cannot_be_kept_and_costs_nothing()
+    {
+        var store = Seed();
+        var service = Service(store);
+        await service.ProcessNextAsync();
+        await service.UpdateStoryElementsAsync(1, 1, Elements("Cáo Nhỏ – tinh nghịch", "Na"));
+        await service.UpdateStoryElementsAsync(1, 1, Elements("Mít", "Na"));
+
+        var error = await Assert.ThrowsAsync<ConflictException>(() => service.RegenerateAsync(1, 1, 1,
+            new RegenerateOutlineRequestDto { OperationKey = "regen-0001", KeepTitle = true }));
+
+        Assert.Contains("Cáo Nhỏ", error.Message);
+        Assert.DoesNotContain(store.Items<StoryGenerationJob>(), x => x.Operation == GenerationJobOperation.RegenerateOutline);
+        // Không giữ tên thì viết lại bình thường.
+        await RewriteAsync(service, 1, keepTitle: false);
+    }
+
+    [Theory]
+    [InlineData("OUTLINE_TITLE_NOT_FIT", "tên truyện")]
+    [InlineData("OUTLINE_RELATION_NOT_MET", "bài học")]
+    public void Drift_reasons_are_explained_in_vietnamese(string code, string expected)
+    {
+        Assert.Contains(expected, UserFacingMessages.Translate(code));
+        Assert.Contains("không tính lượt", UserFacingMessages.Translate(code));
+    }
+
     [Fact]
     public async Task Failed_initial_outline_can_be_retried_idempotently()
     {
@@ -656,6 +802,7 @@ public sealed class OutlineServiceTests
     private sealed class SequencedOutlineAIClient : IAIStoryGenerationClient
     {
         public List<GenerateOutlineRequest> Requests { get; } = [];
+        public IReadOnlyList<string>? CheckedParts { get; init; }
 
         public Task<GenerateOutlineResponse> GenerateOutlineAsync(GenerateOutlineRequest request, CancellationToken cancellationToken = default)
         {
@@ -665,6 +812,7 @@ public sealed class OutlineServiceTests
             {
                 RequestId = request.RequestId,
                 GenerationId = isRegen ? "generation-2" : "generation-1",
+                CheckedParts = isRegen ? CheckedParts : null,
                 Title = isRegen ? "Thỏ trắng dũng cảm" : "Cáo nhỏ tốt bụng",
                 Outline = isRegen
                     ? new StoryOutlineDto("Mở đầu mới", "Phát triển mới", "Kết thúc mới")

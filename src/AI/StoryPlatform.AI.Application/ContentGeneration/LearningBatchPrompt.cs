@@ -5,6 +5,9 @@ namespace StoryPlatform.AI.Application.ContentGeneration;
 
 internal static class LearningBatchPrompt
 {
+    // Giữ nguyên dấu tiếng Việt trong lời nhắc.
+    private static readonly JsonSerializerOptions BatchJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     public static void Validate(LearningBatchSpec? batch, params string[] allowed)
     {
         if (batch is null) return;
@@ -38,7 +41,7 @@ internal static class LearningBatchPrompt
         Avoid duplicates and excluded questions. Aim for targetCount distinct useful items. Return fewer, even zero, if
         the story lacks material; provide shortfallReason (at most 300 characters), otherwise use an empty string.
         Do not repeat or fabricate content to fill the requested count. The structured schema takes precedence.
-        """ + "\nBatch specification: " + JsonSerializer.Serialize(batch)
+        """ + "\nBatch specification: " + JsonSerializer.Serialize(batch, BatchJson)
         + (LearningValidationFeedback.Normalize(batch.ValidationErrorCode) is { } code
             ? "\nThe previous attempt failed validation (" + code + "). Correct it on this attempt: " + LearningValidationFeedback.Instruction(code)
             : string.Empty);

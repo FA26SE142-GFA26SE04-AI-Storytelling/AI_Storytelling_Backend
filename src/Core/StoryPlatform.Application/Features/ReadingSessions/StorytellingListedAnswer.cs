@@ -44,6 +44,7 @@ public static partial class StorytellingListedAnswer
     /// </summary>
     public static GroundedAnswerDraft? Settle(GroundedAnswerDraft? draft, GroundedAnswerRequest request)
     {
+        if (request.WholeCast) return CastOnly(draft, request);
         if (draft?.Claims is null || (draft.Listed ?? NamedIn(draft.Claims)) is not { } noted) return draft;
         var listed = noted.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -71,6 +72,30 @@ public static partial class StorytellingListedAnswer
 
         GroundedAnswerClaim[] Rewrite(Regex amount) => [.. claims.Select(claim => claim with { Text = amount.Replace(claim.Text, number) })];
     }
+
+    /// <summary>
+    /// Hỏi nhân vật của cả truyện khi truyện chưa kể xong: bỏ câu AI viết, tự ghép lại từ các tên để không lộ trước việc sắp xảy ra. Có
+    /// tên không nằm trong truyện thì coi như chưa trả lời được.
+    /// </summary>
+    private static GroundedAnswerDraft? CastOnly(GroundedAnswerDraft? draft, GroundedAnswerRequest request)
+    {
+        if (draft is null) return null;
+        var told = (request.HeardSentences ?? []).Select(sentence => (sentence.SentenceId, Text: StorytellingIntentResolver.NormalizeText(sentence.Text))).ToArray();
+        var names = (draft.Listed ?? NamedIn(draft.Claims ?? []) ?? []).Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var cited = names.Select(name => told.FirstOrDefault(sentence =>
+            StorytellingIntentResolver.ContainsPhrase(sentence.Text, StorytellingIntentResolver.NormalizeText(name))).SentenceId).ToArray();
+        if (names.Length == 0 || cited.Any(id => id is null) || names.Any(name => name.Count(char.IsWhiteSpace) >= MaxWordsInName))
+            return new GroundedAnswerDraft(GroundedAnswerStatuses.InsufficientEvidence, []);
+
+        var kind = StorytellingIntentResolver.NormalizeText(request.Utterance).Contains("nhân vật phụ", StringComparison.Ordinal) ? "nhân vật phụ" : "nhân vật";
+        return new GroundedAnswerDraft(GroundedAnswerStatuses.Answered,
+            [new GroundedAnswerClaim($"Truyện có {NumberOf(names)} {kind} là {Joined(names)}.", [.. cited.Distinct()])], Listed: names);
+    }
+
+    /// <summary>Có cả nhóm ("các em") hay quá nhiều thì không đếm bừa.</summary>
+    private static string NumberOf(string[] names) =>
+        names.Length <= Spelled.Length && !names.Any(name => Group().IsMatch(StorytellingIntentResolver.NormalizeText(name))) ? Spelled[names.Length - 1] : "các";
 
     /// <summary>AI quên kê danh sách nhưng câu đáp đúng là một dãy tên ("… ba nhân vật là A, B và C"): đọc tên ngay trong câu đáp.</summary>
     private static string[]? NamedIn(IReadOnlyList<GroundedAnswerClaim> claims)

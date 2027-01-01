@@ -36,7 +36,9 @@ public sealed class GenerateStoryContentHandler
         var generated = await _executor.ExecuteAsync(
             prompt, "story_content", GenerationSchemas.StoryContent,
             json => EnsureVietnamese(DeserializeStory(json, minimumSections, maximumSections), request.Language, source), cancellationToken,
-            executionBudgetSeconds: request.ExecutionBudgetSeconds);
+            executionBudgetSeconds: request.ExecutionBudgetSeconds,
+            // Không tính dàn ý: chữ hỏng trong dàn ý cũ không được lặp lại trong truyện.
+            writing: new(request.Language, ForeignScriptCheck.Source(request.StoryParameters, [request.ComprehensionGoal])));
         return new GenerateStoryContentResponse
         {
             RequestId = request.RequestId,
@@ -132,7 +134,8 @@ public sealed class RefineStoryContentHandler
             ContentWritingPrompt.Append(PromptComposer.Compose(template, request with { StoryParameters = ContentWritingPrompt.WithoutTopic(request.StoryParameters) }), request.Constraints,
                 request.TargetLength, request.Feedback, request.Language, request.StoryParameters, refining: true), "refined_story_content", GenerationSchemas.StoryContent,
             json => GenerateStoryContentHandler.EnsureVietnamese(DeserializeRefinedStory(json), request.Language, source), cancellationToken,
-            executionBudgetSeconds: request.ExecutionBudgetSeconds);
+            executionBudgetSeconds: request.ExecutionBudgetSeconds,
+            writing: new(request.Language, ForeignScriptCheck.Source(request.StoryParameters, [])));
         GenerateStoryContentHandler.ValidateStory(generated.Value);
         return new RefineStoryContentResponse
         {
@@ -200,7 +203,8 @@ public sealed class GenerateVocabularyHandler
                     ShortfallReason = grounded.Count < result.Items.Count && string.IsNullOrWhiteSpace(result.ShortfallReason)
                         ? DroppedWordsReason : result.ShortfallReason
                 };
-            }, cancellationToken, request.Batch?.TechnicalAttempts);
+            }, cancellationToken, request.Batch?.TechnicalAttempts,
+            writing: new(request.Language, VietnameseTextCheck.SourceOf(request.Story)));
         return new GenerateVocabularyResponse { RequestId = request.RequestId, Items = generated.Value.Items, ShortfallReason = generated.Value.ShortfallReason, Metadata = generated.Generation.ToMetadata(template.Version) with { AttemptCount = generated.AttemptCount } };
     }
 
@@ -257,7 +261,8 @@ public sealed class GenerateQuizHandler
                 {
                     Items = LearningArtifactGrounding.Quiz(request.Story, result.Items, request.Batch, result.ShortfallReason, request.Vocabulary)
                 };
-            }, cancellationToken, request.Batch?.TechnicalAttempts);
+            }, cancellationToken, request.Batch?.TechnicalAttempts,
+            writing: new(request.Language, VietnameseTextCheck.SourceOf(new { request.Story, request.Vocabulary })));
         return new GenerateQuizResponse { RequestId = request.RequestId, Items = generated.Value.Items, ShortfallReason = generated.Value.ShortfallReason, Metadata = generated.Generation.ToMetadata(template.Version) with { AttemptCount = generated.AttemptCount } };
     }
 

@@ -7,15 +7,24 @@ namespace StoryPlatform.Application.Features.MediaGeneration.Services;
 
 public sealed partial class MediaGenerationService
 {
+    /// <summary>
+    /// Các tệp tải cùng lúc chia nhau một đường truyền nên mỗi tệp lâu hơn; ảnh và giọng đọc của một truyện cũng chạy cùng lúc
+    /// nên ít nhất là 60 giây. Dừng ở 110 giây để hết giờ trước HttpClient (2 phút)
+    /// và để hai lần tải liên tiếp vẫn nằm trong thời hạn giữ job.
+    /// </summary>
+    public static TimeSpan UploadTimeout(int parallel) => TimeSpan.FromSeconds(Math.Clamp(30 * parallel, 60, 110));
+
     private async Task<string> UploadGeneratedMediaAsync(
         string stage, int jobId, string claimedToken, int contextId, MediaAsset asset, string storagePath,
         GeneratedMedia media, CancellationToken ct)
     {
-        Task<string> UploadAsync() => MeasureMediaStageAsync(stage, jobId, asset, async () =>
+        var prefetch = _audioPrefetch;
+        Task<string> UploadAsync() => prefetch is null ? UploadOnceAsync() : prefetch.WithoutDatabaseAsync(UploadOnceAsync);
+        Task<string> UploadOnceAsync() => MeasureMediaStageAsync(stage, jobId, asset, async () =>
         {
             await using var content = media.OpenReadStream();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            timeout.CancelAfter(UploadTimeout(prefetch?.ParallelUploads ?? 1));
             try
             {
                 return await _mediaStorage.UploadAsync(storagePath, content, media.MimeType, timeout.Token);

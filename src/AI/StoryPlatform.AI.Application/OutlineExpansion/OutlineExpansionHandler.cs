@@ -1,5 +1,7 @@
 using System.Text.Json;
 using StoryPlatform.AI.Application.Abstractions.LLM;
+using StoryPlatform.AI.Application.Common;
+using StoryPlatform.AI.Application.ContentGeneration;
 using StoryPlatform.AI.Application.CreatorAssistance;
 using StoryPlatform.Contracts.AI.OutlineExpansion;
 
@@ -8,7 +10,7 @@ namespace StoryPlatform.AI.Application.OutlineExpansion;
 public sealed class OutlineExpansionHandler(ILlmClient llm)
 {
     public const string PromptVersion = "outline-expansion-v1";
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions Json = JsonDefaults.Options;
 
     public async Task<OutlineExpansionAiResult> HandleAsync(OutlineExpansionAiRequest request, CancellationToken ct)
     {
@@ -41,7 +43,10 @@ public sealed class OutlineExpansionHandler(ILlmClient llm)
             warnings = new { type = "array", items = new { type = "string" } },
             assumptions = new { type = "array", items = new { type = "string" } }
         }, required = new[] { "text", "coveredLineKeys", "warnings", "assumptions" }, additionalProperties = false });
-        var generated = await llm.GenerateStructuredAsync(prompt, "outline_section_draft", draftSchema, ct);
+        prompt += VietnameseTextCheck.PromptRule(request.Language);
+        var source = VietnameseTextCheck.SourceOf(new { request.Snapshot, Outline = outline, request.Goal, request.Constraints });
+        var generated = await VietnameseTextCheck.RetryOnceAsync(request.Language, source,
+            () => llm.GenerateStructuredAsync(prompt, "outline_section_draft", draftSchema, ct));
         OutlineExpansionAiResult result;
         try
         {

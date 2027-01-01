@@ -124,6 +124,35 @@ public sealed class ListeningInteractionAiMapperTests
         Assert.Empty(other.AllowedSentences);
     }
 
+    // Đoạn đầu của truyện từng làm AI chép quá 40 chữ hai lượt liền: 12, 14, 14 và 17 chữ.
+    private const string LongOpening =
+        "Một buổi chiều mùa hạ, bầu trời cao vút và trong xanh. Từng cơn gió mát rượi từ dòng sông thổi qua triền đê đầu làng. " +
+        "Thảm cỏ xanh mướt trải dài tít tắp dưới ánh nắng vàng êm dịu. Bìn và Mai rủ nhau mang theo đồ nghề ra bãi cỏ ven đê để làm diều.";
+
+    private static string[] InferencePassages(string content, params string[] zone) =>
+        ListeningInteractionAiMapper.BuildRequest("age8", T.InferenceQuestion, 1, AgeBand.Age_6_8, "vi", "Story", "Lesson",
+            new StoryPlatform.Application.Features.MediaGeneration.Services.StoryBlockParser().Parse(content), [], [], [zone], [], [], targetAge: 8)
+            .AllowedSentences.Select(x => $"{x.BlockId}|{x.Text}").ToArray();
+
+    [Fact]
+    public void InferenceQuestion_request_lists_only_passages_that_fit_the_forty_word_limit()
+    {
+        var passages = InferencePassages(LongOpening + "\n\nMai cười. Bìn cười theo.\n\nHết truyện.", "P1");
+
+        // Ba câu đầu vừa đúng 40 chữ; ba câu sau là 45 chữ nên không có trong danh sách. P2 chưa nghe tới.
+        Assert.Equal(
+        [
+            "P1|Một buổi chiều mùa hạ, bầu trời cao vút và trong xanh. Từng cơn gió mát rượi từ dòng sông thổi qua triền đê đầu làng.",
+            "P1|Một buổi chiều mùa hạ, bầu trời cao vút và trong xanh. Từng cơn gió mát rượi từ dòng sông thổi qua triền đê đầu làng. Thảm cỏ xanh mướt trải dài tít tắp dưới ánh nắng vàng êm dịu.",
+            "P1|Từng cơn gió mát rượi từ dòng sông thổi qua triền đê đầu làng. Thảm cỏ xanh mướt trải dài tít tắp dưới ánh nắng vàng êm dịu.",
+            "P1|Thảm cỏ xanh mướt trải dài tít tắp dưới ánh nắng vàng êm dịu. Bìn và Mai rủ nhau mang theo đồ nghề ra bãi cỏ ven đê để làm diều."
+        ], passages);
+    }
+
+    [Fact]
+    public void InferenceQuestion_request_falls_back_to_earlier_paragraphs_when_the_zone_has_no_fitting_passage() =>
+        Assert.Equal(["P1|Mai cười. Bìn cười theo."], InferencePassages("Mai cười. Bìn cười theo.\n\nChỉ một câu thôi.\n\nHết truyện.", "P2"));
+
     [Fact]
     public void SentenceBuilder_request_offers_short_opening_clauses_only_when_no_whole_sentence_is_short()
     {

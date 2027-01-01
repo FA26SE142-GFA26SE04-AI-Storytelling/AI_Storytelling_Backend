@@ -154,6 +154,17 @@ public static partial class StorytellingTopicMatcher
         + @"|\bai (?:là|làm) (?:các |những )?nhân vật chính\b|\bnhân vật chính(?: (?:của|trong|ở) (?:truyện|chuyện|câu chuyện)(?: này)?)? (?:là|gồm) (?:những )?ai\b", Options)]
     private static partial Regex Characters();
 
+    [GeneratedRegex(@"\b(?:(?:mấy|bao nhiêu|số lượng(?: các)?) nhân vật(?: phụ)?|(?:tên|liệt kê|đếm)(?: (?:hết|tất cả|cả|các|những|số))* nhân vật(?: phụ)?"
+        + @"|(?:có|gồm) (?:những|các) nhân vật(?: phụ)? (?:nào|gì))(?: (?:xuất hiện|tham gia|góp mặt))?(?: (?:trong|ở|của) (?:" + WholeStory + "|đây))?(?: (?:là )?(?:bao nhiêu|mấy))?" + End, Options)]
+    private static partial Regex WholeCast();
+
+    /// <summary>"… và đó là những ai": vẫn là một câu hỏi về các nhân vật.</summary>
+    [GeneratedRegex(@",? (?:và )?(?:(?:đó|họ|các bạn ấy|các bạn đó) )?(?:là|gồm|tên(?: là)?) (?:những )?(?:ai|gì|bạn nào|nhân vật nào)" + End, Options)]
+    private static partial Regex AndWhoTheyAre();
+
+    [GeneratedRegex(@"\b(?:gặp|(?:tới|đến|nãy) giờ|từ (?:đầu|nãy)|(?:tới|đến) đây|(?:vừa|mới|đã) (?:nghe|kể|xuất hiện))\b", Options)]
+    private static partial Regex SoFar();
+
     /// <summary>"Đoạn 2 có những ai" chỉ hỏi một đoạn, không trả lời bằng danh sách của cả truyện.</summary>
     [GeneratedRegex(@"\b(?:(?:ở|trong|tại) )?" + Section + @"\b", Options)]
     private static partial Regex ScopedSection();
@@ -210,4 +221,14 @@ public static partial class StorytellingTopicMatcher
     public static bool AsksProgress(string normalized) => Progress().IsMatch(normalized);
     public static bool AsksCharacters(string normalized) => Characters().IsMatch(normalized)
         && !ScopedSection().IsMatch(normalized);
+    /// <summary>
+    /// Hỏi cả truyện có bao nhiêu hay những nhân vật nào, và chỉ hỏi vậy. "Nhân vật nào đã giúp Thỏ" là hỏi việc trong truyện, "nãy giờ
+    /// có mấy nhân vật", "đoạn 2 có mấy nhân vật" là hỏi phần đã nghe.
+    /// </summary>
+    public static bool AsksWholeCast(string normalized)
+    {
+        var asked = AndWhoTheyAre().Replace(normalized, string.Empty);
+        return (WholeCast().IsMatch(asked) || Characters().IsMatch(asked) && !asked.Contains("nhân vật chính", StringComparison.Ordinal))
+            && !ScopedSection().IsMatch(asked) && !SoFar().IsMatch(asked) && !StorytellingSpokenRequest.AsksSeveralThings(asked);
+    }
 }

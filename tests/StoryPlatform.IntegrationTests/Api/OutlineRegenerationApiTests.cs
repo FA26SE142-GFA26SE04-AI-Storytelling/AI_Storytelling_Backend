@@ -81,6 +81,42 @@ public sealed class OutlineRegenerationApiTests : IDisposable
         Assert.Equal(versions[1].Id, regenJob.StoryVersionId);
     }
 
+    [Fact]
+    public async Task Section_edit_returns_a_proposal_counts_one_turn_and_leaves_the_outline_alone()
+    {
+        var parent = await _factory.AddUserAsync(UserRole.User);
+        var child = await ApiSeed.ChildAsync(_factory, parent.Id);
+        var storyId = await SeedPendingInitialOutlineAsync(parent.Id, child.Id);
+        using (var scope = _factory.Services.CreateScope())
+            Assert.True(await scope.ServiceProvider.GetRequiredService<IOutlineJobProcessor>().ProcessNextAsync());
+        var client = _factory.ClientFor(parent);
+        object Body(string key, string instruction) => new
+        {
+            operationKey = key, section = "ending", instruction, title = "Cáo nhỏ", opening = "Mở", development = "Giữa", ending = "Kết"
+        };
+
+        var response = await client.PostAsJsonAsync($"/api/v1/stories/{storyId}/outline/versions/1/section-edits", Body("section-key-1", "Kết thúc vui hơn"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var proposal = (await ReadJsonAsync(response)).GetProperty("data");
+        Assert.Equal("Cả nhà cùng cười vang.", proposal.GetProperty("text").GetString());
+        Assert.Equal(4, proposal.GetProperty("usage").GetProperty("remaining").GetInt32());
+
+        // AI không làm được lời dặn: câu trả lời nói rõ còn thiếu gì và không mất lượt.
+        var refused = await client.PostAsJsonAsync($"/api/v1/stories/{storyId}/outline/versions/1/section-edits", Body("section-key-2", "Thêm rồng"));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Contains("chưa có rồng", (await ReadJsonAsync(refused)).GetProperty("message").GetString());
+
+        var outline = (await ReadJsonAsync(await client.GetAsync($"/api/v1/stories/{storyId}/outline"))).GetProperty("data");
+        Assert.Equal("Kết thúc cũ", outline.GetProperty("currentVersion").GetProperty("ending").GetString());
+        Assert.Equal(4, outline.GetProperty("sectionEdit").GetProperty("remaining").GetInt32());
+        Assert.Equal(3, outline.GetProperty("regeneration").GetProperty("remaining").GetInt32());
+
+        var stranger = _factory.ClientFor(await _factory.AddUserAsync(UserRole.User));
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await stranger.PostAsJsonAsync($"/api/v1/stories/{storyId}/outline/versions/1/section-edits", Body("section-key-3", "Kết thúc vui hơn"))).StatusCode);
+    }
+
     private Task<int> SeedPendingInitialOutlineAsync(int userId, int childId) =>
         _factory.WithDbAsync(async db =>
         {
@@ -175,6 +211,11 @@ public sealed class OutlineRegenerationApiTests : IDisposable
                 Metadata = new GenerationMetadataDto { ModelProvider = "test", Model = "test", AttemptCount = 1 }
             });
         }
+
+        public Task<EditOutlineSectionResponse> EditOutlineSectionAsync(EditOutlineSectionRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(request.Instruction == "Thêm rồng"
+                ? new EditOutlineSectionResponse { Unmet = ["Thêm rồng: chưa có rồng"] }
+                : new EditOutlineSectionResponse { Fulfilled = true, Text = "Cả nhà cùng cười vang." });
 
         public Task<GenerateStoryResponse> GenerateStoryAsync(GenerateStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
         public Task<RefineStoryResponse> RefineStoryAsync(RefineStoryRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();

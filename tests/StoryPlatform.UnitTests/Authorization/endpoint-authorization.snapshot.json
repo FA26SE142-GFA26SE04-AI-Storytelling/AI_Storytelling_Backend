@@ -2,6 +2,9 @@
   "AIStoryInputController.GetContext#GET children/{childProfileId:int}/context": [
     "User"
   ],
+  "AIStoryInputController.GetFamilyContext#POST family/context": [
+    "User"
+  ],
   "AIStoryInputController.GetInputWarnings#POST input-warnings": [
     "User"
   ],
@@ -1381,6 +1384,10 @@
     "ContentCreator",
     "User"
   ],
+  "OutlineController.EditSectionWithAi#POST versions/{versionNo:int}/section-edits": [
+    "ContentCreator",
+    "User"
+  ],
   "OutlineController.GetCurrent#GET ": [
     "ContentCreator",
     "User"
@@ -1565,6 +1572,9 @@
   "ParentStoryPackagesController.Deliver#POST family-confirmations/batch": [
     "User"
   ],
+  "ParentStoryPackagesController.FamilyAiWorkspace#GET family-ai": [
+    "User"
+  ],
   "ParentStoryPackagesController.FinalizeContent#POST content/finalize": [
     "User"
   ],
@@ -1587,6 +1597,9 @@
     "User"
   ],
   "ParentStoryPackagesController.Revise#POST packages/{packageId:int}/revise": [
+    "User"
+  ],
+  "ParentStoryPackagesController.RevokePackageGrant#POST package-grants/revoke": [
     "User"
   ],
   "ParentStorySummaryController.Delete#DELETE {childProfileId:int}/{summaryId:int}": [
@@ -1808,6 +1821,10 @@
     "ContentCreator",
     "User"
   ],
+  "ReviewController.GetVocabularySuggestions#GET vocabulary/suggestions": [
+    "ContentCreator",
+    "User"
+  ],
   "ReviewController.PartialEdit#POST story/ai/partial-edit": [
     "ContentCreator",
     "User"
@@ -1826,6 +1843,14 @@
   ],
   "ReviewController.Reject#POST reject": [
     "Administrator",
+    "User"
+  ],
+  "ReviewController.RestoreListening#POST listening/{type}/restore": [
+    "ContentCreator",
+    "User"
+  ],
+  "ReviewController.SkipListening#POST listening/{type}/skip": [
+    "ContentCreator",
     "User"
   ],
   "ReviewController.UpdateListening#PUT listening/{interactionId:int}": [

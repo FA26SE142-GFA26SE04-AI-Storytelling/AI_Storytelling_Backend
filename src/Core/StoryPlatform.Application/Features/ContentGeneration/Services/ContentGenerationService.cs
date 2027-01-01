@@ -132,12 +132,12 @@ public sealed partial class ContentGenerationService : IContentGenerationService
             .OrderByDescending(item => item.CompletedAt ?? item.StartedAt).ThenByDescending(item => item.Id).FirstOrDefault();
         var waiting = jobs.Any(x => x.Status == GenerationJobStatus.WaitingForModeration);
         var qualityFailure = active is null && !waiting ? ToQualityFailure(failed) : null;
-        var readingMediaOnly = story.OutputMode == StoryOutputMode.ReadingMediaOnly;
+        var readingMediaOnly = story.OutputMode == StoryOutputMode.ReadingMediaOnly || ParentStoryContext.IsFamilyAiStory(story);
         var contentComplete = stable is not null && story.Status is
             (StoryStatus.ContentReview or StoryStatus.Approved or StoryStatus.MediaProcessing or StoryStatus.MediaReview or StoryStatus.Ready);
         var savedListening = stable is null || readingMediaOnly ? Array.Empty<ListeningInteraction>() :
             await _unitOfWork.Repository<ListeningInteraction>().FindAsync(x => x.ParentStoryPackageId == null && x.StoryVersionId == stable.Id && !x.IsDeleted, cancellationToken: cancellationToken);
-        var missingListeningAges = stable is null ? [] : ListeningAgeSets.MissingAges(story, stable.Content, savedListening,
+        var missingListeningAges = stable is null || readingMediaOnly ? [] : ListeningAgeSets.MissingAges(story, stable.Content, savedListening,
             await ListeningSkips.LoadAsync(_unitOfWork, stable.Id, cancellationToken));
         var listeningDone = missingListeningAges.Count == 0;
         var listeningIncomplete = active is null && !waiting && contentComplete && quizDone && !listeningDone;
@@ -712,11 +712,15 @@ public sealed partial class ContentGenerationService : IContentGenerationService
         }
     }
 
-    /// <summary>Bài học người dùng đã duyệt cùng dàn ý là bản chốt: AI viết truyện theo nó, không được thay bằng bài học khác.</summary>
+    /// <summary>Tên truyện và bài học người dùng đã duyệt cùng dàn ý là bản chốt: AI viết truyện theo đó, không được đổi sang tên hay bài học khác.</summary>
     private static StoryContentDto Accept(StoryContentDto generated, StoryVersion approved)
     {
         var story = CanonicalStoryContent.WithoutHeadings(generated);
-        return string.IsNullOrWhiteSpace(approved.Lesson) ? story : story with { Lesson = approved.Lesson.Trim() };
+        return story with
+        {
+            Title = string.IsNullOrWhiteSpace(approved.Title) ? story.Title : approved.Title.Trim(),
+            Lesson = string.IsNullOrWhiteSpace(approved.Lesson) ? story.Lesson : approved.Lesson.Trim()
+        };
     }
 
     private async Task<GrayZoneAssessment> ModerateAsync(
@@ -1147,6 +1151,11 @@ public sealed partial class ContentGenerationService : IContentGenerationService
                     ?? throw new NotFoundException("Story", storyId);
         GenerationStoryAccess.EnsureSupported(story);
         if (await GenerationStoryAccess.AuthorizeCreatorAsync(_unitOfWork, story, userId, cancellationToken)) return story;
+        if (ParentStoryContext.IsFamilyAiStory(story))
+        {
+            await GenerationStoryAccess.AuthorizeFamilyAsync(_unitOfWork, story, userId, cancellationToken);
+            return story;
+        }
         if (!await ChildOwnership.IsOwnerAsync(_unitOfWork, story.ChildProfileId, userId, cancellationToken))
             throw new ForbiddenException();
         return story;

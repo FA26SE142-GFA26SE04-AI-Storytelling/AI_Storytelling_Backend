@@ -51,7 +51,7 @@ public sealed record AcceptedAIStoryInputSnapshot(
     /// <summary>Ô Nhân vật ghi "tên – mô tả".</summary>
     private static string CharacterName(string value) => value.Split([" – ", " - ", " — ", ":", ","], 2, StringSplitOptions.None)[0].Trim();
 
-    private static bool ContainsName(string text, string name) =>
+    internal static bool ContainsName(string text, string name) =>
         $" {text} ".Contains($" {name} ", StringComparison.OrdinalIgnoreCase);
 }
 
@@ -89,6 +89,12 @@ public sealed record AIStoryInputContextSnapshot(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? EventId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<int>? FamilyChildProfileIds { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? FamilyProfileFingerprints { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public StoryPlatform.Contracts.AI.Models.LearningGenerationProfile? LearningProfile { get; init; }

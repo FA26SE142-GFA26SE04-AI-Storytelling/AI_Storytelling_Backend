@@ -32,6 +32,12 @@ public sealed class AIStoryInputController : ControllerBase
         return Ok(ApiResponse<AIStoryInputContextDto>.Ok(result, "Tải context tạo truyện thành công."));
     }
 
+    [HttpPost("family/context")]
+    public async Task<ActionResult<ApiResponse<AIStoryInputContextDto>>> GetFamilyContext(
+        [FromBody] FamilyAIStoryContextRequest request, CancellationToken cancellationToken) =>
+        Ok(ApiResponse<AIStoryInputContextDto>.Ok(await _service.GetFamilyContextAsync(
+            GetCurrentUserId(), request.ChildProfileIds, cancellationToken)));
+
     [HttpPost("input-warnings")]
     public ActionResult<ApiResponse<IReadOnlyList<AIStoryInputWarningDto>>> GetInputWarnings(
         [FromBody] AIStoryInputWarningsRequestDto request) =>

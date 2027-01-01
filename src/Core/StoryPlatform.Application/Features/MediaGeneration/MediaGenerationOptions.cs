@@ -43,7 +43,8 @@ public sealed class MediaGenerationOptions
     /// <summary>Số câu của gói kể chuyện được đọc TTS + upload cùng lúc (giới hạn 1..8). Mỗi câu mất vài giây TTS và upload,
     /// chạy lần lượt thì gói 3–5 cảnh mất vài phút.</summary>
     public int StorytellingAudioConcurrency { get; set; } = 4;
-    /// <summary>Số câu của một truyện được gọi TTS cùng lúc trong nhánh giọng đọc (giới hạn 1..8; 1 là lần lượt như trước).</summary>
+    /// <summary>Số câu của một truyện được gọi TTS cùng lúc, và số tệp được tải lên cùng lúc, trong nhánh giọng đọc
+    /// (giới hạn 1..8; 1 là lần lượt như trước).</summary>
     public int AudioClipConcurrencyPerStory { get; set; } = 4;
     /// <summary>Số ảnh của một truyện được xử lý cùng lúc (giới hạn 1..24). Đủ lớn để cả truyện cùng chờ và vẽ chung một tấm;
     /// số lần gọi AI vẫn do nhịp gửi ở bộ vẽ ảnh quyết định.</summary>

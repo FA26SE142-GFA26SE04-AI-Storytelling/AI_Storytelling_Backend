@@ -203,13 +203,19 @@ public sealed partial class MediaGenerationServiceTests
     {
         var store = Seed();
         store.Items<StoryVersion>().Single().Content = "Một.\n\nHai.\n\nBa.\n\nBốn.";
-        var tts = new BudgetTts((text, _) => text == "Hai."
-            ? Task.FromResult(new GeneratedMedia([1], "audio/mpeg"))
-            : throw new TransientMediaGenerationException("MEDIA_PROVIDER_COOLDOWN", retryAfter: TimeSpan.FromSeconds(60)));
+        var read = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var tts = new BudgetTts((text, _) =>
+        {
+            read.Enqueue(text);
+            return text == "Hai."
+                ? Task.FromResult(new GeneratedMedia([1], "audio/mpeg"))
+                : throw new TransientMediaGenerationException("MEDIA_PROVIDER_COOLDOWN", retryAfter: TimeSpan.FromSeconds(60));
+        });
         var service = Create(store, tts: tts, options: new() { AudioClipConcurrencyPerStory = 3 });
         Assert.True((await service.ProcessNextAsync()).Success);
         var result = await service.ProcessBranchNextAsync(MediaType.TtsAudio);
         Assert.Equal("MEDIA_PROVIDER_COOLDOWN", result.ErrorCode);
+        Assert.DoesNotContain("Bốn.", read);
         var clips = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
         Assert.Single(clips, x => x.Status == MediaStatus.Ready);
         Assert.Equal(3, clips.Count(x => x.Status == MediaStatus.Queued && x.AttemptCount == 0));
@@ -258,6 +264,178 @@ public sealed partial class MediaGenerationServiceTests
         Assert.Equal(2, audio.Select(x => x.Url).Distinct().Count());
         Assert.All(audio, x => Assert.Equal((MediaStatus.Ready, line), (x.Status, storage.Files[x.Url!])));
     }
+
+    /// <summary>Kho chỉ nhận xong tệp khi đã có đủ số tệp tải cùng lúc; tải lần lượt thì hết giờ chờ và chỉ thấy một tệp.</summary>
+    private sealed class MeetingStorage(int expected, Func<string, int, Task>? onUpload = null) : IMediaStorage
+    {
+        private readonly TaskCompletionSource _full = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _sync = new();
+        private readonly Dictionary<string, int> _tries = [];
+        private int _inFlight;
+        public int MaxInFlight { get; private set; }
+        public int Uploads { get; private set; }
+        public Task Full => _full.Task;
+        public System.Collections.Concurrent.ConcurrentDictionary<string, string> Files { get; } = [];
+
+        public async Task<string> UploadAsync(string storagePath, Stream content, string mimeType, CancellationToken cancellationToken = default)
+        {
+            using var reader = new StreamReader(content);
+            var text = await reader.ReadToEndAsync(cancellationToken);
+            int attempt;
+            lock (_sync)
+            {
+                Uploads++;
+                MaxInFlight = Math.Max(MaxInFlight, ++_inFlight);
+                attempt = _tries[text] = _tries.GetValueOrDefault(text) + 1;
+                if (_inFlight >= expected) _full.TrySetResult();
+            }
+            try
+            {
+                await Task.WhenAny(_full.Task, Task.Delay(TimeSpan.FromSeconds(1), cancellationToken));
+                if (onUpload is not null) await onUpload(text, attempt);
+                await Task.Delay(20, cancellationToken);
+                Files[storagePath] = text;
+                return storagePath;
+            }
+            finally { lock (_sync) _inFlight--; }
+        }
+        public Task<string> GetSignedUrlAsync(string storagePath, TimeSpan expiry, CancellationToken cancellationToken = default) => Task.FromResult(storagePath);
+        public Task DeleteAsync(string storagePath, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    /// <summary>Như DbContext thật: mỗi lúc chỉ một thao tác, và hai câu không được lẫn vào giao dịch của nhau.</summary>
+    private sealed class OneAtATimeDatabase(StoryReviewServiceTests.FakeUnitOfWork store) : StoryPlatform.Application.Abstractions.Persistence.IUnitOfWork
+    {
+        private int _busy;
+        private int _overlaps;
+        public int Overlaps => _overlaps;
+        private async Task UseAsync(Func<Task> action)
+        {
+            if (Interlocked.Increment(ref _busy) != 1) Interlocked.Increment(ref _overlaps);
+            try { await Task.Delay(1); await action(); }
+            finally { Interlocked.Decrement(ref _busy); }
+        }
+        public StoryPlatform.Application.Abstractions.Persistence.IGenericRepository<T> Repository<T>() where T : class
+        {
+            if (Volatile.Read(ref _busy) != 0) Interlocked.Increment(ref _overlaps);
+            return store.Repository<T>();
+        }
+        public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            await UseAsync(() => store.SaveChangesAsync(cancellationToken));
+            return 0;
+        }
+        public Task BeginTransactionAsync(CancellationToken cancellationToken = default)
+        {
+            if (store.InTransaction) Interlocked.Increment(ref _overlaps);
+            return UseAsync(() => store.BeginTransactionAsync(cancellationToken));
+        }
+        public Task AcquireTransactionLockAsync(int resourceId, CancellationToken cancellationToken = default) =>
+            UseAsync(() => store.AcquireTransactionLockAsync(resourceId, cancellationToken));
+        public Task CommitTransactionAsync(CancellationToken cancellationToken = default) =>
+            UseAsync(() => store.CommitTransactionAsync(cancellationToken));
+        public Task RollbackTransactionAsync(CancellationToken cancellationToken = default) =>
+            UseAsync(() => store.RollbackTransactionAsync(cancellationToken));
+        public void Dispose() { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData(4, 4)]
+    [InlineData(1, 1)]
+    public async Task AudioBranchUploadsSeveralClipsAtOnceUpToTheLimit(int limit, int expectedInFlight)
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = string.Join("\n\n", Enumerable.Range(1, 8).Select(x => $"Đoạn {x}."));
+        var storage = new MeetingStorage(expectedInFlight);
+        var service = Create(store, tts: new EchoTts(null), storage: storage, options: new() { AudioClipConcurrencyPerStory = limit });
+        Assert.True((await service.ProcessNextAsync()).Success);
+
+        Assert.True((await service.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
+
+        Assert.Equal(expectedInFlight, storage.MaxInFlight);
+        var segments = store.Items<StorySegment>().ToDictionary(x => x.Id, x => x.TextContent);
+        var audio = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.Equal(8, audio.Length);
+        Assert.All(audio, x => Assert.Equal((MediaStatus.Ready, 1, segments[x.StorySegmentId!.Value]),
+            (x.Status, x.AttemptCount, storage.Files[x.Url!])));
+    }
+
+    [Fact]
+    public async Task ParallelUploadsNeverShareTheDatabaseConnection()
+    {
+        var store = Seed();
+        SeedCheckpoint(store);
+        store.Seed(new StoryVocabulary { Id = 300, StoryVersionId = 10, Term = "dũng cảm", Definition = "Không sợ" });
+        var database = new OneAtATimeDatabase(store);
+        // Câu này hết giờ ở lần tải đầu, nên phải kiểm tra lại dữ liệu giữa hai lần tải.
+        var storage = new MeetingStorage(4, (text, attempt) => text == "Thỏ vui lắm." && attempt == 1
+            ? throw new TransientMediaGenerationException("MEDIA_STORAGE_UPLOAD_TIMEOUT") : Task.CompletedTask);
+        var service = Create(database, tts: new EchoTts(null), storage: storage);
+        Assert.True((await service.ProcessNextAsync()).Success);
+
+        Assert.True((await service.ProcessBranchNextAsync(MediaType.TtsAudio)).Success);
+
+        Assert.Equal(4, storage.MaxInFlight);
+        Assert.Equal(0, database.Overlaps);
+        var audio = store.Items<MediaAsset>().Where(x => x.Type is MediaType.TtsAudio or MediaType.VocabularyAudio or MediaType.ListeningAudio).ToArray();
+        Assert.Equal(3, audio.Select(x => x.Type).Distinct().Count());
+        Assert.All(audio, x => Assert.Equal((MediaStatus.Ready, 1), (x.Status, x.AttemptCount)));
+    }
+
+    [Fact]
+    public async Task OneFailedUploadIsRetriedWithoutLosingTheOthers()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = string.Join("\n\n", Enumerable.Range(1, 6).Select(x => $"Đoạn {x}."));
+        var storage = new MeetingStorage(4, (text, attempt) => text == "Đoạn 2." && attempt == 1
+            ? throw new TransientMediaGenerationException("MEDIA_STORAGE_UPLOAD_RATE_LIMITED") : Task.CompletedTask);
+
+        Assert.True((await Create(store, tts: new EchoTts(null), storage: storage).RunPackageAsync()).Success);
+
+        Assert.Equal(4, storage.MaxInFlight);
+        var segments = store.Items<StorySegment>().ToDictionary(x => x.Id, x => x.TextContent);
+        var audio = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.All(audio, x => Assert.Equal((MediaStatus.Ready, segments[x.StorySegmentId!.Value] == "Đoạn 2." ? 2 : 1), (x.Status, x.AttemptCount)));
+    }
+
+    [Fact]
+    public async Task RejectedUploadWaitsForRunningUploadsAndStartsNoNewOnes()
+    {
+        var store = Seed();
+        store.Items<StoryVersion>().Single().Content = string.Join("\n\n", Enumerable.Range(1, 8).Select(x => $"Đoạn {x}."));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var rejected = 0;
+        var storage = new MeetingStorage(4, async (_, _) =>
+        {
+            if (Interlocked.Exchange(ref rejected, 1) == 0) throw new PermanentMediaGenerationException("MEDIA_STORAGE_UPLOAD_REJECTED");
+            await release.Task;
+        });
+        var service = Create(store, tts: new EchoTts(null), storage: storage);
+        Assert.True((await service.ProcessNextAsync()).Success);
+        var run = service.ProcessBranchNextAsync(MediaType.TtsAudio);
+        try
+        {
+            await storage.Full.WaitAsync(TimeSpan.FromSeconds(5));
+            await Task.Delay(200);
+            Assert.False(run.IsCompleted);
+        }
+        finally { release.TrySetResult(); }
+
+        Assert.Equal("MEDIA_STORAGE_UPLOAD_REJECTED", (await run).ErrorCode);
+        Assert.Equal(4, storage.Uploads);
+        var audio = store.Items<MediaAsset>().Where(x => x.Type == MediaType.TtsAudio).ToArray();
+        Assert.Equal(3, audio.Count(x => x.Status == MediaStatus.Ready));
+        Assert.Equal(4, audio.Count(x => x.AttemptCount == 0));
+    }
+
+    [Theory]
+    [InlineData(1, 60)]
+    [InlineData(3, 90)]
+    [InlineData(4, 110)]
+    [InlineData(8, 110)]
+    public void UploadsSharingTheConnectionGetMoreTime(int parallel, int expectedSeconds) =>
+        Assert.Equal(TimeSpan.FromSeconds(expectedSeconds), MediaGenerationService.UploadTimeout(parallel));
 
     private sealed class RejectFirst(string text) : IAudioQualityGate
     {

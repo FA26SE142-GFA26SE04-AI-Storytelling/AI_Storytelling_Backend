@@ -156,6 +156,9 @@ public sealed class ModerationRubricService(IUnitOfWork uow, IEnumerable<IModelM
         var before = JsonSerializer.Serialize(Dto(row), Json);
         Track(row, revision); row.IsDeleted = true;
         await Audit(row, userId, "Deleted", before, ct);
+        // Free the unique version number for a new draft. '#' is not allowed in user input, so this value cannot collide.
+        // The audit entry above keeps the original number.
+        row.VersionNo = $"deleted#{row.Id}";
         return true;
     }, ct);
     public async Task<object> ValidateAsync(int userId, int id, int revision, CancellationToken ct)

@@ -153,6 +153,28 @@ public sealed class ModerationRubricTests
         Assert.Contains(await s.Db.ModerationRubricAuditLogs.ToListAsync(), x => x.Action == "Deleted");
     }
     [Fact]
+    public async Task DeletedDraftReleasesItsVersionNumber()
+    {
+        await using var s = new Session();
+        // Twice, so that two deleted drafts of the same number can also coexist.
+        for (var i = 0; i < 2; i++)
+        {
+            var row = await s.Service.CreateAsync(2, Write(), default);
+            await s.Service.DeleteAsync(2, row.Id, row.Revision, default);
+            var audit = await s.Db.ModerationRubricAuditLogs.SingleAsync(x => x.RubricVersionId == row.Id && x.Action == "Deleted");
+            Assert.Equal("v1", JsonDocument.Parse(audit.AfterJson!).RootElement.GetProperty("versionNo").GetString());
+        }
+
+        var again = await s.Service.CreateAsync(2, Write(), default);
+
+        Assert.Equal("v1", again.VersionNo);
+        Assert.Equal("Draft", again.Status);
+        Assert.Equal(1, again.Revision);
+        // A version number that is still in use stays protected.
+        var error = await Assert.ThrowsAsync<ConflictException>(() => s.Service.CreateAsync(2, Write(), default));
+        Assert.Contains("RUBRIC_VERSION_EXISTS", error.Message);
+    }
+    [Fact]
     public async Task CreationStartsAsDraftWithoutImplicitActivationOrFileImport()
     {
         await using var s = new Session();
